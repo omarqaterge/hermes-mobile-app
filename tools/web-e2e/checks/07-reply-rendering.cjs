@@ -581,4 +581,18 @@ module.exports = async t => {
     check((await line.first().getAttribute('aria-expanded')) === 'false' && (await shownCards()) === 0, 'turn fold: another tap closes it again')
     await p.close()
   }
+
+  // ── a thought the page did not watch (a chat opened from history) reads "Thoughts" ──
+  {
+    const { WEB } = require('../lib.cjs')
+    const hp = await t.browser.newPage({ viewport: { width: 360, height: 740 } })
+    await hp.addInitScript(() => localStorage.setItem('hm.lastSession', JSON.stringify({ id: 's-work', profile: 'default' })))
+    await hp.goto(WEB + '/')
+    await hp.getByText('worked answer 59', { exact: true }).waitFor({ timeout: 8000 })
+    await hp.getByRole('button', { name: /^Worked / }).last().click()
+    const title = hp.locator('.reasoning', { hasText: 'Now answer task 59.' }).locator('.reasoning-title')
+    await title.waitFor({ timeout: 3000 }).catch(() => {})
+    check(((await title.textContent().catch(() => '')) || '') === 'Thoughts', `a thought from history reads "Thoughts" (${await title.textContent().catch(() => 'none')})`)
+    await hp.close()
+  }
 }
