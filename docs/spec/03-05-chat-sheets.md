@@ -1,6 +1,6 @@
 ### 3.5 Chat sheets
 
-All the sheets below share the `Shell` frame in `web/src/components/Sheets.tsx` (except the two menus, which are `MenuSheet`s, 3.20): a bottom sheet with a grip, a title, and content that scrolls. Dismiss with a tap outside, Android Back, or by dragging down on the top 64 px (`useSheetDrag`: closes after a 110 px drag, or a quick flick over 30 px).
+All the sheets below share the `Shell` frame in `web/src/components/Sheets.tsx` (except the two menus, which are `MenuSheet`s, 3.20): a bottom sheet with a grip, a title, and content that scrolls. Dismiss with a tap outside, Android Back, or by dragging down on the top 64 px (`useSheetDrag`, 3.20: closes after a 110 px drag, or a third of a short sheet, or a quick flick over 30 px; let go earlier, it springs back to its height; pulled up, it stretches a little and springs back).
 
 #### Model sheet
 **Opens from:** the composer's model chip (in the tray above the text box, 3.4 Tray); the Add picker's model row. **Closes with:** picking a model, tap outside, drag down, Back. **Source:** `web/src/components/Sheets.tsx` `ModelSheet`.
