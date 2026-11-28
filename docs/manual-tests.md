@@ -707,3 +707,11 @@ Settings → Appearance → Animations Full, glass on, unless a step says otherw
       brightness fixed, and note the battery level and Android's battery use for Hermux before and after, and whether
       the phone grows warm. Repeat with glass off and Animations Off. Write both results in
       `docs/performance-history.md`; the first should use at most a little more than the second.
+
+## Expand the text box (not yet on a phone)
+
+- [ ] Type or paste a message longer than the box (about ten lines): the expand arrows appear in the box's top right
+      corner, above Send. Tap them with the keyboard open: the box fills the room above the keyboard, the cursor
+      stays where it was and the keyboard stays up. Close the keyboard: the box grows to the bottom bar. Tap again:
+      back to its usual height. Send: one line again, no arrows.
+- [ ] The same with TalkBack: the button reads "Expand the text box, collapsed", then "Shrink the text box, expanded".
