@@ -20,6 +20,7 @@ import { ago } from '../unread'
 import { QUEUE_MAX, enqueue, useQueue } from '../queue'
 import { clearQuotes, removeQuote, setQuotes, useQuotes, withQuotes } from '../quote'
 import { Icon } from './icons'
+import { noteStarDay } from '../starask'
 import { LastSpeed, StatusLine, TrayBody } from './Tray'
 import { trayFirstSend, trayForChat, useTray } from '../tray'
 import { composerLight, noteSent } from '../agentmotion'
@@ -269,6 +270,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
     if (fromBox) setText('')
     if (fromBox && qs.length) clearQuotes()
     noteSent() // the message lifts out of the composer as it lands in the chat (agentmotion.ts)
+    noteStarDay() // a day of use, for the rare "Enjoying Hermux?" card (starask.ts)
     try {
       await sendPrompt(full)
     } catch (err) {

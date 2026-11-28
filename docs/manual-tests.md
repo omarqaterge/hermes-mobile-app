@@ -731,3 +731,9 @@ Settings → Appearance → Animations Full, glass on, unless a step says otherw
       it started from (Hermux's last reply, or your last message).
 - [ ] With TalkBack: the tab row reads as tabs with the selected one, "+" reads "New side chat", the × reads "Close
       this side chat".
+
+## Enjoying Hermux? card (not yet on a phone)
+
+- [ ] After messages on three different days, the next start shows the card once the chat is open, never while a
+      reply runs. "Star on GitHub" opens the repository in the browser; the card never shows again. On another
+      install: "Not now", then the next start shows nothing.
