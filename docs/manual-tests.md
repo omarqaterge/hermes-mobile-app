@@ -723,3 +723,11 @@ Settings → Appearance → Animations Full, glass on, unless a step says otherw
       closes it; drag back up before letting go: another tick, and it stays. Flick it down: it closes.
 - [ ] Pull a sheet up by its grip: it stretches slightly from its bottom edge and springs back; the text in it stays
       readable while stretched. With Animations Reduced or Off it goes back without the bounce.
+
+## By the way tabs (not yet on a phone)
+
+- [ ] In a chat, `/btw what was that?`, then "+" and a second question, then back to the first tab and a follow-up:
+      each tab keeps its own exchanges, the follow-up makes sense, and each tab's top line names the main-chat message
+      it started from (Hermux's last reply, or your last message).
+- [ ] With TalkBack: the tab row reads as tabs with the selected one, "+" reads "New side chat", the × reads "Close
+      this side chat".
