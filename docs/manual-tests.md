@@ -715,3 +715,11 @@ Settings → Appearance → Animations Full, glass on, unless a step says otherw
       stays where it was and the keyboard stays up. Close the keyboard: the box grows to the bottom bar. Tap again:
       back to its usual height. Send: one line again, no arrows.
 - [ ] The same with TalkBack: the button reads "Expand the text box, collapsed", then "Shrink the text box, expanded".
+
+## Dragging sheets (not yet on a phone)
+
+- [ ] Open the Add sheet and the Chat options menu. Drag each down by its grip a little and let go: it springs back to
+      its height with a small bounce. Drag past about a third (or 110 px): one tick from the phone, and letting go
+      closes it; drag back up before letting go: another tick, and it stays. Flick it down: it closes.
+- [ ] Pull a sheet up by its grip: it stretches slightly from its bottom edge and springs back; the text in it stays
+      readable while stretched. With Animations Reduced or Off it goes back without the bounce.
