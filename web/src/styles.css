@@ -1134,6 +1134,19 @@ textarea {
 }
 /* An empty box is one line whatever the placeholder's length and the phone's font: the placeholder ends in "…"
    instead of wrapping, so the box (measured from scrollHeight) and the bar below the chat don't grow. */
+/* Expanded by the button in its top right corner (Composer.tsx): the height is set from the room there is. The button
+   sits above the Send button, in the column right of the text, so it never covers a word. */
+.composer.expanded textarea {
+  max-height: none;
+}
+.composer .icon-btn.composer-expand {
+  position: absolute;
+  top: 4px;
+  right: 7px;
+  width: 32px;
+  height: 32px;
+  z-index: 1;
+}
 .composer textarea:placeholder-shown {
   white-space: nowrap;
   overflow: hidden;
