@@ -3613,6 +3613,12 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   width: 100% !important;
 }
 
+/* "Enjoying Hermux?" (StarCard.tsx) */
+.sheet.star-card { align-items: center; text-align: center; }
+.star-card-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--surface-2); color: var(--accent); }
+.star-card-text { margin: 0; color: var(--dim); line-height: 1.45; max-width: 32em; }
+.sheet.star-card .sheet-actions { align-self: stretch; }
+
 /* /btw mini chat */
 .sheet.btw { height: 70vh; z-index: 31; }
 .btw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

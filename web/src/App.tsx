@@ -32,6 +32,8 @@ import { aimAtNeed, currentRequest, needsPhrase, openNeeds, setRequestChat, shee
 import { DialogHost } from './dialog'
 import { WhatsNewAfterUpdate } from './components/WhatsNew'
 import { startWhatsNewAfterUpdate } from './whatsnew'
+import { startStarAsk } from './starask'
+import { StarCard } from './components/StarCard'
 import { BtwSheet } from './components/Btw'
 import { CanvasPanel, CanvasPull } from './components/Canvas'
 import { startCanvasSync, useCanvas } from './canvas'
@@ -1041,6 +1043,7 @@ export function App() {
       startActivityPolling()
       startCanvasSync()
       void startWhatsNewAfterUpdate() // one changelog read after an update, never before the chat
+      startStarAsk() // the rare "Enjoying Hermux?" card: decided once per start, after the chat opens
     })
     return () => {
       current = false
@@ -1116,6 +1119,7 @@ export function App() {
       <CanvasPull />
       <BtwSheet />
       <WhatsNewAfterUpdate />
+      <StarCard />
       <DialogHost />
       <Toasts toasts={toasts} />
     </div>

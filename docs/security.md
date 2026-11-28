@@ -63,7 +63,8 @@ scanning with push protection is on, and a release is built only from a commit o
 - **Tools you switch on:** web search, MCP servers and other connectors talk to their own services. The agent's
   terminal and web tools can reach any host if you let them.
 - **GitHub:** a check for a new release, and the update download if you tap install. Like any web request, it shows your
-  IP address.
+  IP address. "Star on GitHub" on the rare "Enjoying Hermux?" card opens the repository's page in your browser, only
+  when you tap it; the app itself sends nothing for it.
 - **Setup downloads:** the helper apps from F-Droid and GitHub, the Debian system, Python and npm packages, and the
   speech models if you choose offline dictation (from Hugging Face).
 - **What replies point to:** an image, video or sound from the web that a reply links to is not fetched until you tap
