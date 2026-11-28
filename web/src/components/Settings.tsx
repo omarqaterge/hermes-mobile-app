@@ -60,7 +60,7 @@ function ApprovalLockRow() {
   if (!approvalLockAvailable()) return null
   const sub = !st.secure
     ? 'This phone has no screen lock: approvals go through without it'
-    : 'The first Allow in each chat asks for your fingerprint or screen lock, until the app restarts or the chat closes'
+    : 'The first Allow in each chat asks for your fingerprint or screen lock, until the app restarts or the chat closes. Turning on Auto or Full access asks every time'
   return (
     <ToggleRow
       icon="lock"

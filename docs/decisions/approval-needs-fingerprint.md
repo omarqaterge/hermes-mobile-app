@@ -23,3 +23,11 @@ by the service against the request still waiting, and an Allow goes through only
 filed for that very request and choice. The check itself is unchanged: no Allow without it, Deny stays one tap, a
 phone-data read is never allowed from the panel or the notification, and nothing allows from a locked phone (spec
 3.6, 3.22).
+
+**Extended (2026-11-28, by the owner):** "changing the permission for all chats to Auto access or Full access in the
+settings or the chat itself should ask for biometrics." So every change that lets more run without asking asks for the
+fingerprint (or the screen lock) while this switch is on: Auto or Full access from a chat's Auto button or from
+`/yolo`, Settings → Auto for all chats, and turning Hermes's approvals off or to smart. Each change asks, even in a chat
+already confirmed for approvals; the warnings before Full access and loosened approvals stay, and come first. Going back
+to a stricter mode never asks. With the switch off approvals don't ask, so these don't either: the switch is what makes
+a way around the approvals worth closing (spec 3.6).

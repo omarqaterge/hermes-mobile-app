@@ -11,7 +11,7 @@ import { flushDiagToPlugin } from './diagnostics'
 import { approvalNeedsConfirm, confirmAllow, forgetApprovalConfirm } from './approval-lock'
 import { lineageOf, noteLineage, noteListRow } from './lineage'
 import { detachedRefusal, detachedWork, hermesCommand, hermesSlash, lockSafeCommand, loosensApprovals, yoloOffArg } from './slashwords'
-import { confirmLooseApprovals } from './access-confirm'
+import { confirmChatAccess, confirmLooseApprovals } from './access-confirm'
 import { accessUnsureOff, autoRestoreOffNotice, currentApprovalsMode, doneOffToast, readProfileConfig, recheckApprovalsMode, setApprovalsStartupWait } from './approvals-mode'
 import { mintPhoneDataGrant, phoneDataTextOf, phoneDataView, setPhoneDataFullAccess } from './phone-data-request'
 import { forgetCheckpoints } from './checkpoints'
@@ -1180,12 +1180,15 @@ function accessNotice(a: ActiveSession, text: string): void {
 /** YOLO for one chat, Hermes Desktop's way (config.set, in-process, instant). Through slash.exec it ran in the
  * slash worker, a separate process: slow to start, and its flag never reached the agent that asks for approvals.
  * Hermes (b8a8be18) doesn't persist the flag, so it is remembered here and re-applied on resume.
- * `want` true = Full access, false = Off. A bare /yolo (null) goes to Full access from Off or Auto access, and from
+ * `yoloTarget` says where a /yolo goes from where the chat is (`cur`, `next`), so the caller can ask before `setYolo` goes
+ * there: `want` true = Full access, false = Off; a bare /yolo (null) goes to Full access from Off or Auto access, and from
  * Full access back to the mode the chat was in before (Off when unknown, e.g. after a restart). */
-export async function setYolo(a: ActiveSession, want: boolean | null): Promise<Access> {
+export function yoloTarget(a: ActiveSession, want: boolean | null): { cur: Access; next: Access } {
   const cur = a.info.yolo ? accessOf(a) : rememberedAccess(a.storedId) // info.yolo is unknown until Hermes sends session.info after a restart
   const back = lockView() ? 'off' : beforeFull.get(a.storedId) ?? 'off' // over the lock screen only Off is allowed
-  const next: Access = want === true ? 'full' : want === false ? 'off' : cur !== 'full' ? 'full' : back
+  return { cur, next: want === true ? 'full' : want === false ? 'off' : cur !== 'full' ? 'full' : back }
+}
+export async function setYolo(a: ActiveSession, next: Access): Promise<Access> {
   if (next !== 'auto') return setAccess(a, next)
   // Leaving Full access must always work: if Auto access can't be set (older plugin), go to Off instead.
   return setAccess(a, 'auto').catch(() => setAccess(a, 'off'))
@@ -1268,8 +1271,15 @@ async function runSlash(a: ActiveSession, text: string, depth = 0): Promise<void
   if (name.toLowerCase() === 'yolo') {
     const w = arg.toLowerCase()
     const want = /^(on|1|true|yes)$/.test(w) ? true : /^(off|0|false|no)$/.test(w) ? false : null
+    // A /yolo that loosens access asks for the fingerprint like the Auto button (no warning: it was typed on purpose).
+    const { cur, next } = yoloTarget(a, want)
+    if (!(await confirmChatAccess(cur, next, false))) {
+      pushItem({ kind: 'notice', id: newId('n'), text: 'Access not changed.', level: 'info' })
+      return
+    }
+    if (locked()) return // locked while the fingerprint prompt was up
     try {
-      const now = await setYolo(a, want)
+      const now = await setYolo(a, next)
       const notice = now === 'off' ? doneOffToast(lockView() ? null : currentApprovalsMode(getState().profile)) : YOLO_NOTICE[now]
       pushItem({ kind: 'notice', id: newId('n'), text: notice, level: now === 'full' ? 'warn' : 'info' })
     } catch (err) {

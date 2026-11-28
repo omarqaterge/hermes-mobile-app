@@ -180,6 +180,10 @@ check on a real phone:
       has a new live session, so Allow asks again.
 - [ ] Restart the app (close it from Recents): the next Allow asks again.
 - [ ] Settings → Access & privacy → Approvals → Confirm approvals with fingerprint: turning it off asks for the fingerprint first.
+- [ ] Loosening access (2026-11-28, not yet on a phone): with the switch on, a chat's Auto button → Auto access asks for
+      the fingerprint ("Confirm it is you", "Give this chat Auto access"); Full access shows the warning, then asks; a bare
+      `/yolo` asks with no warning; Settings → Auto for all chats → Auto or Full access asks. Cancel changes nothing and
+      says "Not changed". Going back to Off or Auto access never asks. With the switch off none of them asks.
 - [ ] Android 8 or 9 phone if at hand: the screen-lock screen or "Use screen lock" fallback works.
 
 ## Connectors (Settings → Connectors)
