@@ -24,6 +24,7 @@ import { Collapse, IconChip, Row, Section, SelectRow, Segmented, SliderRow, Togg
 import { DefaultAccessRow } from './AutoAccess'
 import { accessSummary, approvalsModeNote, configApprovalsUpdate, isLooseApprovals, recheckApprovalsMode, useApprovalsMode } from '../approvals-mode'
 import { SETTINGS_PAGE_NAME, searchSettings, type SettingsEntry, type SettingsPageId } from '../settings-search'
+import { loadLiveSettings } from '../settings-live'
 import { setGlass, setMotionLevel, useGlass, useMotionLevel, type MotionLevel } from '../motion'
 import { setModelBarMode, useTray, type ModelBarMode } from '../tray'
 import { findSettingsTarget, flashElement } from '../flash'
@@ -993,7 +994,11 @@ function AttentionCards({ go }: { go: (p: Page) => void }) {
 
 function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => void }) {
   const [q, setQ] = useState('')
-  const hits = useMemo(() => searchSettings(q), [q])
+  // The names from the running Hermes (connectors, providers, config options, skills, bots) load when a search starts.
+  const [liveN, setLiveN] = useState(0)
+  const searching = q.trim() !== ''
+  useEffect(() => (searching ? loadLiveSettings(() => setLiveN(n => n + 1)) : undefined), [searching])
+  const hits = useMemo(() => searchSettings(q), [q, liveN])
   const model = useStore(s => s.defaultModel || s.profiles.find(p => p.name === s.profile)?.model || '')
   const [theme] = useState<Theme>(savedTheme)
   const [access] = useState<Access>(defaultAccess)
@@ -1461,6 +1466,8 @@ export function SettingsScreen() {
   // A chosen search result: open its page, then flash its row once it is drawn (some pages fill in after a request).
   const [target, setTarget] = useState<{ find: string; n: number } | null>(null)
   const pick = (en: SettingsEntry) => {
+    if (en.screen) return setState({ screen: en.screen, screenProfile: null })
+    if (en.query) return openConfig(en.query, 'hub')
     setPage(en.page)
     setTarget(en.find ? { find: en.find, n: Date.now() } : null)
   }
