@@ -11,12 +11,42 @@ export interface BtwMsg {
   error?: boolean
 }
 
-let state: { open: boolean; session: string; msgs: BtwMsg[] } = { open: false, session: '', msgs: [] }
+/** Where a side chat starts: the main chat's last message when its first question was asked. */
+export interface BtwFrom {
+  who: 'you' | 'hermux'
+  text: string // a plain one-line excerpt, at most FROM_CHARS
+}
+
+/** One tab of the side sheet: its own exchanges, and the main-chat message it started from. */
+export interface BtwTab {
+  id: string
+  msgs: BtwMsg[]
+  from: BtwFrom | null // null until its first question
+}
+
+/** At most this many side chats (tabs) per chat. */
+export const MAX_TABS = 6
+const FROM_CHARS = 100
+
+let tabSeq = 0
+const newTab = (): BtwTab => ({ id: `tab${++tabSeq}`, msgs: [], from: null })
+interface BtwState {
+  open: boolean
+  session: string
+  tabs: BtwTab[]
+  at: number // the tab on screen
+  msgs: BtwMsg[] // the tab on screen's exchanges (tabs[at].msgs)
+}
+
+let state: BtwState = { open: false, session: '', tabs: [newTab()], at: 0, msgs: [] }
 const listeners = new Set<() => void>()
-const set = (p: Partial<typeof state>) => {
-  state = { ...state, ...p }
+const set = (p: Partial<Omit<BtwState, 'msgs'>>) => {
+  const next = { ...state, ...p }
+  next.at = Math.max(0, Math.min(next.at, next.tabs.length - 1))
+  state = { ...next, msgs: next.tabs[next.at]?.msgs ?? [] }
   listeners.forEach(l => l())
 }
+const patchTab = (tabId: string, f: (t: BtwTab) => BtwTab) => set({ tabs: state.tabs.map(t => (t.id === tabId ? f(t) : t)) })
 function subscribe(cb: () => void): () => void {
   listeners.add(cb)
   return () => {
@@ -25,16 +55,74 @@ function subscribe(cb: () => void): () => void {
 }
 export const useBtw = () => useSyncExternalStore(subscribe, () => state)
 
-const tasks = new Map<string, string>() // task_id → message id
+const tasks = new Map<string, { tab: string; msg: string }>() // task_id → where its answer goes
 let seq = 0
 
-/** Open the mini chat for the current chat (a different chat starts a fresh one), optionally asking right away. */
+/** A message's text as one plain line: no code blocks, Markdown marks or link targets, at most FROM_CHARS. */
+export function plainLine(text: string, max = FROM_CHARS): string {
+  const t = text
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`>#~|]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t
+}
+
+/** The main chat's last message with words in it (yours or Hermux's), as where a side chat starts. */
+export function lastMainMessage(items: ReadonlyArray<{ kind: string; text?: unknown }> | undefined): BtwFrom | null {
+  for (let i = (items?.length ?? 0) - 1; i >= 0; i--) {
+    const it = items![i]
+    if (it.kind !== 'user' && it.kind !== 'assistant') continue
+    const text = plainLine(typeof it.text === 'string' ? it.text : '')
+    if (text) return { who: it.kind === 'user' ? 'you' : 'hermux', text }
+  }
+  return null
+}
+
+/**
+ * Open the side sheet for the current chat (a different chat starts fresh, with one empty tab), optionally asking right
+ * away. A question asked this way (`/btw <question>`) is a new topic: it gets a new tab when the one on screen already
+ * has exchanges and there is room.
+ */
 export function openBtw(question = ''): void {
   // A side question runs an agent turn: over the lock screen it waits for an unlock, like everything that acts.
   if (lockView()) return askUnlock('Unlock the phone to ask on the side')
   const sid = getState().active?.runtimeId || ''
-  set({ open: true, session: sid, msgs: sid === state.session ? state.msgs : [] })
-  if (question.trim()) void askBtw(question)
+  if (sid === state.session) set({ open: true })
+  else {
+    const t = newTab()
+    set({ open: true, session: sid, tabs: [t], at: 0 })
+  }
+  if (!question.trim()) return
+  if (state.msgs.length && state.tabs.length < MAX_TABS) newBtwTab()
+  void askBtw(question)
+}
+
+/** Start another side chat (tab) and show it; false when there are MAX_TABS already. */
+export function newBtwTab(): boolean {
+  if (state.tabs.length >= MAX_TABS) return false
+  // The empty tab already there is reused rather than adding a second empty one.
+  const empty = state.tabs.findIndex(t => !t.msgs.length)
+  if (empty >= 0) {
+    set({ at: empty })
+    return true
+  }
+  set({ tabs: [...state.tabs, newTab()], at: state.tabs.length })
+  return true
+}
+
+/** Show the side chat at `index`. */
+export function pickBtwTab(index: number): void {
+  set({ at: index })
+}
+
+/** Close a side chat (tab): its answers still on their way are dropped. The last one left is emptied instead. */
+export function closeBtwTab(index: number): void {
+  if (lockView()) return askUnlock('Unlock the phone to ask on the side')
+  if (state.tabs.length <= 1) return clearBtw()
+  const tabs = state.tabs.filter((_, i) => i !== index)
+  set({ tabs, at: index < state.at ? state.at - 1 : index === state.at ? Math.min(index, tabs.length - 1) : state.at })
 }
 
 export const btwOpen = (): boolean => state.open
@@ -56,7 +144,8 @@ onLockView(() => {
  */
 export function clearBtw(): void {
   if (lockView()) return askUnlock('Unlock the phone to ask on the side')
-  set({ msgs: [] })
+  const tab = state.tabs[state.at]
+  if (tab) patchTab(tab.id, t => ({ ...t, msgs: [], from: null }))
 }
 
 export async function askBtw(question: string): Promise<void> {
@@ -65,14 +154,18 @@ export async function askBtw(question: string): Promise<void> {
   if (!a || !q) return
   if (lockView()) return askUnlock('Unlock the phone to ask on the side')
   const id = `btw${++seq}`
-  // Each call sees a fresh snapshot of the main chat; earlier side answers ride along so follow-ups make sense.
-  const prior = state.msgs.filter(m => m.a && !m.error).slice(-6)
+  const tab = state.tabs[state.at]
+  if (!tab) return
+  // Each call sees a fresh snapshot of the main chat; earlier side answers in this tab ride along so follow-ups make
+  // sense. The tab's first question notes the main chat's last message, which the tab shows at its top.
+  const prior = tab.msgs.filter(m => m.a && !m.error).slice(-6)
   const text = prior.length ? `Earlier side questions:\n${prior.map(m => `Q: ${m.q}\nA: ${m.a}`).join('\n\n')}\n\nNew question: ${q}` : q
-  set({ msgs: [...state.msgs, { id, q, a: null }] })
-  const patch = (p: Partial<BtwMsg>) => set({ msgs: state.msgs.map(m => (m.id === id ? { ...m, ...p } : m)) })
+  const from = tab.from ?? lastMainMessage(a.items)
+  patchTab(tab.id, t => ({ ...t, from, msgs: [...t.msgs, { id, q, a: null }] }))
+  const patch = (p: Partial<BtwMsg>) => patchTab(tab.id, t => ({ ...t, msgs: t.msgs.map(m => (m.id === id ? { ...m, ...p } : m)) }))
   try {
     const r = await rpc<{ task_id: string }>('prompt.btw', { session_id: a.runtimeId, text })
-    tasks.set(r.task_id, id)
+    tasks.set(r.task_id, { tab: tab.id, msg: id })
     setTimeout(() => {
       if (tasks.delete(r.task_id)) patch({ a: 'No answer came back.', error: true })
     }, 180000)
@@ -83,9 +176,11 @@ export async function askBtw(question: string): Promise<void> {
 
 /** Called for every btw.complete event; true = it belonged to the mini chat. */
 export function btwDone(taskId: string, text: string): boolean {
-  const id = tasks.get(taskId)
-  if (!id) return false
+  const to = tasks.get(taskId)
+  if (!to) return false
   tasks.delete(taskId)
-  set({ msgs: state.msgs.map(m => (m.id === id ? { ...m, a: text || '(empty answer)' } : m)) })
+  // A tab closed or cleared meanwhile no longer has the message: the answer is dropped (it is still ours, so it never
+  // shows in the main chat).
+  patchTab(to.tab, t => ({ ...t, msgs: t.msgs.map(m => (m.id === to.msg ? { ...m, a: text || '(empty answer)' } : m)) }))
   return true
 }

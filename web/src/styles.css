@@ -3618,6 +3618,17 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 .btw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .btw-clear { padding: 6px 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--dim); font-size: 0.85rem; font-weight: 600; }
 .btw-clear:disabled { opacity: 0.45; }
+.btw-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; flex: none; }
+.btw-tabs::-webkit-scrollbar { display: none; }
+.btw-tab-wrap { display: flex; align-items: center; flex: none; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
+.btw-tab-wrap.on { background: var(--accent); border-color: var(--accent); }
+.btw-tab { padding: 6px 12px; color: var(--dim); font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.btw-tab-wrap.on .btw-tab { color: var(--accent-ink); padding-right: 4px; }
+.btw-tab-close { display: grid; place-items: center; width: 26px; height: 26px; margin-right: 2px; border-radius: 50%; color: var(--accent-ink); }
+.btw-tab-new { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1px dashed var(--border); color: var(--dim); }
+.btw-tab-new:disabled { opacity: 0.45; }
+/* Where the tab answers from: the main chat's last message when its first question went out. */
+.btw-from { padding: 8px 12px; border-left: 3px solid var(--accent); border-radius: 4px 12px 12px 4px; background: var(--surface-2); line-height: 1.35; }
 .btw-list { display: flex; flex-direction: column; gap: 12px; flex: 1; overflow-y: auto; }
 .btw-q { align-self: flex-end; margin-left: auto; max-width: 85%; background: var(--accent); color: var(--accent-ink); padding: 8px 12px; border-radius: 16px 16px 4px 16px; width: fit-content; }
 .btw-a { margin-top: 8px; max-width: 95%; background: var(--panel-2, rgba(127, 127, 127, 0.14)); padding: 8px 12px; border-radius: 16px 16px 16px 4px; }
