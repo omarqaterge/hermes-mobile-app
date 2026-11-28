@@ -359,4 +359,102 @@ module.exports = async t => {
     await mock({ gen: 0 })
     await pg.close()
   }
+  {
+    // Loosening access asks for the fingerprint too (decision approval-needs-fingerprint.md, 2026-11-28): the Auto button
+    // (Auto access: the fingerprint; Full access: the warning, then the fingerprint), a /yolo that loosens (the fingerprint,
+    // no warning) and Settings → Auto for all chats. Going back to a stricter mode never asks. Each step waits for the state
+    // it leads to: the prompt's call, the button's mode, the "Not changed" toast or notice, the saved default.
+    const pg = await open({ on: true, secure: true, result: 'cancel' })
+    const yolos = () => rpcs('config.set').filter(c => c.params.key === 'yolo')
+    const asked = () => pg.evaluate(() => window.__alCalls.filter(c => c.always).map(c => c.what))
+    const waitAsked = n => pg.waitForFunction(n => window.__alCalls.filter(c => c.always).length >= n, n, { timeout: 5000 })
+    const notChanged = pg.getByText(/Not changed: confirm it/)
+    const say = async text => {
+      await pg.getByPlaceholder('Message Hermux').fill(text)
+      await pg.locator('.composer').getByRole('button', { name: 'Send' }).click()
+    }
+    let n = yolos().length
+    await pg.locator('.auto-btn').click()
+    await pg.getByText('Auto access', { exact: true }).click()
+    await waitAsked(1)
+    await notChanged.waitFor({ timeout: 5000 })
+    let a = await asked()
+    check(a.length === 1 && a[0] === 'Give this chat Auto access', `access: Auto access asks for the fingerprint, with no warning (${JSON.stringify(a)})`)
+    check(yolos().length === n && (await pg.locator('.auto-btn.off').count()) === 1, 'access: a cancelled fingerprint keeps the chat Off, sends nothing and says why')
+    await pg.evaluate(() => (window.__al.result = 'ok'))
+    await pg.locator('.auto-btn').click()
+    await pg.getByText('Full access', { exact: true }).click()
+    await pg.getByText('Give Hermux full access?').waitFor({ timeout: 3000 })
+    check((await asked()).length === 1, 'access: Full access shows the warning before the fingerprint')
+    await pg.getByRole('button', { name: 'Allow full access' }).click()
+    await pg.locator('.auto-btn.full').waitFor({ timeout: 5000 })
+    a = await asked()
+    check(a.length === 2 && a[1] === 'Give this chat Full access' && yolos().length === n + 1, `access: warning and fingerprint confirmed, the chat is in Full access (${JSON.stringify(a)})`)
+    await pg.locator('.auto-btn').click()
+    await pg.getByText('Off', { exact: true }).click()
+    await pg.locator('.auto-btn.off').waitFor({ timeout: 5000 })
+    check((await asked()).length === 2, 'access: going back to Off never asks')
+
+    await pg.evaluate(() => (window.__al.result = 'cancel'))
+    n = yolos().length
+    await say('/yolo')
+    await waitAsked(3)
+    await pg.getByText('Access not changed.').waitFor({ timeout: 5000 })
+    a = await asked()
+    check(a.length === 3 && a[2] === 'Give this chat Full access' && (await pg.getByText('Give Hermux full access?').count()) === 0, `access: a bare /yolo asks for the fingerprint, with no warning (${JSON.stringify(a)})`)
+    check(yolos().length === n && (await pg.locator('.auto-btn.off').count()) === 1, 'access: a cancelled /yolo changes nothing and says so')
+    await pg.evaluate(() => (window.__al.result = 'ok'))
+    await say('/yolo')
+    await pg.locator('.auto-btn.full').waitFor({ timeout: 5000 })
+    check((await asked()).length === 4 && yolos().length === n + 1, 'access: a confirmed /yolo goes to Full access')
+    await say('/yolo off')
+    await pg.locator('.auto-btn.off').waitFor({ timeout: 5000 })
+    check((await asked()).length === 4, 'access: /yolo off never asks')
+
+    await pg.evaluate(() => (window.__al.result = 'cancel'))
+    await pg.getByRole('button', { name: /^Sessions/ }).click()
+    await pg.getByRole('button', { name: 'Settings', exact: true }).click()
+    await settingsPage(pg, 'Access & privacy')
+    const row = pg.locator('.set-row', { hasText: 'Auto for all chats' })
+    await row.waitFor({ timeout: 5000 })
+    const dflt = () => pg.evaluate(() => localStorage.getItem('hm.defaultAccess.v1'))
+    await notChanged.waitFor({ state: 'detached', timeout: 6000 }) // the first cancel's toast has gone, so the next one is this cancel's
+    await row.click()
+    await pg.getByText('Auto access', { exact: true }).click()
+    await waitAsked(5)
+    await notChanged.waitFor({ timeout: 5000 })
+    a = await asked()
+    check(a.length === 5 && a[4] === 'Auto access in every chat' && !(await dflt()), `access: Auto access in every chat asks; cancelled, nothing is saved (${JSON.stringify(a.slice(-1))})`)
+    await pg.evaluate(() => (window.__al.result = 'ok'))
+    await row.click()
+    await pg.getByText('Full access', { exact: true }).click()
+    await pg.getByText('Full access in every chat?').waitFor({ timeout: 3000 })
+    await pg.getByRole('button', { name: 'Allow in all chats' }).click()
+    await pg.waitForFunction(() => localStorage.getItem('hm.defaultAccess.v1') === 'full', null, { timeout: 5000 })
+    a = await asked()
+    check(a.length === 6 && a[5] === 'Full access in every chat', `access: Full access in every chat warns, asks, then saves (${JSON.stringify(a.slice(-1))})`)
+    await row.click()
+    await pg.getByText('Off', { exact: true }).click()
+    await pg.waitForFunction(() => localStorage.getItem('hm.defaultAccess.v1') === null, null, { timeout: 5000 }) // Off removes the key
+    check((await asked()).length === 6, 'access: setting every chat back to Off never asks')
+    await pg.close()
+  }
+  {
+    // With "Confirm approvals with fingerprint" off, approvals don't ask, so loosening access doesn't either (the warning
+    // for Full access stays).
+    const pg = await open({ on: false, secure: true, result: 'cancel' })
+    const asked = () => pg.evaluate(() => window.__alCalls.filter(c => c.always).length)
+    await pg.getByPlaceholder('Message Hermux').fill('/yolo on')
+    await pg.locator('.composer').getByRole('button', { name: 'Send' }).click()
+    await pg.locator('.auto-btn.full').waitFor({ timeout: 5000 })
+    check((await asked()) === 0, 'access: with the switch off /yolo on goes to Full access without the fingerprint')
+    await pg.locator('.auto-btn').click()
+    await pg.getByText('Off', { exact: true }).click()
+    await pg.locator('.auto-btn.off').waitFor({ timeout: 3000 })
+    await pg.locator('.auto-btn').click()
+    await pg.getByText('Auto access', { exact: true }).click()
+    await pg.locator('.auto-btn.auto').waitFor({ timeout: 3000 })
+    check((await asked()) === 0, 'access: with the switch off Auto access needs no fingerprint')
+    await pg.close()
+  }
 }
