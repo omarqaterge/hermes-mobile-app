@@ -46,9 +46,11 @@ export function botEntries(names: string[]): SettingsEntry[] {
 }
 
 let fetchedAt = 0
+let fetchedFor = '' // the bot (profile) the names were fetched for: another bot's connectors and keys are its own
 let parts: Record<string, SettingsEntry[]> = {}
 const listeners = new Set<() => void>()
-const put = (k: string, list: SettingsEntry[]) => {
+let generation = 0
+const putPart = (k: string, list: SettingsEntry[]) => {
   parts = { ...parts, [k]: list }
   setLiveSettings(Object.values(parts).flat())
   listeners.forEach(l => l())
@@ -60,9 +62,17 @@ export function loadLiveSettings(onChange: () => void): () => void {
   const unlisten = () => {
     listeners.delete(onChange)
   }
-  if (Date.now() - fetchedAt < LIVE_TTL_MS) return unlisten
-  fetchedAt = Date.now()
   const s = getState()
+  if (s.profile === fetchedFor && Date.now() - fetchedAt < LIVE_TTL_MS) return unlisten
+  if (s.profile !== fetchedFor) {
+    // Another bot: drop the last one's names at once, and ignore its answers still on their way.
+    parts = {}
+    setLiveSettings([])
+  }
+  fetchedAt = Date.now()
+  fetchedFor = s.profile
+  const gen = ++generation
+  const put = (k: string, list: SettingsEntry[]) => gen === generation && putPart(k, list)
   const p = `profile=${encodeURIComponent(s.profile)}`
   const opt = { profile: false }
   put('bots', botEntries(s.profiles.map(r => r.name)))
@@ -82,6 +92,8 @@ export function loadLiveSettings(onChange: () => void): () => void {
 /** For tests: forget what was fetched. */
 export function resetLiveSettings(): void {
   fetchedAt = 0
+  fetchedFor = ''
+  generation++
   parts = {}
   setLiveSettings([])
 }
