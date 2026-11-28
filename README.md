@@ -12,7 +12,6 @@
   <a href="https://github.com/omarqaterge/hermes-mobile-app/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/omarqaterge/hermes-mobile-app/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="Android 8 and newer" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-D9A441">
-  <img alt="Unofficial community project" src="https://img.shields.io/badge/unofficial-community%20project-555">
 </p>
 
 <p align="center">
@@ -355,5 +354,5 @@ vulnerability? Please read [SECURITY.md](SECURITY.md) before posting details in 
 ## License and credits
 
 MIT, see [LICENSE](LICENSE). `web/vendor/hermes-shared` is copied from [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent)
-(MIT, Copyright Nous Research), see [THIRD_PARTY.md](THIRD_PARTY.md). Hermux is an unofficial community project;
-"Hermes" and the Hermes Agent name belong to their owners.
+(MIT, Copyright Nous Research), see [THIRD_PARTY.md](THIRD_PARTY.md). Hermux is not made by or affiliated with Nous
+Research; "Hermes" and the Hermes Agent name belong to their owners.
