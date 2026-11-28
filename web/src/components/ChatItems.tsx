@@ -229,7 +229,7 @@ export const TurnWorkHead = memo(function TurnWorkHead({ work, open, onToggle, a
   workLabel(a.work) === workLabel(b.work) && a.work.failed === b.work.failed && a.work.names.join() === b.work.names.join())
 
 /** A reply's thought. Live: "Thinking…" and a peek at its latest line. Finished and closed: "Thought for 12s" (when the
- *  page watched it stream, else "Thought process") with its first line after it on the same row while there is room. */
+ *  page watched it stream, else "Thoughts") with its first line after it on the same row while there is room. */
 function Reasoning({ text, live, secs, still = false }: { text: string; live: boolean; secs?: number; still?: boolean }) {
   const [open, setOpen] = useState(false)
   const settled = useStepEnd(live, false) // the thought ended on screen: the orb gives way to the brain mark softly
@@ -238,7 +238,7 @@ function Reasoning({ text, live, secs, still = false }: { text: string; live: bo
     <div className={`reasoning${open ? ' open' : ''}`}>
       <button className="reasoning-head" onClick={() => setOpen(o => !o)}>
         <span className={`reasoning-dot${settled ? ' settled' : ''}`}>{live ? <ThinkOrb still={still} /> : <Icon n="brain" size={16} />}</span>
-        <span className="reasoning-title">{live ? 'Thinking…' : secs !== undefined ? `Thought for ${wholeTime(secs)}` : 'Thought process'}</span>
+        <span className="reasoning-title">{live ? 'Thinking…' : secs !== undefined ? `Thought for ${wholeTime(secs)}` : 'Thoughts'}</span>
         {!live && !open ? <span className="reasoning-line" aria-hidden="true">{thoughtLine(text)}</span> : null}
         <span className="chev"><Chevron open={open} /></span>
       </button>

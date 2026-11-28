@@ -619,7 +619,7 @@ phone shows, in the order a person meets them. Try each on the redesign build, t
 - [ ] A turn where a sub-agent failed: the line ends "· 1 failed" in red; opening it brings the failed step to the top.
 - [ ] Find in chat for a word inside a folded tool output, a search hit from the chat list, and the scrubber on a long
       chat: each lands on its message with the fold open.
-- [ ] A finished thought reads "Thought for 12s" with its first line on the same row, and "Thought process" in a chat
+- [ ] A finished thought reads "Thought for 12s" with its first line on the same row, and "Thoughts" in a chat
       reopened from history. The status line's time and speed keep still as they count.
 - [ ] TalkBack reads the line as one button with its state ("expanded" / "collapsed").
 - [ ] A long chat of many folded turns opens and scrolls as smoothly as before.
