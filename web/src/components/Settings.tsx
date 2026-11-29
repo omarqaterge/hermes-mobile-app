@@ -1446,7 +1446,7 @@ function HermesRow({ version }: { version: string }) {
   }, [])
   const mismatch = ['newer', 'older'].includes(compat(h.current))
   const sub = mismatch ? mismatchLine(app.phase === 'available' ? app.latest : null) : undefined
-  return <Row icon="health" tone={mismatch ? 'gold' : 'teal'} title="Hermux agent" value={version} sub={sub} />
+  return <Row icon="health" tone={mismatch ? 'gold' : 'teal'} title="Hermes agent" value={version} sub={sub} />
 }
 
 export function SettingsScreen() {

@@ -98,7 +98,7 @@ Read-only facts in groups (`Section` and `Row`, 3.20), in plain words: **Chat** 
 | Element | Looks like | Tap | Long-press / swipe | States (empty, loading, error, disabled) |
 |---|---|---|---|---|
 | Title | "Backend status" | | | |
-| Hero | A big dot and a headline: "Everything is working", "Connecting to Hermux…", "Hermux is offline" or "Hermux is up, with problems"; under it "Checked 12s ago · Hermux agent v<version>". | | | "Checking…" until the first check ends. |
+| Hero | A big dot and a headline: "Everything is working", "Connecting to Hermux…", "Hermux is offline" or "Hermux is up, with problems"; under it "Checked 12s ago · Hermes agent v<version>". | | | "Checking…" until the first check ends. |
 | Connection row | Value: the ping in ms, "Connected", or Offline / Connecting. Note: "Live link to Hermux on this phone", or the connection detail when not open. | | | |
 | Dashboard row | Value: OK, Degraded, Failed… or "Unreachable" with the note "Can't reach Hermux's dashboard on the phone". | | | |
 | Agents running | Number of agents running now. | | | Only when the dashboard reports it. |

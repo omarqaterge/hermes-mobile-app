@@ -67,7 +67,7 @@ const STATIC: SettingsEntry[] = [
   e('about', 'Setup check', 'About & help → Help', 'Permissions, background running, the plugin', 'battery notifications diagnose'),
   e('about', 'Status', 'About & help → Help', undefined, 'connected offline connection'),
   e('about', 'Reconnect / start Hermux', 'About & help → Help', undefined, 'restart connection'),
-  e('about', 'Hermux agent', 'About & help → Versions', undefined, 'hermes version'),
+  e('about', 'Hermes agent', 'About & help → Versions', undefined, 'hermux hermes version agent'),
   e('about', 'Hermux plugin', 'About & help → Versions', undefined, 'plugin update sync'),
   e('about', 'Remote debugging', 'About & help → Developer', undefined, 'developer adb'),
   e('about', 'Uninstall Hermux', 'About & help → Danger zone', 'Hermux, Debian, chats, Termux and the helper apps', 'remove delete backup'),

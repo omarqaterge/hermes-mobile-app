@@ -141,7 +141,7 @@ function ReportSheet({ onClose }: { onClose: () => void }) {
           <textarea className="sheet-input" rows={5} value={text} maxLength={MAX_TEXT} placeholder="What you did, what you expected, what happened instead" onChange={e => setText(e.target.value)} />
         </label>
         <div className="sheet-desc">
-          Sent with it: app {details.app}, Android {details.android || 'unknown'}, Hermux agent {details.hermes || 'unknown'}. Nothing else about your phone, unless you include the log.
+          Sent with it: app {details.app}, Android {details.android || 'unknown'}, Hermes agent {details.hermes || 'unknown'}. Nothing else about your phone, unless you include the log.
         </div>
         <ToggleRow title="Include diagnostic log" sub="Errors, crashes and restarts from the last 7 days, and your phone's maker and versions. You can read it below first" on={withLog} onChange={setWithLog} />
         {withLog && (

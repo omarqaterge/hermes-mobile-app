@@ -224,9 +224,9 @@ module.exports = async t => {
   await page.getByRole('button', { name: /^Sessions/ }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await settingsPage(page, 'About & help')
-  const hv = page.locator('.set-row', { hasText: /Hermux.*v0\.21\.5/ }).last()
+  const hv = page.locator('.set-row', { hasText: /Hermes agent.*v0\.21\.5/ }).last()
   await hv.waitFor({ timeout: 5000 })
-  check(((await hv.textContent()) || '').includes('v0.21.5'), `About → Hermes version (${await hv.textContent()})`)
+  check(((await hv.textContent()) || '').includes('v0.21.5'), `About → the version row reads Hermes agent (${await hv.textContent()})`)
   check(!((await hv.textContent()) || '').includes('Tap to update'), 'About → Hermes has no update button')
   check(!((await hv.textContent()) || '').includes('Different from what the app was made for'), 'a Hermes build equal to the tested one raises no warning')
   await page.evaluate(() => window.hermesBack()) // About & help → the main page
