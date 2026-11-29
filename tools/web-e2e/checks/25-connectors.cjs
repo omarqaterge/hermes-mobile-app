@@ -239,4 +239,36 @@ module.exports = async t => {
     check(badL.length === 0, `connectors, Light: text reaches 4.5:1 (${JSON.stringify(badL)})`)
     await p.close()
   }
+
+  // ── the Connected / Needs setup / Off pills are drawn whole: nothing around them cuts their edge off (the owner saw
+  //    them clipped at the bottom), at the normal text size and a large one ──
+  {
+    const { settingsPage } = require('../lib.cjs')
+    for (const scale of ['1', '1.35']) {
+      const p = await t.browser.newPage({ viewport: { width: 360, height: 740 } })
+      await p.addInitScript(s => localStorage.setItem('hm.textScale', s), scale)
+      await p.goto(WEB + '/')
+      await p.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+      await p.getByRole('button', { name: /^Sessions/ }).click()
+      await p.getByRole('button', { name: 'Settings', exact: true }).click()
+      await settingsPage(p, 'Connectors')
+      await p.locator('.conn-state').first().waitFor({ timeout: 5000 })
+      const cut = await p.evaluate(() => {
+        const out = []
+        for (const el of document.querySelectorAll('.conn-state')) {
+          const r = el.getBoundingClientRect()
+          for (let a = el.parentElement; a && !a.classList.contains('screen-body'); a = a.parentElement) {
+            const s = getComputedStyle(a)
+            if (s.overflowX === 'visible' && s.overflowY === 'visible') continue
+            const b = a.getBoundingClientRect()
+            const by = Math.max(r.bottom - b.bottom, b.top - r.top, b.left - r.left, r.right - b.right)
+            if (by > 0.3) out.push(`${el.textContent} cut ${by.toFixed(1)} px by .${a.className}`)
+          }
+        }
+        return out
+      })
+      check(cut.length === 0, `connectors at text size ${scale}: the state pills are drawn whole (${JSON.stringify(cut)})`)
+      await p.close()
+    }
+  }
 }

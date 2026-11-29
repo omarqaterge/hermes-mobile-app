@@ -4095,7 +4095,9 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
 .hs-input .sheet-input { flex: 1; min-width: 0; }
 
 /* Settings → Connectors (Connectors.tsx): the state pill on each row and a service's open form in a tool's sheet. */
-.conn-state { font-size: 0.72rem; border-radius: 999px; padding: 1px 8px; border: 1px solid currentColor; white-space: nowrap; }
+/* An inline-block, so the row's value box (.set-value, which hides what sticks out for its ellipsis) grows to hold the
+   pill's border and padding instead of cutting its bottom edge off. */
+.conn-state { display: inline-block; vertical-align: middle; line-height: 1.3; font-size: 0.72rem; border-radius: 999px; padding: 1px 8px; border: 1px solid currentColor; white-space: nowrap; }
 .conn-connected { color: var(--ok); }
 .conn-setup { color: var(--accent); }
 .conn-off { color: var(--dim); }
