@@ -137,11 +137,30 @@ for label, content in [
     check(f"bad config ({label}) leaves file untouched", (hb / "config.yaml").read_text(encoding="utf-8") == content)
     check(f"bad config ({label}) writes no marker", not (hb / "mobile" / ds.MARKER_NAME).exists())
 
-# 8. Directory where config.yaml should be is refused
+# 8. Directory, symlink, or oversized file where config.yaml should be is refused
 hd = _home / "dir-cfg"
 (hd / "config.yaml").mkdir(parents=True)
 check("directory config.yaml returns False without marker",
       ds.seed_default_disabled(hd, yaml_mod=fake_yaml) is False and not (hd / "mobile" / ds.MARKER_NAME).exists())
+
+hs = _home / "symlink-cfg"
+hs.mkdir(parents=True)
+target_cfg = _home / "external-target.yaml"
+target_cfg.write_text("model: keep\n", encoding="utf-8")
+os.symlink(target_cfg, hs / "config.yaml")
+check("symlink config.yaml returns False without touching target or writing marker",
+      ds.seed_default_disabled(hs, yaml_mod=fake_yaml) is False
+      and target_cfg.read_text(encoding="utf-8") == "model: keep\n"
+      and not (hs / "mobile" / ds.MARKER_NAME).exists())
+
+hb_big = _home / "oversized-cfg"
+hb_big.mkdir(parents=True)
+(hb_big / "config.yaml").write_bytes(b"a" * (ds.MAX_CONFIG_BYTES + 16))
+check("oversized config.yaml returns False without marker",
+      ds.seed_default_disabled(hb_big, yaml_mod=fake_yaml) is False
+      and not (hb_big / "mobile" / ds.MARKER_NAME).exists())
+check("lock file created with 0600 permissions",
+      stat.S_IMODE((h1 / "mobile" / ds.LOCK_NAME).stat().st_mode) == 0o600)
 
 # 9. on_phone / seed_if_on_phone gate
 orig_termux = ds.TERMUX_HOME

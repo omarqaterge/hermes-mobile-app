@@ -414,10 +414,16 @@ const SHELL_INIT_FILES = new Set([
   '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout',
   '.shinit', '.cshrc', '.tcshrc', '.kshrc'
 ])
-const PROTECTED_SAVE_FILES = new Set([...SHELL_INIT_FILES, '.gitconfig', '.netrc'])
+const PROTECTED_SAVE_FILES = new Set([
+  ...SHELL_INIT_FILES, '.gitconfig', '.netrc', '.vimrc', '.exrc', '.envrc', '.inputrc', '.login', '.logout',
+  'sitecustomize.py', 'usercustomize.py'
+])
 const OPEN_SECRET_SEGMENTS = new Set(['.hermes-mobile', '.ssh', '.gnupg', '.aws', '.android', '.termux'])
 const OPEN_SECRET_FILES = new Set(['.netrc'])
-const SAVE_BLOCKED_SEGMENTS = OPEN_SECRET_SEGMENTS
+const SAVE_BLOCKED_SEGMENTS = new Set([
+  ...OPEN_SECRET_SEGMENTS, 'site-packages', 'dist-packages', '.shortcuts', '.vim', '.oh-my-zsh',
+  '.bashrc.d', '.zshrc.d', '.profile.d'
+])
 const CONTAINER_ROOTFS_SEGMENTS = new Set(['proot-distro', 'chroot-distro'])
 const KERNEL_PSEUDO_ROOTS = new Set(['proc', 'sys', 'dev'])
 const HERMES_SECRET_FILES = new Set(['auth.json', '.anthropic_oauth.json', 'google_token.json', 'google_client_secret.json', 'google_oauth_pending.json'])
@@ -534,6 +540,10 @@ export function canvasSaveBlockReason(path: string): string | null {
     hasPair(low, '.local', 'bin') ||
     hasPair(low, '.config', 'git') ||
     hasPair(low, '.config', 'fish') ||
+    hasPair(low, '.config', 'autostart') ||
+    hasPair(low, '.config', 'systemd') ||
+    hasPair(low, '.config', 'environment.d') ||
+    hasPair(low, '.config', 'nvim') ||
     isHomeBin(low)
   ) {
     return 'This file is outside the folders Hermux can save to from the canvas.'

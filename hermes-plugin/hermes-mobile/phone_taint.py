@@ -1606,9 +1606,25 @@ _SHUTIL_READS = frozenset(("which", "disk_usage", "get_terminal_size", "get_arch
 _PATH_WRITES = frozenset("write_text write_bytes unlink touch mkdir rmdir chmod lchmod symlink_to hardlink_to link_to "
                          "rename replace open".split())
 _PATH_ONLY = frozenset(("rename", "replace", "open"))   # also a method of a text or another object: counts on a path only
+_PATH_TARGET_WRITES = frozenset(("rename", "replace", "symlink_to", "hardlink_to", "link_to"))
 _REACH = frozenset(("getattr", "setattr", "delattr", "vars", "globals", "locals", "__builtins__", "builtins", "__dict__",
                     "modules"))
-_FILE_MODULES = frozenset(("os", "posix", "nt", "shutil", "io", "codecs", "pathlib", "builtins"))
+_FILE_MODULES = frozenset(("os", "posix", "nt", "shutil", "io", "codecs", "pathlib", "builtins",
+                           "logging", "tempfile", "sqlite3", "tarfile", "zipfile", "gzip", "bz2", "lzma",
+                           "dbm", "shelve"))
+_OPEN_WRITE_FUNCS = {
+    "builtins": frozenset(("open",)),
+    "io": frozenset(("open", "FileIO")),
+    "codecs": frozenset(("open",)),
+    "gzip": frozenset(("open", "GzipFile")),
+    "bz2": frozenset(("open", "BZ2File")),
+    "lzma": frozenset(("open", "LZMAFile")),
+    "tarfile": frozenset(("open", "TarFile")),
+    "zipfile": frozenset(("ZipFile",)),
+}
+_LOGGING_HANDLERS = frozenset(("FileHandler", "RotatingFileHandler", "TimedRotatingFileHandler", "WatchedFileHandler"))
+_TEMPFILE_FUNCS = frozenset(("NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile", "mkstemp", "mkdtemp",
+                             "TemporaryDirectory"))
 
 
 def _literal_ok(node: Any) -> bool:
@@ -1643,15 +1659,31 @@ def _py_unclear_write(code: str) -> Optional[bool]:
                     funcs[al.asname or al.name] = (top, al.name)
 
     def writer(mod: str, name: str) -> bool:
-        return (mod in ("os", "posix", "nt") and name in _OS_WRITES) or (mod == "shutil" and name not in _SHUTIL_READS)
+        if (mod in ("os", "posix", "nt") and name in _OS_WRITES) or (mod == "shutil" and name not in _SHUTIL_READS):
+            return True
+        if mod == "logging" and name in _LOGGING_HANDLERS:
+            return True
+        if mod == "sqlite3" and name == "connect":
+            return True
+        if mod in ("dbm", "shelve") and name == "open":
+            return True
+        return False
 
-    def write_mode(call: Any, pos: int) -> bool:
-        mode = call.args[pos] if len(call.args) > pos else next((k.value for k in call.keywords if k.arg == "mode"), None)
+    def is_open_writer(mod: str, name: str) -> bool:
+        return name in _OPEN_WRITE_FUNCS.get(mod, ())
+
+    def write_mode(call: Any, pos: int, default_write: bool = False) -> bool:
+        mode = call.args[pos] if len(call.args) > pos else next(
+            (k.value for k in call.keywords if k.arg in ("mode", "flag")), None)
         if mode is None:
-            return False
-        return not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)) or bool(set(mode.value) & set("wax+"))
+            return default_write
+        return not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)) or bool(set(mode.value) & set("wax+c"))
+
+    path_vars: set[str] = set()
 
     def is_path(node: Any) -> bool:
+        if isinstance(node, ast.Name) and node.id in path_vars:
+            return True
         if isinstance(node, ast.Call):
             f = node.func
             if isinstance(f, ast.Name) and f.id in classes:
@@ -1665,10 +1697,83 @@ def _py_unclear_write(code: str) -> Optional[bool]:
             return True
         return False
 
+    # Fixed-point pass for variables bound to Path objects (e.g. `p = Path(dyn); p.open("w")`).
+    changed = True
+    while changed:
+        changed = False
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and is_path(n.value):
+                for tgt in n.targets:
+                    if isinstance(tgt, ast.Name) and tgt.id not in path_vars:
+                        path_vars.add(tgt.id)
+                        changed = True
+            elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+                ann_is_path = (isinstance(n.annotation, ast.Name) and n.annotation.id in classes) or (
+                    isinstance(n.annotation, ast.Attribute) and n.annotation.attr in classes)
+                if (ann_is_path or (n.value is not None and is_path(n.value))) and n.target.id not in path_vars:
+                    path_vars.add(n.target.id)
+                    changed = True
+            elif isinstance(n, ast.For) and isinstance(n.target, ast.Name) and is_path(n.iter):
+                if n.target.id not in path_vars:
+                    path_vars.add(n.target.id)
+                    changed = True
+            elif isinstance(n, ast.With):
+                for item in n.items:
+                    if isinstance(item.optional_vars, ast.Name) and is_path(item.context_expr):
+                        if item.optional_vars.id not in path_vars:
+                            path_vars.add(item.optional_vars.id)
+                            changed = True
+            elif isinstance(n, ast.arg) and n.annotation is not None:
+                if (isinstance(n.annotation, ast.Name) and n.annotation.id in classes) or (
+                        isinstance(n.annotation, ast.Attribute) and n.annotation.attr in classes):
+                    if n.arg not in path_vars:
+                        path_vars.add(n.arg)
+                        changed = True
+
     def path_literal(node: Any) -> bool:
         f = node.func if isinstance(node, ast.Call) else None
         return (isinstance(f, ast.Name) and f.id in classes or isinstance(f, ast.Attribute) and f.attr in classes) \
             and len(node.args) == 1 and not node.keywords and _literal_ok(node.args[0])
+
+    def _call_targets(mod: str, name: str, call: Any) -> Optional[List[Any]]:
+        if is_open_writer(mod, name):
+            if not write_mode(call, 1):
+                return None
+            return list(call.args[:1])
+        if mod == "logging" and name == "basicConfig":
+            fn = next((k.value for k in call.keywords if k.arg == "filename"), None)
+            return [fn] if fn is not None else None
+        if mod == "tempfile" and name in _TEMPFILE_FUNCS:
+            d = next((k.value for k in call.keywords if k.arg == "dir"), None)
+            if d is None and name in ("mkstemp", "mkdtemp") and len(call.args) >= 3:
+                d = call.args[2]
+            if d is None or (isinstance(d, ast.Constant) and d.value is None):
+                return None
+            return [d]
+        if mod == "sqlite3" and name == "connect":
+            t = list(call.args[:1])
+            db = next((k.value for k in call.keywords if k.arg == "database"), None)
+            if db is not None:
+                t.append(db)
+            if len(t) == 1 and isinstance(t[0], ast.Constant) and t[0].value == ":memory:":
+                return None
+            return t
+        if mod in ("dbm", "shelve") and name == "open":
+            if not write_mode(call, 1, default_write=True):
+                return None
+            return list(call.args[:1])
+        if mod == "logging" and name in _LOGGING_HANDLERS:
+            return list(call.args[:1])
+        if writer(mod, name):
+            return list(call.args[:2])
+        return None
+
+    _IGN_KW = frozenset(("mode", "flag", "encoding", "errors", "newline", "buffering", "exist_ok", "parents",
+                         "follow_symlinks", "closefd", "delay", "maxBytes", "backupCount", "when", "interval",
+                         "utc", "atTime", "compresslevel", "compression", "allowZip64", "timeout", "detect_types",
+                         "isolation_level", "check_same_thread", "cached_statements", "uri", "protocol", "writeback",
+                         "level", "format", "datefmt", "style", "stream", "handlers", "force", "filemode",
+                         "suffix", "prefix", "text", "delete", "delete_on_close"))
 
     called = set()
     for n in ast.walk(tree):
@@ -1683,22 +1788,12 @@ def _py_unclear_write(code: str) -> Optional[bool]:
         targets: Optional[List[Any]] = None
         if isinstance(f, ast.Name) and f.id in funcs:
             mod, orig = funcs[f.id]
-            if orig == "open" and mod in ("builtins", "io", "codecs"):
-                if not write_mode(n, 1):
-                    continue
-                targets = list(n.args[:1])
-            elif writer(mod, orig):
-                targets = list(n.args[:2])
+            targets = _call_targets(mod, orig, n)
         elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in mods:
             mod = mods[f.value.id]
-            if writer(mod, f.attr):
-                targets = list(n.args[:2])
-            elif mod in ("io", "codecs", "builtins") and f.attr in ("open", "FileIO"):
-                if not write_mode(n, 1):
-                    continue
-                targets = list(n.args[:1])
-            elif mod == "pathlib" and f.attr in _PATH_WRITES:
+            if mod == "pathlib" and f.attr in _PATH_WRITES:
                 return True   # Path.unlink(p): the path comes as an argument
+            targets = _call_targets(mod, f.attr, n)
         elif isinstance(f, ast.Attribute) and f.attr in _PATH_WRITES:
             recv = f.value
             if isinstance(recv, ast.Constant):
@@ -1709,6 +1804,12 @@ def _py_unclear_write(code: str) -> Optional[bool]:
                 continue
             if not path_literal(recv):
                 return True
+            if f.attr in _PATH_TARGET_WRITES:
+                if any(isinstance(a, ast.Starred) for a in n.args) or any(k.arg is None for k in n.keywords):
+                    return True
+                dst = list(n.args) + [k.value for k in n.keywords if k.arg not in ("target_is_directory",)]
+                if not dst or not all(_literal_ok(a) for a in dst):
+                    return True
             continue
         elif isinstance(f, ast.Attribute) and f.attr in ("extractall", "extract"):
             return True
@@ -1716,8 +1817,7 @@ def _py_unclear_write(code: str) -> Optional[bool]:
             continue
         if any(isinstance(a, ast.Starred) for a in n.args) or any(k.arg is None for k in n.keywords):
             return True
-        others = [k.value for k in n.keywords if k.arg not in ("mode", "encoding", "errors", "newline", "buffering",
-                                                               "exist_ok", "parents", "follow_symlinks", "closefd")]
+        others = [k.value for k in n.keywords if k.arg not in _IGN_KW]
         if not targets and not others:
             return True
         if not all(_literal_ok(a) for a in targets + others):
@@ -1731,10 +1831,10 @@ def _py_unclear_write(code: str) -> Optional[bool]:
         if id(n) in called:
             continue
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in funcs and (
-                funcs[n.id][1] == "open" or writer(*funcs[n.id])):
+                is_open_writer(*funcs[n.id]) or writer(*funcs[n.id])):
             return True
         if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id in mods and (
-                writer(mods[n.value.id], n.attr) or n.attr == "open"):
+                writer(mods[n.value.id], n.attr) or is_open_writer(mods[n.value.id], n.attr)):
             return True
     return False
 

@@ -13,8 +13,10 @@ import { useStore } from '../store'
 
 /** /btw: small side chats about the open chat, as a bottom sheet over it, one tab each. */
 export function BtwSheet() {
-  const { open, msgs, tabs, at } = useBtw()
-  if (!open) return null
+  const { open, session, msgs, tabs, at } = useBtw()
+  const activeId = useStore(s => s.active?.runtimeId || '')
+  const opening = useStore(s => s.opening)
+  if (!open || opening || !session || activeId !== session) return null
   return <Inner msgs={msgs} tabs={tabs} at={at} />
 }
 

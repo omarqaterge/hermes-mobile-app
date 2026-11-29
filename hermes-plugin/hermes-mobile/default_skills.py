@@ -26,6 +26,9 @@ except ImportError:  # pragma: no cover - non-POSIX
 TERMUX_HOME = Path("/data/data/com.termux/files/home")
 MARKER_NAME = ".default-skills-v1"
 LOCK_NAME = ".default-skills-v1.lock"
+MAX_CONFIG_BYTES = 1 << 20  # 1 MiB cap; larger files are left untouched
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 # Bundled Hermes skills that cannot run on Android (macOS AppleScript / Hermes Desktop / desktop GUI).
 DESKTOP_ONLY_SKILLS: tuple[str, ...] = (
@@ -96,11 +99,14 @@ def _lock_file(lock_path: Path):
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fh = None
     try:
-        fh = open(lock_path, "a+", encoding="utf-8")
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | _O_NONBLOCK | _O_NOFOLLOW, 0o600)
+        fh = os.fdopen(fd, "r+", encoding="utf-8")
         try:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         except OSError:
             pass
+        yield
+    except OSError:
         yield
     finally:
         if fh is not None:
@@ -108,6 +114,34 @@ def _lock_file(lock_path: Path):
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
             with contextlib.suppress(OSError):
                 fh.close()
+
+
+def _read_regular_bounded(path: Path) -> Optional[tuple[str, int]]:
+    """Open `path` without following symlinks, verify it is a regular file within MAX_CONFIG_BYTES, return (text, mode)."""
+    try:
+        fd = os.open(str(path), os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_CONFIG_BYTES:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            part = os.read(fd, 65536)
+            if not part:
+                break
+            total += len(part)
+            if total > MAX_CONFIG_BYTES:
+                return None
+            chunks.append(part)
+        return b"".join(chunks).decode("utf-8"), stat.S_IMODE(st.st_mode)
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
 
 
 def _import_yaml(yaml_mod=None):
@@ -140,20 +174,15 @@ def seed_default_disabled(home: Path, *, yaml_mod=None) -> bool:
         cfg_path = home / "config.yaml"
         defaults = sorted(DESKTOP_ONLY_SKILLS)
 
-        if not cfg_path.exists():
+        if not os.path.lexists(cfg_path):
             _atomic_write_text(cfg_path, _render_fresh_yaml(defaults))
             _atomic_write_text(marker, "v1\n")
             return True
 
-        try:
-            st = cfg_path.stat()
-            if not stat.S_ISREG(st.st_mode):
-                return False
-            raw = cfg_path.read_text(encoding="utf-8")
-        except OSError:
+        loaded = _read_regular_bounded(cfg_path)
+        if loaded is None:
             return False
-
-        mode = stat.S_IMODE(st.st_mode)
+        raw, mode = loaded
 
         if not raw.strip():
             _atomic_write_text(cfg_path, _render_fresh_yaml(defaults), mode=mode)

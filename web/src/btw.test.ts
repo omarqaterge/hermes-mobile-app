@@ -145,6 +145,31 @@ test('another chat starts with one empty tab', async () => {
   openBtw()
 })
 
+test('switching active chat closes the previous chat\'s side sheet and drops its tabs immediately', async () => {
+  await askBtw('secret from chat A?')
+  expect(btwDone(`t${task}`, 'private answer from chat A')).toBe(true)
+  newBtwTab()
+  expect(snap().open).toBe(true)
+  setState({ active: { runtimeId: 'rt-other' } as ActiveSession })
+  expect(snap().open).toBe(false)
+  expect(snap().tabs).toHaveLength(1)
+  expect(snap().msgs).toEqual([])
+  openBtw()
+  await askBtw('clean question in B?')
+  expect(rpc).toHaveBeenLastCalledWith('prompt.btw', { session_id: 'rt-other', text: 'clean question in B?' })
+  setState({ active: { runtimeId: 'rt-btw' } as ActiveSession })
+  openBtw()
+})
+
+test('opening another chat immediately closes /btw', async () => {
+  await askBtw('before open?')
+  expect(snap().open).toBe(true)
+  setState({ opening: 'stored-other' })
+  expect(snap().open).toBe(false)
+  expect(snap().msgs).toEqual([])
+  setState({ opening: null })
+})
+
 test('plainLine and lastMainMessage', () => {
   expect(plainLine('a ```code\nblock``` b')).toBe('a b')
   expect(plainLine('x'.repeat(150)).length).toBe(100)

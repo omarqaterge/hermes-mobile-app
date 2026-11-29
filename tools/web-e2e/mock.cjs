@@ -11,8 +11,9 @@ const os = require('os')
 const path = require('path')
 
 const SHELL_INIT_MOCK = new Set(['.bashrc', '.bash_profile', '.bash_login', '.bash_logout', '.profile', '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout', '.shinit', '.cshrc', '.tcshrc', '.kshrc'])
+const PROTECTED_SAVE_FILES_MOCK = new Set([...SHELL_INIT_MOCK, '.gitconfig', '.netrc', '.vimrc', '.exrc', '.envrc', '.inputrc', '.login', '.logout', 'sitecustomize.py', 'usercustomize.py'])
 const OPEN_SECRET_SEGS_MOCK = new Set(['.hermes-mobile', '.ssh', '.gnupg', '.aws', '.android', '.termux'])
-const SAVE_BLOCKED_SEGS_MOCK = OPEN_SECRET_SEGS_MOCK
+const SAVE_BLOCKED_SEGS_MOCK = new Set([...OPEN_SECRET_SEGS_MOCK, 'site-packages', 'dist-packages', '.shortcuts', '.vim', '.oh-my-zsh', '.bashrc.d', '.zshrc.d', '.profile.d'])
 const CONTAINER_SEGS_MOCK = new Set(['proot-distro', 'chroot-distro'])
 const KERNEL_ROOTS_MOCK = new Set(['proc', 'sys', 'dev'])
 const HERMES_SECRET_FILES_MOCK = new Set(['auth.json', '.anthropic_oauth.json', 'google_token.json', 'google_client_secret.json', 'google_oauth_pending.json'])
@@ -74,10 +75,10 @@ function canvasPathError(rawPath, forSave) {
     }
   }
   if (forSave) {
-    if (low.some(x => SAVE_BLOCKED_SEGS_MOCK.has(x)) || hasPairMock(low, '.local', 'bin') || hasPairMock(low, '.config', 'git') || hasPairMock(low, '.config', 'fish') || isHomeBinMock(low)) {
+    if (low.some(x => SAVE_BLOCKED_SEGS_MOCK.has(x)) || hasPairMock(low, '.local', 'bin') || hasPairMock(low, '.config', 'git') || hasPairMock(low, '.config', 'fish') || hasPairMock(low, '.config', 'autostart') || hasPairMock(low, '.config', 'systemd') || hasPairMock(low, '.config', 'environment.d') || hasPairMock(low, '.config', 'nvim') || isHomeBinMock(low)) {
       return { status: 403, detail: 'refused: this file is outside the folders Hermux can save to' }
     }
-    if (SHELL_INIT_MOCK.has(name) || name === '.gitconfig') {
+    if (PROTECTED_SAVE_FILES_MOCK.has(name)) {
       return { status: 403, detail: SHELL_INIT_MOCK.has(name) ? 'refused: Hermux won’t overwrite shell start-up files from the canvas' : 'refused: this file is outside the folders Hermux can save to' }
     }
   }

@@ -139,6 +139,14 @@
     { "path": "/sdcard/sub/.shinit", "open": "allow", "save": "refuse", "needsSdcard": true, "note": "nested .shinit refused on save" },
     { "path": "{HOME}/.cshrc", "open": "allow", "save": "refuse", "note": ".cshrc refused on save" },
     { "path": "{HOME}/.tcshrc", "open": "allow", "save": "refuse", "note": ".tcshrc refused on save" },
-    { "path": "{HOME}/.kshrc", "open": "allow", "save": "refuse", "note": ".kshrc refused on save" }
+    { "path": "{HOME}/.kshrc", "open": "allow", "save": "refuse", "note": ".kshrc refused on save" },
+    { "path": "{HOME}/.local/lib/python3.11/site-packages/usercustomize.py", "open": "allow", "save": "refuse", "note": "site-packages usercustomize.py refused on save" },
+    { "path": "{HOME}/.local/lib/python3.11/site-packages/evil.pth", "open": "allow", "save": "refuse", "note": "site-packages .pth refused on save" },
+    { "path": "{HOME}/sitecustomize.py", "open": "allow", "save": "refuse", "note": "sitecustomize.py refused on save" },
+    { "path": "{HOME}/.shortcuts/run.sh", "open": "allow", "save": "refuse", "note": "Termux:Widget .shortcuts refused on save" },
+    { "path": "{HOME}/.config/autostart/run.desktop", "open": "allow", "save": "refuse", "note": ".config/autostart refused on save" },
+    { "path": "{HOME}/.config/nvim/init.lua", "open": "allow", "save": "refuse", "note": ".config/nvim refused on save" },
+    { "path": "{HOME}/.vimrc", "open": "allow", "save": "refuse", "note": ".vimrc refused on save" },
+    { "path": "{HOME}/.envrc", "open": "allow", "save": "refuse", "note": ".envrc refused on save" }
   ]
 }

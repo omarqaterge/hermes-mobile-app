@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode
 import { type ChatItem, toast } from '../store'
 import { branchAt, filesOf, imagesOf, resendFrom, retryTurn, type MsgFile, type MsgImage } from '../gateway'
 import { Markdown } from './Markdown'
-import { useTainted } from '../phone-data-taint'
+import { isPhoneDataCall, useTainted } from '../phone-data-taint'
 import { lockView, onLockView } from '../lockview'
 import { copyRich, copyText, haptic } from '../bridge'
 import { Chevron, Collapse, PickerSheet } from './ui'
@@ -83,8 +83,8 @@ export const ToolCard = memo(function ToolCard({ item, live = false }: { item: E
   const out = rawOut ? formatOutput(rawOut) : null
   // Media produced by a tool (image generation, screenshots, recordings…).
   // A phone_data result holds the user's own text (an SMS can carry a URL): plain text only, so opening the card
-  // never fetches an image and no link in it can be tapped.
-  const plain = item.name === 'phone_data'
+  // never fetches an image and no link in it can be tapped (including when bridged through `tool_call`).
+  const plain = isPhoneDataCall(item)
   const T = (text: string) => (plain ? text : <Linked text={text} />)
   const mediaSrc = plain ? null :
     /(https?:\/\/[^\s"')]+\.(?:png|jpe?g|webp|gif|mp4|webm|mp3|m4a|wav)|(?:\/|~\/)[^\s"')]+\.(?:png|jpe?g|webp|gif|mp4|webm|mp3|m4a|wav))/i.exec(rawOut)?.[1] || null
@@ -534,17 +534,19 @@ function AssistantMsg({ item, actions, busy, quiet, live }: { item: Extract<Chat
               <CopyBtn text={item.text} choose />
               <SpeakBtn id={item.id} text={item.text} />
               {!locked && (
-                <IconBtn label="Retry" disabled={busy} onClick={() => run(() => retryTurn(item.id))}>
-                  <path d="M20 11a8 8 0 1 0-2.3 5.7" />
-                  <path d="M20 4v7h-7" />
-                </IconBtn>
+                <>
+                  <IconBtn label="Retry" disabled={busy} onClick={() => run(() => retryTurn(item.id))}>
+                    <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+                    <path d="M20 4v7h-7" />
+                  </IconBtn>
+                  <IconBtn label="Branch" disabled={busy} onClick={() => run(() => branchAt(item.id))}>
+                    <circle cx="6" cy="5" r="2" />
+                    <circle cx="6" cy="19" r="2" />
+                    <circle cx="18" cy="7" r="2" />
+                    <path d="M6 7v10M18 9c0 5-12 3-12 8" />
+                  </IconBtn>
+                </>
               )}
-              <IconBtn label="Branch" disabled={busy} onClick={() => run(() => branchAt(item.id))}>
-                <circle cx="6" cy="5" r="2" />
-                <circle cx="6" cy="19" r="2" />
-                <circle cx="18" cy="7" r="2" />
-                <path d="M6 7v10M18 9c0 5-12 3-12 8" />
-              </IconBtn>
               {item.meta && <span className="msg-meta">{item.meta}</span>}
             </div>
           )}

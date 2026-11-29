@@ -346,6 +346,26 @@ module.exports = async t => {
       }
       await lp.close()
     }
+    // Security audit regressions: /btw closes immediately on chat switch (no cross-chat leakage),
+    // and Branch is hidden over the lock screen alongside Retry.
+    {
+      const sp = await at('s-44')
+      const box = sp.getByPlaceholder('Message Hermux')
+      await box.fill('/btw quick note')
+      await sp.getByRole('button', { name: 'Send' }).click()
+      await sp.locator('.sheet.btw').waitFor({ timeout: 5000 })
+      await sp.evaluate(() => window.hermesOpenSession?.('s-47', 'default'))
+      const btwClosed = await sp.locator('.sheet.btw').waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false)
+      await sp.getByText('answer s-47', { exact: true }).waitFor({ timeout: 5000 })
+      const branchUnlocked = await sp.getByRole('button', { name: 'Branch' }).count()
+      await sp.evaluate(() => window.hermesLockView?.(true))
+      await sp.getByRole('button', { name: 'Branch' }).first().waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+      const branchLocked = await sp.getByRole('button', { name: 'Branch' }).count()
+      await sp.evaluate(() => window.hermesLockView?.(false))
+      check(btwClosed && branchUnlocked >= 1 && branchLocked === 0,
+        `security hardening: /btw closes on chat switch (${btwClosed}) and Branch is hidden over the lock screen (${branchUnlocked} -> ${branchLocked})`)
+      await sp.close()
+    }
     await mock({ prefsOrder: savedPrefs })
   }
 }
