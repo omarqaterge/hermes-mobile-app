@@ -544,7 +544,7 @@ function ConfigTab({ scope, setScope, initialQuery = '' }: { scope: string; setS
           onChange={next => {
             // Optimistic flip; reload corrects it if the save failed.
             setData(d => (d ? { ...d, config: { ...d.config, ...deepSet(d.config, k, next) } } : d))
-            void save(k, next, false)
+            void save(k, next, false).then(ok => !ok && reload())
           }}
         />
       )
