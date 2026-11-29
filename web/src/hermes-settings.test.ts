@@ -63,3 +63,7 @@ test('lists and time zones', () => {
 test('nested writes the dotted path as PUT /api/config merges it', () => {
   expect(nested('security.website_blocklist.enabled', true)).toEqual({ security: { website_blocklist: { enabled: true } } })
 })
+
+test('provider-specific prompt caching stays in Advanced settings, not Behaviour', () => {
+  expect(find('prompt_caching.cache_ttl')).toBeUndefined()
+})

@@ -13,6 +13,7 @@ module.exports = async t => {
   await pg.locator('.set-row', { hasText: 'Retries before a fallback' }).waitFor({ timeout: 5000 })
   const groups = await pg.locator('.set-heading').allInnerTexts()
   check(['Memory', 'Long chats', 'Sub-agents', 'Safety and privacy'].every(g => groups.some(x => x.toLowerCase() === g.toLowerCase())), `hermes settings: grouped by section (${groups.join(' | ')})`)
+  check((await pg.locator('.set-row', { hasText: 'Prompt cache (Claude)' }).count()) === 0, 'hermes settings: Prompt cache (Claude) stays in Advanced settings, not Behaviour')
   const puts = () => calls().filter(c => c.path === '/api/config' && c.http === 'PUT')
 
   // A number: refused outside its range, saved inside it, nested under its path; the row shows it and "Changed".
