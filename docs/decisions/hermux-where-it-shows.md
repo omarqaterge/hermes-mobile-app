@@ -33,3 +33,10 @@ in Termux.
 - ~~The old name in README's top picture and the released sections of CHANGELOG.md stay until the interface redo.~~
   Changed 2026-11-03, by the owner: the README images are retaken with the new name now. The released sections of
   CHANGELOG.md stay as history.
+
+**Changed 2026-11-29, by the owner:** the agent's **version** reads "Hermes agent", because it is the version of
+Hermes Agent itself: Settings → About & help → Versions ("Hermes agent", and its search entry), the Backend status
+sheet's "Checked … · Hermes agent v<version>", the toast and the row's line when the phone's build differs from the
+one the app was made for ("This Hermes agent is a different version…"), and the details a problem report sends
+("Hermes agent …"). Everything else stays Hermux, including the line under a chat's title, Setup, Uninstall and the
+installer's steps.

@@ -403,7 +403,7 @@ export function StatusSheet() {
             <div className="status-headline">{headline}</div>
             <div className="dim small">
               {h ? `Checked ${ago(h.checkedAt)}` : 'Checking…'}
-              {h?.version ? ` · Hermux agent v${h.version}` : ''}
+              {h?.version ? ` · Hermes agent v${h.version}` : ''}
             </div>
           </div>
         </div>
