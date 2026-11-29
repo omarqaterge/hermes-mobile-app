@@ -1,8 +1,8 @@
 # Backlog triage and progress (2026-11)
 
-**State:** In progress on `redesign` (updated 2026-11-29). Twelve PRs (`#244`–`#255`) from the owner's November 2026 backlog are merged into `redesign`; working through the remaining items that do not need a physical phone one by one and updating this file in each PR.
+**State:** In progress on `redesign` (updated 2026-11-29). All 3 open `redesign` follow-up PRs (`#241`–`#243`) and all 7 quick/contained non-phone backlog items are merged into `redesign` (`#244`–`#263`); remaining non-phone work consists of the larger web/plugin features below.
 
-**Next:** Land open `redesign` follow-up PRs (`#242`, `#243`, `#241`), then work through Prompt cache (Claude), clickable links in tool output/canvas, default skills, Settings toggle audit, `hermes-security` scan, README/animation story, and the larger web/plugin items below.
+**Next:** Work through the larger web/plugin features (provider usage/quota & loading bars, backup import from Settings, APK reinstall settings mirror, app language/translations, Hermes Desktop parity audit) or phone-verify `redesign` once a device is available.
 
 **Needs a real phone:** Trying the `redesign` build on a phone (gate for merging `redesign` into `main`), Live mode continuous STT + redesigned screen, notification reading/summarization, on-device LLM, Cactus STT, Clicky-style overlay, phone screenshots for the README, and confirming the 8 already-built items listed under "Built, awaiting phone confirmation".
 
@@ -25,6 +25,12 @@
 - [x] Label the agent's version "Hermes agent" (About row, Backend status sheet, version warning, problem reports) while keeping Hermux elsewhere — PR #253
 - [x] Fix clipped bottom edge on Connected / Needs setup / Off pills in Settings → Connectors — PR #254
 - [x] Fix two timing-race browser e2e checks (`05-questions-and-approvals.cjs` and `12-app-shell.cjs`) — PR #255
+- [x] Persistent November 2026 backlog tracker (`docs/status/backlog-2026-11.md`) — PR #256
+- [x] Move Prompt cache (Claude) out of Behaviour → Replies into Advanced settings — PR #257
+- [x] Clickable links audit & CSV canvas, tool-card task steps, and `/btw` questions — PR #258
+- [x] Settings toggle audit & revert failed boolean save in Advanced settings — PR #259
+- [x] Disable desktop/macOS-only bundled Hermes skills by default on phones (+ CI wiring) — PRs #260, #261
+- [x] Security audit hardening (7 findings across taint AST, `/btw` isolation, canvas save denylist, Mermaid CSS fetch guard, bridged `phone_data`, lock-screen `Branch`, `default_skills.py`) — PR #262
 
 ### Already built before this workstream
 - [x] Hide "Auxiliary title generation failed: HTTP 429" warning and back off quietly (`hermes/patches/0004`, `web/src/quietstatus.ts`)
@@ -63,8 +69,8 @@
 - [x] **Default skills:** disabled the 6 desktop/macOS-only bundled Hermes skills (`apple-notes`, `apple-reminders`, `computer-use`, `findmy`, `imessage`, `inspecting-hermes-desktop-dom`) once per profile on phone installs (`default_skills.py`), preserving user overrides via `mobile/.default-skills-v1`.
 - [x] **Settings & toggles audit:** audited every switch across Settings (Access & privacy, Appearance, Behaviour, Advanced settings, Voice, Notifications, Connectors, Models, Diagnostics, Stats, Uninstall); all are wired and functional. Fixed a bug in Advanced settings (`ConfigTab`) where a failed boolean save did not revert the optimistic switch flip.
 - [x] **Security scan (`hermes-security`):** installed `hermes-security` v0.1.6 and ran dependency audit (`osv-scanner` across 500 packages + `npm audit` in `web/` and `tools/web-e2e/`: 0 vulnerabilities) plus a full security audit of `redesign`'s Android, Python plugin, and React web UI changes. Fixed 7 verified findings: `phone_taint.py` `_py_unclear_write` gaps (`Path` variables, `Path.replace`/`rename`/`symlink_to` destination args, `from io import FileIO`, stdlib file writers), `/btw` sheet closing/resetting on chat switch to prevent cross-chat taint/data leakage, expanded `canvas.py`/`canvas.ts`/`mock.cjs` code-execution save denylist (`site-packages`, `sitecustomize.py`, `usercustomize.py`, `.shortcuts`, `.config/autostart`, `.vimrc`, `.envrc`), Mermaid remote-fetch guard (`@import`, CSS hex escapes, `image-set`/`src`/`cross-fade`, `<image>`, post-render SVG check), bridged `phone_data` `ToolCard` plain-text handling, `Branch` lock-screen guard, and `default_skills.py` `O_NOFOLLOW`/size-cap/`0o600` lock hardening. Full 53-packet `hermes-security` LLM scan (`scan_24997c3595628b40e44ab7d0`) is initialized locally if the owner wants to run it under their chosen Hermes model.
-- [ ] **README rewrite:** update README to highlight new capabilities and architecture for a future employer.
-- [ ] **Animation story:** connect the `redesign` motion philosophy into a cohesive story across animations.
+- [x] **README rewrite:** refreshed `README.md` with current verified engineering metrics (`2,518` browser checks in `45` files, `1,148` web unit tests, `83` plugin/script/JVM test files, `974` spec-checked items, `127` contract tests), `redesign` capabilities (glass & motion, Dynamic Island, nested sub-agents, multi-tab `/btw`, multi-bot profiles/rotation, OpenUI skill), and updated security history.
+- [x] **Animation story:** documented the cohesive motion narrative across Web (`motion.css`, `agent-motion.css`, `motion.ts`, `agentmotion.ts`) and native Android (`IslandMotion.java`) in `docs/design/animation-story.md` and linked it from `README.md`.
 
 ### Medium / larger features (web & plugin work, final check on device)
 - [ ] **Provider usage, quota & loading bars:** surface remaining quota and subscription/API consumption bars per provider and account.

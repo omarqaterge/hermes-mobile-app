@@ -51,22 +51,28 @@ next to what Hermux cannot protect you from.
   </tr>
 </table>
 
-- **Uses your apps without taking your screen.** It opens an app on a hidden screen, reads it, taps and types while you
-  keep using your phone. It reads the screen as a list of elements, not as a picture, so screens that block
-  screenshots still work, and it refuses to tap something that has moved or changed since it last looked. You can watch a
-  live thumbnail or take over. Needs Android 14+.
+- **Uses your apps without taking your screen.** Opens an app on a hidden virtual display, reads the UI tree, taps and
+  types while you keep using your phone. Because it reads accessibility nodes instead of pixels, screens that block
+  screenshots still work, and it refuses to tap anything that moved or changed since it last looked. Watch a live
+  thumbnail or take over at any time. Needs Android 14+.
 - **Reaches you with the app closed.** Approvals, questions, replies and scheduled results arrive as notifications and
-  on the status chip, and you answer right there.
-- **Builds beside the chat.** Pages, charts, games and 3D scenes appear in a canvas you both edit. Every change is a
-  version you can compare and restore.
-- **Shows the work, properly rendered.** Live tool cards, reasoning and file diffs while it runs; equations, sortable
-  tables, diagrams and interactive cards in the reply.
-- **Talks and listens.** Offline dictation, replies read aloud and a hands-free Live mode. As your phone's assistant, a
-  long-press of the power button opens it.
-- **Knows your phone.** It runs code in a full Linux system and can tell you about battery, storage, files and
-  settings, because it lives on the phone it talks about.
-- **Connects to what you use.** Sign in with ChatGPT, Claude, Grok or Nous Portal, or use any provider Hermes
-  supports, with fallback models. Connect a Google account, MCP servers and tools.
+  on the Dynamic Island status chip, where you answer right over whatever app you are in.
+- **Builds beside the chat.** Pages, charts, games and 3D scenes appear in a sandboxed canvas you both edit, with full
+  version history, diffs, restore, and per-chat file checkpoints.
+- **Parallel sub-agents & side chats (`/btw`).** Follow nested sub-agents in live progress lanes, or pull up a
+  multi-tab `/btw` sheet to ask quick side questions about any reply without interrupting a running turn.
+- **Shows the work, properly rendered.** Live tool cards, collapsible thoughts, file diffs, KaTeX equations, sortable
+  tables, Mermaid diagrams, and OpenUI interactive cards (packaged as a Hermes skill).
+- **Talks and listens.** Offline sherpa-onnx dictation, replies read aloud, and a hands-free Live mode. Set Hermux as
+  your phone's assistant and a long-press of the power button opens it.
+- **Frosted glass & purposeful motion.** Floating glass surfaces, damped-spring sheets, and a calm two-light motion
+  system that shows agent state at a glance while pausing automatically off-screen and in the background
+  ([Animation story](docs/design/animation-story.md)).
+- **Knows your phone.** Runs code in a full Debian Linux environment inside Termux and inspects battery, storage, files
+  and settings directly on-device.
+- **Multi-bot profiles & flexible models.** Sign in with ChatGPT, Claude, Grok or Nous Portal, connect local servers
+  (Ollama, LM Studio, any OpenAI-compatible endpoint) or any provider Hermes supports, with credential rotation and
+  fallback model chains. Connect Google Workspace, MCP servers, and toolsets — all searchable across Settings per bot.
 
 ### Answer from the island
 
@@ -150,6 +156,7 @@ This section says what we hold ourselves to, what we have done, what we are doin
 | v0.9.6, 3 Nov 2026 | Your fingerprint or screen lock confirms the first Allow in a chat. A locked phone can't approve anything from a notification. Usage stats are opt-in. Remote debugging needs your screen lock and switches itself off after an hour. |
 | v0.9.7, 14 Nov 2026 | **Other apps on the phone can no longer take control of Hermux:** Hermux and Hermes prove to each other that they hold a shared key before sending anything, sign every request, and never send the key itself. Phone data for the agent launched closed by design, after five review rounds. Cards and command aliases can no longer change a chat's access. Problem reports hide phone numbers and coordinates. |
 | On `main`, next release | A second security review, with its findings fixed: pictures, video and sound from the web wait for your tap in every chat, so a reply can't quietly send out what the agent has read. Other apps can no longer make Hermux read its own private files. The installer checks the Shizuku download before using it. Cards read no files. Entering a pairing code from a notification needs an unlocked phone. |
+| On `redesign` (upcoming) | Fingerprint/screen-lock confirmation whenever loosening access to Auto or Full access (`/yolo`, chat menu, or approvals). Follow-up security audit fixed 7 findings across Python `execute_code` taint AST checks, `/btw` chat-switch isolation, canvas code-execution save denylist, Mermaid CSS fetch guards, bridged `phone_data` cards, and lock-screen branching; `osv-scanner` (500 packages) and `npm audit` report 0 vulnerabilities. |
 
 Around the code: CodeQL scans every pull request and runs weekly, secret scanning with push protection is on, a
 release is built only from a commit on `main` whose CI passed, and the plugin that updates with the app is checked
@@ -310,13 +317,15 @@ The work behind the app is measured and written down, so you can check it instea
 
 | | What was done | Where to look |
 |---|---|---|
-| **Speed** | A usable chat **0.3 s** after launch, down from 4.5 s. A 146-message chat opens as fast as a short one. | [Performance history](docs/performance-history.md) |
+| **Speed** | A usable chat **0.3 s** after launch, down from 4.5 s. A 146-message chat opens as fast as a short one; the redesigned sheet side-panel opens **12% faster** (`221 → 196 ms`) under 4× CPU throttling. | [Performance history](docs/performance-history.md) |
 | **Battery** | A chat turn uses **47% less CPU**, and the wake lock for a scheduled job is **84% shorter** (150 s to 24 s). No permanent wake lock: the phone sleeps while Hermux is idle. The measuring tools are in `tools/battery/`. | [Battery report](docs/battery-report.md) |
-| **Tests** | About **1,600 browser checks** in 30 feature files run the real interface against a mock Hermes on every pull request, next to about 670 unit tests and 69 script tests for the plugin, the phone scripts and the tools. | [Spec 7.3](docs/spec/07-03-browser-e2e.md) |
-| **Security review** | The protection around phone data went through **five review rounds**, and the findings of a second security review were fixed in November 2026. Each finding is written down with its fix. CodeQL scans every pull request. | [Privacy and security](#privacy-and-security) · [Security model](docs/spec/02-03-security-model.md) |
-| **Every Android phone** | Android lint fails any call newer than Android 8 that has no version check, and maker-specific handling always has a generic fallback. | [Android versions](docs/android-versions.md) |
-| **Given back to Hermes** | Four fixes to Hermes itself are kept as small patches and offered upstream. One cut the skill scan at start-up from 1.8 s to 0.5 s. | [hermes/README.md](hermes/README.md) |
-| **How it is run** | Every owner decision is written down with its reason. A release is built only from a commit on `main` whose CI passed. The parts with the most state (the chat turn, the connection, Live mode, the player) are explicit state machines with a test for every step. | [Decisions](docs/decisions/README.md) · [Spec 7.5](docs/spec/07-05-versioning-and-releases.md) |
+| **Tests & contracts** | **2,518 browser checks** across **45 feature files** run the real UI against a mock Hermes in 7 parallel CI shards on every PR, alongside **1,148 web unit tests** (109 files), **83 plugin/script/JVM test files**, and **127 live contract tests** verifying the mock against the real pinned Hermes agent. | [Spec 7.3](docs/spec/07-03-browser-e2e.md) · [Spec 7.4](docs/spec/07-04-workflows.md) |
+| **Specification-enforced CI** | **974 code items** (screens, bridge methods, plugin routes/hooks/tools, gateway RPCs, `localStorage` keys, Android permissions) are extracted from source and verified against `docs/SPEC.md` on every PR (`tools/check_spec.py`). | [Full specification](docs/SPEC.md) |
+| **Security engineering** | Mutual-authentication loopback protocol (`hermux-local-v1`) verified by shared cross-language Java/Python test vectors, **5 phone-data taint review rounds** plus follow-up security audits, CodeQL, secret scanning, and 0 known dependency vulnerabilities (`osv-scanner` + `npm audit`). | [Privacy and security](#privacy-and-security) · [Security model](docs/spec/02-03-security-model.md) |
+| **Glass & motion craft** | Shared damped-spring physics across CSS `linear()` tokens and Android closed-form harmonic oscillators (`IslandMotion.java`), strict 2-light animation budget, 24 fps stepped loops, and automatic pause off-screen/in background. | [Animation story](docs/design/animation-story.md) · [Glass & motion](docs/decisions/glass-and-motion.md) |
+| **Every Android phone** | Zero-Gradle reproducible APK build (`android/build.sh`), Android lint failing any call newer than API 26 without a version check, vendor-agnostic fallbacks, SHA-256 verified APK-bundled plugin sync, and signed GitHub build provenance attestations. | [Android versions](docs/android-versions.md) |
+| **Given back to Hermes** | Small, clean patches to Hermes itself (`hermes/patches/`) tested against the pin on every PR and offered upstream — including cutting start-up skill scanning from 1.8 s to 0.5 s. | [hermes/README.md](hermes/README.md) |
+| **How it is run** | Every owner decision is recorded with its rationale. Releases build only from CI-passing `main` commits in isolated jobs (no npm code runs near signing keys). State-heavy flows (chat turns, connection, Live mode, media player) are explicit, unit-tested state machines. | [Decisions](docs/decisions/README.md) · [Spec 7.5](docs/spec/07-05-versioning-and-releases.md) |
 
 Speed and battery were measured on the maintainer's phone. The linked pages say how, so the numbers can be repeated.
 
