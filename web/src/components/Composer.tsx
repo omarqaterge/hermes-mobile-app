@@ -20,6 +20,7 @@ import { ago } from '../unread'
 import { QUEUE_MAX, enqueue, useQueue } from '../queue'
 import { clearQuotes, removeQuote, setQuotes, useQuotes, withQuotes } from '../quote'
 import { Icon } from './icons'
+import { noteStarDay } from '../starask'
 import { LastSpeed, StatusLine, TrayBody } from './Tray'
 import { trayFirstSend, trayForChat, useTray } from '../tray'
 import { composerLight, noteSent } from '../agentmotion'
@@ -269,6 +270,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
     if (fromBox) setText('')
     if (fromBox && qs.length) clearQuotes()
     noteSent() // the message lifts out of the composer as it lands in the chat (agentmotion.ts)
+    noteStarDay() // a day of use, for the rare "Enjoying Hermux?" card (starask.ts)
     try {
       await sendPrompt(full)
     } catch (err) {
@@ -287,12 +289,39 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
 
   // Fit the box to its text (or placeholder). Measure again when the placeholder changes and when Live mode
   // gives the box back: a chat switched while it was hidden was measured at the wrong width and stayed 2 rows.
+  // Expanded (the button in the box's corner, shown once the text no longer fits): the box takes the screen between the
+  // top bar and the rest of the bottom bar, and follows it as the keyboard opens or closes. It closes when the box is
+  // emptied (a send), when another chat opens and when Live mode starts.
+  const [expanded, setExpanded] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+  useEffect(() => {
+    if (expanded && (!text || live !== 'off')) setExpanded(false)
+  }, [expanded, text, live])
+  useEffect(() => setExpanded(false), [draftKey])
   useEffect(() => {
     const el = ta.current
     if (!el || live !== 'off') return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`
-  }, [text, placeholder, live])
+    const fit = () => {
+      el.style.height = 'auto'
+      const full = el.scrollHeight
+      setOverflows(full > BOX_MAX)
+      if (!expanded) {
+        el.style.height = `${Math.min(full, BOX_MAX)}px`
+        return
+      }
+      fitExpanded(el)
+    }
+    fit()
+    if (!expanded) return
+    // Only while expanded, and only on a resize: the keyboard opening or closing changes the room there is.
+    const vv = window.visualViewport
+    window.addEventListener('resize', fit)
+    vv?.addEventListener('resize', fit)
+    return () => {
+      window.removeEventListener('resize', fit)
+      vv?.removeEventListener('resize', fit)
+    }
+  }, [text, placeholder, live, expanded])
 
   const queued = useStore(s => s.queued)
 
@@ -460,8 +489,23 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
           )}
         </TrayBody>
       )}
-      <div className={`composer${live !== 'off' ? ' composer-hidden' : ''}`}>
+      <div className={`composer${live !== 'off' ? ' composer-hidden' : ''}${expanded ? ' expanded' : ''}`}>
         <EdgeLight state={composerLight(running, subAgentsRun, waiting)} still={bgHere} />
+        {live === 'off' && (expanded || overflows) && (
+          <button
+            className="icon-btn composer-expand"
+            aria-label={expanded ? 'Shrink the text box' : 'Expand the text box'}
+            aria-expanded={expanded}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => {
+              haptic()
+              setExpanded(x => !x)
+              ta.current?.focus()
+            }}
+          >
+            <Icon n={expanded ? 'shrink' : 'expand'} size={16} />
+          </button>
+        )}
         <button className="icon-btn" aria-label="Add" onClick={() => { haptic(); setAttachMenu(true) }} disabled={offline}>
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M12 5v14M5 12h14" />
@@ -685,4 +729,23 @@ function ContextRing() {
       </svg>
     </button>
   )
+}
+
+/** The text box's tallest size while it fits its text (styles.css `.composer textarea` holds the same). */
+const BOX_MAX = 180
+
+/** Gives the expanded box the room between the top bar and the rest of the bottom bar (at least BOX_MAX): what the
+ *  screen has, less anything in between that cannot shrink (the new chat's heading keeps its padding). */
+function fitExpanded(el: HTMLTextAreaElement): void {
+  const stage = el.closest('.stage')
+  const bottom = el.closest('.bar-bottom')
+  const top = stage?.querySelector('.bar-top')
+  if (!stage || !bottom) return
+  // Measured at the usual height: a taller box can push the bottom bar past the screen's edge.
+  el.style.height = `${BOX_MAX}px`
+  const rest = bottom.getBoundingClientRect().height - BOX_MAX
+  const room = Math.floor(stage.getBoundingClientRect().height - (top?.getBoundingClientRect().height ?? 0) - rest - 12)
+  el.style.height = `${Math.max(BOX_MAX, room)}px`
+  const over = bottom.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom
+  if (over > 0) el.style.height = `${Math.max(BOX_MAX, Math.floor(room - over))}px`
 }

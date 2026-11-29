@@ -180,6 +180,10 @@ check on a real phone:
       has a new live session, so Allow asks again.
 - [ ] Restart the app (close it from Recents): the next Allow asks again.
 - [ ] Settings → Access & privacy → Approvals → Confirm approvals with fingerprint: turning it off asks for the fingerprint first.
+- [ ] Loosening access (2026-11-28, not yet on a phone): with the switch on, a chat's Auto button → Auto access asks for
+      the fingerprint ("Confirm it is you", "Give this chat Auto access"); Full access shows the warning, then asks; a bare
+      `/yolo` asks with no warning; Settings → Auto for all chats → Auto or Full access asks. Cancel changes nothing and
+      says "Not changed". Going back to Off or Auto access never asks. With the switch off none of them asks.
 - [ ] Android 8 or 9 phone if at hand: the screen-lock screen or "Use screen lock" fallback works.
 
 ## Connectors (Settings → Connectors)
@@ -615,7 +619,7 @@ phone shows, in the order a person meets them. Try each on the redesign build, t
 - [ ] A turn where a sub-agent failed: the line ends "· 1 failed" in red; opening it brings the failed step to the top.
 - [ ] Find in chat for a word inside a folded tool output, a search hit from the chat list, and the scrubber on a long
       chat: each lands on its message with the fold open.
-- [ ] A finished thought reads "Thought for 12s" with its first line on the same row, and "Thought process" in a chat
+- [ ] A finished thought reads "Thought for 12s" with its first line on the same row, and "Thoughts" in a chat
       reopened from history. The status line's time and speed keep still as they count.
 - [ ] TalkBack reads the line as one button with its state ("expanded" / "collapsed").
 - [ ] A long chat of many folded turns opens and scrolls as smoothly as before.
@@ -703,3 +707,33 @@ Settings → Appearance → Animations Full, glass on, unless a step says otherw
       brightness fixed, and note the battery level and Android's battery use for Hermux before and after, and whether
       the phone grows warm. Repeat with glass off and Animations Off. Write both results in
       `docs/performance-history.md`; the first should use at most a little more than the second.
+
+## Expand the text box (not yet on a phone)
+
+- [ ] Type or paste a message longer than the box (about ten lines): the expand arrows appear in the box's top right
+      corner, above Send. Tap them with the keyboard open: the box fills the room above the keyboard, the cursor
+      stays where it was and the keyboard stays up. Close the keyboard: the box grows to the bottom bar. Tap again:
+      back to its usual height. Send: one line again, no arrows.
+- [ ] The same with TalkBack: the button reads "Expand the text box, collapsed", then "Shrink the text box, expanded".
+
+## Dragging sheets (not yet on a phone)
+
+- [ ] Open the Add sheet and the Chat options menu. Drag each down by its grip a little and let go: it springs back to
+      its height with a small bounce. Drag past about a third (or 110 px): one tick from the phone, and letting go
+      closes it; drag back up before letting go: another tick, and it stays. Flick it down: it closes.
+- [ ] Pull a sheet up by its grip: it stretches slightly from its bottom edge and springs back; the text in it stays
+      readable while stretched. With Animations Reduced or Off it goes back without the bounce.
+
+## By the way tabs (not yet on a phone)
+
+- [ ] In a chat, `/btw what was that?`, then "+" and a second question, then back to the first tab and a follow-up:
+      each tab keeps its own exchanges, the follow-up makes sense, and each tab's top line names the main-chat message
+      it started from (Hermux's last reply, or your last message).
+- [ ] With TalkBack: the tab row reads as tabs with the selected one, "+" reads "New side chat", the × reads "Close
+      this side chat".
+
+## Enjoying Hermux? card (not yet on a phone)
+
+- [ ] After messages on three different days, the next start shows the card once the chat is open, never while a
+      reply runs. "Star on GitHub" opens the repository in the browser; the card never shows again. On another
+      install: "Not now", then the next start shows nothing.

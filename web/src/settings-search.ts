@@ -18,6 +18,10 @@ export interface SettingsEntry {
   where: string
   /** Extra words that should find it. */
   words?: string
+  /** Advanced settings: open it with this in its search box (a config option by name). */
+  query?: string
+  /** A screen outside Settings to open instead of a page (Skills, Bots). */
+  screen?: 'skills' | 'bots'
 }
 
 /** Each page's name, also the top bar's title (Settings.tsx). `hermes` is Behaviour, once "Hermux settings". */
@@ -63,7 +67,7 @@ const STATIC: SettingsEntry[] = [
   e('about', 'Setup check', 'About & help → Help', 'Permissions, background running, the plugin', 'battery notifications diagnose'),
   e('about', 'Status', 'About & help → Help', undefined, 'connected offline connection'),
   e('about', 'Reconnect / start Hermux', 'About & help → Help', undefined, 'restart connection'),
-  e('about', 'Hermux agent', 'About & help → Versions', undefined, 'hermes version'),
+  e('about', 'Hermes agent', 'About & help → Versions', undefined, 'hermux hermes version agent'),
   e('about', 'Hermux plugin', 'About & help → Versions', undefined, 'plugin update sync'),
   e('about', 'Remote debugging', 'About & help → Developer', undefined, 'developer adb'),
   e('about', 'Uninstall Hermux', 'About & help → Danger zone', 'Hermux, Debian, chats, Termux and the helper apps', 'remove delete backup'),
@@ -112,7 +116,17 @@ export function setKnownHermesKeys(has: ((key: string) => boolean) | null): void
   known = has
 }
 
+/** Names from the running Hermes (settings-live.ts): connectors, providers, config options, skills, bots. */
+let live: SettingsEntry[] = []
+export function setLiveSettings(list: SettingsEntry[]): void {
+  live = list
+}
+
 function all(): SettingsEntry[] {
+  return [...fixed(), ...live]
+}
+
+function fixed(): SettingsEntry[] {
   if (!known) return [...STATIC, ...HERMUX]
   const keys = new Map(HERMES_SETTINGS.flatMap(g => g.items.map(s => [s.label, s.key] as const)))
   return [...STATIC, ...HERMUX.filter(h => known!(keys.get(h.title) || ''))]
@@ -127,7 +141,7 @@ export function searchSettings(query: string, limit = 30): SettingsEntry[] {
   const scored: Array<[number, SettingsEntry]> = []
   for (const en of all()) {
     const title = norm(en.title)
-    const hay = `${title} ${norm(en.sub || '')} ${norm(en.where)} ${norm(PAGE_NAME[en.page])} ${norm(en.words || '')}`
+    const hay = `${title} ${norm(en.sub || '')} ${norm(en.where)} ${en.screen ? '' : norm(PAGE_NAME[en.page])} ${norm(en.words || '')}`
     if (!terms.every(t => hay.includes(t))) continue
     const score = terms.every(t => title.startsWith(t) || title.includes(` ${t}`)) ? 0 : terms.every(t => title.includes(t)) ? 1 : 2
     scored.push([score, en])

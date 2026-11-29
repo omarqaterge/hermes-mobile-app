@@ -224,9 +224,9 @@ module.exports = async t => {
   await page.getByRole('button', { name: /^Sessions/ }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await settingsPage(page, 'About & help')
-  const hv = page.locator('.set-row', { hasText: /Hermux.*v0\.21\.5/ }).last()
+  const hv = page.locator('.set-row', { hasText: /Hermes agent.*v0\.21\.5/ }).last()
   await hv.waitFor({ timeout: 5000 })
-  check(((await hv.textContent()) || '').includes('v0.21.5'), `About → Hermes version (${await hv.textContent()})`)
+  check(((await hv.textContent()) || '').includes('v0.21.5'), `About → the version row reads Hermes agent (${await hv.textContent()})`)
   check(!((await hv.textContent()) || '').includes('Tap to update'), 'About → Hermes has no update button')
   check(!((await hv.textContent()) || '').includes('Different from what the app was made for'), 'a Hermes build equal to the tested one raises no warning')
   await page.evaluate(() => window.hermesBack()) // About & help → the main page
@@ -253,4 +253,42 @@ module.exports = async t => {
   const cfgPut = calls().filter(c => c.http === 'PUT' && c.path === '/api/config').pop()
   check(cfgPut && JSON.stringify(cfgPut.body.config.plugins.enabled) === '["other","hermes-mobile"]', `keeps the other plugins (${JSON.stringify(cfgPut && cfgPut.body)})`)
   await page.evaluate(() => window.hermesBack())
+
+  // ── /btw tabs: several side chats, each saying which main-chat message it answers from ──
+  {
+    const bp = await browser.newPage({ viewport: { width: 360, height: 740 } })
+    await bp.addInitScript(() => localStorage.setItem('hm.lastSession', JSON.stringify({ id: 's-6', profile: 'default' })))
+    await bp.goto(WEB + '/')
+    await bp.getByText('answer s-6', { exact: true }).waitFor({ timeout: 8000 })
+    const box = bp.getByPlaceholder('Message Hermux')
+    await box.fill('/btw what was that?')
+    await bp.locator('.composer').getByRole('button', { name: 'Send' }).click()
+    const sheet = bp.locator('.sheet.btw')
+    await sheet.locator('.btw-a', { hasText: 'Side answer (fresh)' }).waitFor({ timeout: 5000 })
+    const from = () => sheet.locator('.btw-from').textContent().catch(() => '')
+    check((await from()) === 'From Hermux’s reply: answer s-6', `btw tabs: the side chat says which main-chat message it answers from (${await from()})`)
+    const tabs = sheet.getByRole('tab')
+    check((await tabs.count()) === 1 && ((await tabs.first().textContent()) || '') === 'what was that?', `btw tabs: one tab, named by its first question (${await tabs.allTextContents()})`)
+    // A second side chat: its own tab, empty, with no earlier answers riding along.
+    await sheet.getByRole('button', { name: 'New side chat' }).click()
+    check((await tabs.count()) === 2 && (await tabs.nth(1).getAttribute('aria-selected')) === 'true' && (await sheet.locator('.btw-q').count()) === 0, 'btw tabs: New side chat adds an empty tab and shows it')
+    await sheet.locator('textarea').fill('another topic')
+    await sheet.getByRole('button', { name: 'Send' }).click()
+    await sheet.locator('.btw-a', { hasText: 'Side answer (fresh)' }).waitFor({ timeout: 5000 })
+    const last = rpcs('prompt.btw').pop()
+    check(last && last.params.text === 'another topic', `btw tabs: a new tab's question carries nothing from the other tab (${JSON.stringify(last && last.params.text)})`)
+    // Back to the first tab: its exchange is still there, and a follow-up there carries its earlier answer.
+    await tabs.first().click()
+    check((await sheet.locator('.btw-q').allTextContents()).join('|') === 'what was that?', 'btw tabs: each tab keeps its own exchanges')
+    await sheet.locator('textarea').fill('and then?')
+    await sheet.getByRole('button', { name: 'Send' }).click()
+    await sheet.locator('.btw-a', { hasText: 'Side answer (with earlier)' }).waitFor({ timeout: 5000 }).then(() => check(true, 'btw tabs: a follow-up in a tab carries that tab\'s earlier answers'), () => check(false, 'btw tabs: a follow-up in a tab carries that tab\'s earlier answers'))
+    // Close the second tab (it has an exchange, so it asks first).
+    await tabs.nth(1).click()
+    await sheet.getByRole('button', { name: 'Close this side chat' }).click()
+    await bp.locator('.dialog-actions').getByRole('button', { name: 'Close' }).click()
+    await bp.waitForFunction(() => document.querySelectorAll('.sheet.btw [role="tab"]').length === 1, null, { timeout: 3000 }).catch(() => {})
+    check((await tabs.count()) === 1 && (await sheet.getByRole('button', { name: 'Close this side chat' }).count()) === 0, 'btw tabs: closing a tab after confirming leaves the other; the last tab has no close button')
+    await bp.close()
+  }
 }

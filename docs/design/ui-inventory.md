@@ -124,7 +124,7 @@ activity banner, status bar, compress hint, read-aloud player, background-app ca
   chips · tap shows the send time · actions under it: **Copy** (✓ flash), **Edit** (pencil; disabled while a reply
   runs). Edit mode: textarea, removable attachment chips, **Cancel**, **Send**.
 - **Assistant reply** · full-width, no bubble:
-  - **Thinking** head · "Thinking…" with spinner and a one-line peek while live, "Thought process" with a brain icon
+  - **Thinking** head · "Thinking…" with spinner and a one-line peek while live, "Thoughts" with a brain icon
     when done · expands to the full reasoning.
   - **Body** · rich Markdown with a blinking caret while streaming; "⚠ warning" line when the turn ended badly.
   - **Actions** · **Copy** (picker: Text only / With formatting), **Read aloud** / **Stop reading**, **Retry**,

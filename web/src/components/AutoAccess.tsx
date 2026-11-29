@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { accessOf, defaultAccess, errText, newSession, setAccess, setDefaultAccess, type Access } from '../gateway'
 import { getState, toast, useStore } from '../store'
 import { viewSettled } from '../chatview'
-import { confirmDialog } from '../dialog'
-import { confirmFullAccess } from '../access-confirm'
+import { confirmChatAccess, confirmDefaultAccess } from '../access-confirm'
 import { askUnlock, lockView } from '../lockview'
 import { useLockView } from '../needsyou'
 import {
@@ -87,7 +86,7 @@ export function AutoButton({ hideWhenOff = false, compact = false }: { hideWhenO
   const pick = async (v: string) => {
     const want = v as Access
     if (want === mode) return
-    if (want === 'full' && !(await confirmFullAccess())) return
+    if (!(await confirmChatAccess(mode, want))) return // Full access warns; Auto or Full access asks for the fingerprint
     if (want !== 'off' && lockView()) {
       askUnlock('Unlock the phone to change Auto')
       return
@@ -157,16 +156,8 @@ export function DefaultAccessRow({ hermesMode = null, openApprovalsMode }: { her
   const options = useMemo(() => autoOptions(hermesMode), [hermesMode])
   const pick = async (v: string) => {
     const want = v as Access
-    if (want === 'full') {
-      const ok = await confirmDialog({
-        title: 'Full access in every chat?',
-        message: 'Hermux will run every command in every chat without asking you first: deleting or overwriting files, killing apps, installing software, sending data over the network. Nothing is checked before it runs. Only Hermux’s short catastrophic list (wiping the disk, shutting down the phone) stays blocked. You can still turn it off for a single chat from its Auto button.',
-        confirmLabel: 'Allow in all chats',
-        icon: 'warning',
-        danger: true
-      })
-      if (!ok) return
-    }
+    if (want === mode) return
+    if (!(await confirmDefaultAccess(mode, want))) return // the same steps as one chat's Auto button, worded for every chat
     setDefaultAccess(want)
     setMode(want)
   }

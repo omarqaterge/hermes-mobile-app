@@ -1,0 +1,126 @@
+# Backlog triage and progress (2026-11)
+
+**State:** In progress on `redesign` (updated 2026-11-29). Twelve PRs (`#244`–`#255`) from the owner's November 2026 backlog are merged into `redesign`; working through the remaining items that do not need a physical phone one by one and updating this file in each PR.
+
+**Next:** Land open `redesign` follow-up PRs (`#242`, `#243`, `#241`), then work through Prompt cache (Claude), clickable links in tool output/canvas, default skills, Settings toggle audit, `hermes-security` scan, README/animation story, and the larger web/plugin items below.
+
+**Needs a real phone:** Trying the `redesign` build on a phone (gate for merging `redesign` into `main`), Live mode continuous STT + redesigned screen, notification reading/summarization, on-device LLM, Cactus STT, Clicky-style overlay, phone screenshots for the README, and confirming the 8 already-built items listed under "Built, awaiting phone confirmation".
+
+**Links:** [docs/decisions/hermux-where-it-shows.md](../decisions/hermux-where-it-shows.md), [docs/decisions/approval-needs-fingerprint.md](../decisions/approval-needs-fingerprint.md), [docs/manual-tests.md](../manual-tests.md), [docs/status/ui-revamp.md](ui-revamp.md), [docs/status/repo-rename.md](repo-rename.md).
+
+---
+
+## Done (already built before triage or merged in this workstream)
+
+### Merged into `redesign` during this workstream (2026-11-28 – 2026-11-29)
+- [x] Fingerprint / screen-lock confirmation when loosening access to Auto or Full access (one chat, `/yolo`, all chats, approvals) — PR #244
+- [x] Rename "Thought process" cards to "Thoughts" — PR #245
+- [x] Composer expand button to grow the text box to full height — PR #246
+- [x] Bottom sheets draggable up and down with magnetic snap/spring — PR #247
+- [x] Remove "Unofficial community project" badge from README — PR #248
+- [x] `/btw` tabs inside the side-chat sheet, each indicating which main-chat message it answers from — PR #249
+- [x] Settings search covers connectors, providers, config options, skills, and bots — PR #250
+- [x] Settings search scopes connectors, providers, and skills to the active bot — PR #251
+- [x] "Enjoying Hermux? Star us on GitHub" rare bottom card — PR #252
+- [x] Label the agent's version "Hermes agent" (About row, Backend status sheet, version warning, problem reports) while keeping Hermux elsewhere — PR #253
+- [x] Fix clipped bottom edge on Connected / Needs setup / Off pills in Settings → Connectors — PR #254
+- [x] Fix two timing-race browser e2e checks (`05-questions-and-approvals.cjs` and `12-app-shell.cjs`) — PR #255
+
+### Already built before this workstream
+- [x] Hide "Auxiliary title generation failed: HTTP 429" warning and back off quietly (`hermes/patches/0004`, `web/src/quietstatus.ts`)
+- [x] `/btw` Clear button and harder pull-up threshold (230 px + stiffer rubber band)
+- [x] Move Auto button next to the model picker — PR #69
+- [x] Provider rotation and fallback models (Settings → Models → Fallback models / Keys and logins)
+- [x] Connectors (Google Gmail/Calendar/Drive/Docs/Sheets/Contacts, MCP catalog, custom MCP servers, toolsets)
+- [x] Fingerprint once per chat session when Auto is off (`docs/decisions/approval-needs-fingerprint.md`)
+- [x] Faster model list loading (cached list shown immediately, throttled live refresh)
+- [x] Local model servers (Ollama, LM Studio, any OpenAI-compatible server)
+- [x] Dynamic TTS/STT lists (installed phone TTS engines; sherpa-onnx STT models by URL)
+- [x] OpenUI packaged as a Hermes skill (`openui`)
+- [x] App view from chip (tapping "Using `<app>`" opens the live viewer; needs Android 16 phone check)
+- [x] Research on how people use Hermes (`docs/research/hermes-usage-and-phone-ui.md`)
+- [x] ChatGPT UI prompts & inventory (`docs/design/ui-inventory.md`, `docs/design/chatgpt-ui-prompts.md`)
+- [x] Rename UI to Hermux everywhere on screen (repo rename waits on release)
+- [x] Multi-question auto-advance on single-choice pick (`05-questions-and-approvals.cjs`)
+
+---
+
+## Open PRs to review / land
+
+- [ ] PR #242 (`redesign`): Check a scheduled job's stored schedule when the save reply shows none (F3 follow-up) — CI green, mergeable
+- [ ] PR #243 (`redesign`): Keep another tab's canvas edit when one document's save fails (F11 follow-up) — CI green, mergeable
+- [ ] PR #241 (`redesign`): Release microphone on screen navigation and keep phone-data HTML/image guards (F2) — CI green, needs conflict resolution against `redesign`
+- [ ] PR #219 (`main`): Lock screen checks slash commands first; approval confirmation per live session — mergeable (owner review for `main`)
+- [ ] PR #4 (`main`, external): `docs: add trust boundary overview` — conflicting (owner decision)
+
+---
+
+## Ready to work on without a phone
+
+### Quick / contained items
+- [ ] **Prompt cache (Claude) setting:** review why it's exposed, default to Automatic, and move into Advanced settings (or simplify).
+- [ ] **Clickable links in tool output & canvas:** replies are done; check and fix links in tool output and canvas views.
+- [ ] **Default skills:** review and configure which skills are enabled/disabled by default.
+- [ ] **Settings & toggles audit:** verify every setting and switch in Settings is wired up and actually functional.
+- [ ] **Security scan (`hermes-security`):** run the scan and address any findings.
+- [ ] **README rewrite:** update README to highlight new capabilities and architecture for a future employer.
+- [ ] **Animation story:** connect the `redesign` motion philosophy into a cohesive story across animations.
+
+### Medium / larger features (web & plugin work, final check on device)
+- [ ] **Provider usage, quota & loading bars:** surface remaining quota and subscription/API consumption bars per provider and account.
+- [ ] **Import a Hermux backup from Settings:** add backup import UI and restore path (backup currently only runs during uninstall).
+- [ ] **Survive APK reinstall without in-app uninstall:** mirror app-only settings (theme, voice, preferences) into Termux and restore them on first start after reinstall (chats, memory, skills, keys already survive).
+- [ ] **App language setting & translations:** add an i18n framework, language picker, and initial translations.
+- [ ] **Hermes & Hermes Desktop parity audit:** compare settings and features item by item against official Hermes and Hermes Desktop.
+- [ ] **Load earlier messages from Hermes** *(skipped earlier; revisit if desired)*: fetch chat history in pages (e.g. 50 on open + 50 per "Load earlier" tap) instead of downloading the whole transcript on open.
+
+---
+
+## Waiting on owner (decisions & owner-only actions)
+
+- [ ] **Support link:** choose GitHub Sponsors vs. Ko-fi (or drop) to add to Settings → About and README.
+- [ ] **"Blue" features list:** paste the feature list from the private notes/link so it can be triaged.
+- [ ] **Bots messaging gateway (Telegram, etc.):** decide whether to add Hermes's messaging gateway or keep it omitted.
+- [ ] **Repository rename & release:** approve renaming the repository to Hermux after the next release (`docs/status/repo-rename.md`).
+- [ ] **Usage stats ("telemetry") activation:** add the Aptabase key so opt-in unique-user stats go live (UI and "How did you hear about us?" are built).
+- [ ] **Deploy Report a problem relay:** deploy the relay service (`relay/`).
+- [ ] **Run ChatGPT UI prompts:** run the written prompts in `docs/design/chatgpt-ui-prompts.md` to generate UI ideas.
+- [ ] **App-uninstall demo video:** record the phone-to-phone uninstall demo with the new UI.
+
+---
+
+## Needs a physical Android phone
+
+### New / unfinished device work
+- [ ] **Test & merge `redesign` → `main`:** verify the accumulated `redesign` build on a phone and merge into `main`.
+- [ ] **Live mode continuous listening:** replace Android SpeechRecognizer's per-phrase stop/restart (which causes cut-offs) with continuous on-device listening that transcribes and sends when speech stops.
+- [ ] **Live mode look & animations:** build Live mode's dedicated screen using the `redesign` glass/motion system.
+- [ ] **Read & summarize phone notifications.**
+- [ ] **On-device local model:** run a model directly on the phone (`llama.cpp` or MLC).
+- [ ] **Cactus on-device STT engine** + clearer "add an engine" flow for TTS.
+- [ ] **Clicky-style screen guidance:** highlight/point on the real screen to show where to tap.
+- [ ] **README screenshots:** full phone control, background app control, and Dynamic Island / chip states (working, "Using `<app>`", Done).
+
+### Built, awaiting real-phone confirmation (8)
+- [ ] `/yolo` still asking for approval (needs reproduction on phone to see what prompted).
+- [ ] Done chip staying until the chat is opened (reproduce if it still dismisses early).
+- [ ] Autostart onboarding step showing on phones without an Autostart setting (check vendor detection).
+- [ ] "Install all" in onboarding on a fresh install.
+- [ ] Tablet side-by-side layout and divider polish on a real tablet.
+- [ ] Reinstalling APK without in-app uninstall keeping chats/data.
+- [ ] Tapping the "Using `<app>`" chip opening the live viewer + Android 16 thumbnail check.
+- [ ] Cold launch speed timing run and model list loading feel on device.
+
+---
+
+## Blocked on upstream
+
+- [ ] **Local ↔ remote Hermes switch:** integrate official Hermes Mobile remote-connection code once released so Hermux can switch sessions between local and remote Hermes Desktop.
+
+---
+
+## Dropped / resolved by owner decision
+
+- [x] **Licence:** stays MIT (2026-11-29).
+- [x] **Meta open-source UI repo:** dropped (2026-11-29).
+- [x] **ASCII Hermux logo:** dropped (2026-11-28).

@@ -2,27 +2,31 @@
 
 **Files:** `Btw.tsx` (the sheet), `btw.ts` (side-chat state and calls), `pullbtw.ts` (the pull-up gesture).
 
-A small side chat about the open chat, in a bottom sheet, that does not interrupt the main turn. Hermux sees the conversation so far.
+Small side chats about the open chat, in a bottom sheet, that do not interrupt the main turn. Hermux sees the conversation so far. Each side chat is a tab (`BtwTab`), and each says which message of the main chat it answers from.
 
 **Over the lock screen** nothing here acts: a side sheet open when the app is shown over the lock screen closes (`onLockView` in `btw.ts` calls `closeBtw`; its exchanges stay for after the unlock), and `openBtw`, `askBtw` and `clearBtw` ask for an unlock instead ("Unlock the phone to ask on the side"), the pull-up gesture doesn't start, and `/btw` waits in the composer like any command that acts (3.4). An answer already on its way still shows.
 
-**Opens from:** typing `/btw` or `/btw <question>` in the composer (handled in `sendPrompt` in `web/src/gateway.ts` before any other slash command, so it works while Hermux is answering; the question is asked at once); or the pull-up gesture below. **Closes with:** Back, a drag down on the top strip, or a tap outside. **Source:** `web/src/components/Btw.tsx` `BtwSheet`, `web/src/btw.ts` (`openBtw`, `askBtw`, `btwDone`, `closeBtw`, `clearBtw`), `web/src/pullbtw.ts` (`installPullToBtw`).
+**Opens from:** typing `/btw` or `/btw <question>` in the composer (handled in `sendPrompt` in `web/src/gateway.ts` before any other slash command, so it works while Hermux is answering; the question is asked at once); or the pull-up gesture below. **Closes with:** Back, a drag down on the top strip, or a tap outside. **Source:** `web/src/components/Btw.tsx` `BtwSheet`, `web/src/btw.ts` (`openBtw`, `askBtw`, `btwDone`, `closeBtw`, `clearBtw`, `newBtwTab`, `pickBtwTab`, `closeBtwTab`, `lastMainMessage`, `plainLine`), `web/src/pullbtw.ts` (`installPullToBtw`).
 
 **Layout, top to bottom (sheet, 70 % of the screen height):**
 
 | Element | Looks like | Tap | Long-press / swipe | States |
 |---|---|---|---|---|
 | Title | By the way | | Drag down closes | |
-| Clear (right of the title, `btw-clear`) | A small pill button "Clear" | Asks "Clear this side chat?" in the app's own dialog (`confirmDialog`; Clear / Cancel); Clear calls `clearBtw`, which empties the side chat and leaves the sheet open | Its pointerdown is its own, so the sheet's drag-to-close doesn't take the tap | Off (dimmed) while the side chat is empty |
+| Clear (right of the title, `btw-clear`) | A small pill button "Clear" | Asks "Clear this side chat?" in the app's own dialog (`confirmDialog`; Clear / Cancel); Clear calls `clearBtw`, which empties the tab on screen (and forgets where it started) and leaves the sheet open | Its pointerdown is its own, so the sheet's drag-to-close doesn't take the tap | Off (dimmed) while the side chat is empty |
+| Tabs (`.btw-tabs`, `role="tablist"`, aria-label "Side chats") | A row of pills under the title, one per side chat (`role="tab"`, `aria-selected`), named by its first question cut to 18 characters ("New" before it has one); the one on screen is in the accent colour. At the end a round dashed "+" (aria-label "New side chat"). The row scrolls sideways when it is wider than the sheet. | A tab shows its side chat. "+" starts a new one and shows it (`newBtwTab`; an empty tab already there is shown instead of adding a second). | | At most 6 tabs (`MAX_TABS`): "+" is off at 6. |
+| Close tab (an × inside the tab on screen, aria-label "Close this side chat") | | Closes that side chat (`closeBtwTab`), after "Close this side chat?" (Close / Cancel) when it has exchanges. Its answers still on their way are dropped. | | Only on the tab on screen, and only while there are two tabs or more. |
+| From line (`.btw-from`, at the top of the list) | "From Hermux’s reply: …" or "From your message: …" with the main chat's last message with words in it, as one plain line of at most 100 characters (`plainLine`: no code blocks, Markdown marks or link targets) | | | Noted when the tab's first question goes out (`lastMainMessage`) and kept, so it says where the side chat started even after the main chat moves on; before that, it shows the main chat's last message now. Hidden when the chat has no message yet. |
 | Hint | "Ask about this chat without interrupting it. Hermux sees the conversation so far." | | | |
 | List | Each exchange: your question as a bubble on the right, the answer under it as Markdown (cards are drawn but not interactive here) | | Scrolls; the newest scrolls into view | A spinner while the answer is pending; the error text in red when it failed |
 | Input | The same rounded `.composer` box as the main chat (text area "Ask a quick question…", focused on open, and the round paper-plane send button, aria-label Send, disabled while empty), inside `.btw-input` | Send asks. Enter sends; Shift+Enter makes a new line. | | |
 
 **How it works:**
 - `askBtw` calls the gateway RPC `prompt.btw` with `{ session_id: <runtime id>, text }` and gets a `task_id`. The answer arrives later as the event `btw.complete` (handled in `gateway.ts`, which passes it to `btwDone`). A `btw.complete` that is not ours shows as a notice in the chat instead.
-- Each question sees a fresh snapshot of the main chat. The last 6 earlier side answers (those without error) travel with the question as "Earlier side questions: Q/A…" followed by "New question: …", so follow-ups make sense.
+- **Tabs.** Each tab has its own exchanges; a question carries only its own tab's earlier answers, and an answer lands in the tab that asked, whichever is on screen. `/btw <question>` is a new topic: it opens a new tab when the tab on screen already has exchanges (and there are fewer than 6), else asks in it. The pull-up gesture and `/btw` alone show the tab that was on screen. Closing the last tab empties it instead.
+- Each question sees a fresh snapshot of the main chat. The last 6 earlier side answers of its tab (those without error) travel with the question as "Earlier side questions: Q/A…" followed by "New question: …", so follow-ups make sense.
 - No answer within 180 s: the bubble shows "No answer came back." as an error. An empty answer shows "(empty answer)".
-- The mini chat is kept per chat while the app runs: reopening it on the same chat shows the earlier exchanges; opening it on another chat starts empty. Asking needs an open chat.
+- The side chats are kept per chat while the app runs: reopening the sheet on the same chat shows its tabs and earlier exchanges; opening it on another chat starts with one empty tab. Asking needs an open chat.
 - **Clear** (`clearBtw`) empties the exchanges, so the next question goes out with no "Earlier side questions". That is the whole reset: Hermes keeps nothing of the side chat between questions (each one is a fresh snapshot of the main chat; the plugin only remembers the turn ids to label the background work). An answer still on its way when Clear is pressed is dropped when it arrives: its task id stays known, so `btwDone` swallows it instead of showing it in the main chat.
 
 #### Pull-up gesture (`web/src/pullbtw.ts`)

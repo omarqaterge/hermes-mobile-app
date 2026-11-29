@@ -167,12 +167,12 @@ module.exports = async t => {
     check(['Auto for all chats', 'Confirm approvals with fingerprint', 'Allow banking, payment, password and 2FA apps', 'Keep a diagnostic log', 'Delete the diagnostic log'].every(r => aRows.includes(r)), `access & privacy: the approval, background app and diagnostic log rows moved here (${aRows.join(', ')})`)
     await back(p)
     await settingsPage(p, 'About & help')
-    await p.locator('.set-row', { hasText: 'Hermux agent' }).waitFor({ timeout: 5000 })
+    await p.locator('.set-row', { hasText: 'Hermes agent' }).waitFor({ timeout: 5000 })
     const bHeads = (await p.locator('.screen .set-heading').allInnerTexts()).map(h => h.toLowerCase())
     const bRows = await p.locator('.screen .set-row .set-title').allInnerTexts()
     check(JSON.stringify(bHeads) === '["updates","help","versions","developer","danger zone"]', `about & help: Updates, Help, Versions, Developer, then Uninstall last (${bHeads.join(' | ')})`)
     const at = r => bRows.findIndex(x => x.startsWith(r))
-    check(['App', 'Check for updates', 'Report a problem', 'Setup check', 'Status', 'Reconnect / start Hermux', 'Hermux agent', 'Last start-up'].every(r => at(r) >= 0) && bRows[bRows.length - 1] === 'Uninstall Hermux', `about & help: the update, help, version and developer rows moved here, Uninstall Hermux last (${bRows.join(', ')})`)
+    check(['App', 'Check for updates', 'Report a problem', 'Setup check', 'Status', 'Reconnect / start Hermux', 'Hermes agent', 'Last start-up'].every(r => at(r) >= 0) && bRows[bRows.length - 1] === 'Uninstall Hermux', `about & help: the update, help, version and developer rows moved here, Uninstall Hermux last (${bRows.join(', ')})`)
     check((await p.locator('.screen .set-row', { hasText: 'Uninstall Hermux' }).locator('.set-title.danger').count()) === 1, 'about & help: Uninstall Hermux is red')
     await back(p)
     await settingsPage(p, 'Behaviour')
@@ -481,6 +481,41 @@ module.exports = async t => {
     await p.waitForFunction(() => document.querySelector('.screen')?.innerText.includes('(120% here)'), null, { timeout: 3000 }).catch(() => {})
     const afterPicked = { scale: await scaleOf(), foot: (await p.locator('.screen').innerText()).includes('Phone default follows your phone’s font size (120% here).') }
     check(Math.abs(afterPicked.scale - 1.1) < 0.001 && afterPicked.foot, `text size: with 110% picked, a live phone font-size change updates only the footer (${JSON.stringify(afterPicked)})`)
+    await p.close()
+  }
+
+  // ── the settings search also finds what the running Hermes has: connectors, providers, config options, skills, bots ──
+  {
+    const p = await browser.newPage({ viewport: { width: 375, height: 812 } })
+    await p.goto(WEB + '/')
+    await p.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+    await p.getByRole('button', { name: /^Sessions/ }).click()
+    await p.getByRole('button', { name: 'Settings' }).click()
+    const box = p.getByRole('textbox', { name: 'Search settings' })
+    await box.waitFor({ timeout: 5000 })
+    const result = (title, where) => p.locator('.set-row', { hasText: where }).filter({ has: p.getByText(title, { exact: true }) }).first()
+    const finds = async (q, title, where) => {
+      await box.fill(q)
+      return result(title, where).waitFor({ timeout: 4000 }).then(() => true, () => false)
+    }
+    check(await finds('files', 'files', 'Connectors → Apps and services (MCP)'), 'settings search: finds a connected MCP server by its name')
+    check(await finds('timezone', 'timezone', 'Advanced settings → general'), 'settings search: finds an Advanced settings option by its config name')
+    check(await finds('openrouter', 'OpenRouter', 'Models → Add a provider'), 'settings search: finds a provider')
+    check(await finds('default', 'default', 'Bots'), 'settings search: finds a bot')
+    // A config option opens Advanced settings with it in that page's search box.
+    await box.fill('approvals.mode')
+    await result('approvals.mode', 'Advanced settings').click()
+    const adv = p.getByPlaceholder(/^Search \d* ?settings$/)
+    await adv.waitFor({ timeout: 4000 }).catch(() => {})
+    check((await adv.inputValue().catch(() => '')) === 'approvals.mode', `settings search: an option opens Advanced settings searching for it (${await adv.inputValue().catch(() => 'no box')})`)
+    await p.evaluate(() => window.hermesBack())
+    // A server opens Connectors.
+    await box.waitFor({ timeout: 3000 })
+    await box.fill('files')
+    await result('files', 'Connectors → Apps and services (MCP)').click()
+    await pageTitle(p, 'Connectors').waitFor({ timeout: 4000 }).catch(() => {})
+    const title = await pageTitle(p).textContent().catch(() => '')
+    check(title === 'Connectors', `settings search: a server opens Connectors (${title})`)
     await p.close()
   }
 }

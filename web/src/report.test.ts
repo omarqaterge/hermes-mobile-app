@@ -155,7 +155,7 @@ describe('fallbackUrl', () => {
     expect(url.searchParams.get('title')).toBe('Voice stops')
     const body = url.searchParams.get('body')!
     expect(body).toContain('It stops after a second.')
-    expect(body).toContain('- App: 1.4.0\n- Android: 14\n- Hermux agent: v0.21.5')
+    expect(body).toContain('- App: 1.4.0\n- Android: 14\n- Hermes agent: v0.21.5')
   })
 
   it('stays under the link length limit by dropping the oldest log lines first', () => {
@@ -173,7 +173,7 @@ describe('fallbackUrl', () => {
     expect(url.length).toBeLessThanOrEqual(7500)
     const body = new URL(url).searchParams.get('body')!
     expect(body).toContain('didn’t fit in the link')
-    expect(body).toContain('- Hermux agent: v0.21.5')
+    expect(body).toContain('- Hermes agent: v0.21.5')
   })
 
   it('survives text cut in the middle of an emoji', () => {

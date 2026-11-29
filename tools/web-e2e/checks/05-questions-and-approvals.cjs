@@ -3,6 +3,14 @@ const { calls, rpcs, sleep, check, mock, nativeShell, setMotion, lowContrast, WE
 
 module.exports = async t => {
   const { page } = t
+  const waitFor = async (fn, ms = 5000) => {
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+      if (await fn()) return true
+      await sleep(50) // poll interval for mock call-log state
+    }
+    return Boolean(await fn())
+  }
   // ── #6 answers typed into a notification (RemoteInput → HermesService → window.hermesAnswer) ──
   await page.getByRole('button', { name: 'Close canvas' }).click()
   await page.getByPlaceholder('Message Hermux').fill('ask me')
@@ -10,14 +18,19 @@ module.exports = async t => {
   // The question is on the sheet (the clarify tool's card in the chat shows it too, from tool.start, a moment earlier, as with Hermes).
   await page.locator('.sheet').getByText('Which colour?').waitFor({ timeout: 5000 })
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('hm.lastSession') || '{}').id)
+  await page.locator('.conn-dot.ok, .conn-dot.warn').waitFor({ state: 'attached', timeout: 10000 })
   check((await page.evaluate(s => window.hermesAnswer('ask', s, 'Blue'), stored)) === 'y', 'notification answer taken by the page')
-  await sleep(400)
+  await waitFor(() => calls().some(c => c.answer === 'srv-clarify-1'), 5000)
+  await page.locator('.sheet').getByText('Which colour?').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {})
   const ans = calls().filter(c => c.answer === 'srv-clarify-1')
   check(ans.length === 1 && ans[0].result && ans[0].result.answer === 'Blue', `clarify answered with the typed text (${JSON.stringify(ans)})`)
   check((await page.locator('.sheet').getByText('Which colour?').count()) === 0, 'question sheet closes')
   check((await page.evaluate(s => window.hermesAnswer('ask', s, 'again'), stored)) === 'n', 'no open question → not taken (service offers to open the app)')
+  // answerFromNotification refuses when conn !== 'open' (dotState maps conn === 'open' to .ok / .warn).
+  await page.locator('.conn-dot.ok, .conn-dot.warn').waitFor({ timeout: 10000 })
   check((await page.evaluate(() => window.hermesAnswer('reply', 's-7', 'sent from the notification'))) === 'y', 'notification reply taken')
   await page.locator('.msg.user .bubble', { hasText: 'sent from the notification' }).waitFor({ timeout: 5000 })
+  await waitFor(() => rpcs('prompt.submit').some(r => r.params.text === 'sent from the notification'), 5000)
   const rs = rpcs('prompt.submit').pop()
   check(rs && rs.params.text === 'sent from the notification' && rs.params.session_id === 'rt-s-7', `reply goes to its own chat (${JSON.stringify(rs && rs.params)})`)
 
@@ -42,7 +55,7 @@ module.exports = async t => {
   check(true, 'several questions: Android Back steps to the previous question')
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await page.locator('.sheet').getByRole('button', { name: 'Answer' }).click()
-  await sleep(400)
+  await waitFor(() => calls().some(c => c.answer === 'srv-clarify-3'), 5000)
   const ans3 = calls().filter(c => c.answer === 'srv-clarify-3')
   check(ans3.length === 1 && JSON.stringify(ans3[0].result) === JSON.stringify({ answers: { a: 'Blue', b: 'M', c: 'none' } }), `several questions answered together (${JSON.stringify(ans3)})`)
   await page.getByPlaceholder('Message Hermux').waitFor({ timeout: 5000 })
@@ -61,7 +74,7 @@ module.exports = async t => {
   const descText = (await page.locator('.sheet .sheet-desc').textContent()) || ''
   check(/\(×20\)/.test(descText) && descText.split('[HIGH]').length === 2, `repeated finding shown once with ×20 (${descText.slice(0, 160)})`)
   await page.locator('.sheet').getByRole('button', { name: 'Allow once' }).click()
-  await sleep(400)
+  await waitFor(() => calls().some(c => c.answer === 'srv-approval-long'), 5000)
   const la = calls().filter(c => c.answer === 'srv-approval-long')
   check(la.length === 1 && la[0].result && la[0].result.choice === 'once', `long approval answered from its button (${JSON.stringify(la)})`)
 

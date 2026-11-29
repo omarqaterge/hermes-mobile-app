@@ -142,7 +142,7 @@ export interface Report {
 
 /** The issue text the GitHub page is filled with. */
 export function issueText(r: Report, note = ''): string {
-  const parts = [r.text.trim(), '', '---', '', '**Details**', '', `- App: ${r.details.app || 'unknown'}`, `- Android: ${r.details.android || 'unknown'}`, `- Hermux agent: ${r.details.hermes || 'unknown'}`]
+  const parts = [r.text.trim(), '', '---', '', '**Details**', '', `- App: ${r.details.app || 'unknown'}`, `- Android: ${r.details.android || 'unknown'}`, `- Hermes agent: ${r.details.hermes || 'unknown'}`]
   if (note) parts.push('', note)
   if (r.log) parts.push('', '<details><summary>Diagnostic log (personal details removed in the app)</summary>', '', '```text', r.log.replace(/^(\s*)(`{3,})/gm, '$1​$2'), '```', '', '</details>')
   return parts.join('\n')

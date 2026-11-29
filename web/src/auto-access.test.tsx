@@ -17,7 +17,9 @@ vi.mock('./api', () => ({
   api: (...args: unknown[]) => mocks.api(...args)
 }))
 vi.mock('./access-confirm', () => ({
-  confirmFullAccess: () => mocks.confirmFullAccess()
+  // Full access goes through the warning (and the fingerprint) mocked here; the other steps are tested in access-confirm.test.ts
+  confirmChatAccess: (_cur: string, next: string) => (next === 'full' ? mocks.confirmFullAccess() : Promise.resolve(true)),
+  confirmDefaultAccess: () => Promise.resolve(true)
 }))
 vi.mock('./gateway', () => ({
   accessOf: (a: { info?: { yolo?: boolean }; autoAccess?: boolean } | null | undefined) => (!a?.info?.yolo ? 'off' : a.autoAccess ? 'auto' : 'full'),

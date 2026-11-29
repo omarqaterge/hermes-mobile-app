@@ -11,8 +11,8 @@ diagnostic log the sheet shows), `web/src/applog.ts` (what the page itself adds 
 
 **The form** ("Report a problem"): a warning first, "Reports are public: anyone can read them on GitHub. Don't write
 anything private."; the fields Title (up to `MAX_TITLE`, 120 characters) and What happened (up to `MAX_TEXT`, 6000); a
-line naming what is sent with it ("Sent with it: app …, Android …, Hermux agent …. Nothing else about your phone.",
-from `reportDetails`: `appVersion()`, the Android version from the WebView's identification, and the Hermux agent version of
+line naming what is sent with it ("Sent with it: app …, Android …, Hermes agent …. Nothing else about your phone.",
+from `reportDetails`: `appVersion()`, the Android version from the WebView's identification, and the Hermes agent version of
 the open chat or the health check; "Nothing else about your phone, unless you include the log."); the switch
 Include diagnostic log (off every time the app starts; while on, the exact text that will be sent, put together once when switched
 on, shows below it, scrolled in a box labelled "Diagnostic log to send" with "Putting the log together…" until it is ready, and

@@ -1134,6 +1134,19 @@ textarea {
 }
 /* An empty box is one line whatever the placeholder's length and the phone's font: the placeholder ends in "…"
    instead of wrapping, so the box (measured from scrollHeight) and the bar below the chat don't grow. */
+/* Expanded by the button in its top right corner (Composer.tsx): the height is set from the room there is. The button
+   sits above the Send button, in the column right of the text, so it never covers a word. */
+.composer.expanded textarea {
+  max-height: none;
+}
+.composer .icon-btn.composer-expand {
+  position: absolute;
+  top: 4px;
+  right: 7px;
+  width: 32px;
+  height: 32px;
+  z-index: 1;
+}
 .composer textarea:placeholder-shown {
   white-space: nowrap;
   overflow: hidden;
@@ -3601,11 +3614,28 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   width: 100% !important;
 }
 
+/* "Enjoying Hermux?" (StarCard.tsx) */
+.sheet.star-card { align-items: center; text-align: center; }
+.star-card-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--surface-2); color: var(--accent); }
+.star-card-text { margin: 0; color: var(--dim); line-height: 1.45; max-width: 32em; }
+.sheet.star-card .sheet-actions { align-self: stretch; }
+
 /* /btw mini chat */
 .sheet.btw { height: 70vh; z-index: 31; }
 .btw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .btw-clear { padding: 6px 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--dim); font-size: 0.85rem; font-weight: 600; }
 .btw-clear:disabled { opacity: 0.45; }
+.btw-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; flex: none; }
+.btw-tabs::-webkit-scrollbar { display: none; }
+.btw-tab-wrap { display: flex; align-items: center; flex: none; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
+.btw-tab-wrap.on { background: var(--accent); border-color: var(--accent); }
+.btw-tab { padding: 6px 12px; color: var(--dim); font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.btw-tab-wrap.on .btw-tab { color: var(--accent-ink); padding-right: 4px; }
+.btw-tab-close { display: grid; place-items: center; width: 26px; height: 26px; margin-right: 2px; border-radius: 50%; color: var(--accent-ink); }
+.btw-tab-new { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1px dashed var(--border); color: var(--dim); }
+.btw-tab-new:disabled { opacity: 0.45; }
+/* Where the tab answers from: the main chat's last message when its first question went out. */
+.btw-from { padding: 8px 12px; border-left: 3px solid var(--accent); border-radius: 4px 12px 12px 4px; background: var(--surface-2); line-height: 1.35; }
 .btw-list { display: flex; flex-direction: column; gap: 12px; flex: 1; overflow-y: auto; }
 .btw-q { align-self: flex-end; margin-left: auto; max-width: 85%; background: var(--accent); color: var(--accent-ink); padding: 8px 12px; border-radius: 16px 16px 4px 16px; width: fit-content; }
 .btw-a { margin-top: 8px; max-width: 95%; background: var(--panel-2, rgba(127, 127, 127, 0.14)); padding: 8px 12px; border-radius: 16px 16px 16px 4px; }
@@ -4066,7 +4096,9 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
 .hs-input .sheet-input { flex: 1; min-width: 0; }
 
 /* Settings → Connectors (Connectors.tsx): the state pill on each row and a service's open form in a tool's sheet. */
-.conn-state { font-size: 0.72rem; border-radius: 999px; padding: 1px 8px; border: 1px solid currentColor; white-space: nowrap; }
+/* An inline-block, so the row's value box (.set-value, which hides what sticks out for its ellipsis) grows to hold the
+   pill's border and padding instead of cutting its bottom edge off. */
+.conn-state { display: inline-block; vertical-align: middle; line-height: 1.3; font-size: 0.72rem; border-radius: 999px; padding: 1px 8px; border: 1px solid currentColor; white-space: nowrap; }
 .conn-connected { color: var(--ok); }
 .conn-setup { color: var(--accent); }
 .conn-off { color: var(--dim); }

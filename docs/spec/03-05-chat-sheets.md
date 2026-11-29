@@ -1,6 +1,6 @@
 ### 3.5 Chat sheets
 
-All the sheets below share the `Shell` frame in `web/src/components/Sheets.tsx` (except the two menus, which are `MenuSheet`s, 3.20): a bottom sheet with a grip, a title, and content that scrolls. Dismiss with a tap outside, Android Back, or by dragging down on the top 64 px (`useSheetDrag`: closes after a 110 px drag, or a quick flick over 30 px).
+All the sheets below share the `Shell` frame in `web/src/components/Sheets.tsx` (except the two menus, which are `MenuSheet`s, 3.20): a bottom sheet with a grip, a title, and content that scrolls. Dismiss with a tap outside, Android Back, or by dragging down on the top 64 px (`useSheetDrag`, 3.20: closes after a 110 px drag, or a third of a short sheet, or a quick flick over 30 px; let go earlier, it springs back to its height; pulled up, it stretches a little and springs back).
 
 #### Model sheet
 **Opens from:** the composer's model chip (in the tray above the text box, 3.4 Tray); the Add picker's model row. **Closes with:** picking a model, tap outside, drag down, Back. **Source:** `web/src/components/Sheets.tsx` `ModelSheet`.
@@ -98,7 +98,7 @@ Read-only facts in groups (`Section` and `Row`, 3.20), in plain words: **Chat** 
 | Element | Looks like | Tap | Long-press / swipe | States (empty, loading, error, disabled) |
 |---|---|---|---|---|
 | Title | "Backend status" | | | |
-| Hero | A big dot and a headline: "Everything is working", "Connecting to Hermux…", "Hermux is offline" or "Hermux is up, with problems"; under it "Checked 12s ago · Hermux agent v<version>". | | | "Checking…" until the first check ends. |
+| Hero | A big dot and a headline: "Everything is working", "Connecting to Hermux…", "Hermux is offline" or "Hermux is up, with problems"; under it "Checked 12s ago · Hermes agent v<version>". | | | "Checking…" until the first check ends. |
 | Connection row | Value: the ping in ms, "Connected", or Offline / Connecting. Note: "Live link to Hermux on this phone", or the connection detail when not open. | | | |
 | Dashboard row | Value: OK, Degraded, Failed… or "Unreachable" with the note "Can't reach Hermux's dashboard on the phone". | | | |
 | Agents running | Number of agents running now. | | | Only when the dashboard reports it. |

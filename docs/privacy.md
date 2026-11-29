@@ -6,6 +6,8 @@ canvas documents and keys stay on the phone. What leaves it:
 - **Your model calls.** The messages of a chat go to the model provider you picked (over HTTPS), as with any agent.
 - **Tools you turn on.** Web search, MCP servers and other connectors talk to their own services when Hermux uses them.
 - **Usage stats, only if you say yes** (below).
+- **Nothing for the "Enjoying Hermux?" card.** It counts the days you used the app on the phone only; "Star on
+  GitHub" opens the repository's page in your browser when you tap it.
 - **A problem report, only when you send one** (Settings → About → Report a problem). Reports are public GitHub issues;
   they carry only what you write, the app, Android and Hermux versions, and the scrubbed app log or a screenshot if you
   add them.
