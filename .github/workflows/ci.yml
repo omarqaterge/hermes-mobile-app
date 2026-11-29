@@ -195,6 +195,7 @@ jobs:
       - run: python3 tools/test_local_clients.py
       - run: python3 tools/test_sent_counts.py
       - run: python3 tools/test_google_workspace.py
+      - run: python3 tools/test_default_skills.py
       - run: node --test relay/report/worker.test.js
 
   # Required by the main ruleset; a job skipped by its `if` counts as passed there.
