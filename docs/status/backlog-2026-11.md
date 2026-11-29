@@ -47,9 +47,9 @@
 
 ## Open PRs to review / land
 
-- [ ] PR #242 (`redesign`): Check a scheduled job's stored schedule when the save reply shows none (F3 follow-up) — CI green, mergeable
-- [ ] PR #243 (`redesign`): Keep another tab's canvas edit when one document's save fails (F11 follow-up) — CI green, mergeable
-- [ ] PR #241 (`redesign`): Release microphone on screen navigation and keep phone-data HTML/image guards (F2) — CI green, needs conflict resolution against `redesign`
+- [x] PR #242 (`redesign`): Check a scheduled job's stored schedule when the save reply shows none (F3 follow-up) — merged
+- [x] PR #243 (`redesign`): Keep another tab's canvas edit when one document's save fails (F11 follow-up) — merged
+- [x] PR #241 (`redesign`): Release microphone on screen navigation and keep phone-data HTML/image guards (F2) — conflict resolved & merged
 - [ ] PR #219 (`main`): Lock screen checks slash commands first; approval confirmation per live session — mergeable (owner review for `main`)
 - [ ] PR #4 (`main`, external): `docs: add trust boundary overview` — conflicting (owner decision)
 
@@ -58,7 +58,7 @@
 ## Ready to work on without a phone
 
 ### Quick / contained items
-- [ ] **Prompt cache (Claude) setting:** review why it's exposed, default to Automatic, and move into Advanced settings (or simplify).
+- [x] **Prompt cache (Claude) setting:** moved out of Behaviour → Replies into Advanced settings (`prompt_caching.cache_ttl`, keeping Hermes's own default).
 - [ ] **Clickable links in tool output & canvas:** replies are done; check and fix links in tool output and canvas views.
 - [ ] **Default skills:** review and configure which skills are enabled/disabled by default.
 - [ ] **Settings & toggles audit:** verify every setting and switch in Settings is wired up and actually functional.
