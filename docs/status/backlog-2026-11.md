@@ -59,7 +59,7 @@
 
 ### Quick / contained items
 - [x] **Prompt cache (Claude) setting:** moved out of Behaviour → Replies into Advanced settings (`prompt_caching.cache_ttl`, keeping Hermes's own default).
-- [ ] **Clickable links in tool output & canvas:** replies are done; check and fix links in tool output and canvas views.
+- [x] **Clickable links in tool output & canvas:** verified tool output, diffs, Markdown/HTML/plain-text canvas already open externally, and added clickable links for CSV canvas tables, tool-card task steps, and `/btw` questions.
 - [ ] **Default skills:** review and configure which skills are enabled/disabled by default.
 - [ ] **Settings & toggles audit:** verify every setting and switch in Settings is wired up and actually functional.
 - [ ] **Security scan (`hermes-security`):** run the scan and address any findings.
