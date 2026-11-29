@@ -169,6 +169,8 @@ module.exports = async t => {
   check(await np.locator('.live-bar').count() === 1, 'live mode still on before switching')
   await np.evaluate(() => window.hermesOpenSession('s-6'))
   await np.locator('.live-bar').waitFor({ state: 'detached', timeout: 5000 }).then(() => check(true, 'opening another chat ends live mode'), () => check(false, 'opening another chat ends live mode'))
+  // Live mode stops synchronously before session.resume answers and reports the chat seen; wait for that report.
+  await np.waitForFunction(() => (window.__seen || []).slice(-1)[0] === 's-6', null, { timeout: 5000 }).catch(() => {})
   check(await np.evaluate(() => (window.__seen || []).slice(-1)[0] === 's-6'), 'opened chat reported on screen')
 
 
