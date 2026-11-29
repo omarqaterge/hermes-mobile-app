@@ -4,6 +4,7 @@ import { useBackHandler } from '../backstack'
 import { haptic } from '../bridge'
 import { confirmDialog } from '../dialog'
 import { useSheetDrag } from './useSheetDrag'
+import { Linked } from './Linked'
 import { Markdown } from './Markdown'
 import { useTainted } from '../phone-data-taint'
 import { Spinner } from './Spinner'
@@ -84,7 +85,7 @@ function Inner({ msgs, tabs, at }: { msgs: ReturnType<typeof useBtw>['msgs']; ta
           )}
           {msgs.map(m => (
             <div key={m.id}>
-              <div className="btw-q">{m.q}</div>
+              <div className="btw-q"><Linked text={m.q} /></div>
               <div className={`btw-a${m.error ? ' err' : ''}`}>{m.a === null ? <Spinner small /> : <Markdown text={m.a} guard={tainted} />}</div>
             </div>
           ))}

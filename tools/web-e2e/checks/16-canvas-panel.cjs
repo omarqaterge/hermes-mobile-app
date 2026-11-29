@@ -754,4 +754,31 @@ module.exports = async t => {
     check(redScrolls.length > 0 && redScrolls.every(b => b !== 'smooth'), `canvas tab strip: reduced motion scrolls the strip without smooth motion (${JSON.stringify(redScrolls)})`)
     await fp.close()
   }
+
+  // ── Clickable links in canvas CSV tables open outside via openExternal ──
+  {
+    const { MOCK } = require('../lib.cjs')
+    const created = await fetch(MOCK + '/api/plugins/hermes-mobile/canvas/doc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session: 's-panel', title: 'Links CSV', type: 'csv', content: 'Name,Site\nDocs,https://example.com/csv-link' })
+    }).then(r => r.json())
+    const lp = await browser.newPage({ viewport: { width: 375, height: 812 } })
+    lp.on('pageerror', e => { console.log('PAGEERROR (canvas links)', e.message); fail() })
+    await lp.addInitScript(() => localStorage.setItem('hm.lastSession', JSON.stringify({ id: 's-panel', profile: 'default' })))
+    await lp.goto(WEB + '/')
+    await lp.locator('.msg.assistant').first().waitFor({ timeout: 15000 })
+    await lp.getByRole('button', { name: 'Canvas' }).first().click()
+    const panel = lp.locator('.canvas-panel')
+    await panel.waitFor({ timeout: 5000 })
+    await lp.evaluate(() => { window.__opened = []; window.__realOpen = window.open; window.open = u => { window.__opened.push(String(u)); return null } })
+    await panel.getByRole('button', { name: 'Links CSV', exact: true }).click()
+    const csvLink = panel.locator('td a.auto-link', { hasText: 'https://example.com/csv-link' })
+    await csvLink.waitFor({ timeout: 5000 }).then(() => check(true, 'canvas csv: a web address in a table cell is a link'), () => check(false, 'canvas csv: a web address in a table cell is a link'))
+    await csvLink.click()
+    await lp.waitForFunction(() => (window.__opened || []).includes('https://example.com/csv-link'), null, { timeout: 3000 }).catch(() => {})
+    check((await lp.evaluate(() => window.__opened || [])).includes('https://example.com/csv-link'), 'canvas csv: tapping a cell link opens it outside')
+    await lp.close()
+    await fetch(`${MOCK}/api/plugins/hermes-mobile/canvas/doc?session=s-panel&id=${encodeURIComponent(created.id)}`, { method: 'DELETE' })
+  }
 }

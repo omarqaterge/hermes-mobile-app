@@ -741,4 +741,13 @@ describe('DocView code/json Canvas button suppression', () => {
     const mdBtns = [...host.querySelectorAll('.codeblock-bar button')].map(b => b.textContent?.trim())
     expect(mdBtns).toEqual(['Wrap', 'Canvas', 'Copy'])
   })
+
+  it('renders web addresses in CSV canvas tables as clickable auto-links', async () => {
+    await act(async () => {
+      root.render(<DocView type="csv" title="Links" text={'Name,Site\nDocs,https://example.com/csv-cell'} network={false} />)
+    })
+    const link = host.querySelector('td a.auto-link') as HTMLAnchorElement | null
+    expect(link?.getAttribute('href')).toBe('https://example.com/csv-cell')
+    expect(link?.textContent).toBe('https://example.com/csv-cell')
+  })
 })

@@ -125,7 +125,7 @@ export const ToolCard = memo(function ToolCard({ item, live = false }: { item: E
             <ul className="tool-steps">
               {steps.map((t, i) => (
                 <li key={i} className={`todo-${t.status}`}>
-                  <span className="step-mark"><Icon n={stepMark(t.status)} label={stepWord(t.status)} /></span> {t.content}
+                  <span className="step-mark"><Icon n={stepMark(t.status)} label={stepWord(t.status)} /></span> {T(t.content)}
                 </li>
               ))}
             </ul>

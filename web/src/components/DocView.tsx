@@ -22,11 +22,11 @@ function CsvTable({ text }: { text: string }) {
     <div className="table-wrap">
       <table>
         <thead>
-          <tr>{head.map((h, i) => <th key={i}>{h}</th>)}</tr>
+          <tr>{head.map((h, i) => <th key={i}><Linked text={h} /></th>)}</tr>
         </thead>
         <tbody>
           {body.map((r, i) => (
-            <tr key={i}>{head.map((_, j) => <td key={j}>{r[j] ?? ''}</td>)}</tr>
+            <tr key={i}>{head.map((_, j) => <td key={j}><Linked text={r[j] ?? ''} /></td>)}</tr>
           ))}
         </tbody>
       </table>
