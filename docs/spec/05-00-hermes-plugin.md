@@ -19,6 +19,7 @@ Source folder: `hermes-plugin/hermes-mobile/`. `phone/install.sh` copies it to `
 | `chat_search.py` | The `find_chats` tool, the leftover-upload cleanup used by `POST /cleanup`, and the profile list over every `state.db`. |
 | `checkpoints.py` | Per-chat file checkpoints: ledger, listing, diff, restore, git speed-up shim, daily maintenance. |
 | `claude_login.py` | In-app Claude sign-in (two-step PKCE login) behind `/claude-login/*`. |
+| `default_skills.py` | One-time phone defaults (`seed_if_on_phone`, `seed_default_disabled`): disables bundled desktop/macOS-only Hermes skills (`DESKTOP_ONLY_SKILLS`) in the profile's `config.yaml` once per profile when running on a phone (`on_phone`), guarded by `mobile/.default-skills-v1` so user re-enables stay. |
 | `google_workspace.py` | Google Workspace sign-in behind `/google*`: runs Hermes's `google-workspace` skill script for the profile (5.4). |
 | `gallery.py` | The canvas gallery: every chat's canvas documents (and old Library items) in one searchable list. |
 | `cron_ticker.py` | The cron ticker, run by the supervisor's `cron-ticker` loop rather than loaded by Hermes; it ships here so every plugin update brings it along. See 6.1. |

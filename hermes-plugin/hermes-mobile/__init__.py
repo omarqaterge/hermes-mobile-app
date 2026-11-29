@@ -2083,6 +2083,11 @@ def _checkpoints():
     return _load("hm_checkpoints", "checkpoints.py")
 
 
+def _default_skills():
+    """One-time phone defaults for disabling desktop-only bundled skills."""
+    return _load("hm_default_skills", "default_skills.py")
+
+
 _CANVAS_PROMPT = (
     "The user talks to you in a phone app that has a CANVAS: a panel next to the chat where they read, edit and keep "
     "documents. When the user asks you to build, make or write something (an essay, notes, a plan, a report, a code "
@@ -2156,6 +2161,11 @@ def register(ctx):
     except Exception as e:
         _dbg(f"checkpoint git shim not installed: {type(e).__name__}: {e}")
         _event("plugin", "not_registered", what="checkpoint_git_shim", error=type(e).__name__)
+    try:
+        _default_skills().seed_if_on_phone()
+    except Exception as e:
+        _dbg(f"default skills not seeded: {type(e).__name__}: {e}")
+        _event("plugin", "not_registered", what="default_skills", error=type(e).__name__)
     try:
         c = _canvas()
         ctx.register_tool(name="canvas", toolset="canvas", schema=c.TOOL_SCHEMA, handler=c.tool_handler,

@@ -60,7 +60,7 @@
 ### Quick / contained items
 - [x] **Prompt cache (Claude) setting:** moved out of Behaviour → Replies into Advanced settings (`prompt_caching.cache_ttl`, keeping Hermes's own default).
 - [x] **Clickable links in tool output & canvas:** verified tool output, diffs, Markdown/HTML/plain-text canvas already open externally, and added clickable links for CSV canvas tables, tool-card task steps, and `/btw` questions.
-- [ ] **Default skills:** review and configure which skills are enabled/disabled by default.
+- [x] **Default skills:** disabled the 6 desktop/macOS-only bundled Hermes skills (`apple-notes`, `apple-reminders`, `computer-use`, `findmy`, `imessage`, `inspecting-hermes-desktop-dom`) once per profile on phone installs (`default_skills.py`), preserving user overrides via `mobile/.default-skills-v1`.
 - [x] **Settings & toggles audit:** audited every switch across Settings (Access & privacy, Appearance, Behaviour, Advanced settings, Voice, Notifications, Connectors, Models, Diagnostics, Stats, Uninstall); all are wired and functional. Fixed a bug in Advanced settings (`ConfigTab`) where a failed boolean save did not revert the optimistic switch flip.
 - [ ] **Security scan (`hermes-security`):** run the scan and address any findings.
 - [ ] **README rewrite:** update README to highlight new capabilities and architecture for a future employer.
