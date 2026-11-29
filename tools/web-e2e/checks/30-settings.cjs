@@ -518,4 +518,37 @@ module.exports = async t => {
     check(title === 'Connectors', `settings search: a server opens Connectors (${title})`)
     await p.close()
   }
+
+  // ── Advanced settings: a failed save on a boolean switch reverts it instead of staying flipped ──
+  {
+    const p = await browser.newPage({ viewport: { width: 375, height: 812 } })
+    await p.route('**/__api/api/config/schema*', async route => {
+      const r = await route.fetch()
+      const data = await r.json()
+      data.fields['checkpoints.enabled'] = { type: 'boolean', description: 'Snapshot files', category: 'checkpoints' }
+      if (!data.category_order.includes('checkpoints')) data.category_order.push('checkpoints')
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) })
+    })
+    await p.route('**/__api/api/config?*', async route => {
+      if (route.request().method() === 'PUT') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'Mock save failure' }) })
+      return route.continue()
+    })
+    await p.goto(WEB + '/')
+    await p.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+    await p.getByRole('button', { name: /^Sessions/ }).click()
+    await p.getByRole('button', { name: 'Settings' }).click()
+    await settingsPage(p, 'Behaviour')
+    await p.getByRole('button', { name: /^Advanced settings/ }).click()
+    const adv = p.getByPlaceholder(/^Search \d* ?settings$/)
+    await adv.waitFor({ timeout: 5000 })
+    await adv.fill('checkpoints.enabled')
+    const sw = p.locator('.set-row', { hasText: 'checkpoints.enabled' }).getByRole('switch')
+    await sw.waitFor({ timeout: 5000 })
+    check((await sw.getAttribute('aria-checked')) === 'false', 'advanced settings: boolean switch starts off')
+    await sw.click()
+    await p.locator('.toast', { hasText: /Mock save failure/ }).waitFor({ timeout: 5000 }).catch(() => {})
+    await p.waitForFunction(() => document.querySelector('.set-row button[role="switch"]')?.getAttribute('aria-checked') === 'false', null, { timeout: 5000 }).catch(() => {})
+    check((await sw.getAttribute('aria-checked')) === 'false', 'advanced settings: boolean switch reverts when saving fails')
+    await p.close()
+  }
 }
