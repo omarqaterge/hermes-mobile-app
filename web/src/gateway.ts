@@ -2359,6 +2359,10 @@ export async function retryTurn(itemId: string): Promise<void> {
 
 /** Fork the chat into a new session holding everything up to the end of this turn, and open it. */
 export async function branchAt(itemId: string): Promise<void> {
+  if (lockView()) {
+    askUnlock('Unlock the phone to branch a chat')
+    return
+  }
   const a = getState().active
   if (!a) return
   if (a.running) throw new Error('Wait for the current reply to finish')

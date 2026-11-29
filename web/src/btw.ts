@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { rpc, errText } from './gateway'
 import { askUnlock, lockView, onLockView } from './lockview'
-import { getState } from './store'
+import { getState, subscribe as subscribeStore } from './store'
 
 /** A /btw side chat: questions about the open chat that run on a snapshot of it, detached from the main turn. */
 export interface BtwMsg {
@@ -137,6 +137,18 @@ onLockView(() => {
   if (lockView() && state.open) closeBtw()
 })
 
+// Switching chats (including tapping a `hermes-chat:` link inside `/btw` or opening a notification) closes the side
+// sheet and drops the previous chat's tabs, so one chat's answers never render under another chat's taint state or ride
+// along as `Earlier side questions` into an untainted chat.
+subscribeStore(() => {
+  const s = getState()
+  const sid = s.active?.runtimeId || ''
+  if (state.session && (s.opening || sid !== state.session)) {
+    const t = newTab()
+    set({ open: false, session: '', tabs: [t], at: 0 })
+  }
+})
+
 /**
  * Empty the side chat: its exchanges go, so the next question carries no earlier side answers. Hermes keeps nothing
  * of it between questions (each one runs on a fresh snapshot), so this is the whole reset. Answers still on their
@@ -149,10 +161,13 @@ export function clearBtw(): void {
 }
 
 export async function askBtw(question: string): Promise<void> {
-  const a = getState().active
+  const s = getState()
+  const a = s.active
   const q = question.trim()
-  if (!a || !q) return
+  if (!a || !q || s.opening) return
   if (lockView()) return askUnlock('Unlock the phone to ask on the side')
+  if (state.session && a.runtimeId !== state.session) return
+  if (!state.session) set({ session: a.runtimeId })
   const id = `btw${++seq}`
   const tab = state.tabs[state.at]
   if (!tab) return

@@ -1039,10 +1039,31 @@ for code in ("import os\nopen(os.path.expanduser('~/.bashrc'), 'a').write('x')",
              "import os\ngetattr(os, 'rem' + 'ove')(p)", "import os\nos.__dict__['remove'](p)", "from os import *\nremove(p)",
              "import tarfile\ntarfile.open('a.tar').extractall('/')", "print(open('/root/.bashrc').read())", "import os\nos.listdir(os.path.expanduser('~/.termux'))",
              "this is not python: os.unlink(x", "import os\nm = os\nm.remove(p)", "import sys\nsys.modules['os'].remove(p)",
-             "from shutil import move\nmove(a, b)", "from os import remove\nf = [remove]\nf[0](p)", "import io\nio.FileIO(p, 'w')"):
+             "from shutil import move\nmove(a, b)", "from os import remove\nf = [remove]\nf[0](p)", "import io\nio.FileIO(p, 'w')",
+             # security audit: Path-bound variables, Path destination args, from io import FileIO, stdlib file writers
+             "from pathlib import Path\np = Path(dyn)\np.open('w').write('x')",
+             "from pathlib import Path\np = Path(dyn)\nq = p\nq.replace('x')",
+             "from pathlib import Path\nPath('/tmp/a').replace(dyn_dst)",
+             "from pathlib import Path\nPath('/tmp/a').rename(dyn_dst)",
+             "from pathlib import Path\nPath('/tmp/a').symlink_to(dyn_dst)",
+             "from io import FileIO\nFileIO(dyn, 'w').write(b'x')",
+             "import logging\nlogging.FileHandler(dyn)",
+             "from logging.handlers import RotatingFileHandler\nRotatingFileHandler(dyn)",
+             "import logging\nlogging.basicConfig(filename=dyn)",
+             "import sqlite3\nsqlite3.connect(dyn)",
+             "import gzip\ngzip.open(dyn, 'wb').write(b'x')",
+             "import zipfile\nzipfile.ZipFile(dyn, 'w')",
+             "import dbm\ndbm.open(dyn, 'c')",
+             "import shelve\nshelve.open(dyn)",
+             "import tempfile\ntempfile.NamedTemporaryFile(dir=dyn)"):
     check(f"execute_code asks: {code!r}", asks("execute_code", {"code": code}, "wg-chat"))
 for code in ("print(1)", "open('/tmp/x', 'w').write('a')", "import json\nprint(json.dumps({}))", "open(p).read()", "with open(p) as f:\n    print(f.read())",
              "s = 'a'.replace('a', 'b')\nt = s.replace('b', 'c')", "items = [1]\nitems.remove(1)", "from pathlib import Path\nPath('out.txt').write_text('x')",
+             "from pathlib import Path\nPath('/tmp/a').replace('/tmp/b')",
+             "import gzip\ngzip.open(dyn, 'rb').read()",
+             "import sqlite3\nsqlite3.connect(':memory:')",
+             "import tempfile\ntempfile.NamedTemporaryFile()",
+             "import logging\nlogging.basicConfig(level=logging.INFO)",
              "import os\nos.makedirs('build', exist_ok=True)", "import shutil\nprint(shutil.which('git'))", "import os\nprint(os.path.exists(p))"):
     check(f"execute_code left alone: {code!r}", not asks("execute_code", {"code": code}, "wg-chat"))
 check("the writer lists are gone", not hasattr(pt, "_WRITERS") and not hasattr(pt, "_CODE_WRITES"))

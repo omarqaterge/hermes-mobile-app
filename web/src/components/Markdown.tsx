@@ -53,16 +53,30 @@ function getMermaid() {
   return mermaidReady
 }
 
-// A Mermaid diagram can draw an image from an address (`img:` shapes, <img> in a label) and fetches it while it draws, with
-// no tap. So a diagram that would load an image (an `img:` shape, an <img>, a `url(`) is shown as code in every chat; one with
-// only links or addresses in its text fetches nothing and is drawn. In a chat that has read phone data the wider rule holds:
-// any image or address in the source shows it as code.
-const MERMAID_REMOTE = /\bimg\b|<\s*img|(https?:)?\/\/|\burl\s*\(|\bhref\b/i
-const MERMAID_IMAGE = /\bimg\s*:|<\s*img|\burl\s*\(/i
+// A Mermaid diagram can draw an image from an address (`img:` shapes, <img>/<image>, CSS @import/url()/image-set()/src()
+// or CSS hex escapes like `u\72l(`) and fetches it while it draws, with no tap. So a diagram that could fetch is shown as
+// code in every chat; one with only links or addresses in its text fetches nothing and is drawn. In a chat that has read
+// phone data the wider rule holds: any image or address in the source shows it as code.
+const MERMAID_REMOTE = /\bimg\b|<\s*img|<\s*image\b|(https?:)?\/\/|\b(?:url|image-set|src|cross-fade)\s*\(|\bhref\b|@import|\\[0-9a-f]/i
+const MERMAID_IMAGE = /\bimg\s*:|<\s*img|<\s*image\b|\b(?:url|image-set|src|cross-fade)\s*\(|@import|\\[0-9a-f]/i
+
+export const mermaidHeld = (code: string, guarded: boolean): boolean => (guarded ? MERMAID_REMOTE : MERMAID_IMAGE).test(code)
+
+/** Post-render defense: refuse any Mermaid SVG whose markup or `<style>` could trigger an external fetch. */
+export function mermaidSvgHasRemote(svg: string): boolean {
+  if (/<\s*(?:image|img)\b/i.test(svg)) return true
+  const styles = [...svg.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join('\n')
+  if (/@import|\\[0-9a-f]|\b(?:image-set|src|cross-fade)\s*\(/i.test(styles)) return true
+  for (const m of styles.matchAll(/\burl\s*\(\s*(?:(['"])([^'"]*)\1|([^)]*))\)/gi)) {
+    const target = (m[2] ?? m[3] ?? '').trim()
+    if (target && !target.startsWith('#')) return true
+  }
+  return false
+}
 
 function Mermaid({ code }: { code: string }) {
   const guarded = useGuard()
-  const held = (guarded ? MERMAID_REMOTE : MERMAID_IMAGE).test(code)
+  const held = mermaidHeld(code, guarded)
   const id = `mmd-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   const [svg, setSvg] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
@@ -78,8 +92,13 @@ function Mermaid({ code }: { code: string }) {
         })
         .then(r => {
           if (alive) {
-            setSvg(r.svg)
-            setFailed(false)
+            if (mermaidSvgHasRemote(r.svg)) {
+              setSvg(null)
+              setFailed(true)
+            } else {
+              setSvg(r.svg)
+              setFailed(false)
+            }
           }
         })
         .catch(() => {

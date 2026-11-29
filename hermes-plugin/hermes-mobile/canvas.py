@@ -265,14 +265,24 @@ _SHELL_INIT_FILES = frozenset({
     ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout",
     ".shinit", ".cshrc", ".tcshrc", ".kshrc",
 })
-_PROTECTED_SAVE_FILES = _SHELL_INIT_FILES | frozenset({".gitconfig", ".netrc"})
+_PROTECTED_SAVE_FILES = _SHELL_INIT_FILES | frozenset({
+    ".gitconfig", ".netrc", ".vimrc", ".exrc", ".envrc", ".inputrc", ".login", ".logout",
+    "sitecustomize.py", "usercustomize.py",
+})
 _OPEN_SECRET_SEGMENTS = frozenset({".hermes-mobile", ".ssh", ".gnupg", ".aws", ".android", ".termux"})
 _OPEN_SECRET_FILES = frozenset({".netrc"})
-_SAVE_BLOCKED_SEGMENTS = _OPEN_SECRET_SEGMENTS
+_SAVE_BLOCKED_SEGMENTS = _OPEN_SECRET_SEGMENTS | frozenset({
+    "site-packages", "dist-packages", ".shortcuts", ".vim", ".oh-my-zsh",
+    ".bashrc.d", ".zshrc.d", ".profile.d",
+})
 _SAVE_BLOCKED_PAIRS = frozenset({
     (".local", "bin"),
     (".config", "git"),
     (".config", "fish"),
+    (".config", "autostart"),
+    (".config", "systemd"),
+    (".config", "environment.d"),
+    (".config", "nvim"),
 })
 _CONTAINER_ROOTFS_SEGMENTS = frozenset({"proot-distro", "chroot-distro"})
 _KERNEL_PSEUDO_ROOTS = frozenset({"proc", "sys", "dev"})
