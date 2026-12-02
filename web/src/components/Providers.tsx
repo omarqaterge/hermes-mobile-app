@@ -76,6 +76,7 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
   const needed = useRef(false) // the bot had no model when the sheet opened
 
   const changed = () => {
+    modelsChanged()
     reload()
     onChange?.()
     void loadDefaultModel(true)

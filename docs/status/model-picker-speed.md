@@ -8,7 +8,7 @@ both), while chats over the gateway still worked. Setup check found what was mis
 list was complete but still slow. Their Hermes was v0.21.6, newer than the build the app is made for
 (`web/vendor/hermes-shared/.hermes-version`), so Settings showed "Different from what this app was made for".
 
-Fixed in the web code (`web/src/modelcache.ts`, `ModelSheet` in `web/src/components/Sheets.tsx`):
+Fixed in the web code (`web/src/modelcache.ts`, `ModelSheet` in `web/src/components/Sheets.tsx`, and `ModelPicker` in `web/src/components/Settings.tsx` for Settings → Models, Bots, Fallback models and provider sheets):
 
 - The picker used to ask Hermes for the live list (`model.options` with `refresh: true`, every provider's catalog fetched
   again, after `POST /refresh-logins`) on **every** open. On a phone that is seconds of work under one Python GIL, beside
