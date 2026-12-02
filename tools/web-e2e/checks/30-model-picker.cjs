@@ -1,7 +1,7 @@
-// The chat's model picker: the list kept between opens (shown at once), the live refresh only when due or asked for,
-// one refresh at a time, an error with Try again instead of "Loading models…" forever; and Setup check offered when
-// the dashboard doesn't answer at all.
-const { WEB, rpcs, sleep, check, mock, nativeShell } = require('../lib.cjs')
+// The chat and Settings model pickers: the list kept between opens (shown at once), the live refresh only when due or
+// asked for, one refresh at a time, an error with Try again instead of "Loading models…" forever; and Setup check
+// offered when the dashboard doesn't answer at all.
+const { WEB, calls, rpcs, sleep, check, mock, nativeShell } = require('../lib.cjs')
 
 module.exports = async t => {
   const { browser } = t
@@ -113,4 +113,67 @@ module.exports = async t => {
   await sp.locator('.screen', { has: sp.locator('.topbar .title', { hasText: /^Setup check$/ }) }).locator('.back-btn').click()
   await sp.locator('.set-row', { hasText: 'Model providers' }).waitFor({ timeout: 5000 }).then(() => check(true, 'unreachable: Back from Setup check returns to Settings'), () => check(false, 'unreachable: Back from Setup check returns to Settings'))
   await sp.close()
+
+  // Settings → Default models picker: shares hm.modelOptions.v1 with the chat picker, opens at once with the kept list,
+  // refreshes only when due or on "Refresh the list", and shows LoadError + Try again on failure.
+  const dp = await browser.newPage({ viewport: { width: 375, height: 812 } })
+  const httpLive = () => calls().filter(c => c.path === '/api/model/options' && /refresh=true/.test(c.query || '')).length
+  const httpPlain = () => calls().filter(c => c.path === '/api/model/options' && !/refresh=true/.test(c.query || '')).length
+  const openSettingsPicker = async () => {
+    await dp.locator('.set-row', { hasText: 'Set one model for all bots' }).click()
+    await dp.locator('.sheet .sheet-title', { hasText: 'Model ·' }).waitFor({ timeout: 5000 })
+  }
+  const closeSettingsPicker = async () => {
+    await dp.mouse.click(187, 20)
+    await dp.locator('.sheet .sheet-title', { hasText: 'Model ·' }).waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+  }
+  await mock({ models: { mark: true, fail: false, delay: 0 } })
+  await dp.goto(WEB + '/')
+  await dp.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+  await dp.evaluate(() => localStorage.removeItem('hm.modelOptions.v1'))
+  await dp.getByRole('button', { name: /^Sessions/ }).click()
+  await dp.locator('.nav-tile', { hasText: 'Settings' }).click()
+  await dp.locator('.set-row', { hasText: 'Default models' }).click()
+  await dp.locator('.set-row', { hasText: 'Set one model for all bots' }).waitFor({ timeout: 5000 })
+
+  const hLive0 = httpLive()
+  await openSettingsPicker()
+  await dp.locator('.picker-opt', { hasText: 'mock-live' }).waitFor({ timeout: 5000 }).then(() => check(true, 'settings model picker: live list arrives on first open'), () => check(false, 'settings model picker: live list arrives on first open'))
+  check(httpLive() - hLive0 === 1, `settings model picker: one live refresh on first open (${httpLive() - hLive0})`)
+  await closeSettingsPicker()
+
+  // Re-open with a slow plain read: shows kept list at once, no second live refresh within 10 minutes, plain read replaces it.
+  const hLive1 = httpLive(), hPlain1 = httpPlain()
+  await mock({ models: { delay: 1500 } })
+  await openSettingsPicker()
+  check((await dp.locator('.picker-opt', { hasText: 'mock-live' }).count()) === 1, 'settings model picker: re-open shows the kept list at once')
+  check((await dp.getByText('Loading models…').count()) === 0, 'settings model picker: no "Loading models…" when a list is kept')
+  await dp.locator('.picker-opt', { hasText: 'mock-live' }).waitFor({ state: 'detached', timeout: 5000 }).catch(() => {})
+  await mock({ models: { delay: 0 } })
+  check(httpLive() === hLive1, `settings model picker: no live refresh on re-open soon after (${httpLive() - hLive1})`)
+  check(httpPlain() - hPlain1 === 1, `settings model picker: plain read still runs on re-open (${httpPlain() - hPlain1})`)
+  check((await dp.locator('.picker-opt', { hasText: 'mock-live' }).count()) === 0 && (await dp.locator('.picker-opt', { hasText: 'mock-sonnet' }).count()) >= 1, 'settings model picker: Hermes’s answer replaces the kept list')
+
+  // Refresh the list asks for the live list now.
+  await dp.getByRole('button', { name: 'Refresh the list' }).click()
+  for (let i = 0; i < 30 && httpLive() === hLive1; i++) await sleep(100)
+  check(httpLive() - hLive1 === 1, `settings model picker: Refresh the list asks for the live list (${httpLive() - hLive1})`)
+  await dp.locator('.picker-opt', { hasText: 'mock-live' }).waitFor({ timeout: 5000 }).then(() => check(true, 'settings model picker: live list arrives on Refresh the list'), () => check(false, 'settings model picker: live list arrives on Refresh the list'))
+  await closeSettingsPicker()
+
+  // Failure with nothing kept: LoadError with Try again and Report a problem.
+  await mock({ models: { fail: true } })
+  await dp.evaluate(() => localStorage.removeItem('hm.modelOptions.v1'))
+  await openSettingsPicker()
+  const serr = dp.locator('.sheet .load-error')
+  await serr.waitFor({ timeout: 5000 }).then(() => check(true, 'settings model picker: failed load shows LoadError'), () => check(false, 'settings model picker: failed load shows LoadError'))
+  check(/model catalog unavailable/.test((await serr.textContent().catch(() => '')) || ''), 'settings model picker: error says Hermes’s reason')
+  check((await serr.getByRole('button', { name: 'Report a problem' }).count()) === 1, 'settings model picker: error offers Report a problem')
+  await mock({ models: { fail: false } })
+  await serr.getByRole('button', { name: 'Try again' }).click()
+  await dp.locator('.picker-opt', { hasText: 'mock-sonnet' }).first().waitFor({ timeout: 5000 }).then(() => check(true, 'settings model picker: Try again loads the list'), () => check(false, 'settings model picker: Try again loads the list'))
+  check((await dp.locator('.sheet .load-error').count()) === 0, 'settings model picker: error clears once the list is there')
+  await closeSettingsPicker()
+  await mock({ models: { mark: false, fail: false, delay: 0 } })
+  await dp.close()
 }

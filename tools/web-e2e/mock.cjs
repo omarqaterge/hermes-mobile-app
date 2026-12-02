@@ -453,10 +453,14 @@ const server = http.createServer((req, res) => {
       return send({ ok: true, key: b.key, config_updates: [] })
     }
     if (p === '/api/model/options') {
-      const providers = [{ slug: 'mock', name: 'Mock', authenticated: true, models: ['mock-model', 'mock-sonnet'] }]
+      if (modelsMock.fail) return send({ detail: 'model catalog unavailable' }, 503)
+      const refresh = url.searchParams.get('refresh') === 'true'
+      const list = ['mock-model', 'mock-sonnet', ...(modelsMock.mark && refresh ? ['mock-live'] : [])]
+      const providers = [{ slug: 'mock', name: 'Mock', authenticated: true, models: list }]
       if (envSet.DEEPSEEK_API_KEY) providers.push({ slug: 'deepseek', name: 'DeepSeek', authenticated: true, models: ['deepseek-chat', 'deepseek-reasoner'] })
       for (const e of endpoints) providers.push({ slug: e.id, name: e.name, authenticated: true, models: e.models })
-      return send({ model: 'mock-model', provider: 'mock', providers })
+      const answer = () => send({ model: 'mock-model', provider: 'mock', providers })
+      return modelsMock.delay && !refresh ? setTimeout(answer, modelsMock.delay) : answer()
     }
     if (p === '/api/model/set') return send({ ok: true })
     if (p === '/api/dashboard/plugins') return send([{ name: 'hermes-mobile' }, { name: 'kanban' }])

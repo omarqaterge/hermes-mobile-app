@@ -62,6 +62,23 @@ describe('model picker cache', () => {
     expect(refreshDue('default')).toBe(true)
   })
 
+  it('modelsChanged during an in-flight refresh starts a fresh one and ignores the stale result', async () => {
+    let finishOld: (r: ModelOptionsResult) => void = () => {}
+    let finishNew: (r: ModelOptionsResult) => void = () => {}
+    const oldP = liveOnce('default', () => new Promise<ModelOptionsResult>(r => (finishOld = r)))
+    expect(refreshing('default')).toBe(true)
+    modelsChanged()
+    expect(refreshing('default')).toBe(false)
+    const newP = liveOnce('default', () => new Promise<ModelOptionsResult>(r => (finishNew = r)))
+    expect(newP).not.toBe(oldP)
+    finishNew(answer(['fresh']))
+    expect((await newP).providers[0].models).toEqual(['fresh'])
+    finishOld(answer(['stale']))
+    await oldP
+    expect(cachedModels('default')?.providers[0].models).toEqual(['fresh'])
+    expect(refreshDue('default')).toBe(false)
+  })
+
   it('survives unreadable storage', () => {
     localStorage.setItem('hm.modelOptions.v1', '{not json')
     expect(cachedModels('default')).toBeNull()
