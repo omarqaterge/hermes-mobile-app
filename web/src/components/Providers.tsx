@@ -44,6 +44,7 @@ export function ProviderList({ profile, onChange, onPicked }: { profile: string;
   const waitingTermux = useRef(false)
 
   const changed = () => {
+    modelsChanged()
     reload()
     onChange?.()
     void loadDefaultModel()
