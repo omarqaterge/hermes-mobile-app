@@ -25,10 +25,7 @@ import { Icon } from './icons'
 import { Row as SetRow, Section } from './ui'
 import { LoadError } from './Screens'
 import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
-import { cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, type ModelList } from '../modelcache'
-
-/** How long the model picker's live refresh waits for the subscription-token renewal before going on without it. */
-const LOGIN_LIMIT_MS = 8000
+import { LOGIN_LIMIT_MS, cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, type ModelList } from '../modelcache'
 
 function Shell({ title, children, onClose }: { title: string; children: React.ReactNode; onClose?: () => void }) {
   const close = onClose ?? (() => setState({ sheet: null }))
