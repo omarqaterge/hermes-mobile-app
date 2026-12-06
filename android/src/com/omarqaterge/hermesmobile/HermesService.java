@@ -261,6 +261,7 @@ public class HermesService extends Service {
             ensureKey();
         } catch (LocalKey.NotSaved e) {
             // storage refused the new key: nothing uses one until a later call saves it
+            HermuxApp.log(this).event("service", "key_save_failed");
         }
         // The typed call is API 29 and the special-use type API 34; older Android uses the manifest's type.
         if (Build.VERSION.SDK_INT >= 34) startForeground(STATUS_ID, statusNotification("Ready", null, false), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
@@ -447,6 +448,28 @@ public class HermesService extends Service {
             unverifiedNotedAt.put(port + " " + why, now);
         }
         HermuxApp.log(c).event("local", "unverified", "port", port, "why", why, "side", "app");
+    }
+
+    /** The diagnostic event {@code conn token_failed why=<why>}, at most once a minute per reason. */
+    static void noteTokenError(Context c, String why) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        synchronized (unverifiedNotedAt) {
+            Long last = unverifiedNotedAt.get("token " + why);
+            if (!EventsListener.every(last == null ? -1 : last, now, 60_000L)) return;
+            unverifiedNotedAt.put("token " + why, now);
+        }
+        HermuxApp.log(c).event("conn", "token_failed", "why", why);
+    }
+
+    /** The diagnostic event {@code service key_share_failed}, at most once every 5 minutes. */
+    static void noteKeyShareFailed(Context c) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        synchronized (unverifiedNotedAt) {
+            Long last = unverifiedNotedAt.get("key_share");
+            if (!EventsListener.every(last == null ? -1 : last, now, 300_000L)) return;
+            unverifiedNotedAt.put("key_share", now);
+        }
+        HermuxApp.log(c).event("service", "key_share_failed");
     }
 
     /** A dashboard hello verified: the alert and the plugin notice go. Any thread. */
@@ -1034,6 +1057,7 @@ public class HermesService extends Service {
         // with the enforced file once the switch has begun (LocalKey.shareMode).
         boolean handed = keys(this).share(termuxRunner(this));
         keyShared = handed;
+        if (!handed) noteKeyShareFailed(this);
         return handed;
     }
 

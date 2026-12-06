@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -30,9 +31,11 @@ _NAME = re.compile(r"[a-z][a-z0-9_]{0,23}\Z")
 _VALUE = re.compile(r"[A-Za-z0-9_.:+-]{1,32}\Z")  # holds a model's name, not a sentence, a path or the common keys (40 and more)
 _LINE = re.compile(r"(\d{9,11}) ([a-z][a-z0-9_]{0,23}) ([a-z][a-z0-9_]{0,23})((?: [a-z][a-z0-9_]{0,23}=(?:\?|[A-Za-z0-9_.:+-]{1,32}))*)\Z")
 _FRAME = re.compile(r'\s+File "([^"]+)", line (\d+), in ([\w<>.]+)\s*\Z')
+# Python 3.11+ ExceptionGroup box-drawing header before a nested Traceback line ("  + Exception Group Traceback…", "    | Traceback…").
+_GROUP_TB = re.compile(r"^([ \t|+]*[|+][ ])((?:Exception Group )?Traceback \(most recent call last\):)")
 # An exception's type at the start of the line ending a traceback, by how Python names them. Anything else in that place
 # (another program's line, printed between) isn't one: "Alice: hello" must not be kept as a type.
-_ERROR_TYPE = re.compile(r"((?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception|Warning|Interrupt|Exit|Timeout|Cancelled))(?::|\s*\Z)")
+_ERROR_TYPE = re.compile(r"((?:[A-Za-z_]\w*\.)*(?:ExceptionGroup|[A-Z]\w*(?:Error|ExceptionGroup|Exception|Warning|Interrupt|Exit|Timeout|Cancelled|Disconnect|Iteration)))(?::|\s*\Z)")
 _CODE_ROOTS = ("/site-packages/", "/hermes-agent/", "/hermes-mobile/")
 _INSTALL_ROOTS = ("/root/.hermes/", "/root/.local/", "/usr/lib/", "/usr/local/lib/")  # where those folders really are
 
@@ -58,6 +61,7 @@ LOCAL_EVENTS = {
 _salt = secrets.token_hex(8)  # chat aliases mean nothing outside this process
 _rate = {"minute": 0, "count": 0, "dropped": 0}
 _pruned_at = [0.0]
+_write_lock = threading.Lock()
 
 
 def termux_home() -> Path:
@@ -147,31 +151,32 @@ def event(area: str, name: str, **fields) -> None:
             fields = local_fields(name, fields)
             if fields is None:
                 return
-        now = int(time.time())
-        minute = now // 60
-        if minute != _rate["minute"]:
-            _rate.update(minute=minute, count=0)
-        _rate["count"] += 1
-        if _rate["count"] > RATE_MAX:
-            _rate["dropped"] += 1
-            return
-        text = format_line(now, area, name, fields) + "\n"
-        if _rate["dropped"]:
-            text = format_line(now, "log", "dropped", {"count": _rate["dropped"]}) + "\n" + text
-            _rate["dropped"] = 0
-        if now - _pruned_at[0] >= 86_400:
-            _pruned_at[0] = now
-            prune(now)
-        path = log_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists() and path.stat().st_size + len(text) > MAX_BYTES:
-            os.replace(path, f"{path}.1")
-        # O_APPEND: several Hermes processes write here, each line whole.
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        try:
-            os.write(fd, text.encode())
-        finally:
-            os.close(fd)
+        with _write_lock:
+            now = int(time.time())
+            minute = now // 60
+            if minute != _rate["minute"]:
+                _rate.update(minute=minute, count=0)
+            _rate["count"] += 1
+            if _rate["count"] > RATE_MAX:
+                _rate["dropped"] += 1
+                return
+            text = format_line(now, area, name, fields) + "\n"
+            if _rate["dropped"]:
+                text = format_line(now, "log", "dropped", {"count": _rate["dropped"]}) + "\n" + text
+                _rate["dropped"] = 0
+            if now - _pruned_at[0] >= 86_400:
+                _pruned_at[0] = now
+                prune(now)
+            path = log_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists() and path.stat().st_size + len(text) > MAX_BYTES:
+                os.replace(path, f"{path}.1")
+            # O_APPEND: several Hermes processes write here, each line whole.
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                os.write(fd, text.encode())
+            finally:
+                os.close(fd)
     except Exception:
         pass
 
@@ -181,7 +186,8 @@ def prune(now=None) -> None:
     until a file happens to fill up."""
     now = now or time.time()
     path = log_path()
-    for p in (Path(f"{path}.1"), path, termux_home() / "logs" / "loop-events.log"):
+    loop_events = termux_home() / "logs" / "loop-events.log"
+    for p in (Path(f"{path}.1"), path, loop_events):
         try:
             lines = p.read_text(errors="replace").splitlines()
         except OSError:
@@ -189,10 +195,24 @@ def prune(now=None) -> None:
         keep = [l for l in lines if (m := _LINE.match(l)) and now - int(m.group(1)) <= MAX_AGE_SEC]
         if len(keep) == len(lines):
             continue
+        data = "".join(f"{l}\n" for l in keep).encode()
         try:
-            tmp = Path(f"{p}.tmp")
-            tmp.write_text("".join(f"{l}\n" for l in keep))
-            os.replace(tmp, p)
+            if p == loop_events:
+                # Rewritten in place: under chroot this runs as root while Termux's supervisor owns loop-events.log;
+                # os.replace would steal ownership and break Termux's appends.
+                fd = os.open(p, os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0))
+                try:
+                    os.write(fd, data)
+                finally:
+                    os.close(fd)
+            else:
+                tmp = Path(f"{p}.{os.getpid()}.tmp")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                try:
+                    os.write(fd, data)
+                finally:
+                    os.close(fd)
+                os.replace(tmp, p)
         except OSError:
             pass
 
@@ -220,7 +240,8 @@ def read_lines(paths, now=None) -> list:
 
 
 def _clean_frame(path: str, line: str, func: str):
-    if not path.startswith(_INSTALL_ROOTS) and not path.startswith(f"{Path.home()}/.hermes/"):
+    home = str(Path.home())
+    if not path.startswith(_INSTALL_ROOTS) and not path.startswith((f"{home}/.hermes/", f"{home}/.local/")):
         return None  # a folder of the user's can be called hermes-agent too
     for root in _CODE_ROOTS:
         at = path.find(root)
@@ -235,12 +256,25 @@ def traceback_shapes(text: str) -> list:
     """[{type, at: [frames], count}], latest last: the shape of each Python traceback in the text, nothing else."""
     found = {}
     frames = None
-    for line in text.splitlines():
-        if line.startswith("Traceback (most recent call last):"):
-            frames = []
+    group_cut = 0  # prefix width of an ExceptionGroup box ("  | ", "    | "), 0 for ordinary tracebacks
+    for raw in text.splitlines():
+        if raw.startswith("Traceback (most recent call last):"):
+            frames, group_cut = [], 0
+            continue
+        gm = _GROUP_TB.match(raw)
+        if gm:
+            frames, group_cut = [], len(gm.group(1))
             continue
         if frames is None:
             continue
+        line = raw
+        if group_cut:
+            if len(raw) >= group_cut and raw[group_cut - 2] in ("|", "+") and raw[group_cut - 1] == " ":
+                line = raw[group_cut:]
+            else:
+                # Reached the end border ("  +---") or left the group box without an exception line.
+                frames, group_cut = None, 0
+                continue
         if line[:1] in (" ", "\t"):
             m = _FRAME.match(line)
             if m:
@@ -257,7 +291,7 @@ def traceback_shapes(text: str) -> list:
         item = found.pop((kind, at), {"type": kind, "at": list(at), "count": 0})
         item["count"] += 1
         found[(kind, at)] = item  # re-added: the order is by the latest time it happened
-        frames = None
+        frames, group_cut = None, 0
     return list(found.values())
 
 
@@ -297,13 +331,32 @@ def services() -> list:
 
 
 def crashes() -> list:
-    """The traceback shapes of the service logs, with the service's name."""
+    """The traceback shapes of the service logs, with the service's name. Keeps up to MAX_TRACES in all without letting
+    later loops (cron-ticker, memory-sync) evict dashboard crashes."""
     logs = termux_home() / "logs"
-    out = []
+    by_service = []
     for name in LOOPS:
-        for t in traceback_shapes(_tail(logs / f"{name}.log", TRACE_TAIL_BYTES)):
-            out.append({"service": name, **t})
-    return out[-MAX_TRACES:]
+        items = [{"service": name, **t} for t in traceback_shapes(_tail(logs / f"{name}.log", TRACE_TAIL_BYTES))]
+        if items:
+            by_service.append(items)
+    if sum(len(x) for x in by_service) <= MAX_TRACES:
+        return [item for group in by_service for item in group]
+    # Round-robin from the newest end of each service so every failing service stays visible (dashboard first).
+    take = [0] * len(by_service)
+    left = MAX_TRACES
+    while left > 0:
+        progressed = False
+        for i, group in enumerate(by_service):
+            if take[i] < len(group) and left > 0:
+                take[i] += 1
+                left -= 1
+                progressed = True
+        if not progressed:
+            break
+    out = []
+    for group, n in zip(by_service, take):
+        out.extend(group[-n:])
+    return out
 
 
 def facts(plugin_stamp: int = 0) -> dict:
@@ -335,19 +388,22 @@ def snapshot(plugin_stamp: int = 0) -> dict:
 
 
 def clear() -> None:
-    """Deletes the log, and empties the service logs the crash shapes come from. A service still writing to one carries
-    on at its new end: they are opened for appending."""
-    path = log_path()
-    for p in (path, Path(f"{path}.1"), termux_home() / "logs" / "loop-events.log"):
-        try:
-            p.unlink()
-        except OSError:
-            pass
-    for name in LOOPS:
-        try:
-            os.truncate(termux_home() / "logs" / f"{name}.log", 0)
-        except OSError:
-            pass
+    """Deletes the log, and empties the service logs and loop-events log in place. Keeping the files preserves ownership
+    under chroot and lets running services (and cron_ticker, which opens loop-events.log without O_CREAT) keep appending."""
+    with _write_lock:
+        _rate["count"] = 0
+        _rate["dropped"] = 0
+        path = log_path()
+        for p in (path, Path(f"{path}.1")):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        for p in [termux_home() / "logs" / "loop-events.log", *(termux_home() / "logs" / f"{name}.log" for name in LOOPS)]:
+            try:
+                os.truncate(p, 0)
+            except OSError:
+                pass
 
 
 def set_enabled(on: bool) -> None:

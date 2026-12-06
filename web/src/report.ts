@@ -151,19 +151,91 @@ export function issueText(r: Report, note = ''): string {
 const newIssue = (title: string, body: string) =>
   `https://github.com/${REPORT_REPO}/issues/new?title=${encodeURIComponent(wellFormed(title))}&body=${encodeURIComponent(wellFormed(body))}`
 const CUT = '_(Cut: the rest didn’t fit in the link.)_'
+const EVENT_LINE = /^\d\d-\d\d \d\d:\d\d:\d\d /
 
-/** GitHub's new-issue page filled with the report, under MAX_FALLBACK_URL: the log's oldest lines go first, then
- *  the end of the text. */
+interface LogSection {
+  header: string
+  summary: string[]
+  events: string[]
+}
+
+function parseLogSections(log: string): LogSection[] | null {
+  const lines = log.split('\n')
+  if (!lines.some(l => l.startsWith('# '))) return null
+  const out: LogSection[] = []
+  let cur: LogSection | null = null
+  for (const line of lines) {
+    if (line.startsWith('# ')) {
+      cur = { header: line, summary: [], events: [] }
+      out.push(cur)
+    } else if (cur && line) {
+      if (EVENT_LINE.test(line)) cur.events.push(line)
+      else cur.summary.push(line)
+    }
+  }
+  return out
+}
+
+const renderLogSections = (sections: LogSection[]): string =>
+  sections
+    .filter(s => s.summary.length || s.events.length)
+    .map(s => [s.header, ...s.summary, ...s.events].join('\n'))
+    .join('\n\n')
+
+/** Largest k in [min..max] for which ok(k) holds, or -1 if none does. */
+function maxFit(min: number, max: number, ok: (k: number) => boolean): number {
+  if (min > max || !ok(min)) return -1
+  let lo = min
+  let hi = max
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (ok(mid)) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+
+/** Keeps a log under MAX_FALLBACK_URL: trims the oldest timestamped events from `# Agent side` first, then from
+ *  `# App events`, preserving section headers, agent facts/services/crashes and `# Phone`. Falls back to dropping
+ *  oldest lines from the top for plain logs or when even summaries don't fit. */
+function trimLogForUrl(raw: string, build: (log: string | undefined) => string): string | null {
+  const fits = (log: string | undefined) => build(log).length <= MAX_FALLBACK_URL
+  const sections = parseLogSections(raw)
+  if (sections) {
+    for (const target of ['# Agent side', '# App events']) {
+      const sec = sections.find(s => s.header === target)
+      if (!sec || !sec.events.length) continue
+      const all = sec.events
+      const k = maxFit(0, all.length, n => {
+        sec.events = n ? all.slice(all.length - n) : []
+        return fits(renderLogSections(sections))
+      })
+      if (k >= 0) {
+        sec.events = k ? all.slice(all.length - k) : []
+        return build(renderLogSections(sections))
+      }
+      sec.events = []
+    }
+  }
+  const lines = (sections ? renderLogSections(sections) : raw).split('\n')
+  const k = maxFit(1, lines.length, n => fits(lines.slice(lines.length - n).join('\n')))
+  if (k >= 1) return build(lines.slice(lines.length - k).join('\n'))
+  return null
+}
+
+/** GitHub's new-issue page filled with the report, under MAX_FALLBACK_URL: the log's oldest events go first (keeping
+ *  agent facts, services, crashes and the Phone section), then the end of the text. */
 export function fallbackUrl(r: Report, note = ''): string {
   const title = r.title.slice(0, MAX_TITLE)
-  let url = newIssue(title, issueText(r, note))
-  if (url.length <= MAX_FALLBACK_URL) return url
-  let log = (r.log || '').split('\n')
-  while (log.length) {
-    log = log.slice(Math.max(1, Math.ceil(log.length / 8)))
-    url = newIssue(title, issueText({ ...r, log: log.length ? log.join('\n') : undefined }, note))
-    if (url.length <= MAX_FALLBACK_URL) return url
+  const build = (log: string | undefined) => newIssue(title, issueText({ ...r, log }, note))
+  const full = build(r.log)
+  if (full.length <= MAX_FALLBACK_URL) return full
+  if (r.log) {
+    const trimmed = trimLogForUrl(r.log, build)
+    if (trimmed) return trimmed
   }
+  const noLog = build(undefined)
+  if (noLog.length <= MAX_FALLBACK_URL) return noLog
   let lo = 0
   let hi = r.text.length
   while (lo < hi) {
