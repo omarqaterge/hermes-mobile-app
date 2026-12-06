@@ -44,7 +44,7 @@
     "@ag-ui/core": {
       "zod": "4.6.7"
     },
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "katex": "^0.18.2",
     "source-map-js": "^1.2.2"
   }
