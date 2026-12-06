@@ -26,6 +26,8 @@ import { openReport } from './Report'
 import { LoadError } from './Screens'
 import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
 import { LOGIN_LIMIT_MS, cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, type ModelList } from '../modelcache'
+import { findProviderUsage } from '../provider-usage'
+import { ProviderUsageCard, useProviderUsage } from './ProviderUsage'
 
 function Shell({ title, children, onClose }: { title: string; children: React.ReactNode; onClose?: () => void }) {
   const close = onClose ?? (() => setState({ sheet: null }))
@@ -100,6 +102,8 @@ export function ModelSheet() {
   }
   const currentModel = active?.info.model || data?.model
   const currentProvider = active?.info.provider || data?.provider
+  const quota = useProviderUsage(profile, { provider: currentProvider || undefined, enabled: Boolean(currentProvider) })
+  const quotaEntry = findProviderUsage(quota.data?.providers, currentProvider)
   const defaultEffort = useStore(s => s.defaultEffort)
   const effort = active?.info.reasoning_effort || defaultEffort || 'medium'
   const touched = useRef(false) // a level picked in this sheet wins over the medium reset on a model switch
@@ -194,6 +198,9 @@ export function ModelSheet() {
       <div className="sheet-scroll">
         {err && !data && <LoadError error={err} onRetry={() => again(false)} />}
         {!data && !err && <div className="dim pad">Loading models…</div>}
+        {quotaEntry?.available && (quotaEntry.windows.length > 0 || quotaEntry.details.length > 0) && (
+          <ProviderUsageCard entry={quotaEntry} compact />
+        )}
         {favRows.length > 0 && (
           <div className="group fav-group">
             <div className="group-title">Favourites</div>
@@ -869,13 +876,22 @@ export function useCompress(onDone?: () => void): { busy: boolean; run: () => vo
   return { busy, run }
 }
 
-/** The chat's context window: how full it is, what Hermes reports about tokens, cost and cache, and a Compress button. */
+/** The chat's context window: how full it is, what Hermes reports about tokens, cost and cache, active provider quota, and a Compress button. */
 export function ContextSheet() {
   const ctx = useStore(s => s.active?.ctx)
   const usage = useStore(s => s.active?.usage)
   const running = useStore(s => s.active?.running ?? false)
+  const profile = useStore(s => s.profile)
+  const prof = useStore(s => s.profiles.find(p => p.name === s.profile))
+  const activeProvider = useStore(s => s.active?.info.provider) || prof?.provider || ''
+  const quota = useProviderUsage(profile, { provider: activeProvider || undefined })
+  const quotaEntry = activeProvider ? findProviderUsage(quota.data?.providers, activeProvider) : quota.data?.providers?.[0] ?? null
   const { busy, run } = useCompress()
   const pct = ctx ? Math.min(100, Math.max(0, ctx.percent)) : 0
+  const openProviders = () => {
+    haptic()
+    setState({ sheet: null, screen: 'settings', settingsPage: 'accounts', screenProfile: null, screenBack: null })
+  }
   return (
     <Shell title="Context window">
       <div className="sheet-scroll">
@@ -904,6 +920,22 @@ export function ContextSheet() {
           {busy ? <Spinner small /> : 'Compress older turns'}
         </button>
         {running ? <div className="dim small">Wait for the reply to finish</div> : null}
+        <div className="usage-section">
+          <div className="usage-section-head">
+            <span className="usage-section-title">Account quota</span>
+            <button className="report-link small" onClick={openProviders}>
+              All providers
+            </button>
+          </div>
+          <ProviderUsageCard
+            entry={quotaEntry}
+            loading={quota.loading}
+            refreshing={quota.refreshing}
+            error={quota.error}
+            onRefresh={quota.refresh}
+            emptyText="No quota data reported for this provider."
+          />
+        </div>
       </div>
     </Shell>
   )

@@ -1283,12 +1283,19 @@ function HermesRow({ version }: { version: string }) {
 export function SettingsScreen() {
   const current = useStore(s => s.profile)
   const opened = useStore(s => s.screenProfile)
-  const [page, setPage] = useState<Page>(() => (opened ? 'keys' : 'hub'))
+  const initialPage = useStore(s => s.settingsPage)
+  const [page, setPage] = useState<Page>(() => initialPage || (opened ? 'keys' : 'hub'))
   const [scope, setScope] = useState(opened || current)
   const [rotation, setRotation] = useState(0) // bumped when a provider changed: the fallback list re-reads its key status
   useEffect(() => {
     void loadProfiles()
   }, [])
+  useEffect(() => {
+    if (initialPage) {
+      setPage(initialPage)
+      setState({ settingsPage: null })
+    }
+  }, [initialPage])
   // A chosen search result: open its page, then flash its row once it is drawn (some pages fill in after a request).
   const [target, setTarget] = useState<{ find: string; n: number } | null>(null)
   const pick = (en: SettingsEntry) => {

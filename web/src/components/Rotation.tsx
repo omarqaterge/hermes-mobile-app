@@ -20,6 +20,8 @@ import { ModelPicker } from './Settings'
 import { loadPool, type PoolEntry } from './SignIn'
 import { LoadError, Status, useLoader } from './Screens'
 import { Row, Section, SelectRow } from './ui'
+import { findAccountUsage, type ProviderUsageEntry } from '../provider-usage'
+import { AccountUsageBars, AccountUsageList } from './ProviderUsage'
 
 /** Hermes's SUPPORTED_POOL_STRATEGIES (agent/credential_pool.py); a missing or unknown value means fill_first. */
 export const STRATEGIES = [
@@ -252,7 +254,17 @@ const same = (a: FallbackEntry, b: FallbackEntry) => a.provider.toLowerCase() ==
  * rotation strategy (with two or more), Remove per entry and "Add another key". Only for providers with an API key or
  * pool entries; own endpoints keep their one key.
  */
-export function KeyPoolSection({ entry: p, profile, onChanged }: { entry: ProviderEntry; profile: string; onChanged: () => void }) {
+export function KeyPoolSection({
+  entry: p,
+  profile,
+  onChanged,
+  providerUsage
+}: {
+  entry: ProviderEntry
+  profile: string
+  onChanged: () => void
+  providerUsage?: ProviderUsageEntry | null
+}) {
   const { data, error, reload, setData } = useLoader(
     async () => {
       const [pool, cfg] = await Promise.all([loadPool(profile), api<RotationConfig>('GET', `/api/config?${qs({ profile })}`, undefined, { profile: false }).catch(() => null)])
@@ -270,7 +282,8 @@ export function KeyPoolSection({ entry: p, profile, onChanged }: { entry: Provid
   const next = nextUp(own, strategy)
   // Hermes deliberately keeps a raw Copilot token out of the pool (it gets 400s): no extra keys there.
   const canAdd = Boolean(p.key) && p.id !== 'copilot'
-  if (p.endpoint || (!p.key && !list.length)) return null
+  const fallbackAccounts = data && list.length <= 1 && providerUsage?.accounts && providerUsage.accounts.length > 1 ? providerUsage.accounts : null
+  if (p.endpoint || (!p.key && !list.length && !fallbackAccounts)) return null
 
   const done = (what: Promise<unknown>, ok: string | ((r: unknown) => string)) => {
     setBusy(true)
@@ -322,30 +335,35 @@ export function KeyPoolSection({ entry: p, profile, onChanged }: { entry: Provid
       footer="Hermux switches to another key here when one is rate-limited or out of credit, and to the next fallback model when none is left. Status is from each key’s last use."
     >
       {error && <LoadError error={error} onRetry={reload} />}
-      {list.map(e => (
-        <Row
-          key={`${e.provider}/${e.id || e.index}`}
-          title={
-            <span className="key-line">
-              <span>{e.label || `Key ${e.index}`}</span>
-              <Badge e={e} next={e.provider === p.id ? next : undefined} strategy={strategy} />
-            </span>
-          }
-          sub={
-            <>
-              {e.token_preview && <span className="mono small">{e.token_preview} · </span>}
-              {sourceText(e)} · {e.request_count || 0} {e.request_count === 1 ? 'use' : 'uses'}
-            </>
-          }
-          trailing={
-            e.index ? (
-              <button className="btn" disabled={busy} onClick={() => remove(e)}>
-                Remove
-              </button>
-            ) : undefined
-          }
-        />
-      ))}
+      {list.map(e => {
+        const acctUsage = list.length > 1 ? findAccountUsage(providerUsage, e) : null
+        return (
+          <Row
+            key={`${e.provider}/${e.id || e.index}`}
+            title={
+              <span className="key-line">
+                <span>{e.label || `Key ${e.index}`}</span>
+                <Badge e={e} next={e.provider === p.id ? next : undefined} strategy={strategy} />
+              </span>
+            }
+            sub={
+              <>
+                {e.token_preview && <span className="mono small">{e.token_preview} · </span>}
+                {sourceText(e)} · {e.request_count || 0} {e.request_count === 1 ? 'use' : 'uses'}
+                {acctUsage && <AccountUsageBars account={acctUsage} />}
+              </>
+            }
+            trailing={
+              e.index ? (
+                <button className="btn" disabled={busy} onClick={() => remove(e)}>
+                  Remove
+                </button>
+              ) : undefined
+            }
+          />
+        )
+      })}
+      {fallbackAccounts && <AccountUsageList accounts={fallbackAccounts} />}
       {own.length > 1 && (
         <SelectRow
           title="Which key to use"

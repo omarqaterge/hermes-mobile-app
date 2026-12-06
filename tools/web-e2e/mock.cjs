@@ -80,6 +80,7 @@ let looseStatus = false
 let bgapps = { allow_sensitive: false, available: true } // the plugin's /bgapps (Settings → Background apps)
 let openui = { enabled: true } // the plugin's /openui (Settings → Replies)
 let phoneAccess = { files: true, termux_api: true, shizuku: 'ok' } // the plugin's /phone-access (Setup check)
+let providerUsageMock = { providers: [] } // the plugin's /provider-usage (quota & loading bars)
 let codexPolls = 0
 // Claude sign-in, like the pinned Hermes: `hermes auth add anthropic` (Termux) and the plugin's in-app login only add an
 // entry to the profile's credential pool; /api/providers/oauth keeps saying logged_in: false for the Anthropic card
@@ -177,6 +178,7 @@ const server = http.createServer((req, res) => {
         rotation = { fallback_providers: [], credential_pool_strategies: {} }
         cfgSaved = {}
         routeFail = {}
+        providerUsageMock = { providers: [] }
         codexPolls = 0 // nobody signed in to ChatGPT any more either
       }
       if (b.configured) providerConfigured = true
@@ -203,6 +205,8 @@ const server = http.createServer((req, res) => {
         if (b.models.mark !== undefined) modelsMock.mark = Boolean(b.models.mark)
       }
       if (b.claudeSignedIn !== undefined) claudePool = b.claudeSignedIn ? [claudeEntry()] : []
+      if (Array.isArray(b.claudePool)) claudePool = b.claudePool
+      if (b.providerUsage !== undefined) providerUsageMock = b.providerUsage || { providers: [] }
       if (b.claudeLoginMissing !== undefined) claudeLoginMissing = b.claudeLoginMissing
       if (b.poolSeeded) poolSeeded = new Set(b.poolSeeded)
       if (b.poolStatus) poolStatus = { ...poolStatus, ...b.poolStatus }
@@ -349,6 +353,13 @@ const server = http.createServer((req, res) => {
     if (p === '/api/plugins/hermes-mobile/phone-access') return send(phoneAccess)
     if (p === '/api/hermes/update/check') return send({ install_method: 'git', current_version: '0.21.5+4582.gb8a8be1', behind: 12, update_available: true, can_apply: true, message: null })
     if (p === '/api/plugins/hermes-mobile/refresh-logins') return send({ ok: true, anthropic: 0 })
+    if (p === '/api/plugins/hermes-mobile/provider-usage' && req.method === 'GET') {
+      const want = (url.searchParams.get('provider') || '').trim().toLowerCase()
+      const fresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true'
+      const all = Array.isArray(providerUsageMock.providers) ? providerUsageMock.providers : []
+      const providers = want ? all.filter(x => String(x.provider || '').toLowerCase() === want) : all
+      return send({ fetched_at: new Date().toISOString(), cached: !fresh, providers })
+    }
     if (p === '/api/plugins/hermes-mobile/cleanup') return send({ ok: true, dry_run: false, removed: [], freed_bytes: 0 })
     if (p === '/api/plugins/hermes-mobile/profiles/link') return send({ linked: [] }) // profiles that now share the default's plugin
     if (p === '/api/model/info') return send({ model: 'mock-model' })

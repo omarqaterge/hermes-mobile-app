@@ -60,6 +60,9 @@ scanning with push protection is on, and a release is built only from a commit o
 
 - **Your model provider,** over HTTPS (unless you add a plain-`http` custom endpoint yourself, such as a model on your
   own network). Hermes inside Termux makes these calls, and they carry your messages and what the agent reads in that chat.
+  When you open the Context window sheet, Model picker, or Settings → Model providers (or tap Refresh), the plugin also
+  queries your configured provider's own account-usage endpoint on demand (never in a background loop) and strips raw
+  payloads, tokens, emails, and portal URLs before returning quota percentages to the app.
 - **Tools you switch on:** web search, MCP servers and other connectors talk to their own services. The agent's
   terminal and web tools can reach any host if you let them.
 - **GitHub:** a check for a new release, and the update download if you tap install. Like any web request, it shows your
