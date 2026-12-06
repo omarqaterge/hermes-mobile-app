@@ -88,7 +88,7 @@ def install_fake_hermes():
     au_mod._is_num = lambda v: isinstance(v, (int, float))
 
     def fake_fetch_account_usage(provider, *, base_url=None, api_key=None):
-        state["fetch_calls"].append((provider, base_url, api_key, state["active_home"]))
+        state["fetch_calls"].append((provider, base_url, bool(api_key), state["active_home"]))
         if provider == state["slow_provider"]:
             # Simulate a hung upstream socket to verify OVERALL_TIMEOUT_S bounds execution.
             threading.Event().wait(2.5)
@@ -102,8 +102,8 @@ def install_fake_hermes():
     au_mod.fetch_account_usage = fake_fetch_account_usage
 
     def fake_get_json(url, headers, *, timeout):
-        state["anthropic_oauth_calls"].append((url, headers.get("Authorization")))
         tok = (headers.get("Authorization") or "").replace("Bearer ", "")
+        state["anthropic_oauth_calls"].append((url, bool(tok)))
         if tok == "sk-ant-oat-acct-1":
             return {
                 "five_hour": {"utilization": 0.42, "resets_at": "2026-12-06T22:00:00Z"},
@@ -257,7 +257,7 @@ check("normalize: raw payload never serialized", "RAW_SHOULD_NEVER_APPEAR" not i
 check("normalize: secrets, emails, URLs, top-up lines stripped",
       "sk-live-secret" not in dumped and "user@example.com" not in dumped and "evil.example" not in dumped
       and "portal.example.com" not in dumped and "supersecretTOKEN999" not in dumped and "eyJhbGciOi" not in dumped
-      and "/topup" not in dumped, dumped)
+      and "/topup" not in dumped)
 win_by_label = {w["label"]: w for w in norm["windows"]}
 check("clamp: negative clamped to 0.0", win_by_label["5h session"]["used_percent"] == 0.0)
 check("clamp: >100 clamped to 100.0", win_by_label["7-day weekly"]["used_percent"] == 100.0)
@@ -289,7 +289,7 @@ check("cache: second fetch hits cache (cached=True, no new fetch)", r2["cached"]
 check("cache: refresh=True bypasses cache", r3["cached"] is False)
 check("profile scoping: separate profile uses its own scope and cache key",
       r_work["cached"] is False and r_work["providers"][0]["plan"] == "Plan-work" and len(state["fetch_calls"]) == 3,
-      str(state["fetch_calls"]))
+      f"calls={len(state['fetch_calls'])}")
 
 # Bounded cache entries
 m.clear_cache()
@@ -325,7 +325,7 @@ check("nous: fetched via build_nous_credits_snapshot with top-up URL stripped",
       "nous" in by_id and by_id["nous"]["available"] is True
       and by_id["nous"]["windows"][0]["used_percent"] == 35.0
       and "portal.nousresearch.com" not in json.dumps(by_id["nous"]),
-      json.dumps(by_id.get("nous")))
+      f"present={'nous' in by_id}")
 check("plugin provider: discovered and normalized",
       "acme-llm" in by_id and by_id["acme-llm"]["label"] == "Acme LLM" and by_id["acme-llm"]["windows"][0]["used_percent"] == 55.0)
 state["nous_account"] = None
@@ -344,7 +344,8 @@ r_anth = m.fetch_provider_usage(home=Path("/tmp/home-default"), profile="default
 anth = r_anth["providers"][0] if r_anth["providers"] else {}
 anth_json = json.dumps(anth)
 check("pool anthropic: returns 4 per-account entries without leaking emails or tokens",
-      len(anth.get("accounts", [])) == 4 and "alice@example.com" not in anth_json and "sk-ant-" not in anth_json, anth_json)
+      len(anth.get("accounts", [])) == 4 and "alice@example.com" not in anth_json and "sk-ant-" not in anth_json,
+      f"accounts={len(anth.get('accounts', []))}")
 check("pool anthropic: email label sanitized to Account 1", anth["accounts"][0]["label"] == "Account 1")
 check("pool anthropic: per-entry OAuth usage fetched for each live OAuth token",
       anth["accounts"][0]["windows"][0]["used_percent"] == 42.0
@@ -355,7 +356,7 @@ check("pool anthropic: API key entry cleanly marked unavailable without HTTP cal
       anth["accounts"][2]["available"] is False and "OAuth" in (anth["accounts"][2]["unavailable_reason"] or ""))
 check("pool anthropic: dead entry skipped without HTTP call",
       anth["accounts"][3]["status"] == "dead" and anth["accounts"][3]["available"] is False
-      and len(state["anthropic_oauth_calls"]) == 2, str(state["anthropic_oauth_calls"]))
+      and len(state["anthropic_oauth_calls"]) == 2, f"oauth_calls={len(state['anthropic_oauth_calls'])}")
 
 # Cap max accounts per provider at MAX_ACCOUNTS_PER_PROVIDER (8)
 m.clear_cache()
@@ -402,7 +403,7 @@ state["slow_provider"] = None
 state["pools"].clear()
 check("timeout: hung provider bounded by OVERALL_TIMEOUT_S while fast sibling succeeds",
       elapsed < 1.2 and [p["provider"] for p in r_to["providers"]] == ["openrouter"],
-      f"elapsed={elapsed:.2f}s providers={r_to['providers']}")
+      f"elapsed={elapsed:.2f}s providers={[p['provider'] for p in r_to['providers']]}")
 
 # 6. FastAPI route GET /api/plugins/hermes-mobile/provider-usage via TestClient
 try:
@@ -441,7 +442,7 @@ else:
         body1 = res1.json()
         check("REST GET: 200 with normalized provider",
               res1.status_code == 200 and body1.get("cached") is False and len(body1.get("providers", [])) == 1
-              and body1["providers"][0]["windows"][0]["used_percent"] == 33.0, res1.text[:200])
+              and body1["providers"][0]["windows"][0]["used_percent"] == 33.0, f"status={res1.status_code}")
 
         res2 = client.get("/api/plugins/hermes-mobile/provider-usage?profile=default&provider=openai-codex")
         check("REST GET: second call hits cache", res2.status_code == 200 and res2.json().get("cached") is True)

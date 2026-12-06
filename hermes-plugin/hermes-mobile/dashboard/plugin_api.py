@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -1695,16 +1696,23 @@ def google_delete(profile: Optional[str] = None):
 # Plain def: upstream usage HTTP calls block, so FastAPI runs it on its thread pool. ──
 
 
+_provider_usage_lock = threading.Lock()
+
+
 def _provider_usage_mod():
     import importlib.util
     import sys
 
     mod = sys.modules.get("hm_provider_usage")
-    if mod is None:
-        spec = importlib.util.spec_from_file_location("hm_provider_usage", Path(__file__).resolve().parent.parent / "provider_usage.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["hm_provider_usage"] = mod
-        spec.loader.exec_module(mod)
+    if mod is not None:
+        return mod
+    with _provider_usage_lock:
+        mod = sys.modules.get("hm_provider_usage")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location("hm_provider_usage", Path(__file__).resolve().parent.parent / "provider_usage.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["hm_provider_usage"] = mod
     return mod
 
 
