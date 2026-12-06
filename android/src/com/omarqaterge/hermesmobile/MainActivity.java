@@ -1570,8 +1570,13 @@ public class MainActivity extends Activity {
             } catch (java.io.IOException e) {
                 // The hello verified, but no usable token came back (Hermes has none yet while it starts): our dashboard.
                 HermesService.dashboardVerified(c);
+                HermesService.noteTokenError(c, "no_token");
+                return "";
+            } catch (LocalKey.NotSaved e) {
+                HermesService.noteTokenError(c, "not_saved");
                 return "";
             } catch (RuntimeException e) {
+                HermesService.noteTokenError(c, "error");
                 return "";
             }
         }

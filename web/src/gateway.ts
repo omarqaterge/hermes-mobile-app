@@ -6,7 +6,7 @@ import { isAway, markVisit, noteAway, noteBack } from './visit'
 import { rememberPrompt } from './recent'
 import { clearQueue, isPaused, queuedFor, restoreFirst, setPaused, takeFirst } from './queue'
 import { api } from './api'
-import { logEvent, noteConn, noteRpc } from './diaglog'
+import { noteCloseReason, noteConn, noteConnFail, noteRpc, noteWsClose } from './diaglog'
 import { flushDiagToPlugin } from './diagnostics'
 import { approvalNeedsConfirm, confirmAllow, forgetApprovalConfirm } from './approval-lock'
 import { lineageOf, noteLineage, noteListRow } from './lineage'
@@ -50,7 +50,7 @@ import { chatReadState, idsReadState, isTaintedItems } from './phone-data-taint'
 import { onChatOpen, runChatOpen } from './chatopen'
 import { viewSettled } from './chatview'
 import { ctxFromStatText, stripCtxStat } from './ctxring'
-import { appInBackground, cancelNotification, chatSeen, notify, setLastChat, startHermes, watchHermes, wsUrl } from './bridge'
+import { appInBackground, cancelNotification, chatSeen, lastTokenTimedOut, notify, setLastChat, startHermes, watchHermes, wsUrl } from './bridge'
 import {
   type ActiveSession,
   type Attachment,
@@ -68,7 +68,14 @@ import {
 } from './store'
 
 // The client's own heartbeat is off (interval 0): see "liveness" below.
-export const client = new JsonRpcGatewayClient({ requestTimeoutMs: 120_000, heartbeatIntervalMs: 0 })
+export const client = new JsonRpcGatewayClient({
+  requestTimeoutMs: 120_000,
+  heartbeatIntervalMs: 0,
+  onSocketClose: event => {
+    noteWsClose(event.code)
+    return false
+  }
+})
 
 const SERVER_REQUESTS = new Set(['approval', 'clarify', 'secret', 'sudo', 'otp', 'connection.request'])
 
@@ -148,6 +155,7 @@ export async function connect(): Promise<void> {
   })
   const url = await wsUrl()
   if (!url) {
+    noteConnFail(lastTokenTimedOut() ? 'token_timeout' : 'no_token')
     setState({ conn: 'error', connDetail: 'Hermux is not running yet' })
     scheduleReconnect()
     return
@@ -157,7 +165,7 @@ export async function connect(): Promise<void> {
     await client.connect(url)
     await afterConnect()
   } catch (err) {
-    if (attempt === 0) logEvent('conn', 'connect_failed', { error: err instanceof Error ? err.name : 'other' }) // the first of an outage
+    noteConnFail(err)
     setState({ connDetail: err instanceof Error ? err.message : String(err) })
     scheduleReconnect()
   }
@@ -204,6 +212,7 @@ setInterval(() => {
   if (getState().conn !== 'open') return
   if (beat === 'fresh-window') aliveAt = now
   else if (beat === 'dead') {
+    noteCloseReason('heartbeat')
     client.invalidate('WebSocket heartbeat timed out')
     return
   }
@@ -219,7 +228,10 @@ async function checkSocket(): Promise<void> {
   try {
     await rpc('gateway.ping', {}, 10_000)
   } catch {
-    if (getState().conn === 'open') client.invalidate('WebSocket closed')
+    if (getState().conn === 'open') {
+      noteCloseReason('ping_failed')
+      client.invalidate('WebSocket closed')
+    }
   }
 }
 

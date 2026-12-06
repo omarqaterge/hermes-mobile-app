@@ -4,7 +4,7 @@
 import { api } from './api'
 import { openChatText } from './applog'
 import { diagBridge, isNative } from './bridge'
-import { clearMemoryEvents, memoryEvents } from './diaglog'
+import { clearMemoryEvents, memoryEvents, resetConnLog } from './diaglog'
 import { scrubLog } from './report'
 
 const ROUTE = '/api/plugins/hermes-mobile/diag'
@@ -42,9 +42,11 @@ async function pluginLog(): Promise<PluginLog | null> {
 }
 
 const facts = (o: Record<string, unknown> = {}): string =>
-  Object.entries(o)
-    .map(([k, v]) => `${k}=${String(v)}`)
-    .join(' ')
+  o && typeof o === 'object' && !Array.isArray(o)
+    ? Object.entries(o)
+        .map(([k, v]) => `${k}=${String(v)}`)
+        .join(' ')
+    : ''
 
 /** The newest lines that fit in `max` characters. */
 function newest(lines: string[], max: number): string[] {
@@ -65,11 +67,17 @@ export function diagnosticsText(native: NativeLog | null, plugin: PluginLog | nu
     if (lines.length) sections.push(`# ${title}\n${lines.join('\n')}`)
   }
   if (plugin) {
-    const crashes = (plugin.crashes || []).map(c => `crash service=${c.service} type=${/^[A-Za-z0-9_.]{1,32}$/.test(c.type) ? c.type : 'unknown'} count=${c.count} at=${(c.at || []).join(',') || 'none'}`)
-    const services = (plugin.services || []).map(s => `service name=${s.name} alive=${s.alive} log_kb=${s.log_kb}`)
-    section('Agent side', newest([facts(plugin.facts), ...services, ...crashes, ...(plugin.events || [])].filter(Boolean), MAX_AGENT))
+    const crashes = (Array.isArray(plugin.crashes) ? plugin.crashes : []).map(
+      c => `crash service=${c.service} type=${/^[A-Za-z0-9_.]{1,32}$/.test(c.type) ? c.type : 'unknown'} count=${c.count} at=${(Array.isArray(c.at) ? c.at : []).join(',') || 'none'}`
+    )
+    const services = (Array.isArray(plugin.services) ? plugin.services : []).map(s => `service name=${s.name} alive=${s.alive} log_kb=${s.log_kb}`)
+    // Keep facts, services and crashes intact when events fill MAX_AGENT: only old events are trimmed.
+    const summary = [facts(plugin.facts), ...services, ...crashes].filter(Boolean)
+    const summarySize = summary.reduce((n, l) => n + l.length + 1, 0)
+    const events = newest((Array.isArray(plugin.events) ? plugin.events : []).filter(Boolean), Math.max(0, MAX_AGENT - summarySize))
+    section('Agent side', [...summary, ...events])
   } else section('Agent side', ['Not available: Hermux is offline, or its plugin is older than this app.'])
-  section('App events', newest(native ? native.lines || [] : browserEvents, MAX_EVENTS))
+  section('App events', newest(native ? (Array.isArray(native.lines) ? native.lines : []) : browserEvents, MAX_EVENTS))
   if (native) section('Phone', [facts(native.phone)].filter(Boolean))
   return scrubLog(sections.join('\n\n'), chat)
 }
@@ -105,29 +113,49 @@ function setPending(p: { enabled?: boolean; clear?: boolean }): void {
   }
 }
 
-/** Tells Hermes's side what the user chose: now, or at the next connection if it is offline. */
+let flushing = false
+/** Tells Hermes's side what the user chose: now, or at the next connection if it is offline. Serialised so a pending
+ *  clear (including from an offline Off→On toggle) runs before re-enabling, never in parallel with it. */
 export function flushDiagToPlugin(): void {
-  const p = pending()
-  if (p.enabled !== undefined) {
-    api('PUT', ROUTE, { enabled: p.enabled }, { profile: false }).then(
-      () => {
-        const now = pending()
-        if (now.enabled === p.enabled) setPending({ clear: now.clear })
-      },
-      () => {}
-    )
+  if (flushing) return
+  const run = async (): Promise<void> => {
+    flushing = true
+    try {
+      for (;;) {
+        const p = pending()
+        if (p.enabled === undefined && !p.clear) return
+        if (p.enabled === false) {
+          // PUT {enabled: false} both sets diag-off and clears Hermes's logs.
+          await api('PUT', ROUTE, { enabled: false }, { profile: false })
+          const now = pending()
+          if (now.enabled === false) setPending({})
+          else continue
+        } else if (p.clear) {
+          await api('DELETE', ROUTE, undefined, { profile: false })
+          const now = pending()
+          setPending({ enabled: now.enabled })
+          if (now.enabled !== undefined) continue
+        } else if (p.enabled === true) {
+          await api('PUT', ROUTE, { enabled: true }, { profile: false })
+          const now = pending()
+          if (now.enabled === true) setPending({ clear: now.clear })
+          if (now.clear) continue
+        }
+        return
+      }
+    } catch {
+      /* offline: next connect or toggle tries again */
+    } finally {
+      flushing = false
+    }
   }
-  if (p.clear) {
-    api('DELETE', ROUTE, undefined, { profile: false }).then(
-      () => setPending({ enabled: pending().enabled }),
-      () => {}
-    )
-  }
+  void run()
 }
 
 export function clearDiagnostics(): void {
   diagBridge.clear()
   clearMemoryEvents()
+  resetConnLog()
   setPending({ ...pending(), clear: true })
   flushDiagToPlugin()
 }
@@ -142,6 +170,8 @@ export function setDiagnosticsEnabled(on: boolean): void {
     /* private mode */
   }
   if (!on) clearMemoryEvents()
-  setPending({ ...pending(), enabled: on })
+  else resetConnLog()
+  // Turning off implies deleting Hermes's kept log even if turned back on before Hermes reconnects.
+  setPending(on ? { ...pending(), enabled: true } : { enabled: false, clear: true })
   flushDiagToPlugin()
 }

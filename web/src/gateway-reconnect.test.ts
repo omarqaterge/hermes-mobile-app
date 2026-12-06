@@ -119,4 +119,19 @@ describe('reconnecting when Hermes answers', () => {
     await settle()
     expect(tries()).toBe(1)
   })
+
+  test('logs connect_failed with its reason both for no_token and after client.connect errors', async () => {
+    const diag = await import('./diaglog')
+    diag.clearMemoryEvents()
+    const gateway = await hermesAway()
+    // Simulate dashboard coming up and client.connect rejecting after moving state to 'error' (attempt is already > 0).
+    bridge.wsUrl.mockResolvedValue('ws://127.0.0.1:9119/api/ws?token=abc')
+    vi.spyOn(gateway.client, 'connect').mockRejectedValue(new Error('WebSocket connection failed (WebSocket error before open)'))
+    window.__hmHermesReady?.()
+    await settle()
+    await settle()
+    const lines = diag.memoryEvents().map(l => l.slice(15))
+    expect(lines).toContain('conn connect_failed why=no_token')
+    expect(lines).toContain('conn connect_failed why=before_open')
+  })
 })

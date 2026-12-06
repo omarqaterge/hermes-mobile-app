@@ -13,9 +13,16 @@ export function openChatText(): string[] {
 }
 
 /** An error's type and where it happened, never its words. */
-const keepError = (event: string, e: unknown): void => {
+const keepError = (event: string, e: unknown, fallbackAt?: string): void => {
   if (e instanceof Error) logEvent('web', event, { type: e.name, at: stackFrames(e) })
+  else if (fallbackAt && fallbackAt !== 'none') logEvent('web', event, { type: 'not_an_error', at: fallbackAt })
   else logEvent('web', event, { type: 'not_an_error' })
+}
+
+/** Script file:line:col from an ErrorEvent whose `error` is null (never full paths or words). */
+const eventLocation = (e: ErrorEvent): string | undefined => {
+  const m = /([\w.-]+\.(?:js|mjs|ts|tsx|html))(?:[?#].*)?$/.exec(e.filename || '')
+  return m && e.lineno > 0 ? `${m[1]}:${e.lineno}:${e.colno || 0}` : undefined
 }
 
 let started = false
@@ -23,11 +30,12 @@ let started = false
 export function startAppLog(): void {
   if (started) return
   started = true
-  window.addEventListener('error', e => keepError('js_error', e.error))
+  window.addEventListener('error', e => keepError('js_error', e.error, eventLocation(e)))
   window.addEventListener('unhandledrejection', e => keepError('js_error', e.reason))
   const orig = console.error.bind(console)
   console.error = (...args: unknown[]) => {
-    keepError('console_error', args.find(a => a instanceof Error))
+    const err = args.find(a => a instanceof Error)
+    keepError('console_error', err, err ? undefined : stackFrames(new Error(), 1))
     orig(...args)
   }
   let toastSeen = 0

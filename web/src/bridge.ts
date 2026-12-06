@@ -113,7 +113,10 @@ export function fetchToken(): string {
 // The token is scraped from the dashboard page on a native thread; while Hermes boots that can take seconds,
 // so it is answered asynchronously (window.__hmToken) instead of freezing the page on a blocking bridge call.
 let tokenSeq = 0
+let tokenTimeout = false
 const tokenWaits = new Map<number, (t: string) => void>()
+/** True when the last nativeToken() call gave up waiting for window.__hmToken after 15 s. */
+export const lastTokenTimedOut = (): boolean => tokenTimeout
 ;(window as unknown as { __hmToken?: (id: number, t: string) => void }).__hmToken = (id, t) => {
   bootMark('token')
   tokenWaits.get(id)?.(t || '')
@@ -121,11 +124,13 @@ const tokenWaits = new Map<number, (t: string) => void>()
 }
 
 function nativeToken(): Promise<string> {
+  tokenTimeout = false
   if (!native?.getTokenAsync) return Promise.resolve(fetchToken())
   const id = ++tokenSeq
   return new Promise(resolve => {
     const timer = setTimeout(() => {
       tokenWaits.delete(id)
+      tokenTimeout = true
       resolve('')
     }, 15_000)
     tokenWaits.set(id, t => {
