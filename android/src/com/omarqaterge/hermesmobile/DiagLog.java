@@ -64,6 +64,10 @@ final class DiagLog {
     }
 
     synchronized void event(long atSec, String area, String name, String... fields) {
+        writeEvent(atSec, false, area, name, fields);
+    }
+
+    private synchronized void writeEvent(long atSec, boolean bypassLimit, String area, String name, String... fields) {
         try {
             if (!enabled) return;
             long minute = System.currentTimeMillis() / 60_000;
@@ -71,7 +75,7 @@ final class DiagLog {
                 rateMinute = minute;
                 rateCount = 0;
             }
-            if (++rateCount > RATE_MAX) {
+            if (!bypassLimit && ++rateCount > RATE_MAX) {
                 dropped++;
                 return;
             }
@@ -104,18 +108,31 @@ final class DiagLog {
         return n != null && NAME.matcher(n).matches() ? n : "unknown";
     }
 
+    /** Short exception class name, even for anonymous subclasses (whose getSimpleName() is empty). */
+    static String typeName(Throwable t) {
+        if (t == null) return "?";
+        String s = t.getClass().getSimpleName();
+        if (!s.isEmpty()) return s;
+        Class<?> sup = t.getClass().getSuperclass();
+        if (sup != null && !sup.getSimpleName().isEmpty()) return sup.getSimpleName();
+        String full = t.getClass().getName();
+        int dot = full.lastIndexOf('.');
+        return dot >= 0 ? full.substring(dot + 1) : full;
+    }
+
     /** An uncaught exception: type names and the frames of our own code, never the exception's words. */
     void crash(Throwable t, String threadName, String ownPackage) {
-        synchronized (this) {
-            rateCount = 0; // a crash is the one event that must not be lost to the limit
-        }
-        String type = t == null ? "?" : t.getClass().getSimpleName();
+        String type = typeName(t);
         Throwable root = t;
         for (int i = 0; root != null && root.getCause() != null && root.getCause() != root && i < 8; i++) root = root.getCause();
-        String rootType = root == null || root == t ? "" : root.getClass().getSimpleName();
+        String rootType = root == null || root == t ? "" : typeName(root);
         String thread = "main".equals(threadName) ? "main" : "other";
-        if (rootType.isEmpty()) event("crash", "java", "type", type, "thread", thread, "at", stackOf(t, ownPackage));
-        else event("crash", "java", "type", type, "cause", rootType, "thread", thread, "at", stackOf(root, ownPackage));
+        // Prefer the root cause's frames in our package; if the root cause is a framework/JDK error with none, keep the outer frames.
+        String at = stackOf(root, ownPackage);
+        if ("none".equals(at) && root != t) at = stackOf(t, ownPackage);
+        long now = System.currentTimeMillis() / 1000;
+        if (rootType.isEmpty()) writeEvent(now, true, "crash", "java", "type", type, "thread", thread, "at", at);
+        else writeEvent(now, true, "crash", "java", "type", type, "cause", rootType, "thread", thread, "at", at);
     }
 
     /** Up to MAX_FRAMES frames of our own package, without the package's name. Other frames are left out: they say
@@ -135,19 +152,32 @@ final class DiagLog {
         return s.length() == 0 ? "none" : s.toString();
     }
 
-    /** Every line younger than MAX_AGE_SEC, oldest first. */
+    /** Reads lines leniently (invalid UTF-8 bytes from a crash mid-write become U+FFFD instead of wiping the whole file). */
+    private static String[] readLinesLenient(File f) throws Exception {
+        byte[] raw = Files.readAllBytes(f.toPath());
+        if (raw.length == 0) return new String[0];
+        return new String(raw, StandardCharsets.UTF_8).split("\r?\n");
+    }
+
+    private static final class Entry {
+        final long at;
+        final String line;
+        Entry(long at, String line) { this.at = at; this.line = line; }
+    }
+
+    /** Every line younger than MAX_AGE_SEC, oldest first (sorted chronologically, stable within the same second). */
     synchronized List<String> read(long nowSec) {
-        List<String> out = new ArrayList<>();
+        List<Entry> entries = new ArrayList<>();
         long oldest = nowSec - MAX_AGE_SEC;
         for (File f : new File[]{older, current}) {
             if (!f.isFile()) continue;
             try {
-                for (String l : Files.readAllLines(f.toPath(), StandardCharsets.UTF_8)) {
+                for (String l : readLinesLenient(f)) {
                     int sp = l.indexOf(' ');
                     if (sp <= 0) continue;
                     try {
                         long at = Long.parseLong(l.substring(0, sp));
-                        if (at >= oldest) out.add(pretty(at) + l.substring(sp));
+                        if (at >= oldest) entries.add(new Entry(at, pretty(at) + l.substring(sp)));
                     } catch (NumberFormatException ignored) {
                         // not one of ours
                     }
@@ -156,6 +186,9 @@ final class DiagLog {
                 // unreadable: as if empty
             }
         }
+        entries.sort((a, b) -> Long.compare(a.at, b.at));
+        List<String> out = new ArrayList<>(entries.size());
+        for (Entry e : entries) out.add(e.line);
         return out;
     }
 
@@ -167,14 +200,15 @@ final class DiagLog {
         prune(now);
     }
 
-    /** Takes lines older than MAX_AGE_SEC out of both files. */
+    /** Takes lines older than MAX_AGE_SEC out of both files, replacing atomically so a crash mid-prune can't wipe them. */
     synchronized void prune(long nowSec) {
         long oldest = nowSec - MAX_AGE_SEC;
         for (File f : new File[]{older, current}) {
             if (!f.isFile()) continue;
             try {
+                String[] raw = readLinesLenient(f);
                 List<String> keep = new ArrayList<>();
-                for (String l : Files.readAllLines(f.toPath(), StandardCharsets.UTF_8)) {
+                for (String l : raw) {
                     int sp = l.indexOf(' ');
                     try {
                         if (sp > 0 && Long.parseLong(l.substring(0, sp)) >= oldest) keep.add(l);
@@ -182,8 +216,16 @@ final class DiagLog {
                         // not one of ours: goes
                     }
                 }
+                if (keep.size() == raw.length) continue;
                 if (keep.isEmpty()) f.delete();
-                else Files.write(f.toPath(), keep, StandardCharsets.UTF_8);
+                else {
+                    File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+                    Files.write(tmp.toPath(), keep, StandardCharsets.UTF_8);
+                    if (!tmp.renameTo(f)) {
+                        Files.write(f.toPath(), keep, StandardCharsets.UTF_8);
+                        tmp.delete();
+                    }
+                }
             } catch (Exception ignored) {
                 // left for the next time
             }
@@ -194,17 +236,19 @@ final class DiagLog {
         current.delete();
         older.delete();
         dropped = 0;
+        rateCount = 0;
     }
 
     private void write(String text) throws Exception {
         File dir = current.getParentFile();
         if (dir != null) dir.mkdirs();
-        if (current.length() + text.length() > MAX_BYTES) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (current.length() + bytes.length > MAX_BYTES) {
             older.delete();
             current.renameTo(older);
         }
         try (FileOutputStream o = new FileOutputStream(current, true)) {
-            o.write(text.getBytes(StandardCharsets.UTF_8));
+            o.write(bytes);
         }
     }
 

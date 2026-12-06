@@ -278,6 +278,28 @@ module.exports = async t => {
     check((await sheet.isVisible()) && errors.length === 0, 'report: the sheet renders in the light theme without page errors')
     await ctx.close()
   }
+
+  // A long agent log trimmed for the GitHub fallback link keeps # Agent side facts, services and crashes instead of
+  // slicing them off the top before old events.
+  {
+    const plant = Array.from({ length: 180 }, (_, i) => `12-02 10:00:00 turn end chat=11a3ce55 secs=${i} completed=true reason=text_response`)
+    const { ctx, pg, errors } = await open(browser, { relay: false, plant })
+    const sheet = await openSheet(pg)
+    await fill(sheet, 'Long log trim', 'Testing fallback URL trimming')
+    await sheet.locator('.set-row', { hasText: 'Include diagnostic log' }).getByRole('switch').click()
+    await sheet.getByText('# Agent side').waitFor({ timeout: 6000 })
+    await sheet.getByRole('button', { name: 'Continue on GitHub' }).click()
+    await pg.locator('.sheet', { hasText: 'Finish on GitHub' }).waitFor({ timeout: 5000 })
+    const rawUrl = (await opened(pg))[0] || ''
+    const body = rawUrl ? new URL(rawUrl).searchParams.get('body') || '' : ''
+    check(rawUrl.length > 0 && rawUrl.length <= 7500, `report: trimmed GitHub link stays under 7500 chars (${rawUrl.length})`)
+    check(body.includes('# Agent side') && /service name=dashboard alive=true/.test(body) && /crash service=dashboard type=ValueError/.test(body),
+      'report: trimmed GitHub link keeps agent header, services and crashes')
+    check(body.includes('secs=179') && !body.includes('secs=0 '), 'report: trimmed GitHub link keeps newest agent events and drops oldest')
+    check(body.includes('# App events'), 'report: trimmed GitHub link keeps App events')
+    check(errors.length === 0, 'report: no page errors (long log fallback)')
+    await ctx.close()
+  }
 }
 const openSheet2 = async pg => {
   await pg.locator('.set-row', { hasText: 'Report a problem' }).click()
