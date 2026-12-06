@@ -40,8 +40,8 @@ describe('Mermaid remote-fetch guard', () => {
 describe('Branch over lock screen', () => {
   test('branchAt requests unlock and does not run when lockView is active', async () => {
     const unlocks: number[] = []
-    const prevBridge = (window as unknown as { HermesBridge?: unknown }).HermesBridge
-    ;(window as unknown as { HermesBridge: unknown }).HermesBridge = {
+    const prevBridge = (window as unknown as { HermesAndroid?: unknown }).HermesAndroid
+    ;(window as unknown as { HermesAndroid: unknown }).HermesAndroid = {
       requestUnlock: () => unlocks.push(1),
     }
     setState({
@@ -59,7 +59,7 @@ describe('Branch over lock screen', () => {
       expect(unlocks.length).toBe(1)
     } finally {
       window.hermesLockView?.(false)
-      ;(window as unknown as { HermesBridge?: unknown }).HermesBridge = prevBridge
+      ;(window as unknown as { HermesAndroid?: unknown }).HermesAndroid = prevBridge
     }
   })
 })
