@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The diagnostic log's rule: free text can't get in, on any path, and the text a report may send is scrubbed.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   checkedFields,
   classifyConnectError,
@@ -170,6 +170,28 @@ describe('what is taken from an error', () => {
     expect(routeName('/api/profiles/work-private?x=1')).toBe('profiles')
     expect(routeName('/api/plugins/hermes-mobile/')).toBe('other')
     expect(routeName('/Weird/Path')).toBe('other')
+  })
+
+  it('api() logs HTTP 403 refusals alongside 0, 401 and 5xx without free text', async () => {
+    const { api } = await import('./api')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      const u = String(url)
+      if (u.includes('/forbidden')) return new Response(JSON.stringify({ detail: 'call my doctor secret' }), { status: 403 })
+      if (u.includes('/missing')) return new Response(JSON.stringify({ detail: 'not found' }), { status: 404 })
+      return new Response('{}', { status: 200 })
+    })
+    try {
+      await expect(api('GET', '/api/forbidden/private-name', undefined, { profile: false })).rejects.toThrow()
+      await expect(api('GET', '/api/missing', undefined, { profile: false })).rejects.toThrow()
+      await api('GET', '/api/ok', undefined, { profile: false })
+      const lines = memoryEvents().map(l => l.slice(15))
+      expect(lines.some(l => /^api fail method=get route=forbidden status=403 ms=\d+$/.test(l))).toBe(true)
+      expect(lines.some(l => l.includes('route=missing'))).toBe(false)
+      expect(lines.join('\n')).not.toContain('private-name')
+      expect(lines.join('\n')).not.toContain('doctor')
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })
 

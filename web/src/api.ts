@@ -65,7 +65,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   } catch {
     data = res.body
   }
-  if (res.status === 0 || res.status === 401 || res.status >= 500)
+  if (res.status === 0 || res.status === 401 || res.status === 403 || res.status >= 500)
     logEvent('api', 'fail', { method: method.toLowerCase(), route: routeName(path), status: res.status, ms: Date.now() - at })
   if (res.status === 0) throw new ApiError(`Hermux unreachable: ${res.body}`, 0)
   if (res.status >= 400) {
