@@ -305,6 +305,26 @@ check("legacy_paused fits with its side only", diag.local_line_ok("local legacy_
       and diag.local_fields("legacy_paused", {"side": "app", "kid": "a1b2c3d4"}) == {"side": "app"})
 diag.clear()
 
+print("facts")
+f0 = diag.facts(42)
+check("facts include ws_lib from closed set", f0.get("ws_lib") in ("websockets", "wsproto", "none"), f0)
+check("facts hermes is unknown without repo", f0.get("hermes") == "unknown", f0)
+git_dir = home / ".hermes" / "hermes-agent" / ".git"
+(git_dir / "refs" / "heads").mkdir(parents=True)
+(git_dir / "HEAD").write_text("ref: refs/heads/private-CANARY_WORDS-branch\n")
+(git_dir / "refs" / "heads" / "private-CANARY_WORDS-branch").write_text("B8A8BE185A1B2C3D4E5F60718293A4B5C6D7E8F9\n")
+f1 = diag.facts(42)
+check("facts hermes reads 12-char lowercase hex commit via ref without leaking branch name",
+      f1.get("hermes") == "b8a8be185a1b" and not leaks(f1), f1)
+(git_dir / "refs" / "heads" / "private-CANARY_WORDS-branch").unlink()
+(git_dir / "packed-refs").write_text("# pack-refs\n1234567890abcdef1234567890abcdef12345678 refs/heads/private-CANARY_WORDS-branch\n")
+check("facts hermes falls back to packed-refs", diag.facts(42).get("hermes") == "1234567890ab", diag.facts(42))
+(git_dir / "HEAD").write_text("deadbeef1234567890\n")
+check("facts hermes reads detached HEAD SHA", diag.facts(42).get("hermes") == "deadbeef1234", diag.facts(42))
+(git_dir / "HEAD").write_text("CANARY_WORDS not-a-sha\n")
+f_bad = diag.facts(42)
+check("facts hermes rejects non-SHA content as unknown and leaks no canary", f_bad.get("hermes") == "unknown" and not leaks(f_bad), f_bad)
+
 print("wiring")
 init = (PLUGIN / "__init__.py").read_text()
 api_text = (PLUGIN / "dashboard" / "plugin_api.py").read_text()

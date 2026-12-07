@@ -302,6 +302,31 @@ module.exports = async t => {
     check(errors.length === 0, 'report: no page errors (long log fallback)')
     await ctx.close()
   }
+
+  // HTTP 403 refusals from the dashboard are recorded in App events without the response words.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } })
+    await ctx.route(/\/__api\/api\/skills/, route =>
+      route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ detail: 'secret 403 canary' }) })
+    )
+    await ctx.addInitScript(() => {
+      try {
+        localStorage.setItem('hm.welcomeDone', '1')
+        localStorage.setItem('hm.setupFlowDone', '1')
+        localStorage.setItem('hm.connectedOnce', '1')
+      } catch {}
+    })
+    const pg = await ctx.newPage()
+    await pg.goto(WEB + '/')
+    await pg.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+    const sheet = await openSheet(pg)
+    await sheet.locator('.set-row', { hasText: 'Include diagnostic log' }).getByRole('switch').click()
+    await sheet.getByText('# App events').waitFor({ timeout: 6000 })
+    const preview = await sheet.locator('pre.report-log').textContent()
+    check(/api fail method=get route=skills status=403 ms=\d+/.test(preview || ''), 'report: HTTP 403 logged in App events')
+    check(!(preview || '').includes('canary'), 'report: HTTP 403 body words stay out of log')
+    await ctx.close()
+  }
 }
 const openSheet2 = async pg => {
   await pg.locator('.set-row', { hasText: 'Report a problem' }).click()

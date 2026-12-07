@@ -180,6 +180,29 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onReceivedError(WebView view, WebResourceRequest req, android.webkit.WebResourceError err) {
+                if (req == null || err == null) return;
+                String target = localWebTarget(req.getUrl());
+                if (target != null) {
+                    HermuxApp.log(MainActivity.this).event("webview", "load_error",
+                            "target", target, "code", String.valueOf(err.getErrorCode()),
+                            "main", String.valueOf(req.isForMainFrame()));
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse resp) {
+                if (req == null || resp == null) return;
+                int status = resp.getStatusCode();
+                if (status != 401 && status != 403 && status < 500) return;
+                String target = localWebTarget(req.getUrl());
+                if (target != null) {
+                    HermuxApp.log(MainActivity.this).event("webview", "http_error",
+                            "target", target, "status", String.valueOf(status));
+                }
+            }
+
+            @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 if (EMBED_HOST.equals(u.getHost())) return embedPage(u);
@@ -402,7 +425,10 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         if (now - lastStartRequest < 8000) return;
         lastStartRequest = now;
-        if (checkSelfPermission("com.termux.permission.RUN_COMMAND") != PackageManager.PERMISSION_GRANTED) return;
+        if (checkSelfPermission("com.termux.permission.RUN_COMMAND") != PackageManager.PERMISSION_GRANTED) {
+            HermesService.noteStartFailed(this, "no_permission");
+            return;
+        }
         try {
             Intent i = new Intent();
             i.setClassName("com.termux", "com.termux.app.RunCommandService");
@@ -1671,6 +1697,46 @@ public class MainActivity extends Activity {
     // the plugin's /media (with the session token and the player's Range header) and hand the socket's stream
     // straight to the WebView. The per-page key keeps canvas frames (which could also request the URL) out.
     static final String MEDIA_HOST = "hm-media.invalid";
+
+    /** Closed label for our own local WebView targets (never external URLs, hosts or paths). */
+    static String localWebTarget(Uri u) {
+        if (u == null) return null;
+        if (ownPage(u)) return "page";
+        if (MEDIA_HOST.equals(u.getHost())) return "media";
+        if (EMBED_HOST.equals(u.getHost())) return "embed";
+        if ("127.0.0.1".equals(u.getHost())) return "local";
+        return null;
+    }
+
+    /** Bare proxy/VPN booleans attached only to WebSocket-stage conn connect_failed events (never host, IP, or app name,
+     *  and never added to # Phone or healthy sessions). */
+    private boolean[] wsNetFlags() {
+        boolean hasProxy = false;
+        boolean hasVpn = false;
+        try {
+            android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+            if (cm != null) {
+                android.net.ProxyInfo pi = cm.getDefaultProxy();
+                if (pi != null) {
+                    String host = pi.getHost();
+                    Uri pac = pi.getPacFileUrl();
+                    hasProxy = (host != null && !host.isEmpty()) || (pac != null && !Uri.EMPTY.equals(pac));
+                }
+                android.net.Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    hasVpn = caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN);
+                }
+            }
+            if (!hasProxy) {
+                String sysHost = System.getProperty("http.proxyHost");
+                hasProxy = sysHost != null && !sysHost.isEmpty();
+            }
+        } catch (Exception ignored) {
+            // Best effort only.
+        }
+        return new boolean[]{hasProxy, hasVpn};
+    }
     /** Answered here, never by the network: the page around a video player. The app's own page is a file:, which sends
      *  players no Referer, and YouTube then refuses to play ("Error 153"). Its guidance for apps is this very form,
      *  https://<application id>. Nothing here reaches the bridge: that takes the per-page key. */
@@ -3433,8 +3499,17 @@ public class MainActivity extends Activity {
             if (!ok(key)) return;
             try {
                 org.json.JSONArray a = new org.json.JSONArray(fields == null || fields.isEmpty() ? "[]" : fields);
-                String[] kv = new String[Math.min(a.length(), 2 * DiagLog.MAX_FIELDS)];
-                for (int i = 0; i < kv.length; i++) kv[i] = a.optString(i);
+                int n = Math.min(a.length() & ~1, 2 * DiagLog.MAX_FIELDS);
+                String[] kv = new String[n];
+                for (int i = 0; i < n; i++) kv[i] = a.optString(i);
+                if ("conn".equals(area) && "connect_failed".equals(event) && DiagLog.isWsConnectFailure(kv) && n + 4 <= 2 * DiagLog.MAX_FIELDS) {
+                    boolean[] net = wsNetFlags();
+                    kv = java.util.Arrays.copyOf(kv, n + 4);
+                    kv[n] = "proxy";
+                    kv[n + 1] = String.valueOf(net[0]);
+                    kv[n + 2] = "vpn";
+                    kv[n + 3] = String.valueOf(net[1]);
+                }
                 HermuxApp.log(MainActivity.this).event(area, event, kv);
             } catch (Exception ignored) {
             }
