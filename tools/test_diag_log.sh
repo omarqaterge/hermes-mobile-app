@@ -147,6 +147,15 @@ public class DiagLogTest {
         limited.clear();
         check(limited.read(now).isEmpty(), "clear deletes both files");
 
+        // WebSocket-stage connect_failed gate: only non-token failures get proxy/vpn booleans.
+        check(DiagLog.isWsConnectFailure(new String[]{"why", "before_open"}), "before_open is a WS connect failure");
+        check(DiagLog.isWsConnectFailure(new String[]{"why", "handshake_close", "code", "4403"}), "handshake_close is a WS connect failure");
+        check(DiagLog.isWsConnectFailure(new String[]{"why", "timeout"}), "timeout is a WS connect failure");
+        check(!DiagLog.isWsConnectFailure(new String[]{"why", "no_token"}), "no_token is not a WS connect failure");
+        check(!DiagLog.isWsConnectFailure(new String[]{"why", "token_timeout"}), "token_timeout is not a WS connect failure");
+        check(!DiagLog.isWsConnectFailure(new String[]{"code", "1006"}), "missing why is not a WS connect failure");
+        check(!DiagLog.isWsConnectFailure(null), "null kv is not a WS connect failure");
+
         System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }

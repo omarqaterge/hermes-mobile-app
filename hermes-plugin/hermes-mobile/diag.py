@@ -359,6 +359,50 @@ def crashes() -> list:
     return out
 
 
+def _ws_lib() -> str:
+    """Which WebSocket library uvicorn can load: websockets, wsproto, or none."""
+    import importlib.util
+
+    for name in ("websockets", "wsproto"):
+        try:
+            if importlib.util.find_spec(name) is not None:
+                return name
+        except (ImportError, ValueError):
+            pass
+    return "none"
+
+
+def _hermes_commit() -> str:
+    """Short commit hash of ~/.hermes/hermes-agent read directly from .git (no subprocess, never a branch name)."""
+    git_dir = Path.home() / ".hermes" / "hermes-agent" / ".git"
+    try:
+        head = (git_dir / "HEAD").read_text(encoding="utf-8", errors="ignore").strip()
+        sha = ""
+        if head.startswith("ref:"):
+            ref = head[4:].strip()
+            if ref.startswith("refs/") and ".." not in ref:
+                ref_file = git_dir / ref
+                if ref_file.is_file():
+                    sha = ref_file.read_text(encoding="utf-8", errors="ignore").strip()
+                else:
+                    packed = git_dir / "packed-refs"
+                    if packed.is_file():
+                        for line in packed.read_text(encoding="utf-8", errors="ignore").splitlines():
+                            if line.startswith("#") or line.startswith("^"):
+                                continue
+                            parts = line.split(" ", 1)
+                            if len(parts) == 2 and parts[1].strip() == ref:
+                                sha = parts[0].strip()
+                                break
+        else:
+            sha = head
+        if re.fullmatch(r"[0-9a-fA-F]{7,40}", sha):
+            return sha[:12].lower()
+    except OSError:
+        pass
+    return "unknown"
+
+
 def facts(plugin_stamp: int = 0) -> dict:
     distro = ""
     try:
@@ -370,6 +414,8 @@ def facts(plugin_stamp: int = 0) -> dict:
         "plugin_stamp": plugin_stamp,
         "python": ".".join(str(n) for n in sys.version_info[:3]),
         "debian": distro or "proot",
+        "ws_lib": _ws_lib(),
+        "hermes": _hermes_commit(),
     }
 
 
