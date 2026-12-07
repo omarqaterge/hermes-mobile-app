@@ -120,6 +120,18 @@ final class DiagLog {
         return dot >= 0 ? full.substring(dot + 1) : full;
     }
 
+    /** True for a WebSocket-stage conn connect_failed (token succeeded, only the WS failed — not no_token/token_timeout). */
+    static boolean isWsConnectFailure(String[] kv) {
+        if (kv == null) return false;
+        for (int i = 0; i + 1 < kv.length; i += 2) {
+            if ("why".equals(kv[i])) {
+                String why = kv[i + 1];
+                return why != null && !why.isEmpty() && !"no_token".equals(why) && !"token_timeout".equals(why);
+            }
+        }
+        return false;
+    }
+
     /** An uncaught exception: type names and the frames of our own code, never the exception's words. */
     void crash(Throwable t, String threadName, String ownPackage) {
         String type = typeName(t);

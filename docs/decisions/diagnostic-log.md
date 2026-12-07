@@ -6,9 +6,13 @@ Debugging a problem on someone's phone needs more than the page's own last 150 l
 Hermux holds people's chats, files and keys, so the log must be safe to keep and safe to send.
 
 **What it holds.** Fixed events on every layer: crashes, why Android ended the app, failed or slow calls, installer steps,
-the agent's turns, service restarts, Python tracebacks' types and frames. Plus the phone's **maker** (not its model),
-because battery savers differ by maker; this is what changed from the [report decision](report-a-problem.md). Never
-messages, tool data, file names or paths, app names, IDs, network details, or another app's data (no logcat).
+the agent's turns, service restarts, Python tracebacks' types and frames, and server-side `/api/ws` handshake failures.
+Plus the phone's **maker** (not its model), because battery savers differ by maker; this is what changed from the
+[report decision](report-a-problem.md). Only when a WebSocket connection itself fails after HTTP/token fetch succeeded
+(`conn connect_failed` for WebSocket-stage errors, never on `no_token`/`token_timeout`, healthy sessions, or in `# Phone`),
+the event carries two bare booleans (`proxy`, `vpn`) to distinguish WebView proxy/VPN interception from loopback failures —
+never a proxy host, IP, port, VPN app name, SSID or carrier. Never messages, tool data, file names or paths, app names,
+IDs, network details, or another app's data (no logcat).
 
 **How that's enforced.** Every event part is checked against a fixed shape when it's written, so free text can't get in;
 the scrubber is the second layer, because a scrubber only removes what it recognises. That's also why the page's console

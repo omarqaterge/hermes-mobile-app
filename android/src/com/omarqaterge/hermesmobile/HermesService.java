@@ -464,6 +464,17 @@ public class HermesService extends Service {
         HermuxApp.log(c).event("service", "key_share_failed");
     }
 
+    /** The diagnostic event {@code service start_failed why=<why>}, at most once every 5 minutes per reason. */
+    static void noteStartFailed(Context c, String why) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        synchronized (unverifiedNotedAt) {
+            Long last = unverifiedNotedAt.get("start " + why);
+            if (!EventsListener.every(last == null ? -1 : last, now, 300_000L)) return;
+            unverifiedNotedAt.put("start " + why, now);
+        }
+        HermuxApp.log(c).event("service", "start_failed", "why", why);
+    }
+
     /** A dashboard hello verified: the alert and the plugin notice go. Any thread. */
     static void dashboardVerified(Context c) {
         act(c, dashWatch.verified());

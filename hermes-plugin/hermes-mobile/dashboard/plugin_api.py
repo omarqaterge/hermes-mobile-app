@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -171,12 +172,16 @@ def _hello_nonce(la, query: bytes):
 
 class _TokenGuard:
     """ASGI middleware: takes the session token out of HTML pages unless the request carries the event key (and the
-    raw key is not switched off yet), and answers local authentication's hello and token routes itself."""
+    raw key is not switched off yet), answers local authentication's hello and token routes itself, and records failed
+    /api/ws handshakes in the diagnostic log without reading headers, tokens, or message data."""
+
+    _WS_NOTE_EVERY = 60.0  # seconds: one diagnostic event per distinct /api/ws failure shape per minute
 
     def __init__(self, app):
         self.app = app
         la = _local_auth()
         self._pending = la.PendingHellos() if la is not None else None
+        self._ws_noted: dict = {}
 
     def _allowed(self, scope) -> bool:
         """The page may keep its token: off a phone, or for the raw key before the switch. The raw key after it is
@@ -309,11 +314,65 @@ class _TokenGuard:
         proof = la.answer_proof(key, "dashboard", where, nc, ns, "token", token.encode())
         return await _answer(send, 200, {"hermux": 1, "token": token, "proof": proof})
 
+    def _note_ws(self, name: str, **fields) -> None:
+        key = (name, tuple(sorted(fields.items())))
+        now = time.monotonic()
+        if now - self._ws_noted.get(key, -self._WS_NOTE_EVERY) < self._WS_NOTE_EVERY:
+            return
+        if len(self._ws_noted) >= 64:
+            self._ws_noted.clear()
+        self._ws_noted[key] = now
+        try:
+            _diag_mod().event("ws", name, **fields)
+        except Exception:
+            pass
+
+    async def _observe_ws(self, scope, receive, send):
+        """Record /api/ws handshake failures and abnormal server closes using only ASGI lifecycle types and numeric codes."""
+        accepted = False
+        closed_code = None
+        denial_status = None
+        raised = None
+
+        async def observing(message):
+            nonlocal accepted, closed_code, denial_status
+            mtype = message.get("type")
+            if mtype == "websocket.accept":
+                accepted = True
+            elif mtype == "websocket.close":
+                code = message.get("code")
+                closed_code = code if isinstance(code, int) and 0 <= code <= 9999 else 1000
+            elif mtype == "websocket.http.response.start":
+                status = message.get("status")
+                if isinstance(status, int) and 100 <= status <= 599:
+                    denial_status = status
+            await send(message)
+
+        try:
+            await self.app(scope, receive, observing)
+        except Exception as e:
+            raised = type(e).__name__
+            raise
+        finally:
+            if not accepted:
+                if raised is not None:
+                    self._note_ws("reject", why="error", error=raised)
+                elif denial_status is not None:
+                    self._note_ws("reject", why="http", status=denial_status)
+                elif closed_code is not None:
+                    self._note_ws("reject", why="close", code=closed_code)
+                else:
+                    self._note_ws("reject", why="no_accept")
+            elif closed_code is not None and closed_code not in (1000, 1001):
+                self._note_ws("server_close", code=closed_code)
+
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["path"] in (_HELLO_PATH, _TOKEN_PATH):
             return await self._local(scope, receive, send)
         if scope["type"] == "http" and scope["path"].startswith("/api/"):
             return await self.app(scope, receive, self._proving(scope, send))
+        if scope["type"] == "websocket" and scope.get("path") == "/api/ws":
+            return await self._observe_ws(scope, receive, send)
         if scope["type"] != "http" or self._allowed(scope):
             return await self.app(scope, receive, send)
         start = None
