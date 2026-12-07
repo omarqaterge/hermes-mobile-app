@@ -19,10 +19,12 @@ beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
   bridge.wsUrl.mockImplementation(async () => null)
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
 })
 afterEach(() => {
   vi.clearAllTimers()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 /** Start the gateway with Hermes away: the first try has failed and the next one waits for its backoff. */
@@ -133,5 +135,135 @@ describe('reconnecting when Hermes answers', () => {
     const lines = diag.memoryEvents().map(l => l.slice(15))
     expect(lines).toContain('conn connect_failed why=no_token')
     expect(lines).toContain('conn connect_failed why=before_open')
+  })
+
+  test('overlapping connect and reconnectNow share one try and never run afterConnect before open', async () => {
+    const sockets: FakeSocket[] = []
+    class FakeSocket extends EventTarget {
+      static readonly CONNECTING = 0
+      static readonly OPEN = 1
+      static readonly CLOSING = 2
+      static readonly CLOSED = 3
+      readyState = FakeSocket.CONNECTING
+      sent: string[] = []
+      constructor(public readonly url: string) {
+        super()
+        sockets.push(this)
+      }
+      send(data: string) {
+        this.sent.push(data)
+      }
+      close() {
+        this.readyState = FakeSocket.CLOSED
+      }
+      open() {
+        this.readyState = FakeSocket.OPEN
+        this.dispatchEvent(new Event('open'))
+      }
+    }
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const gateway = await import('./gateway')
+    let giveUrl = (_: string | null) => {}
+    bridge.wsUrl.mockImplementation(() => new Promise(resolve => (giveUrl = resolve)))
+    const req = vi.spyOn(gateway.client, 'request').mockResolvedValue({ sessions: [] } as never)
+
+    // Two callers while wsUrl() is still pending share one try.
+    const p1 = gateway.connect()
+    const p2 = gateway.reconnectNow(false)
+    expect(p2).toBe(p1)
+    expect(tries()).toBe(1)
+
+    // Handshake starts; socket is still CONNECTING.
+    giveUrl('ws://127.0.0.1:9119/api/ws?token=abc')
+    await settle()
+    expect(sockets).toHaveLength(1)
+    expect(gateway.client.connectionState).toBe('connecting')
+
+    // Another reconnectNow and ready signal during CONNECTING must not open a second socket
+    // or run afterConnect() while the socket is still connecting.
+    const p3 = gateway.reconnectNow(false)
+    expect(p3).toBe(p1)
+    window.__hmHermesReady?.()
+    await settle()
+    expect(sockets).toHaveLength(1)
+    expect(req).not.toHaveBeenCalled()
+
+    // Socket finally opens: afterConnect runs once.
+    sockets[0].open()
+    await settle()
+    await p1
+    const listCalls = req.mock.calls.filter(([method]) => method === 'session.list').length
+    expect(listCalls).toBe(1)
+
+    // Calling connect() again while open is a no-op (no duplicate wsUrl or afterConnect).
+    await gateway.connect()
+    expect(tries()).toBe(1)
+    expect(req.mock.calls.filter(([method]) => method === 'session.list').length).toBe(1)
+  })
+
+  test('reconnectNow while a try is in flight retries immediately if that try fails', async () => {
+    const gateway = await import('./gateway')
+    let finish = (_: string | null) => {}
+    bridge.wsUrl.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)))
+    void gateway.connect()
+    await settle()
+    expect(tries()).toBe(1)
+
+    // User reconnect arrives while the first wsUrl() is still waiting.
+    void gateway.reconnectNow(false)
+    expect(tries()).toBe(1)
+
+    // First try fails: the retry runs at once (0 ms) instead of waiting for backoff.
+    finish(null)
+    await settle()
+    await settle()
+    expect(tries()).toBe(2)
+    expect(bridge.watchHermes).toHaveBeenCalledTimes(1)
+  })
+
+  test('closing the socket during afterConnect still schedules a reconnect', async () => {
+    const sockets: FakeSocket[] = []
+    class FakeSocket extends EventTarget {
+      static readonly CONNECTING = 0
+      static readonly OPEN = 1
+      static readonly CLOSING = 2
+      static readonly CLOSED = 3
+      readyState = FakeSocket.CONNECTING
+      constructor(public readonly url: string) {
+        super()
+        sockets.push(this)
+      }
+      send() {}
+      close() {
+        this.readyState = FakeSocket.CLOSED
+      }
+      open() {
+        this.readyState = FakeSocket.OPEN
+        this.dispatchEvent(new Event('open'))
+      }
+      drop() {
+        this.readyState = FakeSocket.CLOSED
+        this.dispatchEvent(new CloseEvent('close', { code: 1006 }))
+      }
+    }
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const gateway = await import('./gateway')
+    bridge.wsUrl
+      .mockResolvedValueOnce('ws://127.0.0.1:9119/api/ws?token=abc')
+      .mockResolvedValue(null)
+    vi.spyOn(gateway.client, 'request').mockImplementation(() => new Promise(() => {}))
+
+    const p = gateway.connect()
+    await settle()
+    sockets[0].open()
+    await settle()
+    expect(gateway.client.connectionState).toBe('open')
+
+    // Socket drops while afterConnect is running: connectInFlight is already cleared so reconnect schedules.
+    sockets[0].drop()
+    await settle()
+    await vi.advanceTimersByTimeAsync(600)
+    expect(tries()).toBe(2)
+    await p
   })
 })
