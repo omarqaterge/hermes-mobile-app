@@ -26,9 +26,10 @@ developer tools, `docs/` spec, status, decisions and plans.
   and a `rank` so the biggest changes lead the release notes; see
   [docs/decisions/whats-new-plain-language.md](docs/decisions/whats-new-plain-language.md)), never at the top of
   CHANGELOG.md; checks and project rules are also in [CONTRIBUTING.md](CONTRIBUTING.md).
-- On the maintainer's machine, `.hermes.md` and `.handoff/history.md` (git-excluded) hold private notes and the full
-  history: if they exist, search them before solving something that looks familiar. Anything another agent needs goes
-  in `docs/status/` or `docs/decisions/`, without personal data.
+- On the maintainer's machine, `.hermes.md`, `.handoff/history.md` (git-excluded) and `~/.config/hermes-mobile/local.md`
+  hold private notes, history, and machine-local setup (such as local SDK paths, emulators or test devices): if they
+  exist, read them before guessing or solving something that looks familiar. Never copy their contents into the public
+  repo; anything another agent needs publicly goes in `docs/status/` or `docs/decisions/`, without personal data.
 
 ## Keep the spec current (required)
 

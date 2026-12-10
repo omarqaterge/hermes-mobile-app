@@ -36,6 +36,7 @@ export interface FallbackEntry {
 }
 
 interface RotationConfig {
+  model?: unknown
   fallback_providers?: unknown
   fallback_model?: unknown
   credential_pool_strategies?: Record<string, string> | null
@@ -54,6 +55,24 @@ export function chainOf(raw: unknown): FallbackEntry[] {
     }
   }
   return out
+}
+
+/** Effective fallback chain as Hermes reads it: `fallback_providers` first, then any deduplicated legacy `fallback_model` entries. */
+export function effectiveChain(cfg: RotationConfig | null | undefined): FallbackEntry[] {
+  const out = chainOf(cfg?.fallback_providers)
+  for (const entry of chainOf(cfg?.fallback_model)) {
+    if (!out.some(c => same(c, entry))) out.push(entry)
+  }
+  return out
+}
+
+/** True when the legacy `fallback_model` key still holds a value that needs clearing (`fallback_model: []`) on save. */
+export function hasLegacyFallback(cfg: RotationConfig | null | undefined): boolean {
+  const raw = cfg?.fallback_model
+  if (raw == null || raw === '') return false
+  if (Array.isArray(raw)) return raw.length > 0
+  if (typeof raw === 'object') return Object.keys(raw as Record<string, unknown>).length > 0
+  return true
 }
 
 export const strategyOf = (cfg: RotationConfig | null | undefined, provider: string) => {
@@ -111,11 +130,12 @@ async function removeById(profile: string, e: PoolEntry & { provider: string }) 
   return api<{ hints?: string[] }>('DELETE', `/api/credentials/pool/${encodeURIComponent(e.provider)}/${cur.index}?${qs({ profile })}`, undefined, { profile: false })
 }
 
-const saveConfig = (profile: string, config: Record<string, unknown>) => api('PUT', `/api/config?${qs({ profile })}`, { config }, { profile: false })
+const saveConfig = (profile: string, config: Record<string, unknown>) => api('PUT', `/api/config?${qs({ profile })}`, { config, profile }, { profile: false })
 
 /**
  * Settings → Model providers: the fallback chain. The bot's main model first (not movable here: it is the default model),
- * then each fallback with ↑ ↓ and ✕, and "Add a fallback model" (the model picker of every connected provider).
+ * then each fallback (tap to change in place, plus ↑ ↓ and ✕), and "Add a fallback model" (the model picker of every
+ * connected provider). Legacy `fallback_model` entries are included in the chain and cleared (`fallback_model: []`) on save.
  * `version` changes when something on the page was connected or removed, so the cooling-down notes are re-read.
  */
 export function FallbackSection({ profile, version = 0 }: { profile: string; version?: number }) {
@@ -123,18 +143,19 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
   const { data, error, loading, reload, setData } = useLoader(() => api<RotationConfig>('GET', `/api/config?${qs({ profile })}`, undefined, { profile: false }), [profile, version])
   const pool = useLoader(() => loadPool(profile), [profile, version]).data
   const prof = useStore(s => s.profiles.find(p => p.name === profile))
-  const [adding, setAdding] = useState(false)
+  const [picking, setPicking] = useState<'add' | number | null>(null)
   const [busy, setBusy] = useState(false)
-  const chain = useMemo(() => chainOf(data?.fallback_providers), [data])
-  // Hermes also tries the older single `fallback_model` after the list; this page can't delete it (PUT /api/config merges).
-  const legacy = useMemo(() => chainOf(data?.fallback_model).filter(l => !chain.some(c => same(c, l))), [data, chain])
+  const chain = useMemo(() => effectiveChain(data), [data])
 
   const write = (next: FallbackEntry[], ok?: string) => {
     if (!data) return Promise.resolve(false)
     const before = data
-    setData({ ...data, fallback_providers: next }) // at once; put back if Hermes refuses
+    // Hermes's PUT /api/config deep-merges dicts and ignores null over a dict, while a list replaces either a dict or a
+    // list: writing `fallback_model: []` clears the legacy key cleanly so `fallback_providers` is the single source of truth.
+    const patch: Record<string, unknown> = hasLegacyFallback(data) ? { fallback_providers: next, fallback_model: [] } : { fallback_providers: next }
+    setData({ ...data, ...patch }) // at once; put back if Hermes refuses
     setBusy(true)
-    return saveConfig(profile, { fallback_providers: next })
+    return saveConfig(profile, patch)
       .then(() => {
         if (ok) toast(ok)
         return true
@@ -163,6 +184,7 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
 
   const status = (provider: string) => (cooling(pool ?? undefined, provider) ? <span className="pool-badge cooling">Keys cooling down</span> : null)
   const mainProvider = (prof?.provider || '').trim()
+  const mainModel = (prof?.model || (typeof data?.model === 'string' ? data.model : '') || '').trim()
   return (
     <Section
       title="Fallback models"
@@ -178,7 +200,7 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             title={
               <span className="chain-title">
                 <span className="chain-n">1</span>
-                {prof?.model || 'No model set'}
+                {mainModel || 'No model set'}
               </span>
             }
             sub={
@@ -189,51 +211,66 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             }
           />
           {chain.map((c, i) => (
-            <Row
-              key={`${c.provider}/${c.model}/${i}`}
-              title={
-                <span className="chain-title">
-                  <span className="chain-n">{i + 2}</span>
-                  {c.model}
+            <div key={`${c.provider}/${c.model}/${i}`} className="set-row static">
+              <button
+                className="set-text chain-pick"
+                aria-label={`Change ${c.model}`}
+                disabled={busy}
+                onClick={() => {
+                  haptic()
+                  setPicking(i)
+                }}
+              >
+                <span className="set-title">
+                  <span className="chain-title">
+                    <span className="chain-n">{i + 2}</span>
+                    {c.model}
+                  </span>
                 </span>
-              }
-              sub={
-                <span className="key-line">
-                  {c.provider.replace(/^custom:/, '')}
-                  {status(c.provider)}
+                <span className="set-sub">
+                  <span className="key-line">
+                    {c.provider.replace(/^custom:/, '')}
+                    {status(c.provider)}
+                  </span>
                 </span>
-              }
-              trailing={
-                <span className="chain-ctl">
-                  <button className="icon-btn" aria-label={`Move ${c.model} up`} disabled={busy || i === 0} onClick={() => move(i, -1)}>
-                    ↑
-                  </button>
-                  <button className="icon-btn" aria-label={`Move ${c.model} down`} disabled={busy || i === chain.length - 1} onClick={() => move(i, 1)}>
-                    ↓
-                  </button>
-                  <button className="icon-btn" aria-label={`Remove ${c.model}`} disabled={busy} onClick={() => remove(i)}>
-                    ✕
-                  </button>
-                </span>
-              }
-            />
+              </button>
+              <span className="chain-ctl">
+                <button className="icon-btn" aria-label={`Move ${c.model} up`} disabled={busy || i === 0} onClick={() => move(i, -1)}>
+                  ↑
+                </button>
+                <button className="icon-btn" aria-label={`Move ${c.model} down`} disabled={busy || i === chain.length - 1} onClick={() => move(i, 1)}>
+                  ↓
+                </button>
+                <button className="icon-btn" aria-label={`Remove ${c.model}`} disabled={busy} onClick={() => remove(i)}>
+                  ✕
+                </button>
+              </span>
+            </div>
           ))}
-          {!chain.length && !legacy.length && <div className="dim pad">No fallback models yet</div>}
-          {legacy.map(c => (
-            <Row key={`legacy-${c.provider}/${c.model}`} title={c.model} sub={`${c.provider} · tried last, from the older fallback_model setting (Advanced settings)`} />
-          ))}
-          <Row icon="＋" tone="gold" title="Add a fallback model" sub={chain.length ? 'Tried after the ones above' : 'Any model of a connected provider'} chevron disabled={busy} onClick={() => setAdding(true)} />
+          {!chain.length && <div className="dim pad">No fallback models yet</div>}
+          <Row icon="＋" tone="gold" title="Add a fallback model" sub={chain.length ? 'Tried after the ones above' : 'Any model of a connected provider'} chevron disabled={busy} onClick={() => setPicking('add')} />
         </>
       )}
-      {adding && (
+      {picking !== null && (
         <ModelPicker
           profile={profile}
           target="fallback"
           noEffort
-          onClose={() => setAdding(false)}
+          onClose={() => setPicking(null)}
           onPick={async (provider, model) => {
             const e = { provider, model }
-            if (chain.some(c => same(c, e)) || (provider === mainProvider && model === prof?.model)) {
+            const isMain = Boolean(mainModel && mainProvider) && normProvider(provider) === normProvider(mainProvider) && model.trim().toLowerCase() === mainModel.toLowerCase()
+            if (typeof picking === 'number') {
+              if (same(chain[picking], e)) return
+              if (chain.some((c, j) => j !== picking && same(c, e)) || isMain) {
+                toast(`${model} is already in the list`)
+                return
+              }
+              const next = chain.map((c, j) => (j === picking ? e : c))
+              if (!(await write(next, `Fallback changed to ${model}`))) throw new Error('Cancelled')
+              return
+            }
+            if (chain.some(c => same(c, e)) || isMain) {
               toast(`${model} is already in the list`)
               return
             }
@@ -245,7 +282,8 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
   )
 }
 
-const same = (a: FallbackEntry, b: FallbackEntry) => a.provider.toLowerCase() === b.provider.toLowerCase() && a.model.toLowerCase() === b.model.toLowerCase() && String(a.base_url || '').replace(/\/+$/, '') === String(b.base_url || '').replace(/\/+$/, '')
+const normProvider = (p: string) => p.trim().toLowerCase().replace(/^custom:/, '')
+const same = (a: FallbackEntry, b: FallbackEntry) => normProvider(a.provider) === normProvider(b.provider) && a.model.trim().toLowerCase() === b.model.trim().toLowerCase() && String(a.base_url || '').trim().replace(/\/+$/, '') === String(b.base_url || '').trim().replace(/\/+$/, '')
 
 /**
  * Inside a provider's sheet: every key and login in its credential pool, with status and how often each was used, the
@@ -294,7 +332,7 @@ export function KeyPoolSection({ entry: p, profile, onChanged }: { entry: Provid
   const remove = (e: PoolEntry & { provider: string }) =>
     void confirmDialog({
       title: `Remove ${e.label || 'this key'}?`,
-      message: e.source?.startsWith('env:') ? `Hermux deletes ${e.source.slice(4)} from this bot’s .env and stops using it.` : 'Hermux forgets it and stops using it.',
+      message: e.source?.startsWith('env:') ? `Hermux deletes ${e.source.slice(4)} from all bots’ .env and stops using it.` : 'Hermux forgets it and stops using it.',
       confirmLabel: 'Remove',
       danger: true
     }).then(
