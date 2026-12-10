@@ -4,17 +4,19 @@ Each change users will notice gets its own file here instead of a line at the to
 so branches worked on in parallel never conflict over the changelog.
 
 - Name: `YYYY-MM-DD-short-name.md` (the day you write it, lower case, dashes), for example `2026-10-30-lock-screen-assist.md`.
-- Content: one or more CHANGELOG bullets, written for users. Each starts with a **bold headline**: what users get, in
+- Content: one or more CHANGELOG bullets written in **simple English for users**
+  ([decision](../docs/decisions/whats-new-plain-language.md)). Each starts with a **bold headline**: what users get, in
   plain words, 80 characters at most, no jargon or internal names, no pull request numbers. The app's "What's new" sheet
-  shows only the headlines, so the headline must stand on its own. The details and a line saying what was tested on
-  which device follow it.
+  shows only the headlines, so the headline must stand on its own. Follow it with at most one or two short, plain
+  sentences explaining what changed for the user — **no intricate technical details, internal names, or test/verification
+  notes** (verification goes in commit messages, PRs, and `docs/manual-tests.md`, not in user-facing release notes).
 - Importance: front matter with `rank: big`, `normal` (the default, may be left out) or `small`:
 
   ```markdown
   ---
   rank: big
   ---
-  - **Talk to Hermux on the lock screen.** Settings → Voice → Phone assistant has a new row… Seen on an Android 16 phone.
+  - **Talk to Hermux on the lock screen.** Turn on Phone assistant in Settings → Voice to start a voice chat without unlocking your phone.
   ```
 
   `big`: a new feature or a change most users will notice and want to hear about first. `normal`: a visible

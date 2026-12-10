@@ -21,9 +21,11 @@ plugin inside Hermes on the phone (Python), `phone/` the phone-side install and 
 Hermes and its patches, `relay/` small services the owner deploys (the Report a problem relay), `tools/` tests and
 developer tools, `docs/` spec, status, decisions and plans.
 
-- Changes users notice go in a new file in [changes/](changes/README.md) (a plain-words headline first, and a `rank`
-  so the biggest changes lead the release notes), never at the top of CHANGELOG.md; checks and
-  project rules are also in [CONTRIBUTING.md](CONTRIBUTING.md).
+- Changes users notice go in a new file in [changes/](changes/README.md) (written in simple English and strictly
+  user-facing — a plain-words headline first, short plain text with no technical internals or test/verification lines,
+  and a `rank` so the biggest changes lead the release notes; see
+  [docs/decisions/whats-new-plain-language.md](docs/decisions/whats-new-plain-language.md)), never at the top of
+  CHANGELOG.md; checks and project rules are also in [CONTRIBUTING.md](CONTRIBUTING.md).
 - On the maintainer's machine, `.hermes.md` and `.handoff/history.md` (git-excluded) hold private notes and the full
   history: if they exist, search them before solving something that looks familiar. Anything another agent needs goes
   in `docs/status/` or `docs/decisions/`, without personal data.
