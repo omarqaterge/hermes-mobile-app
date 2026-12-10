@@ -2020,6 +2020,7 @@ public class MainActivity extends Activity {
         resumeHelperInstall();
         resumeUpdateInstall();
         showUpdatePrompt();
+        UpdateNotice.check(this, false); // throttled by CHECK_MS / RETRY_MS; catches up after sleep, offline, or newly enabled notifications
         setupChanged();
         pushBg();
         DevTools.recheck(this); // out of time, or Developer options turned off meanwhile: off

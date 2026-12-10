@@ -270,7 +270,7 @@ public class HermesService extends Service {
         armLostCheck(); // a beating installer from before this start gets LOST_MS to be heard again
         rearmWake();
         ShizukuKeeper.armCheck(this); // once, 90 s of real time: after a reboot Shizuku doesn't start by itself, so no binder arrives
-        main.postDelayed(updateCheck, 120_000);
+        armUpdateCheck(true); // real time (non-waking ELAPSED_REALTIME), counts deep sleep
         // The plugin in Debian may be older than this APK's (after an app update): compare once Hermes had time to start.
         main.postDelayed(() -> PluginSync.onServiceStart(this), 30_000);
     }
@@ -281,14 +281,38 @@ public class HermesService extends Service {
         return !beating && pendingApproval == null && pendingAsk == null;
     }
 
-    /** New-release notice: one GitHub request every 12 h at most (UpdateNotice throttles); the timer does not wake the CPU. */
-    private final Runnable updateCheck = new Runnable() {
-        @Override
-        public void run() {
-            UpdateNotice.check(HermesService.this, false);
-            main.postDelayed(this, UpdateNotice.CHECK_MS);
-        }
+    /** New-release notice: one GitHub request at most every CHECK_MS of real time via a non-waking ELAPSED_REALTIME alarm
+     *  (a Handler delay stops while the phone sleeps, which stretched 12 h into days). Falls back to Handler if needed. */
+    private final AlarmManager.OnAlarmListener updateAlarm = () -> {
+        UpdateNotice.check(HermesService.this, false);
+        armUpdateCheck(false);
     };
+
+    private final Runnable updateCheck = () -> {
+        UpdateNotice.check(HermesService.this, false);
+        armUpdateCheck(false);
+    };
+
+    void armUpdateCheck(boolean initial) {
+        long delay = UpdateNotice.nextDelayMs(this, initial);
+        main.removeCallbacks(updateCheck);
+        try {
+            AlarmManager am = getSystemService(AlarmManager.class);
+            if (am != null) {
+                am.cancel(updateAlarm);
+                am.set(AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + delay, "hermux:update-check", updateAlarm, main);
+                return;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        main.postDelayed(updateCheck, delay);
+    }
+
+    /** Re-aligns the background alarm after a check completes (from the service or MainActivity.onResume). */
+    static void rearmUpdateCheck() {
+        HermesService s = instance;
+        if (s != null) s.main.post(() -> { if (running) s.armUpdateCheck(false); });
+    }
 
     static boolean shizukuInstalled(Context ctx) {
         try {
@@ -669,6 +693,11 @@ public class HermesService extends Service {
         instance = null;
         ShizukuKeeper.stop(); // also removes the 90 s check
         main.removeCallbacks(updateCheck);
+        try {
+            AlarmManager am = getSystemService(AlarmManager.class);
+            if (am != null) am.cancel(updateAlarm);
+        } catch (Exception ignored) {
+        }
         main.removeCallbacks(retryBind);
         main.removeCallbacks(dashRecheck);
         if (voice != null) voice.destroy();
