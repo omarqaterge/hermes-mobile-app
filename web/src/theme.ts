@@ -2,6 +2,8 @@
 // phone is dark, Light when it is light). Stored in localStorage `hm.theme`; the page's <html> gets
 // data-theme="default|oled|light" (plus data-oled for the old OLED rules) and Android gets the matching
 // background so the status/navigation bars and their icons match.
+import { markSettingsDirty } from './settings-dirty'
+
 export type Theme = 'default' | 'oled' | 'light' | 'system'
 export type Resolved = 'default' | 'oled' | 'light'
 
@@ -56,6 +58,7 @@ export function setTheme(t: Theme): void {
     /* ignore */
   }
   applyTheme(t)
+  markSettingsDirty()
 }
 
 // "System" follows the phone live: Android calls this when the phone switches light/dark…

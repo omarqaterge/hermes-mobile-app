@@ -2,7 +2,7 @@ import { HERMUX_MARK } from './components/hermux-mark'
 import { appVersion, isDevtoolsBuild } from './bridge'
 import { remoteDebugStrip, useRemoteDebug } from './remotedebug'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { afterChatOpens, compressChat, connect, errText, openSessionFromNotification, reconnectNow } from './gateway'
+import { afterChatOpens, compressChat, connect, errText, openSessionFromNotification, reconnectNow, switchProfile } from './gateway'
 import { closeScreen, getState, setState, toast, useStore, type ChatItem, type Todo } from './store'
 import { ItemView, ToolRunHead } from './components/ChatItems'
 import { stepMark } from './toolsay'
@@ -51,6 +51,7 @@ import { refreshBg } from './bgapp'
 import { bootMark } from './boot'
 import { UninstallResume } from './components/Uninstall'
 import { toggleSide, useSidePanel } from './sidepanel'
+import { cancelSettingsMirror, syncSettingsOnConnect } from './settings-sync'
 
 declare global {
   interface Window {
@@ -807,6 +808,7 @@ export function App() {
     void afterChatOpens().then(() => {
       if (!current || getState().conn !== 'open') return
       void checkSetupFlow() // a first run with something missing (no model, no plugin…): the setup flow resumes at it
+      void syncSettingsOnConnect({ onProfile: p => void switchProfile(p) }) // restore safe UI settings after an APK reinstall
       // A reconnect (each return from the background) pings; the full status only when stale. The first start's
       // full check is startHealthPolling's own.
       if (!startHealthPolling()) void checkHealth(false)
@@ -816,6 +818,7 @@ export function App() {
     })
     return () => {
       current = false
+      cancelSettingsMirror()
     }
   }, [conn])
 

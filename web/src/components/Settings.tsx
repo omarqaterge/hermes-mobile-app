@@ -2,6 +2,7 @@
 // twin of Desktop's Models / Keys / Config pages. All writes go through the dashboard REST API,
 // scoped with ?profile=, so Hermes validates and stores them exactly as Desktop would.
 import { savedTheme, setTheme, type Theme } from '../theme'
+import { scheduleSettingsMirror } from '../settings-sync'
 import { autoReadOn, loadVoices, saveTtsConfig, setAutoRead, testVoice, ttsAvailable, ttsConfig, useVoice, type TtsConfig } from '../voice'
 import { confirmDialog } from '../dialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -935,6 +936,7 @@ function AppearancePage() {
             } catch {
               /* ignore */
             }
+            scheduleSettingsMirror()
           }}
         />
       </Section>

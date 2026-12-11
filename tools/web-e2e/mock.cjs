@@ -57,6 +57,12 @@ const memory = { memory: { target: 'memory', entries: ['x', 'y'], used: 1100, li
 let botKeep = []
 let diagOn = true // the diagnostic log's switch on Hermes's side (plugin PUT /diag)
 let prefsOrder = null // PUT /prefs (the chat list's pinned / manual order)
+const APP_SETTINGS_ALLOWED = new Set([
+  'hm.theme', 'hm.oled', 'hm.textScale', 'hm.tts', 'hm.autoread', 'hm.autoread.chats',
+  'hm.favModels.v1', 'hm.customModels.v1', 'hm.live.pause', 'hm.live.bargein', 'hm.profile',
+  'hm.glass', 'hm.motion', 'hm.tray', 'hm.agentMotion', 'hm.lang'
+])
+let appSettingsStore = { at: 0, settings: {} } // GET/PUT /app-settings (mirrored UI settings)
 // Canvas versions (the plugin keeps one per save): `${session}/${doc}` -> [{ rev, at, by, note, content }], started when first asked.
 const canvasHist = new Map()
 const histOf = (s, d) => {
@@ -194,6 +200,7 @@ const server = http.createServer((req, res) => {
         cfgSaved = {}
         routeFail = {}
         providerUsageMock = { providers: [] }
+        appSettingsStore = { at: 0, settings: {} }
         codexPolls = 0 // nobody signed in to ChatGPT any more either
       }
       if (b.configured) providerConfigured = true
@@ -229,6 +236,11 @@ const server = http.createServer((req, res) => {
       if (b.claudeSignedIn !== undefined) claudePool = b.claudeSignedIn ? [claudeEntry()] : []
       if (Array.isArray(b.claudePool)) claudePool = b.claudePool
       if (b.providerUsage !== undefined) providerUsageMock = b.providerUsage || { providers: [] }
+      if (b.appSettings !== undefined) {
+        appSettingsStore = b.appSettings
+          ? { at: Number(b.appSettings.at) || 0, settings: { ...(b.appSettings.settings || {}) } }
+          : { at: 0, settings: {} }
+      }
       if (b.claudeLoginMissing !== undefined) claudeLoginMissing = b.claudeLoginMissing
       if (b.poolSeeded) poolSeeded = new Set(b.poolSeeded)
       if (b.poolStatus) poolStatus = { ...poolStatus, ...b.poolStatus }
@@ -309,6 +321,20 @@ const server = http.createServer((req, res) => {
         prefsOrder = { pinned: b.pinned || [], manual: b.manual ?? null, at: b.at ?? Date.now() }
       }
       return send({ order: prefsOrder })
+    }
+    if (p === '/api/plugins/hermes-mobile/app-settings') {
+      if (req.method === 'PUT') {
+        const b = JSON.parse(body || '{}')
+        const at = Number.isInteger(b.at) && b.at >= 0 ? b.at : 0
+        const clean = {}
+        if (b.settings && typeof b.settings === 'object') {
+          for (const [k, v] of Object.entries(b.settings)) {
+            if (APP_SETTINGS_ALLOWED.has(k) && typeof v === 'string') clean[k] = v
+          }
+        }
+        if (at >= appSettingsStore.at) appSettingsStore = { at, settings: clean }
+      }
+      return send(appSettingsStore)
     }
     if (p === '/api/plugins/hermes-mobile/media') {
       // The shell's media URL (plugin /media): a file with byte ranges (parse_range, 206 + Content-Range). The mock has no phone files,

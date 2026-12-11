@@ -14,6 +14,7 @@ Paths are in Debian unless noted. "Root" is `~/.hermes`.
 | `~/.hermes/mobile/library/<id>.json` | `library.py` | Old saved copies (500 items at most). |
 | `~/.hermes/mobile/checkpoints/<chat>.jsonl` | `checkpoints.py` | Snapshot ledger lines `{ts, turn, tool, file, workdir, base, tree, date, reason}`. The checkpoint store itself is Hermes's (its base folder gets a `.hm_maintained` marker). |
 | `~/.hermes/mobile/prefs.json` | `PUT /prefs` | Pinned/manual chat order per profile. |
+| `~/.hermes/mobile/app-settings.json` | `app_settings.py` (`PUT /app-settings`) | Mirrored safe UI settings `{at, settings}` (global across profiles, `0o600`, `O_NOFOLLOW`, 64 KiB max, strict allowlist excluding `hm.yolo.v1` and security keys). |
 | `~/.hermes/mobile/bgapps.json` | `phone_app.write_prefs` | `{"allow_sensitive": bool}`. |
 | `~/.hermes/mobile/openui.json` | `openui.set_enabled` | `{"enabled": bool}`. |
 | `~/.hermes/mobile/bots.json`, `bots.heartbeat`, `~/.hermes/logs/mobile-gateway.log` | `bots.py` | Bot keeper state (retired, see 6.2). |
