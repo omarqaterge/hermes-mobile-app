@@ -1,4 +1,4 @@
-### 5.4 Dashboard routes (all 56)
+### 5.4 Dashboard routes (all 61)
 
 Base path: `/api/plugins/hermes-mobile`. Most routes accept a `?profile=` query that the app adds through its `api` helper (routes marked "global" are sent without it). `_home` turns it into the profile's folder: empty or `default` is the main Hermes home; any other name must match Hermes's own profile-name rule (`_PROFILE_NAME`: lowercase letters, digits, `_`, `-`, at most 64, starting with a letter or digit) and stay under `profiles/` (400 otherwise), and a profile without a folder is 404. Errors are standard `HTTPException`s. The web page reaches these through `web/src/api.ts` `api`; `HermesService` and `MainActivity` call a few from Java.
 
@@ -24,6 +24,8 @@ Two more paths on 9119 are not plugin routes: `_TokenGuard` answers `GET /hermux
 | `POST /refresh-logins` | Refreshes an expired Claude subscription token (`load_pool("anthropic")`) for the chosen `?profile=` (via `_in_profile`, default profile when omitted) so the model picker can fetch the live model list. Returns `{ok, anthropic}` or `{ok: false, error}`. | `web/src/api.ts` |
 | `GET /prefs` | The saved order of pinned and manually ordered chats for a profile. | `web/src/order.ts` |
 | `PUT /prefs` | Saves `pinned`, `manual`, `at` to `prefs.json`; the newest `at` wins (an older one is ignored). | `web/src/order.ts` |
+| `GET /app-settings` | Returns mirrored non-secret app UI settings `{at, settings}` from `app-settings.json` (empty `{at: 0, settings: {}}` when missing or corrupt; fail-open). Global. | `web/src/settings-sync.ts` |
+| `PUT /app-settings` | Saves `{at, settings}` to `app-settings.json` (`0o600`, atomic replace, `O_NOFOLLOW`, strict allowlist stripping unknown/security keys like `hm.yolo.v1`, max 16 KiB per value / 64 KiB total, last-write-wins by `at`). Global. | `web/src/settings-sync.ts` |
 | `GET /bgapps` | Background apps setting: `allow_sensitive`, `available`, and `reason` ("Needs Shizuku (rish isn't set up)" or "Needs Android 14 or newer"). Global. | Settings (`web/src/components/Settings.tsx`) |
 | `PUT /bgapps` | Sets `allow_sensitive` in `bgapps.json`. | Settings |
 | `GET /openui` | Cards in replies setting: `{enabled}`. Global. | Settings, Replies section |

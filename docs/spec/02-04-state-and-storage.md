@@ -61,11 +61,12 @@ profile. Every read is wrapped in try/catch: a missing or corrupt value gives th
 | `hm.tts` | `voice.ts` (`TTS`) | Voice settings `{engine, voice, rate, pitch}` (rate and pitch 0.5–2). | No |
 | `hm.welcomeDone` | `components/Connect.tsx` | `'1'` once the Welcome screen was finished. | No |
 | `hm.lockAssist.v1` | `lockview.ts` (`LOCK_ASSIST_KEY`) | Settings → Voice → Phone assistant → "Talk to Hermux on the lock screen": `'1'` on, `'0'` off; absent = off. Pushed to the shell with `setLockAssist`, which keeps its own copy. | No |
+| `hm.settingsSynced.v1` | `settings-sync.ts` (`SYNCED_KEY`) | Timestamp (ms) of the last mirrored or restored UI settings snapshot from `/app-settings`; prevents re-restoring on later launches. | No |
 | `hm.yolo.v1` | `gateway.ts` (`YOLO_KEY`) | Each chat's own access choice: `{chatId: true (Full) | 'auto' | false (explicit Off)}`; absent = follows `hm.defaultAccess.v1`. | No (chat ids) |
 
 Settings → Danger zone → Uninstall Hermux can put a settings snapshot into the backup: `uninstall.ts`
 `SETTINGS_KEYS` (`hm.theme`, `hm.oled`, `hm.textScale`, `hm.tts`, `hm.autoread`, `hm.autoread.chats`,
-`hm.favModels.v1`, `hm.customModels.v1`, `hm.live.pause`, `hm.live.bargein`, `hm.profile`, `hm.yolo.v1`). Caches, drafts and chat data are left out (3.19).
+`hm.favModels.v1`, `hm.customModels.v1`, `hm.live.pause`, `hm.live.bargein`, `hm.profile`, `hm.glass`, `hm.motion`, `hm.tray`, `hm.agentMotion`, `hm.lang`, `hm.yolo.v1`). Caches, drafts and chat data are left out (3.19). `settings-sync.ts` (`MIRROR_KEYS`, `collectMirroredSettings`, `applyMirroredSettings`, `scheduleSettingsMirror`, `syncSettingsOnConnect`, `resetSettingsSyncForTest`, `settings-dirty.ts`) mirrors the same safe UI keys (strictly excluding `hm.yolo.v1` and security/approval keys) to the plugin's `/app-settings` on change (debounced, zero polling) and restores them automatically on a fresh APK reinstall.
 
 In-memory page state (`store.ts` `AppState`, not persisted): connection state, the open chat (`active`) and the
 one being opened (`opening`, `preview`), pending server requests, open sheet/screen/drawer, toasts, health,
@@ -105,6 +106,7 @@ Paths are inside Debian; `~` is `/root`. Exact formats are in 5.5.
 | `~/.hermes/mobile/activity.json` | plugin (every Hermes process) | What Hermes is doing now; `GET /activity` → the activity banner. |
 | `~/.hermes/mobile/auto.json` | `PUT /auto` | Chats in Auto access (the plugin's block rule reads it). |
 | `~/.hermes/mobile/prefs.json` | `PUT /prefs` | Drawer pins and order, per profile. |
+| `~/.hermes/mobile/app-settings.json` | `PUT /app-settings` | Mirrored safe UI settings (global across profiles) for automatic restore after APK reinstall. |
 | `~/.hermes/mobile/openui.json` | `PUT /openui` | Settings → Replies: cards on or off. |
 | `~/.hermes/mobile/bgapps.json` | `PUT /bgapps` | Background apps: allow sensitive apps. |
 | `~/.hermes/mobile/bots.json`, `bots.heartbeat` | `bots.py`, `PUT /bots/{name}` | Bots on/off (3.16). |
