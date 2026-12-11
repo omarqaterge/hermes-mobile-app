@@ -2,6 +2,7 @@
 // SpeechRecognizer, see Voice.java) through the bridge; in a plain browser we fall back to the Web Speech API.
 import { onSttModels } from './stt'
 import { useSyncExternalStore } from 'react'
+import { markSettingsDirty } from './settings-dirty'
 import { getState, subscribe, toast } from './store'
 import { estimatePos, isStaleDone, jumpIsShared, nextPace, paceOf, parsePace, parseSeg, pausedPlace, resumeFrom, reseekDeadline, seekTarget, shellHoldsPlace } from './player'
 
@@ -444,6 +445,23 @@ function pushAuto(): void {
   }
   syncReadAloud()
   autoSubs.forEach(f => f())
+  markSettingsDirty()
+}
+
+/** Re-read read-aloud and voice settings from localStorage (used after settings restore). */
+export function reloadAutoRead(): void {
+  auto = {
+    global: (() => {
+      try {
+        return localStorage.getItem(AUTO) === '1'
+      } catch {
+        return false
+      }
+    })(),
+    chats: readChats()
+  }
+  syncReadAloud()
+  autoSubs.forEach(f => f())
 }
 
 /** Copy the mode + voice settings to the Android service (so it can read replies in the background). */
@@ -526,6 +544,7 @@ export function saveTtsConfig(c: TtsConfig): void {
     /* ignore */
   }
   syncReadAloud()
+  markSettingsDirty()
 }
 
 /** Ask the phone which engines/voices exist (result arrives in the store as `catalog`). */

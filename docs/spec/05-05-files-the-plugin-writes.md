@@ -14,6 +14,7 @@ Paths are in Debian unless noted. "Root" is `~/.hermes`.
 | `~/.hermes/mobile/library/<id>.json` | `library.py` | Old saved copies (500 items at most). |
 | `~/.hermes/mobile/checkpoints/<chat>.jsonl` | `checkpoints.py` | Snapshot ledger lines `{ts, turn, tool, file, workdir, base, tree, date, reason}`. The checkpoint store itself is Hermes's (its base folder gets a `.hm_maintained` marker). |
 | `~/.hermes/mobile/prefs.json` | `PUT /prefs` | Pinned/manual chat order per profile. |
+| `~/.hermes/mobile/app-settings.json` | `app_settings.write_settings` (`PUT /app-settings`) | Mirrored safe non-secret app UI settings (`{"at": ms, "settings": {key: str}}`), global across profiles, mode `0o600`, `O_NOFOLLOW`, atomic replace, 64 KiB max. |
 | `~/.hermes/mobile/bgapps.json` | `phone_app.write_prefs` | `{"allow_sensitive": bool}`. |
 | `~/.hermes/mobile/openui.json` | `openui.set_enabled` | `{"enabled": bool}`. |
 | `<profile>/mobile/.default-skills-v1`, `.default-skills-v1.lock` | `default_skills.seed_default_disabled` | One-time marker (and flock file) recording that desktop-only bundled skills (`DESKTOP_ONLY_SKILLS`) were merged into `<profile>/config.yaml` (`skills.disabled`) on a phone install so subsequent starts never overwrite user changes. |

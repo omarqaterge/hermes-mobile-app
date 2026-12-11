@@ -6,6 +6,7 @@
 // removes `hm.textScale` again. A size stored by an earlier version is read as it always was.
 // No import of the store here: store.ts reads initialTextScale while it loads.
 import { useSyncExternalStore } from 'react'
+import { markSettingsDirty } from './settings-dirty'
 
 /** The sizes Appearance offers, smallest first. */
 export const TEXT_SIZES = [0.9, 1, 1.1, 1.2, 1.35] as const
@@ -58,6 +59,7 @@ export function chooseTextScale(v: number | null): number {
   } catch {
     /* storage refused: the choice lasts until the app restarts */
   }
+  markSettingsDirty()
   return v ?? refreshPhoneTextScale()
 }
 

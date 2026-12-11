@@ -4,7 +4,7 @@ import { useModelReady } from './model-ready'
 import { appVersion, haptic, isDevtoolsBuild } from './bridge'
 import { remoteDebugStrip, useRemoteDebug } from './remotedebug'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { afterChatOpens, compressChat, connect, errText, openSessionFromNotification, reconnectNow, requestChat } from './gateway'
+import { afterChatOpens, compressChat, connect, errText, openSessionFromNotification, reconnectNow, requestChat, switchProfile } from './gateway'
 import { closeScreen, getState, setState, toast, useStore, type ChatItem, type Toast, type Todo } from './store'
 import { ItemView, ToolRunHead, TurnWorkHead } from './components/ChatItems'
 import { NeedWords } from './components/SessionList'
@@ -72,6 +72,7 @@ import { toggleSide, useSidePanel } from './sidepanel'
 import { Icon } from './components/icons'
 import { barInsets, onBarInsets, watchBars } from './barinsets'
 import { lessMotion, motionLevel, setAppAway } from './motion'
+import { cancelSettingsMirror, syncSettingsOnConnect } from './settings-sync'
 
 declare global {
   interface Window {
@@ -1037,6 +1038,7 @@ export function App() {
     void afterChatOpens().then(() => {
       if (!current || getState().conn !== 'open') return
       void checkSetupFlow() // a first run with something missing (no model, no plugin…): the setup flow resumes at it
+      void syncSettingsOnConnect({ onProfile: p => void switchProfile(p) }) // restore safe UI settings after an APK reinstall
       // A reconnect (each return from the background) pings; the full status only when stale. The first start's
       // full check is startHealthPolling's own.
       if (!startHealthPolling()) void checkHealth(false)
@@ -1047,6 +1049,7 @@ export function App() {
     })
     return () => {
       current = false
+      cancelSettingsMirror()
     }
   }, [conn])
 

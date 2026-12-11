@@ -8,6 +8,7 @@
 // data-glass="on|off" and data-motion="full|reduced|off", which glass.css and motion.css read. The shell cannot say
 // whether battery saver is on (no bridge method tells the page), so it plays no part.
 import { useSyncExternalStore } from 'react'
+import { markSettingsDirty } from './settings-dirty'
 
 export type MotionLevel = 'full' | 'reduced' | 'off'
 
@@ -80,18 +81,21 @@ export function applyLook(): void {
   const el = document.documentElement
   el.dataset.motion = motionChoice() ?? defaultMotion()
   el.dataset.glass = (glassChoice() ?? defaultGlass()) ? 'on' : 'off'
+  emit()
 }
 
 export function setMotionLevel(level: MotionLevel): void {
   write(MOTION_KEY, level)
   document.documentElement.dataset.motion = level
   emit()
+  markSettingsDirty()
 }
 
 export function setGlass(on: boolean): void {
   write(GLASS_KEY, on ? '1' : '0')
   document.documentElement.dataset.glass = on ? 'on' : 'off'
   emit()
+  markSettingsDirty()
 }
 
 /** The motion level, re-rendering when Appearance changes it. */

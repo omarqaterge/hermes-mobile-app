@@ -1,4 +1,4 @@
-### 5.4 Dashboard routes (all 62)
+### 5.4 Dashboard routes (all 64)
 
 Base path: `/api/plugins/hermes-mobile`. Most routes accept a `?profile=` query that the app adds through its `api` helper (routes marked "global" are sent without it). `_home` turns it into the profile's folder: empty or `default` is the main Hermes home; any other name must match Hermes's own profile-name rule (`_PROFILE_NAME`: lowercase letters, digits, `_`, `-`, at most 64, starting with a letter or digit) and stay under `profiles/` (400 otherwise), and a profile without a folder is 404. Errors are standard `HTTPException`s. The web page reaches these through `web/src/api.ts` `api`; `HermesService` and `MainActivity` call a few from Java.
 
@@ -68,6 +68,8 @@ Two more paths on 9119 are not plugin routes: `_TokenGuard` answers `GET /hermux
 | `POST /profiles/link` | Links the plugin into every profile and runs `shared_providers.sync_all` so new profiles immediately inherit shared providers, subscriptions, keys and custom endpoints; returns the profiles linked. Global. | Bots page (`web/src/components/Bots.tsx`) after creating a profile |
 | `POST /providers/sync` | Links the plugin and merges/mirrors all model providers, subscriptions, keys and custom endpoints across every profile (`shared_providers.sync_all`). Global. | Explicit sync / tests |
 | `GET /provider-usage` | Normalized provider quota windows, plan badges, credit/spend details, and per-account credential-pool usage for `?profile=` (optional `?provider=`, `?refresh=1` cache bypass). Plain `def` (off the event loop) backed by `provider_usage.py` with thread-safe lazy module load (`_provider_usage_mod`), 60 s bounded cache, bounded concurrency/timeout, fail-open error handling, and strict sanitization (never returns `raw`, tokens, emails, or portal URLs). Synced across profiles via `_SharedProvidersGuard` (`_SHARED_READ_PATHS`). | `web/src/provider-usage.ts` (`ContextSheet`, `ModelSheet`, Settings → Models, `ProviderSheet`, `KeyPoolSection`) |
+| `GET /app-settings` | Returns mirrored non-secret app UI settings (`{at, settings}`) from `~/.hermes/mobile/app-settings.json` (fail-open empty on missing, corrupt or symlink file, allowlisted keys only). Global. | `web/src/settings-sync.ts` (`syncSettingsOnConnect`) |
+| `PUT /app-settings` | Stores mirrored non-secret app UI settings (`{at, settings}`, last-write-wins by `at`, allowlisted keys only, unknown/security keys stripped, 400 on non-string values, negative `at`, oversize payload or symlink target) via `app_settings.py` (`_app_settings_mod`). Global. | `web/src/settings-sync.ts` (`scheduleSettingsMirror`, `syncSettingsOnConnect`) |
 
 #### Behaviour notes for the routes
 
