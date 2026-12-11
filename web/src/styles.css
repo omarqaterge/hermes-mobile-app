@@ -3962,6 +3962,9 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
 .whats-new-more { background: none; border: 0; padding: 8px 0; color: var(--accent); font: inherit; font-size: 13px; }
 
 /* Provider rotation (Rotation.tsx): the fallback chain and a provider's key pool */
+.chain-pick { background: none; border: 0; padding: 0; margin: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.chain-pick:active { opacity: 0.7; }
+.chain-pick:disabled { opacity: 0.5; cursor: default; }
 .chain-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .chain-n { flex: none; width: 20px; height: 20px; border-radius: 10px; display: grid; place-items: center; font-size: 0.72rem; background: var(--surface-2); color: var(--dim); }
 .chain-ctl { display: inline-flex; align-items: center; gap: 2px; flex: none; }

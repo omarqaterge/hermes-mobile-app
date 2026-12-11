@@ -78,7 +78,7 @@ export function ModelSheet() {
       liveOnce(profile, () =>
         // An expired subscription token is renewed first, so the live list has that provider's models; a dashboard that
         // doesn't answer holds it for LOGIN_LIMIT_MS at most.
-        timeLimit(refreshLogins(), LOGIN_LIMIT_MS)
+        timeLimit(refreshLogins(profile), LOGIN_LIMIT_MS)
           .catch(() => null)
           .then(() => rpc<ModelOptionsResult>('model.options', { session_id: active?.runtimeId, refresh: true }))
       )

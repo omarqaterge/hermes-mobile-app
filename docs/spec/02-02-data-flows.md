@@ -161,8 +161,13 @@ Each flow lists the steps in the order the code runs them. "Page" = the WebView 
   more than 30 s between beats means the page was frozen, so the 45 s window starts again; otherwise 45 s
   (`DEADLINE_MS`) without any inbound frame drops the socket (`client.invalidate`), and each beat sends
   `gateway.ping`. When the page becomes visible, `checkSocket` pings (10 s) and replaces a dead socket at once.
-- **Reconnect.** A closed or failed socket calls `scheduleReconnect` (2.2.4 step 5). `connect()` clears the warm
-  list (Hermes reaps the old socket's runtimes itself).
+- **Reconnect.** A closed or failed socket calls `scheduleReconnect` (2.2.4 step 5). Only one `connect()` runs at a
+  time (`connectInFlight`): a concurrent `connect()` or `reconnectNow()` shares the in-flight try (marking `readySeen`
+  when `reconnectNow()` arrives so a failing try retries immediately) and never runs `afterConnect` before the socket
+  opens, and calling `connect()` with the socket already open is a no-op. `connect()` clears the warm list (Hermes
+  reaps the old socket's runtimes itself) before opening a new socket, and clears `connectInFlight` before
+  `afterConnect` so a drop during `afterConnect` still schedules a reconnect. `queueAndReconnect` flushes the outbox
+  directly if the socket is already open.
 - **After connecting** (`afterConnect`): `session.list` and the resume go first, alone. Everything else the app
   needs after a connect waits for `afterChatOpens()`, which resolves once the start-up chat is open (or there is
   none to open), or after 3 s at most: the default model (`GET /api/model/info` + `GET /api/config` for the
@@ -279,7 +284,8 @@ Each flow lists the steps in the order the code runs them. "Page" = the WebView 
 
 1. Settings → About → check (`update.ts` `checkForUpdate`): one `fetch` of GitHub's
    `repos/omarqaterge/hermes-mobile-app/releases/latest`; newer = dotted-number compare with `appVersion()`. The
-   service also checks every 12 h (`UpdateNotice`) and posts a notice whose tap opens the app with an `updateUrl`
+   service also checks every 6 h of real time (`UpdateNotice`, via a non-waking `ELAPSED_REALTIME` alarm and
+   `MainActivity.onResume` catch-up) and posts a notice whose tap opens the app with an `updateUrl`
    extra. When the release is newer, the page also reads `CHANGELOG.md` at its tag for What's new (3.15).
 2. Update → `installUpdate(url)` → `MainActivity.startUpdate`. `updateUrlOk` (`UpdateUrl.ok`) accepts only
    `https://github.com/omarqaterge/hermes-mobile-app/releases/download/….apk`, the same under the repository's next

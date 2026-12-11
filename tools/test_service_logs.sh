@@ -26,7 +26,7 @@ trim_log "$L" 5000 100
 check "[ \$(wc -c < '$L') -eq 3006 ]" "a log under its limit isn't touched"
 trim_log "$L" 2000 100
 check "[ \$(wc -c < '$L') -eq 100 ] && [ \"\$(tail -c 6 '$L')\" = NEWEST ]" "over the limit: only the newest part stays"
-check "[ ! -e '$L.tmp' ]" "no temporary file stays"
+check "[ -z \"\$(ls '$L'.*.tmp '$L.tmp' 2>/dev/null)\" ]" "no temporary file stays"
 trim_log "$HOME/logs/none.log" 10 5
 check "[ ! -e '$HOME/logs/none.log' ]" "a missing log is fine and isn't made"
 

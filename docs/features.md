@@ -153,7 +153,7 @@ More, including what Hermux cannot protect you from, in [Privacy and security](s
 |---|---|
 | **Chat** | Stop or steer a running reply, or queue follow-ups that send when it ends; edit, retry or branch any turn; quote part of a reply or ask to explain it; `/btw` side questions (pull up past the last message); per-chat drafts and stashed drafts |
 | **Long chats** | A rail on the right edge to jump between your messages; a "New Messages" line where unread messages start; several questions asked one at a time |
-| **Voice** | Read replies aloud with a player (pause, seek, speed, any installed speech engine), dictation and hands-free Live mode, optionally over the lock screen. Dictation can run on the phone, offline: built-in English models (Moonshine, NeMo, Zipformer) or your own sherpa-onnx model |
+| **Voice** | Read replies aloud with a player (pause, seek, speed, any installed speech engine), dictation and hands-free Live mode, optionally over the lock screen. Dictation can run on the phone, offline: built-in Cohere Transcribe 2.0 Nano (14 languages) or your own sherpa-onnx model |
 | **Notifications** | Reply, answer questions and allow commands right from the notification (a locked phone asks you to unlock first); a Done chip and app-icon badge for chats that finished while you were away; cron results; a "failed" note when a model call fails |
 | **Media** | Videos play inside the chat (YouTube and other video sites, and video files; tap to load, one at a time); a photo viewer with pinch and double-tap zoom, save, share and open with another app |
 | **Share** | "Share to Hermux" from any app; attach photos, camera shots and files; share a chat as Markdown |

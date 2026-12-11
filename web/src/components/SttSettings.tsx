@@ -1,9 +1,10 @@
 // Settings → Voice → Speech recognition: which speech-to-text dictation and Live mode use. The phone's own recogniser,
-// or an on-device model (the shell's LocalStt): built-in English ones to download, or one the user brings from
-// Hugging Face or the phone's files. Each card says what the model is good and weaker at, so the choice is informed.
+// or an on-device model (the shell's LocalStt): the default Cohere Transcribe 2.0 Nano model to download, or one the
+// user brings from Hugging Face or the phone's files. Each card says what the model is good and weaker at.
 import { useEffect } from 'react'
 import { confirmDialog, promptDialog } from '../dialog'
 import {
+  COHERE_LANGUAGES,
   addSttModelUrl,
   cancelSttDownload,
   chooseSttModel,
@@ -12,13 +13,14 @@ import {
   fmtSize,
   loadSttModels,
   pickSttModelFiles,
+  setSttLanguage,
   testSttModel,
   testSummary,
   useSttModels,
   type SttList,
   type SttModel
 } from '../stt'
-import { Row, Section } from './ui'
+import { Row, Section, SelectRow } from './ui'
 
 export function SttSettings() {
   const list = useSttModels()
@@ -27,24 +29,36 @@ export function SttSettings() {
   const builtIn = list.models.filter(m => !m.custom)
   const own = list.models.filter(m => m.custom)
   const phone = list.chosen === '' || !list.models.some(m => m.id === list.chosen && m.state === 'ready')
+  const hasCohere = list.models.some(m => m.kind === 'cohere-transcribe')
   return (
     <>
       <Section footer="Used for dictation and Live mode. The phone’s own recogniser may send your voice to its maker’s servers and needs internet unless it has an offline language pack.">
         <Row icon="📱" tone="blue" title="Phone’s speech recognition" sub="Android’s recogniser (usually Google’s)" value={phone ? '✓ In use' : undefined} onClick={phone ? undefined : () => chooseSttModel('')} />
       </Section>
       <Section
-        title="On-device models"
-        footer="On-device models run on this phone: your voice never leaves it and they work offline. They use the processor only while the microphone is on. Download one over Wi-Fi: they are 45–140 MB."
+        title="On-device model"
+        footer="Runs on this phone: your voice never leaves it and it works offline. Uses the processor only while the microphone is on. Download over Wi-Fi (~480 MB)."
       >
         <div className="stt-cards" style={{ display: 'grid', gap: 8, padding: 8 }}>
           {builtIn.map(m => (
             <ModelCard key={m.id} m={m} list={list} />
           ))}
         </div>
+        {hasCohere && (
+          <SelectRow
+            icon="🌐"
+            tone="blue"
+            title="Dictation language"
+            options={COHERE_LANGUAGES}
+            value={list.language || 'en'}
+            placeholder="English"
+            onChange={setSttLanguage}
+          />
+        )}
       </Section>
       <Section
         title="Your own model"
-        footer="Any sherpa-onnx speech model: Moonshine, Whisper, SenseVoice, or a Zipformer, NeMo or Parakeet transducer, in any language. The app recognises the files and tries them on a test recording before using them."
+        footer="Any sherpa-onnx speech model: Cohere Transcribe, Moonshine, Whisper, SenseVoice, or a Zipformer, NeMo or Parakeet transducer, in any language. The app recognises the files and tries them on a test recording before using them."
       >
         {own.length > 0 && (
           <div className="stt-cards" style={{ display: 'grid', gap: 8, padding: 8 }}>

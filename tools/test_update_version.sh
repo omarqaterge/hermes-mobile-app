@@ -27,6 +27,8 @@ public class UpdateVersionTest {
         check("lower code, newer name: says why and what to do", low != null && low.contains("0.9.9") && low.contains("test build") && low.contains("Uninstall"));
         check("names: part by part", UpdateVersion.newer("0.10.0", "0.9.100") && !UpdateVersion.newer("0.9.100", "0.10.0"));
         check("names: v, suffixes and missing parts", UpdateVersion.newer("v0.9.8", "0.9.7+devtools") && !UpdateVersion.newer("1.0", "1.0.0") && !UpdateVersion.newer(null, "0.1"));
+        String manyPlus = "0.9.7" + "+".repeat(100000);
+        check("names: long suffix parses linearly", UpdateVersion.newer("0.9.8", manyPlus) && !UpdateVersion.newer(manyPlus, "0.9.7"));
         System.out.println(fails == 0 ? "\nALL PASSED" : "\n" + fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }

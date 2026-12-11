@@ -4,6 +4,28 @@ User-facing changes, newest first. Each release section collects what shipped si
 
 ## Unreleased
 
+## v0.9.14 (2026-12-11)
+
+- **Stronger security for shared providers, updates, and displayed replies.** Shared provider settings now strictly keep each bot's messaging and app tokens separate, update checks handle version text more safely, and the library that cleans formatted replies has been updated.
+
+## v0.9.13 (2026-12-11)
+
+- **Share model providers and subscriptions across all bots.** Any API key, sign-in (Claude, ChatGPT, Grok, Nous, MiniMax, and others), credential pool, or custom server now works in every bot, while each bot keeps its own default model, fallback list, memory, chats, and skills. Removing a bot leaves shared providers untouched for the others.
+- **Cohere Transcribe 2.0 Nano is now the default offline dictation model.** Settings → Voice → Speech recognition replaces the earlier English-only dictation models with Cohere Transcribe 2.0 Nano, supporting 14 languages with punctuation and a dictation language picker. Any model you already downloaded stays available to use or delete.
+- **Change or remove any bot's fallback model directly.** Under Settings → Model providers, tapping a fallback model replaces it in place, and older single fallback models can now be changed, reordered, or removed for any bot.
+
+## v0.9.12 (2026-12-10)
+
+- **App update notifications now arrive reliably while the phone sleeps.** Background release checks now run on a non-waking real-time alarm every 6 hours (instead of a Handler delay that paused during deep sleep and could stretch into days), catch up when you open Hermux, retry after 15 minutes if the phone was offline or a release file was still uploading, and no longer mark a version as already announced if notifications were turned off at the time. Verified with Java unit tests, Android compile, Android lint, and spec checks; not yet tried on a physical phone.
+
+## v0.9.11 (2026-12-10)
+
+### Smaller changes and fixes
+
+- **Avoid overlapping reconnect attempts on startup and resume.** Prevent concurrent `connect()` and `reconnectNow()` calls from racing during the WebSocket handshake or running post-connect setup before the socket is open. Verified with web unit tests and browser checks; not tried on a phone.
+- **More diagnostic detail for WebSocket and startup problems.** Problem reports now record whether Hermes rejected the WebSocket handshake, which WebSocket library and Hermes build are installed, whether a system proxy or VPN is active when a WebSocket fails (booleans only, never hosts or app names), missing Termux permission when starting Hermes, HTTP 403 failures, and local WebView resource errors — keeping the same strict no-free-text privacy rules. Verified with Python, Java, Android lint, web unit tests and browser checks; not tried on a physical phone.
+- **Diagnostic logs capture connection drops and survive long reports.** When the chat connection fails to open or drops, the diagnostic log now records why (missing token, failed connection, close reason, or request timing) without repeating the same failure, keeps agent status and crash summaries when a GitHub report link has to be shortened, and recovers cleanly from corrupted log files or offline log clears. Verified with unit, browser, plugin, shell, and Java checks and live on Android 15 emulators; not tried on a physical phone.
+
 ## v0.9.10 (2026-12-03)
 
 - **Default model picker in Settings opens at once.** Settings → Default models (and the model pickers under Bots and Fallback models) used to start from "Loading models…" and ask Hermux to fetch every provider's catalog again on every open. They now share the kept list with the chat's model picker so they open right away, refresh the full catalog only every 10 minutes, after a sign-in or key change, or on "Refresh the list", and show an error with Try again if Hermux doesn't answer within 20 seconds. Checked in a desktop browser against the test stand-in for Hermes; not yet tried on a phone.

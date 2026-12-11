@@ -7,7 +7,7 @@ import { isAway, markVisit, noteAway, noteBack } from './visit'
 import { rememberPrompt } from './recent'
 import { clearQueue, isPaused, queuedFor, restoreFirst, setPaused, takeFirst } from './queue'
 import { api } from './api'
-import { logEvent, noteConn, noteRpc } from './diaglog'
+import { noteCloseReason, noteConn, noteConnFail, noteRpc, noteWsClose } from './diaglog'
 import { flushDiagToPlugin } from './diagnostics'
 import { approvalNeedsConfirm, confirmAllow, forgetApprovalConfirm } from './approval-lock'
 import { noteLineage, noteListRow } from './lineage'
@@ -42,7 +42,7 @@ import { createAgentBuilds } from './agentbuild'
 import { askUnlock, lockView } from './lockview'
 import { onChatOpen, runChatOpen } from './chatopen'
 import { ctxFromStatText, stripCtxStat } from './ctxring'
-import { appInBackground, cancelNotification, chatSeen, notify, setLastChat, startHermes, watchHermes, wsUrl } from './bridge'
+import { appInBackground, cancelNotification, chatSeen, lastTokenTimedOut, notify, setLastChat, startHermes, watchHermes, wsUrl } from './bridge'
 import {
   type ActiveSession,
   type Attachment,
@@ -60,7 +60,14 @@ import {
 } from './store'
 
 // The client's own heartbeat is off (interval 0): see "liveness" below.
-export const client = new JsonRpcGatewayClient({ requestTimeoutMs: 120_000, heartbeatIntervalMs: 0 })
+export const client = new JsonRpcGatewayClient({
+  requestTimeoutMs: 120_000,
+  heartbeatIntervalMs: 0,
+  onSocketClose: event => {
+    noteWsClose(event.code)
+    return false
+  }
+})
 
 const SERVER_REQUESTS = new Set(['approval', 'clarify', 'secret', 'sudo', 'otp', 'connection.request'])
 
@@ -70,6 +77,7 @@ let attempt = 0
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let started = false
 let readySeen = false // Hermes answered while a connect was under way: if that one fails, the next goes at once
+let connectInFlight: Promise<void> | null = null
 
 declare global {
   interface Window {
@@ -96,7 +104,8 @@ client.onState(conn => {
     readySeen = false
     setState({ connDetail: '' })
   }
-  if ((conn === 'closed' || conn === 'error') && started) scheduleReconnect()
+  // While connect() is establishing the socket, its own error/close path schedules the next try once connectInFlight clears.
+  if ((conn === 'closed' || conn === 'error') && started && !connectInFlight) scheduleReconnect()
 })
 
 function scheduleReconnect(): void {
@@ -118,7 +127,7 @@ function scheduleReconnect(): void {
 // it is, so a dashboard that answers while the socket keeps failing falls back to the backoff instead of looping here.
 window.__hmHermesReady = () => {
   if (!started || getState().conn === 'open') return
-  if (!reconnectTimer) {
+  if (connectInFlight || !reconnectTimer) {
     readySeen = true
     return
   }
@@ -127,31 +136,53 @@ window.__hmHermesReady = () => {
   void connect()
 }
 
-export async function connect(): Promise<void> {
-  if (!started && getState().sessions.length === 0) {
-    const cached = cachedSessions(getState().profile)
-    if (cached.length) setState({ sessions: cached })
+export function connect(): Promise<void> {
+  if (connectInFlight) return connectInFlight
+  if (client.connectionState === 'open') return Promise.resolve()
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
   }
-  started = true
-  chatOpened = new Promise(resolve => {
-    openChatDone = resolve
-    setTimeout(resolve, 3000)
-  })
-  const url = await wsUrl()
-  if (!url) {
-    setState({ conn: 'error', connDetail: 'Hermux is not running yet' })
-    scheduleReconnect()
-    return
-  }
-  warm.length = 0 // runtimes of the old socket: Hermes reaps those itself once it sees the socket gone
-  try {
-    await client.connect(url)
-    await afterConnect()
-  } catch (err) {
-    if (attempt === 0) logEvent('conn', 'connect_failed', { error: err instanceof Error ? err.name : 'other' }) // the first of an outage
-    setState({ connDetail: err instanceof Error ? err.message : String(err) })
-    scheduleReconnect()
-  }
+  let settled = false
+  let p: Promise<void> | null = null
+  p = (async () => {
+    if (!started && getState().sessions.length === 0) {
+      const cached = cachedSessions(getState().profile)
+      if (cached.length) setState({ sessions: cached })
+    }
+    started = true
+    chatOpened = new Promise(resolve => {
+      openChatDone = resolve
+      setTimeout(resolve, 3000)
+    })
+    let opened = false
+    let needReconnect = false
+    try {
+      const url = await wsUrl()
+      if (client.connectionState === 'open') return
+      if (!url) {
+        noteConnFail(lastTokenTimedOut() ? 'token_timeout' : 'no_token')
+        setState({ conn: 'error', connDetail: 'Hermux is not running yet' })
+        needReconnect = true
+        return
+      }
+      warm.length = 0 // runtimes of the old socket: Hermes reaps those itself once it sees the socket gone
+      await client.connect(url)
+      if (client.connectionState === 'closed' || client.connectionState === 'error') needReconnect = true
+      else if (client.connectionState !== 'connecting') opened = true
+    } catch (err) {
+      noteConnFail(err)
+      setState({ connDetail: err instanceof Error ? err.message : String(err) })
+      needReconnect = true
+    } finally {
+      settled = true
+      if (connectInFlight === p) connectInFlight = null
+      if (needReconnect) scheduleReconnect()
+    }
+    if (opened) await afterConnect()
+  })()
+  if (!settled) connectInFlight = p
+  return p
 }
 
 /** Connects now; the promise settles when this try has ended (connected, or failed and the next one scheduled). */
@@ -160,6 +191,7 @@ export function reconnectNow(start = true): Promise<void> {
   if (reconnectTimer) clearTimeout(reconnectTimer)
   reconnectTimer = null
   if (start) startHermes()
+  if (connectInFlight) readySeen = true
   return connect()
 }
 
@@ -195,6 +227,7 @@ setInterval(() => {
   if (getState().conn !== 'open') return
   if (beat === 'fresh-window') aliveAt = now
   else if (beat === 'dead') {
+    noteCloseReason('heartbeat')
     client.invalidate('WebSocket heartbeat timed out')
     return
   }
@@ -210,14 +243,21 @@ async function checkSocket(): Promise<void> {
   try {
     await rpc('gateway.ping', {}, 10_000)
   } catch {
-    if (getState().conn === 'open') client.invalidate('WebSocket closed')
+    if (getState().conn === 'open') {
+      noteCloseReason('ping_failed')
+      client.invalidate('WebSocket closed')
+    }
   }
 }
 
 /** Keep a message for `chat` in the outbox and reconnect; afterConnect's flushOutbox sends it. */
 export function queueAndReconnect(chat: string, text: string): void {
   saveOutbox({ chat, text })
-  reconnectNow(false)
+  if (getState().conn === 'open') {
+    void flushOutbox()
+    return
+  }
+  void reconnectNow(false)
 }
 
 async function afterConnect(): Promise<void> {

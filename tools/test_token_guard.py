@@ -424,5 +424,103 @@ papi._diag_mod = real_diag
 os.remove(enforced)
 check("the page: the raw key works again without the file", "s3cret" in lc.get("/", headers={HEADER: KEY}).text)
 
+# ── _TokenGuard /api/ws handshake observer ──
+import asyncio as _asyncio
+
+ws_notes = []
+real_diag2 = papi._diag_mod
+papi._diag_mod = lambda: types.SimpleNamespace(event=lambda *a, **k: ws_notes.append((a, k)))
+
+
+async def _run_ws(inner_app, path="/api/ws", query=b"token=SECRET_CANARY_TOKEN"):
+    guard = papi._TokenGuard(inner_app)
+    sent = []
+
+    async def recv():
+        return {"type": "websocket.connect"}
+
+    async def send(msg):
+        sent.append(msg)
+
+    scope = {"type": "websocket", "path": path, "query_string": query, "headers": [(b"cookie", b"secret=CANARY")]}
+    return guard, scope, recv, send, sent
+
+
+async def _test_ws_observer():
+    # 1. Pre-accept close (e.g. 4403): logged once and throttled on immediate repeat; never logs token/headers.
+    async def reject_4403(scope, receive, send):
+        await send({"type": "websocket.close", "code": 4403})
+
+    guard, scope, recv, send, _ = await _run_ws(reject_4403)
+    await guard(scope, recv, send)
+    await guard(scope, recv, send)  # throttled within 60 s
+    check("ws observer logs pre-accept close once (throttled) without leaking token",
+          ws_notes == [(("ws", "reject"), {"why": "close", "code": 4403})], ws_notes)
+
+    # 2. Exception before accept: logged with exception class name, still re-raised.
+    ws_notes.clear()
+
+    async def boom(scope, receive, send):
+        raise RuntimeError("secret message CANARY")
+
+    guard2, scope2, recv2, send2, _ = await _run_ws(boom)
+    raised = False
+    try:
+        await guard2(scope2, recv2, send2)
+    except RuntimeError:
+        raised = True
+    check("ws observer logs pre-accept exception type only and re-raises",
+          raised and ws_notes == [(("ws", "reject"), {"why": "error", "error": "RuntimeError"})], (raised, ws_notes))
+
+    # 3. Handler returns without accepting: logged as no_accept.
+    ws_notes.clear()
+
+    async def silent(scope, receive, send):
+        return None
+
+    guard3, scope3, recv3, send3, _ = await _run_ws(silent)
+    await guard3(scope3, recv3, send3)
+    check("ws observer logs no_accept when handler exits without accept",
+          ws_notes == [(("ws", "reject"), {"why": "no_accept"})], ws_notes)
+
+    # 4. Normal accept + clean close (1000): logs nothing.
+    ws_notes.clear()
+
+    async def healthy(scope, receive, send):
+        await send({"type": "websocket.accept"})
+        await send({"type": "websocket.close", "code": 1000})
+
+    guard4, scope4, recv4, send4, _ = await _run_ws(healthy)
+    await guard4(scope4, recv4, send4)
+    check("ws observer stays quiet for healthy accept + clean close", ws_notes == [], ws_notes)
+
+    # 5. Accepted then abnormal server close (1011): logged as server_close.
+    ws_notes.clear()
+
+    async def drop_1011(scope, receive, send):
+        await send({"type": "websocket.accept"})
+        await send({"type": "websocket.close", "code": 1011})
+
+    guard5, scope5, recv5, send5, _ = await _run_ws(drop_1011)
+    await guard5(scope5, recv5, send5)
+    check("ws observer logs abnormal server_close after accept",
+          ws_notes == [(("ws", "server_close"), {"code": 1011})], ws_notes)
+
+    # 6. HTTP denial response (websocket.http.response.start 403): logged as why=http status=403.
+    ws_notes.clear()
+
+    async def deny_http(scope, receive, send):
+        await send({"type": "websocket.http.response.start", "status": 403, "headers": []})
+        await send({"type": "websocket.http.response.body", "body": b"nope"})
+
+    guard6, scope6, recv6, send6, _ = await _run_ws(deny_http)
+    await guard6(scope6, recv6, send6)
+    check("ws observer logs HTTP denial status",
+          ws_notes == [(("ws", "reject"), {"why": "http", "status": 403})], ws_notes)
+
+
+_asyncio.run(_test_ws_observer())
+papi._diag_mod = real_diag2
+
 print("FAILED" if fails else "all passed")
 sys.exit(1 if fails else 0)

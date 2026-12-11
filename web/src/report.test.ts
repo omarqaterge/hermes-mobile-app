@@ -168,6 +168,37 @@ describe('fallbackUrl', () => {
     expect(body).toContain('It stops after a second.')
   })
 
+  it('preserves agent facts, services, crashes and Phone while trimming oldest agent events first', () => {
+    const agentEvents = Array.from({ length: 180 }, (_, i) => `12-02 10:00:00 turn end chat=11a3ce55 secs=${i} completed=true reason=text_response`)
+    const appEvents = Array.from({ length: 10 }, (_, i) => `12-03 03:25:0${i} conn connect_failed why=before_open`)
+    const log = [
+      '# Agent side',
+      'plugin_stamp=1764720000 python=3.14.0 debian=proot',
+      'service name=dashboard alive=true log_kb=12',
+      'crash service=dashboard type=ValueError count=2 at=hermes_cli/web_routers/chat_ws.py:597',
+      ...agentEvents,
+      '',
+      '# App events',
+      ...appEvents,
+      '',
+      '# Phone',
+      'android=12 api=31 maker=infinix ram_gb=8'
+    ].join('\n')
+    const url = fallbackUrl(report({ log }))
+    expect(url.length).toBeLessThanOrEqual(7500)
+    const body = new URL(url).searchParams.get('body')!
+    expect(body).toContain('# Agent side')
+    expect(body).toContain('plugin_stamp=1764720000 python=3.14.0 debian=proot')
+    expect(body).toContain('service name=dashboard alive=true log_kb=12')
+    expect(body).toContain('crash service=dashboard type=ValueError count=2 at=hermes_cli/web_routers/chat_ws.py:597')
+    expect(body).toContain('secs=179')
+    expect(body).not.toContain('secs=0 ')
+    expect(body).toContain('# App events')
+    expect(body).toContain('conn connect_failed why=before_open')
+    expect(body).toContain('# Phone')
+    expect(body).toContain('maker=infinix')
+  })
+
   it('cuts a text too long for a link and says so', () => {
     const url = fallbackUrl(report({ text: 'é'.repeat(6000), log: 'a\nb' }))
     expect(url.length).toBeLessThanOrEqual(7500)

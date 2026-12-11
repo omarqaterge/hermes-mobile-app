@@ -69,3 +69,6 @@ echo "java-check: local dashboard test $(tail -1 "$OUT/localdash.txt")"
 # The app's record of chats that asked to read phone data (PhoneDataChats.java) on a plain JDK.
 ../tools/test_phone_data_chats.sh > "$OUT/pdchats.txt" 2>&1 || { grep -v '^PASS' "$OUT/pdchats.txt"; echo "java-check: phone data chats test FAILED"; exit 1; }
 echo "java-check: phone data chats test $(tail -1 "$OUT/pdchats.txt")"
+# The update notification's scheduling and decision rules (UpdateNoticePlan.java) on a plain JDK.
+../tools/test_update_notice.sh > "$OUT/updatenotice.txt" 2>&1 || { grep -v '^PASS' "$OUT/updatenotice.txt"; echo "java-check: update notice test FAILED"; exit 1; }
+echo "java-check: update notice test $(tail -1 "$OUT/updatenotice.txt")"

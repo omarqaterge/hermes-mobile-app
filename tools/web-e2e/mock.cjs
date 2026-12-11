@@ -105,6 +105,17 @@ let poolSeq = 0
 let poolSeeded = new Set()
 // config.yaml's fallback chain and per-provider rotation strategy (read with GET /api/config, merged by PUT /api/config).
 let rotation = { fallback_providers: [], credential_pool_strategies: {} }
+let profileRotation = new Map()
+let profilesList = [{ name: 'default', model: 'mock-model' }]
+const rotFor = prof => {
+  if (!prof || prof === 'default') return rotation
+  let entry = profileRotation.get(prof)
+  if (!entry) {
+    entry = { fallback_providers: [], credential_pool_strategies: {} }
+    profileRotation.set(prof, entry)
+  }
+  return entry
+}
 // Test hook `routeFail`: "METHOD /path" -> HTTP status that route answers with instead (a load error), until cleared.
 let routeFail = {}
 // The rest of config.yaml (Settings → Hermes settings): the pinned Hermes's defaults (tools/hermes-config-fixture.py)
@@ -113,15 +124,17 @@ let routeFail = {}
 const configDefaults = (({ _comment, ...d }) => d)(require('./fixtures/hermes-config-defaults.json'))
 let cfgSaved = {}
 const isMap = v => v && typeof v === 'object' && !Array.isArray(v)
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const deepMerge = (base, over) => {
   const out = { ...base }
   for (const [k, v] of Object.entries(over || {})) {
+    if (FORBIDDEN_KEYS.has(k)) continue
     if (isMap(out[k]) && isMap(v)) out[k] = deepMerge(out[k], v)
     else if (!(isMap(out[k]) && v == null)) out[k] = v
   }
   return out
 }
-const OWN_CONFIG = new Set(['model', 'plugins', 'fallback_providers', 'credential_pool_strategies'])
+const OWN_CONFIG = new Set(['model', 'plugins', 'fallback_providers', 'fallback_model', 'credential_pool_strategies'])
 const keyPreview = v => (v.length >= 12 ? `${v.slice(0, 4)}...${v.slice(-4)}` : '***')
 const poolEntry = (index, id, label, auth_type, source, key) => ({ index, id, label, auth_type, source, priority: index - 1, last_status: poolStatus[id] ?? null, request_count: poolStatus[id] ? 3 : 0, token_preview: keyPreview(key), has_refresh: auth_type === 'oauth' })
 function poolList() {
@@ -176,6 +189,7 @@ const server = http.createServer((req, res) => {
         poolStatus = {}
         poolSeeded = new Set()
         rotation = { fallback_providers: [], credential_pool_strategies: {} }
+        profileRotation = new Map()
         cfgSaved = {}
         routeFail = {}
         providerUsageMock = { providers: [] }
@@ -211,6 +225,10 @@ const server = http.createServer((req, res) => {
       if (b.poolSeeded) poolSeeded = new Set(b.poolSeeded)
       if (b.poolStatus) poolStatus = { ...poolStatus, ...b.poolStatus }
       if (b.rotation) rotation = { fallback_providers: [], credential_pool_strategies: {}, ...b.rotation }
+      if (b.profileRotation) {
+        profileRotation = new Map(Object.entries(b.profileRotation).map(([k, v]) => [k, { fallback_providers: [], credential_pool_strategies: {}, ...v }]))
+      }
+      if (Array.isArray(b.profiles)) profilesList = b.profiles
       if (b.envSet) envSet = { ...envSet, ...b.envSet }
       if (b.routeFail) routeFail = Object.fromEntries(Object.entries({ ...routeFail, ...b.routeFail }).filter(([, v]) => v))
       if (b.bgapps) bgapps = { ...bgapps, ...b.bgapps }
@@ -362,6 +380,7 @@ const server = http.createServer((req, res) => {
     }
     if (p === '/api/plugins/hermes-mobile/cleanup') return send({ ok: true, dry_run: false, removed: [], freed_bytes: 0 })
     if (p === '/api/plugins/hermes-mobile/profiles/link') return send({ linked: [] }) // profiles that now share the default's plugin
+    if (p === '/api/plugins/hermes-mobile/providers/sync') return send({ ok: true, auth: [], config: [], env: [] })
     if (p === '/api/model/info') return send({ model: 'mock-model' })
     // Account sign-ins: the pinned Hermes's list; ChatGPT is a device-code flow approved on the 2nd poll.
     if (p === '/api/providers/oauth' && req.method === 'GET')
@@ -477,8 +496,9 @@ const server = http.createServer((req, res) => {
     if (p === '/api/dashboard/plugins') return send([{ name: 'hermes-mobile' }, { name: 'kanban' }])
     if (p === '/api/config' && req.method === 'GET') {
       // Like Hermes: load_config (defaults merged) without the top-level keys that start with "_".
+      const prof = url.searchParams.get('profile') || 'default'
       const c = Object.fromEntries(Object.entries(deepMerge(configDefaults, cfgSaved)).filter(([k]) => !k.startsWith('_')))
-      return send({ ...c, agent: { ...c.agent, reasoning_effort: 'high' }, plugins: { ...c.plugins, enabled: pluginEnabled ? ['other', 'hermes-mobile'] : ['other'] }, ...rotation })
+      return send({ ...c, agent: { ...c.agent, reasoning_effort: 'high' }, plugins: { ...c.plugins, enabled: pluginEnabled ? ['other', 'hermes-mobile'] : ['other'] }, ...rotFor(prof) })
     }
     if (p === '/api/config/defaults') return send(configDefaults)
     // Hermes's schema has a field per option; the app reads only the time zone list from it (Hermes Settings).
@@ -489,13 +509,20 @@ const server = http.createServer((req, res) => {
       })
     if (p === '/api/config' && req.method === 'PUT') {
       const b = JSON.parse(body || '{}')
+      const prof = b.profile || url.searchParams.get('profile') || 'default'
+      const rot = rotFor(prof)
       if (b.config?.plugins?.enabled) pluginEnabled = b.config.plugins.enabled.includes('hermes-mobile') // other config writes (the model) leave it alone
-      // Hermes deep-merges: a list replaces the old one, a map gains or changes keys.
-      if (Array.isArray(b.config?.fallback_providers)) rotation.fallback_providers = b.config.fallback_providers
+      // Hermes deep-merges: a list replaces the old one (or a dict), a map gains or changes keys, null over a map is ignored.
+      if (Array.isArray(b.config?.fallback_providers)) rot.fallback_providers = b.config.fallback_providers
+      if (b.config && 'fallback_model' in b.config) {
+        const nextFm = b.config.fallback_model
+        if (isMap(rot.fallback_model) && isMap(nextFm)) rot.fallback_model = deepMerge(rot.fallback_model, nextFm)
+        else if (!(isMap(rot.fallback_model) && nextFm == null)) rot.fallback_model = nextFm
+      }
       const rest = Object.fromEntries(Object.entries(b.config || {}).filter(([k]) => !OWN_CONFIG.has(k)))
       if (rest.agent) rest.agent = Object.fromEntries(Object.entries(rest.agent).filter(([k]) => !k.startsWith('reasoning')))
       cfgSaved = deepMerge(cfgSaved, rest)
-      if (b.config?.credential_pool_strategies) rotation.credential_pool_strategies = { ...rotation.credential_pool_strategies, ...b.config.credential_pool_strategies }
+      if (b.config?.credential_pool_strategies) rot.credential_pool_strategies = { ...rot.credential_pool_strategies, ...b.config.credential_pool_strategies }
       return send({ ok: true })
     }
     if (p === '/api/skills') return send([{ name: 'a', enabled: true }, { name: 'b', enabled: true }, { name: 'c', enabled: false }])
@@ -777,7 +804,7 @@ wss.on('connection', ws => {
       case 'session.list':
         return reply({ sessions: allSessions.slice(0, params.limit || 50) })
       case 'profiles.list':
-        return reply({ profiles: [{ name: 'default', model: 'mock-model' }] })
+        return reply({ profiles: profilesList })
       case 'session.create': {
         // Like Hermes: the agent is built in the background and announced by session.info. A model in the
         // params is the chat's own model from the start (a per-session override).

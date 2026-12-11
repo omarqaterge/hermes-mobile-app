@@ -57,6 +57,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   }
   const payload = body === undefined ? null : JSON.stringify(body)
   const bridge = window.HermesAndroid as unknown as HttpBridge | undefined
+  const at = Date.now()
   const res = bridge?.httpAsync ? await nativeHttp(method, full, payload) : await devHttp(method, full, payload)
   let data: unknown = null
   try {
@@ -64,7 +65,8 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   } catch {
     data = res.body
   }
-  if (res.status === 0 || res.status >= 500) logEvent('api', 'fail', { method: method.toLowerCase(), route: routeName(path), status: res.status })
+  if (res.status === 0 || res.status === 401 || res.status === 403 || res.status >= 500)
+    logEvent('api', 'fail', { method: method.toLowerCase(), route: routeName(path), status: res.status, ms: Date.now() - at })
   if (res.status === 0) throw new ApiError(`Hermux unreachable: ${res.body}`, 0)
   if (res.status >= 400) {
     const detail = (data as { detail?: unknown })?.detail
@@ -80,5 +82,5 @@ export const qs = (params: Record<string, string | number | undefined>) =>
     .join('&')
 
 /** Renews an expired Claude-subscription token on the phone (never throws), so the next model list can be the live one. */
-export const refreshLogins = (): Promise<unknown> =>
-  api('POST', '/api/plugins/hermes-mobile/refresh-logins', {}, { profile: false }).catch(() => null)
+export const refreshLogins = (profile?: string): Promise<unknown> =>
+  api('POST', `/api/plugins/hermes-mobile/refresh-logins${profile ? `?${qs({ profile })}` : ''}`, {}, { profile: false }).catch(() => null)

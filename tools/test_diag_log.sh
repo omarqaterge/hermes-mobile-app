@@ -61,6 +61,17 @@ public class DiagLogTest {
         check(DiagLog.stackOf(e, OWN).equals("Voice.speak:3"), "only our own frames");
         check(DiagLog.stackOf(new RuntimeException(), "no.such.pkg").equals("none"), "no frames of our own");
 
+        // When the root cause is a framework/JDK exception without our frames, crash() falls back to the outer frames.
+        log.clear();
+        Exception jdkCause = new java.io.IOException("socket closed");
+        jdkCause.setStackTrace(new StackTraceElement[]{new StackTraceElement("java.net.Socket", "connect", null, 42)});
+        RuntimeException wrapped = new RuntimeException("outer", jdkCause) {}; // anonymous subclass too
+        wrapped.setStackTrace(new StackTraceElement[]{new StackTraceElement(OWN + ".MainActivity", "rawHttp", null, 99)});
+        log.crash(wrapped, "main", OWN);
+        lines = log.read(now);
+        check(lines.size() == 1 && lines.get(0).contains("type=RuntimeException cause=IOException thread=main at=MainActivity.rawHttp:99"),
+                "anonymous subclass gets superclass name and falls back to outer frames: " + lines);
+
         StackTraceElement[] longFrames = new StackTraceElement[8];
         for (int i = 0; i < 8; i++) longFrames[i] = new StackTraceElement(OWN + ".AVeryLongClassNameThatGoesOnAndOnAndOnAndOnAndOn" + i, "aLongMethodNameThatAlsoGoesOnAndOn", null, 1000 + i);
         e = new RuntimeException("x");
@@ -68,26 +79,33 @@ public class DiagLogTest {
         String st = DiagLog.stackOf(e, OWN);
         check(st.length() <= DiagLog.MAX_STACK && st.startsWith("AVery") && DiagLog.line("a", "b", "at", st).contains("at=AVery"), "a long stack is cut, not refused whole");
 
-        // Old lines leave the disk.
+        // Old lines leave the disk, and no .tmp file remains.
         log.clear();
         log.event(now - DiagLog.MAX_AGE_SEC - 10, "old", "line");
         log.event(now - 60, "new", "line");
         log.prune(now);
         check(new String(java.nio.file.Files.readAllBytes(new File(dir, "events.log").toPath())).indexOf("old line") < 0, "prune takes old lines out of the file");
+        check(!new File(dir, "events.log.tmp").exists(), "prune leaves no .tmp file behind");
 
-        // Lines read back with a date and no year, and old ones go.
+        // Lines read back with a date and no year, sorted chronologically, and old ones go.
         log.clear();
         log.event(now - DiagLog.MAX_AGE_SEC - 10, "old", "line");
-        log.event(now - 60, "new", "line");
+        log.event(now - 10, "second", "line");
+        log.event(now - 60, "first", "line"); // e.g. backfilled historical exit recorded after a startup line
         lines = log.read(now);
-        check(lines.size() == 1 && lines.get(0).matches("\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d new line"), "older than a week is dropped, the rest has a date: " + lines);
+        check(lines.size() == 2 && lines.get(0).endsWith(" first line") && lines.get(1).endsWith(" second line"),
+                "older than a week is dropped and lines come back in chronological order: " + lines);
         check(DiagLog.pretty(0).equals("01-01 00:00:00"), "UTC, without a year");
 
-        // A line of anything else in the file is not read back.
+        // A line of anything else or invalid UTF-8 bytes from a crash mid-write does not wipe the rest of the log.
         log.clear();
-        log.event("a", "b");
+        log.event(now - 2, "before", "bad");
+        java.nio.file.Files.write(new File(dir, "events.log").toPath(), new byte[]{(byte) 0xff, (byte) 0xfe, '\n'}, java.nio.file.StandardOpenOption.APPEND);
         java.nio.file.Files.write(new File(dir, "events.log").toPath(), "not one of ours\n".getBytes(), java.nio.file.StandardOpenOption.APPEND);
-        check(log.read(now).size() == 1, "a line that isn't ours is skipped");
+        log.event(now - 1, "after", "bad");
+        lines = log.read(now);
+        check(lines.size() == 2 && lines.get(0).endsWith(" before bad") && lines.get(1).endsWith(" after bad"),
+                "corrupt UTF-8 and non-event lines are skipped without losing the rest: " + lines);
 
         // Bounded: two files of MAX_BYTES at most.
         log.clear();
@@ -103,7 +121,7 @@ public class DiagLogTest {
         lines = big.read(now);
         check(lines.get(lines.size() - 1).contains("number=11999"), "the newest line is kept");
 
-        // The rate limit, and it says how many went missing.
+        // The rate limit, and a crash bypasses it without opening the floodgate for non-crash events.
         big.clear();
         DiagLog limited = new DiagLog(dir);
         long m0 = System.currentTimeMillis() / 60_000;
@@ -111,7 +129,10 @@ public class DiagLogTest {
         if (System.currentTimeMillis() / 60_000 == m0) {
             check(limited.read(now).size() == DiagLog.RATE_MAX, "at most " + DiagLog.RATE_MAX + " events a minute");
             limited.crash(new RuntimeException("x"), "main", OWN);
-            check(limited.read(now).stream().anyMatch(l -> l.contains("crash java")), "a crash gets past the limit");
+            limited.event(now, "flood", "after_crash");
+            List<String> afterCrash = limited.read(now);
+            check(afterCrash.stream().anyMatch(l -> l.contains("crash java")), "a crash gets past the limit");
+            check(afterCrash.stream().noneMatch(l -> l.contains("after_crash")), "a crash does not reset the rate limit for non-crash floods");
         }
 
         // Off: nothing written, and what was kept is deleted.
@@ -125,6 +146,15 @@ public class DiagLogTest {
         check(limited.read(now).size() == 1, "on again keeps new events");
         limited.clear();
         check(limited.read(now).isEmpty(), "clear deletes both files");
+
+        // WebSocket-stage connect_failed gate: only non-token failures get proxy/vpn booleans.
+        check(DiagLog.isWsConnectFailure(new String[]{"why", "before_open"}), "before_open is a WS connect failure");
+        check(DiagLog.isWsConnectFailure(new String[]{"why", "handshake_close", "code", "4403"}), "handshake_close is a WS connect failure");
+        check(DiagLog.isWsConnectFailure(new String[]{"why", "timeout"}), "timeout is a WS connect failure");
+        check(!DiagLog.isWsConnectFailure(new String[]{"why", "no_token"}), "no_token is not a WS connect failure");
+        check(!DiagLog.isWsConnectFailure(new String[]{"why", "token_timeout"}), "token_timeout is not a WS connect failure");
+        check(!DiagLog.isWsConnectFailure(new String[]{"code", "1006"}), "missing why is not a WS connect failure");
+        check(!DiagLog.isWsConnectFailure(null), "null kv is not a WS connect failure");
 
         System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);

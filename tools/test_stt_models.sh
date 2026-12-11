@@ -16,7 +16,8 @@ public class SttModelsTest {
     static SttModels.Detected d(String hint, String... names) { return SttModels.detect(Arrays.asList(names), hint); }
     public static void main(String[] a) {
         // catalogue
-        check(SttModels.CATALOG[0].recommended && SttModels.CATALOG[0].id.equals("moonshine-base-en"), "Moonshine Base is first and recommended");
+        check(SttModels.CATALOG.length == 1, "single default model in catalogue");
+        check(SttModels.CATALOG[0].recommended && SttModels.CATALOG[0].id.equals("cohere-transcribe-2-nano"), "Cohere Transcribe 2.0 Nano is first and recommended");
         int rec = 0;
         Set<String> ids = new HashSet<>();
         for (SttModels.Spec s : SttModels.CATALOG) {
@@ -34,8 +35,13 @@ public class SttModelsTest {
             check(s.size() > 0 && s.size() < (1L << 30), s.id + ": size " + (s.size() >> 20) + " MB");
         }
         check(rec == 1, "exactly one recommended model");
-        check(SttModels.find("zipformer-en") != null && SttModels.find("nope") == null, "find by id");
-        check(SttModels.needsVad(SttModels.MOONSHINE) && !SttModels.needsVad(SttModels.ONLINE), "VAD for phrase models, not streaming ones");
+        check(SttModels.find("cohere-transcribe-2-nano") != null && SttModels.find("nope") == null, "find by id");
+        check(SttModels.needsVad(SttModels.COHERE_TRANSCRIBE) && SttModels.needsVad(SttModels.MOONSHINE) && !SttModels.needsVad(SttModels.ONLINE), "VAD for phrase models, not streaming ones");
+        check(SttModels.punctuates(SttModels.COHERE_TRANSCRIBE), "Cohere Transcribe punctuates");
+        check(SttModels.validCohereLang("en") && SttModels.validCohereLang("ar") && !SttModels.validCohereLang("sv"), "Cohere language validation");
+        check("fr".equals(SttModels.cohereLang("fr", "en")), "explicit Cohere language wins");
+        check("de".equals(SttModels.cohereLang("", "de")), "falls back to phone locale when supported");
+        check("en".equals(SttModels.cohereLang("", "sv")), "falls back to English when locale unsupported");
 
         // detection
         SttModels.Detected m = d("csukuangfj2/sherpa-onnx-moonshine-base-en-quantized-2026-02-27", "encoder_model.ort", "decoder_model_merged.ort", "tokens.txt", "LICENSE");
@@ -53,6 +59,8 @@ public class SttModelsTest {
                 && "joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx".equals(m.roles.get("joiner")), "decoder and joiner match the encoder's variant");
         m = d("csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt");
         check(SttModels.OFFLINE.equals(m.kind), "Parakeet → non-streaming transducer");
+        m = d("Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int4", "encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokens.txt");
+        check(SttModels.COHERE_TRANSCRIBE.equals(m.kind) && "encoder.onnx".equals(m.roles.get("encoder")) && "decoder.onnx".equals(m.roles.get("decoder")), "Cohere Transcribe 2.0 Nano");
         m = d("csukuangfj/sherpa-onnx-whisper-base.en", "base.en-encoder.int8.onnx", "base.en-decoder.int8.onnx", "base.en-encoder.onnx", "base.en-tokens.txt");
         check(SttModels.WHISPER.equals(m.kind) && "base.en-encoder.int8.onnx".equals(m.roles.get("encoder")) && "base.en-tokens.txt".equals(m.roles.get("tokens")), "Whisper");
         m = d("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17", "model.int8.onnx", "model.onnx", "tokens.txt");
