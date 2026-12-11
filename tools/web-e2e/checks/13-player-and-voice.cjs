@@ -201,13 +201,25 @@ module.exports = async t => {
     })
     await sp.addInitScript(() => {
       const mb = 1e6
-      const base = { live: false, punctuation: true, custom: false, state: 'none', good: 'Most accurate here.', weak: 'Words after each pause.', licence: 'MIT' }
       window.__stt = {
         chosen: '',
+        language: 'en',
         sample: 'After early nightfall the yellow lamps would light up here and there the squalid quarter of the brothels.',
         models: [
-          { ...base, id: 'moonshine-base-en', name: 'Moonshine Base (English)', kind: 'moonshine', size: 142 * mb, recommended: true },
-          { ...base, id: 'zipformer-en', name: 'Zipformer streaming (English)', kind: 'online-transducer', size: 73 * mb, live: true, punctuation: false, good: 'Words while you speak.', weak: 'Audiobooks only.' }
+          {
+            id: 'cohere-transcribe-2-nano',
+            name: 'Cohere Transcribe 2.0 Nano',
+            kind: 'cohere-transcribe',
+            size: 481 * mb,
+            live: false,
+            punctuation: true,
+            recommended: true,
+            custom: false,
+            state: 'none',
+            good: 'Accurate across 14 languages, with punctuation and capitals.',
+            weak: 'Words appear after each short pause. Large download (~480 MB).',
+            licence: 'Apache-2.0'
+          }
         ]
       }
     })
@@ -222,12 +234,18 @@ module.exports = async t => {
     check((await row.innerText()).includes('Phone’s speech recognition'), 'Voice page: Speech recognition row shows the phone’s recogniser at first')
     await row.click()
     await sp.locator('.screen .title', { hasText: 'Speech recognition' }).waitFor({ timeout: 5000 })
-    const baseCard = sp.getByLabel('Speech model Moonshine Base (English)')
-    check(await baseCard.getByText('Recommended', { exact: true }).isVisible(), 'the recommended model is marked')
-    check(await sp.getByLabel('Speech model Zipformer streaming (English)').getByText('Words while you speak', { exact: true }).isVisible(), 'a streaming model says words appear while you speak')
+    const baseCard = sp.getByLabel('Speech model Cohere Transcribe 2.0 Nano')
+    check(await baseCard.getByText('Recommended', { exact: true }).isVisible(), 'the default Cohere Transcribe 2.0 Nano model is marked recommended')
+    check((await sp.locator('.stt-cards .card').count()) === 1, 'only the default Cohere Transcribe 2.0 Nano model is suggested')
     check((await sp.locator('.set-row', { hasText: 'Phone’s speech recognition' }).innerText()).includes('In use'), 'the phone’s recogniser is in use before any model')
-    await baseCard.getByRole('button', { name: 'Download 142 MB' }).click()
-    await baseCard.getByText(/Downloading… 71 MB of 142 MB/).waitFor({ timeout: 3000 }).then(() => check(true, 'download shows its progress'), () => check(false, 'download shows its progress'))
+    // dictation language picker
+    const langRow = sp.locator('.set-row', { hasText: 'Dictation language' })
+    check((await langRow.innerText()).includes('English'), 'Dictation language row shows English by default')
+    await langRow.click()
+    await sp.locator('.picker-opt', { hasText: 'French' }).click()
+    await langRow.getByText('French').waitFor({ timeout: 2000 }).then(() => check(true, 'picking French updates the Dictation language row'), () => check(false, 'picking French updates the Dictation language row'))
+    await baseCard.getByRole('button', { name: 'Download 481 MB' }).click()
+    await baseCard.getByText(/Downloading… 241 MB of 481 MB/).waitFor({ timeout: 3000 }).then(() => check(true, 'download shows its progress'), () => check(false, 'download shows its progress'))
     check((await baseCard.locator('[role=progressbar]').getAttribute('aria-valuenow')) === '50', 'progress bar at 50%')
     await baseCard.getByText('Checking the model on a test recording…').waitFor({ timeout: 3000 }).then(() => check(true, 'then the check on the test recording'), () => check(false, 'then the check on the test recording'))
     await baseCard.getByText('Test: 18 of 18 words right · 0.6 s for 6.6 s of speech').waitFor({ timeout: 3000 }).then(() => check(true, 'the test result says how many words were right and how fast'), () => check(false, 'the test result says how many words were right and how fast'))
@@ -236,7 +254,7 @@ module.exports = async t => {
     await baseCard.getByRole('button', { name: 'Test model' }).click()
     await sp.locator('.set-row', { hasText: 'Phone’s speech recognition' }).click()
     await sleep(100)
-    check(JSON.stringify(await sp.evaluate(() => window.__sttCalls)) === JSON.stringify([['download', 'moonshine-base-en'], ['test', 'moonshine-base-en'], ['use', '']]), 'download, test and back to the phone’s recogniser reach the shell')
+    check(JSON.stringify(await sp.evaluate(() => window.__sttCalls)) === JSON.stringify([['lang', 'fr'], ['download', 'cohere-transcribe-2-nano'], ['test', 'cohere-transcribe-2-nano'], ['use', '']]), 'language, download, test and back to the phone’s recogniser reach the shell')
     await baseCard.getByRole('button', { name: 'Use' }).click()
     // your own model from a Hugging Face link
     await sp.locator('.set-row', { hasText: 'Add from Hugging Face' }).click()
@@ -255,7 +273,7 @@ module.exports = async t => {
     // Back returns to Voice, whose row now names the model
     await sp.locator('.screen .back, .screen button[aria-label="Back"]').first().click()
     await sp.locator('.set-row', { hasText: 'Speech recognition' }).waitFor({ timeout: 3000 })
-    check((await sp.locator('.set-row', { hasText: 'Speech recognition' }).innerText()).includes('Moonshine Base'), 'Back goes to Voice, whose row names the model in use')
+    check((await sp.locator('.set-row', { hasText: 'Speech recognition' }).innerText()).includes('Cohere Transcribe 2.0 Nano'), 'Back goes to Voice, whose row names the model in use')
     // the shell fell back from a model that wouldn't load
     await sp.evaluate(() => window.__hmVoice('stt-fallback', 'stt-model-load'))
     await sp.getByText(/The on-device speech model couldn’t start/).waitFor({ timeout: 2000 }).then(() => check(true, 'a model that fails to start is explained in a toast'), () => check(false, 'a model that fails to start is explained in a toast'))

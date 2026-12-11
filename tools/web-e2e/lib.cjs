@@ -141,6 +141,12 @@ const nativeShell = () => {
         window.__stt = { ...window.__stt, chosen: id }
         setTimeout(() => window.__hmVoice('stt-models', JSON.stringify(window.__stt)), 20)
       },
+      setSttLanguage: (key, lang) => {
+        k(key, 'setSttLanguage')
+        ;(window.__sttCalls ||= []).push(['lang', lang])
+        window.__stt = { ...window.__stt, language: lang }
+        setTimeout(() => window.__hmVoice('stt-models', JSON.stringify(window.__stt)), 20)
+      },
       testSttModel: (key, id) => (k(key, 'testSttModel'), (window.__sttCalls ||= []).push(['test', id])),
       pickSttModelFiles: key => (k(key, 'pickSttModelFiles'), (window.__sttCalls ||= []).push(['pick'])),
       addSttModelUrl: (key, url) => {

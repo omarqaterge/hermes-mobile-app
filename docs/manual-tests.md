@@ -144,14 +144,13 @@ picker, a damaged model file (the check fails, the card says why, dictation fall
 mid-way (the app keeps running), live dictation through the emulator's microphone (previews, then the phrase). Still to
 check on a real phone:
 
-1. Download Moonshine Base on Wi-Fi; the card shows the test result. Note the "<s> s for 6.6 s of speech" figure.
+1. Download Cohere Transcribe 2.0 Nano on Wi-Fi; the card shows the test result. Note the "<s> s for 6.6 s of speech" figure.
 2. Dictate a few sentences in the composer with pauses: a phrase lands after each pause, previews appear while speaking.
-   Talk for over 8 s without a pause: the phrase is cut and nothing is lost.
+   Switch the dictation language and dictate in another supported language.
 3. Live mode with the model: it sends after the pause and answers out loud; it doesn't hear its own reading.
-4. Battery and heat: dictate for 5 minutes with each built-in model (`adb shell dumpsys batterystats` before and after,
+4. Battery and heat: dictate for 5 minutes with Cohere Transcribe 2.0 Nano (`adb shell dumpsys batterystats` before and after,
    or `top` for the app's CPU share while dictating and once stopped: no CPU once the microphone is off).
 5. Leave the app while dictating: the microphone indicator goes off at once.
-6. A 32-bit (armeabi-v7a) phone, if one is at hand: Moonshine Tiny downloads, checks and dictates.
 
 ## Checks from 2026-11-02 (docs/status/phone-checks-2026-11-02.md)
 
