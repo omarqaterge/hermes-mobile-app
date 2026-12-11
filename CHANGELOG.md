@@ -4,6 +4,12 @@ User-facing changes, newest first. Each release section collects what shipped si
 
 ## Unreleased
 
+## v0.9.13 (2026-12-11)
+
+- **Share model providers and subscriptions across all bots.** Any API key, sign-in (Claude, ChatGPT, Grok, Nous, MiniMax, and others), credential pool, or custom server now works in every bot, while each bot keeps its own default model, fallback list, memory, chats, and skills. Removing a bot leaves shared providers untouched for the others.
+- **Cohere Transcribe 2.0 Nano is now the default offline dictation model.** Settings → Voice → Speech recognition replaces the earlier English-only dictation models with Cohere Transcribe 2.0 Nano, supporting 14 languages with punctuation and a dictation language picker. Any model you already downloaded stays available to use or delete.
+- **Change or remove any bot's fallback model directly.** Under Settings → Model providers, tapping a fallback model replaces it in place, and older single fallback models can now be changed, reordered, or removed for any bot.
+
 ## v0.9.12 (2026-12-10)
 
 - **App update notifications now arrive reliably while the phone sleeps.** Background release checks now run on a non-waking real-time alarm every 6 hours (instead of a Handler delay that paused during deep sleep and could stretch into days), catch up when you open Hermux, retry after 15 minutes if the phone was offline or a release file was still uploading, and no longer mark a version as already announced if notifications were turned off at the time. Verified with Java unit tests, Android compile, Android lint, and spec checks; not yet tried on a physical phone.
