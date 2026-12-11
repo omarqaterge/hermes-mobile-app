@@ -29,7 +29,7 @@ const STATIC: SettingsEntry[] = [
   e('hub', 'Read every reply aloud', 'Settings › Voice', 'In all chats', 'tts speak speech auto read'),
   e('voice', 'Voice', 'Settings', 'Engine, voice, speed and pitch', 'tts speech speak', null),
   e('models', 'Default models', 'Settings › Hermux', 'Which model each bot starts with', 'model bot profile', null),
-  e('accounts', 'Model providers', 'Settings › Hermux', 'Sign-ins, API keys, your own server', 'login account chatgpt claude openai nous grok minimax', null),
+  e('accounts', 'Model providers', 'Settings › Hermux', 'Sign-ins, API keys, quota, your own server', 'login account chatgpt claude openai nous grok minimax quota usage limits credits', null),
   e('keys', 'API keys', 'Settings › Hermux', 'Providers and tools', 'token secret env openai tavily', null),
   e('connectors', 'Connectors', 'Settings › Hermux', 'MCP servers, web search, Home Assistant and other services', 'mcp integrations services plugins skills', null),
   e('hermes', 'Hermux settings', 'Settings › Hermux', 'Limits, memory, long chats, sub-agents, safety', 'agent hermes config', null),
@@ -71,6 +71,7 @@ const STATIC: SettingsEntry[] = [
   // Models, providers, keys
   e('models', 'Set one model for all bots', 'Default models'),
   e('accounts', 'Fallback models', 'Model providers', 'Tried when a model fails', 'rotation backup failover'),
+  e('accounts', 'Account quota', 'Model providers', 'Provider usage bars and limits', 'quota usage limits credits rate limit headroom', null),
   e('keys', 'Only keys that are set', 'API keys', 'Turn off to see every key Hermux supports'),
   e('keys', 'Add a custom key', 'API keys', undefined, 'env variable secret'),
   // Connectors

@@ -20,6 +20,8 @@ import { Sheet, Status, useLoader } from './Screens'
 import { ModelPicker, setProfileModel } from './Settings'
 import { Row, Section, SelectRow } from './ui'
 import { modelsChanged } from '../modelcache'
+import { clearProviderUsageCache, findProviderUsage, type ProviderUsageEntry } from '../provider-usage'
+import { InlineProviderUsage, ProviderUsageCard, useProviderUsage } from './ProviderUsage'
 
 const loadCatalog = async (profile: string) => {
   const p = qs({ profile })
@@ -45,6 +47,7 @@ export function ProviderList({ profile, onChange, onPicked }: { profile: string;
 
   const changed = () => {
     modelsChanged()
+    clearProviderUsageCache()
     reload()
     onChange?.()
     void loadDefaultModel()
@@ -76,26 +79,41 @@ export function ProviderList({ profile, onChange, onPicked }: { profile: string;
   const popular = shown.filter(e => !e.connected && e.rank < 100)
   const rest = shown.filter(e => !e.connected && e.rank >= 100)
   const open = openId ? list.find(e => e.id === openId) || null : null
+  const anyConnected = list.some(e => e.connected)
+  const usage = useProviderUsage(profile, { enabled: anyConnected })
+  const hasAnyQuota = Boolean(usage.data?.providers.some(p => p.available && (p.windows.length > 0 || p.details.length > 0)))
 
   const tap = (e: ProviderEntry) => {
     if (e.preset && !e.endpoint) return setCustom(e.preset)
     setOpenId(e.id)
   }
-  const row = (e: ProviderEntry) => (
-    <Row
-      key={e.id}
-      title={
-        <span className="key-line">
-          <span className={e.connected ? 'dot-set' : 'dot-unset'} />
-          <span>{e.name}</span>
-        </span>
-      }
-      sub={e.connected ? connectedText(e) : e.blurb}
-      value={e.connected ? undefined : methods(e)}
-      chevron
-      onClick={() => tap(e)}
-    />
-  )
+  const row = (e: ProviderEntry) => {
+    const pUsage = e.connected ? findProviderUsage(usage.data?.providers, e.slugs) : null
+    return (
+      <Row
+        key={e.id}
+        title={
+          <span className="key-line">
+            <span className={e.connected ? 'dot-set' : 'dot-unset'} />
+            <span>{e.name}</span>
+          </span>
+        }
+        sub={
+          e.connected ? (
+            <>
+              <span>{connectedText(e)}</span>
+              {pUsage && <InlineProviderUsage entry={pUsage} />}
+            </>
+          ) : (
+            e.blurb
+          )
+        }
+        value={e.connected ? undefined : methods(e)}
+        chevron
+        onClick={() => tap(e)}
+      />
+    )
+  }
 
   return (
     <div className="providers">
@@ -104,7 +122,18 @@ export function ProviderList({ profile, onChange, onPicked }: { profile: string;
         <input placeholder="Search providers (e.g. deepseek, groq)" value={q} onChange={e => setQ(e.target.value)} />
       </label>
       <Status loading={loading} error={error} empty={!loading && !error && !shown.length} emptyText="No provider matches. Try your own server below." onRetry={reload} />
-      {connected.length > 0 && <Section title={`Connected · ${connected.length}`}>{connected.map(row)}</Section>}
+      {connected.length > 0 && (
+        <>
+          {hasAnyQuota && (
+            <div className="usage-list-bar">
+              <button className="usage-refresh-btn" aria-label="Refresh quota" onClick={usage.refresh} disabled={usage.refreshing}>
+                {usage.refreshing ? 'Refreshing...' : 'Refresh quota'}
+              </button>
+            </div>
+          )}
+          <Section title={`Connected · ${connected.length}`}>{connected.map(row)}</Section>
+        </>
+      )}
       {popular.length > 0 && <Section title="Popular">{popular.map(row)}</Section>}
       {rest.length > 0 && <Section title={q.trim() ? 'More' : `All providers · ${rest.length}`}>{rest.map(row)}</Section>}
       {data && (
@@ -116,6 +145,10 @@ export function ProviderList({ profile, onChange, onPicked }: { profile: string;
         <ProviderSheet
           entry={open}
           profile={profile}
+          usage={findProviderUsage(usage.data?.providers, open.slugs)}
+          usageLoading={usage.loading}
+          usageRefreshing={usage.refreshing}
+          onRefreshUsage={usage.refresh}
           onClose={() => setOpenId(null)}
           onChanged={changed}
           onTermux={() => (waitingTermux.current = true)}
@@ -140,8 +173,30 @@ export function ProviderList({ profile, onChange, onPicked }: { profile: string;
   )
 }
 
-/** One provider: its sign-ins, its API key, its other settings, then the model picker for it. */
-function ProviderSheet({ entry: e, profile, onClose, onChanged, onTermux, onPicked }: { entry: ProviderEntry; profile: string; onClose: () => void; onChanged: () => void; onTermux: () => void; onPicked: () => void }) {
+/** One provider: its sign-ins, its API key, its quota, its other settings, then the model picker for it. */
+function ProviderSheet({
+  entry: e,
+  profile,
+  usage,
+  usageLoading,
+  usageRefreshing,
+  onRefreshUsage,
+  onClose,
+  onChanged,
+  onTermux,
+  onPicked
+}: {
+  entry: ProviderEntry
+  profile: string
+  usage: ProviderUsageEntry | null
+  usageLoading: boolean
+  usageRefreshing: boolean
+  onRefreshUsage: () => void
+  onClose: () => void
+  onChanged: () => void
+  onTermux: () => void
+  onPicked: () => void
+}) {
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
   const [device, setDevice] = useState<OAuthProvider | null>(null)
@@ -230,6 +285,18 @@ function ProviderSheet({ entry: e, profile, onClose, onChanged, onTermux, onPick
     <Sheet title={e.name} onClose={onClose}>
       <div className="sheet-scroll">
         <div className="dim small pad">{e.connected ? connectedText(e) : e.blurb}</div>
+        {e.connected && (usage || (usageLoading && e.slugs.some(s => ['openai-codex', 'anthropic', 'openrouter', 'nous'].includes(s)))) && (
+          <Section title="Account quota">
+            <div className="usage-sheet-pad">
+              <ProviderUsageCard
+                entry={usage}
+                loading={usageLoading}
+                refreshing={usageRefreshing}
+                onRefresh={onRefreshUsage}
+              />
+            </div>
+          </Section>
+        )}
         {e.endpoint && (
           <Section title="Endpoint">
             <Row title="Address" sub={<span className="mono small">{e.endpoint.base_url}</span>} />
@@ -284,7 +351,7 @@ function ProviderSheet({ entry: e, profile, onClose, onChanged, onTermux, onPick
             {e.url && <Row title="Get a key ↗" sub={hostOf(e.url)} onClick={() => openExternal(e.url)} />}
           </Section>
         )}
-        <KeyPoolSection entry={e} profile={profile} onChanged={onChanged} />
+        <KeyPoolSection entry={e} profile={profile} onChanged={onChanged} providerUsage={usage} />
         {extra && !more && <Row title="More settings" sub="Base URL and other options" chevron onClick={() => setMore(true)} />}
         {extra && more && (
           <Section title="Settings">

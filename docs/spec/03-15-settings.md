@@ -2,7 +2,7 @@
 
 **Source files:** `web/src/components/Settings.tsx` (`SettingsScreen`, the page components, `ModelPicker` (`noEffort` hides the reasoning pills), `setProfileModel`, `profileLabel`), `web/src/theme.ts`, `web/src/update.ts`, `web/src/releasenotes.ts`, `web/src/whatsnew.ts` and `web/src/components/WhatsNew.tsx` (What's new, also after an update), `web/src/hermes-update.ts`, `web/src/hermes-settings.ts` and `web/src/components/HermesSettings.tsx` (the Hermux settings page), `web/src/settings-search.ts` and `web/src/flash.ts` (Settings search), `web/src/connectors.ts` and `web/src/components/Connectors.tsx` (the Connectors page); rows that live in other files are marked below (`AutoAccess.tsx` `DefaultAccessRow`, `Uninstall.tsx` `UninstallSection`, `Providers.tsx` `ProviderList`). Hermes validates and stores every write, exactly as Hermes Desktop would: the app only calls the dashboard's REST routes, scoped with `?profile=`.
 
-**Opens from:** the ⚙ Settings tile in the drawer; the Bots sheet's "API keys & settings" (opens the API keys page for that bot). **Closes with:** Back arrow (a sub-page goes back to the Settings main page first; Android Back does the same). **Source:** `Settings.tsx` `SettingsScreen`.
+**Opens from:** the ⚙ Settings tile in the drawer; the Bots sheet's "API keys & settings" (opens the API keys page for that bot); the Context window sheet's "All providers" button (sets `settingsPage: 'accounts'` in `web/src/store.ts` to open directly on Model providers). **Closes with:** Back arrow (a sub-page goes back to the Settings main page first; Android Back does the same). **Source:** `Settings.tsx` `SettingsScreen`.
 
 The screen has one main page and nine sub-pages. The top-bar title is the page name: Settings, Appearance, Voice, Speech recognition (under Voice), Default models, Model providers, API keys, Connectors, Hermux settings, Advanced settings. Sub-pages that act on one bot (Model providers, API keys, Connectors, Hermux settings, Advanced settings) start on the open bot and show bot chips (the `ProfileChips` row, headed "Models for", "Keys for", "Connectors for" or "Settings for"); tapping a chip changes the target bot.
 
@@ -15,7 +15,7 @@ The screen has one main page and nine sub-pages. The top-bar title is the page n
 | Voice | Read every reply aloud | Switch, sub "In all chats" | `setAutoRead` writes `hm.autoread` (`"1"` / `"0"`) and tells the Android side so replies are read with the screen off. A per-chat choice (chat ⋮ menu, `hm.autoread.chats`) wins over this one |
 | Voice | Voice | Sub "Engine, voice, speed and pitch" | Opens the Voice page |
 | Hermux | Default models | Sub "Which model each bot starts with" | Opens the Default models page |
-| Hermux | Model providers | Sub "Sign-ins, API keys, your own server" | Opens the Model providers page |
+| Hermux | Model providers | Sub "Sign-ins, API keys, your own server" (Settings search also indexes "Account quota", "quota", "usage", and "limits" pointing here) | Opens the Model providers page |
 | Hermux | API keys | Sub "Providers and tools" | Opens the API keys page |
 | Hermux | Connectors | Sub "MCP servers, web search, Home Assistant and other services" | Opens the Connectors page |
 | Hermux | Hermux settings | Sub "Limits, memory, long chats, sub-agents, safety" | Opens the Hermux settings page |

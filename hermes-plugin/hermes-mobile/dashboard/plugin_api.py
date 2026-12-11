@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -423,6 +424,7 @@ _SHARED_READ_PATHS = frozenset({
     "/api/providers/oauth",
     "/api/providers/custom-endpoints",
     "/api/credentials/pool",
+    "/api/plugins/hermes-mobile/provider-usage",
 })
 _MAX_SYNC_BODY = 256 * 1024  # PUT/DELETE /api/env and PUT /api/config JSON bodies are tiny
 
@@ -2010,3 +2012,34 @@ def google_install(profile: Optional[str] = None):
 @router.delete("/google")
 def google_delete(profile: Optional[str] = None):
     return _google(profile, lambda m, home: m.revoke(home))
+
+
+# ── Provider quota and account usage (provider_usage.py): on-demand, fail-open, TTL-cached.
+# Plain def: upstream usage HTTP calls block, so FastAPI runs it on its thread pool. ──
+
+
+_provider_usage_lock = threading.Lock()
+
+
+def _provider_usage_mod():
+    import importlib.util
+    import sys
+
+    mod = sys.modules.get("hm_provider_usage")
+    if mod is not None:
+        return mod
+    with _provider_usage_lock:
+        mod = sys.modules.get("hm_provider_usage")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location("hm_provider_usage", Path(__file__).resolve().parent.parent / "provider_usage.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["hm_provider_usage"] = mod
+    return mod
+
+
+@router.get("/provider-usage")
+def get_provider_usage(profile: Optional[str] = None, provider: Optional[str] = None, refresh: bool = False):
+    """Normalized quota windows and account usage for the profile's providers."""
+    home = _home(profile)
+    return _provider_usage_mod().fetch_provider_usage(home=home, profile=profile, provider=provider, refresh=refresh)

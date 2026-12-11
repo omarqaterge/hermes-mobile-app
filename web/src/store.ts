@@ -141,6 +141,8 @@ export interface AppState {
   screen: Screen
   /** Profile a Settings screen opens scoped to (from a bot's page); null = the current one. */
   screenProfile: string | null
+  /** Initial Settings sub-page to open (e.g. 'accounts' from ContextSheet); null = hub (or keys when screenProfile is set). */
+  settingsPage: import('./settings-search').SettingsPageId | null
   /** Where Back from `screen` goes (the Hermux hub opened it); null = the chat. */
   screenBack: Screen
   toasts: Toast[]
@@ -219,6 +221,7 @@ let state: AppState = {
   sheet: null,
   screen: null,
   screenProfile: null,
+  settingsPage: null,
   screenBack: null,
   toasts: [],
   textScale: savedScale,
@@ -378,5 +381,5 @@ export function addsToScreen(fresh: ChatItem[], shown: ChatItem[]): boolean {
 /** Close the open full screen: back to the hub when it opened it, else to the chat. */
 export function closeScreen(): void {
   const s = getState()
-  setState({ screen: s.screen !== s.screenBack ? s.screenBack : null, screenBack: null })
+  setState({ screen: s.screen !== s.screenBack ? s.screenBack : null, screenBack: null, settingsPage: null })
 }
