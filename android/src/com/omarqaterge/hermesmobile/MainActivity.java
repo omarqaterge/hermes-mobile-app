@@ -3032,7 +3032,7 @@ public class MainActivity extends Activity {
             runOnUiThread(voice::cancelListening);
         }
 
-        /** On-device dictation models (LocalStt): JSON {chosen, sample, importing?, importError?, models: [...]}. */
+        /** On-device dictation models (LocalStt): JSON {chosen, language, sample, importing?, importError?, models: [...]}. */
         @JavascriptInterface
         public String listSttModels(String key) {
             if (!ok(key)) return "{}";
@@ -3062,6 +3062,13 @@ public class MainActivity extends Activity {
         public void setSttModel(String key, String id) {
             if (!ok(key)) return;
             stt.choose(id);
+        }
+
+        /** The language Cohere Transcribe dictation uses (e.g. "en"). */
+        @JavascriptInterface
+        public void setSttLanguage(String key, String lang) {
+            if (!ok(key)) return;
+            stt.setLanguage(lang);
         }
 
         @JavascriptInterface

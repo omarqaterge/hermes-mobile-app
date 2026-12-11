@@ -2,6 +2,7 @@ package com.omarqaterge.hermesmobile;
 
 import com.k2fsa.sherpa.onnx.EndpointConfig;
 import com.k2fsa.sherpa.onnx.EndpointRule;
+import com.k2fsa.sherpa.onnx.OfflineCohereTranscribeModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineRecognizer;
@@ -41,10 +42,12 @@ final class SttEngine {
     static final int RATE = 16000;
     private static final int THREADS = 2; // a phone's big cores: faster than 1, and more barely helps while costing battery
     private static final int WINDOW = 512; // Silero VAD's window at 16 kHz
-    private static final float MAX_PHRASE_S = 8f; // Moonshine v2 gives nothing past ~9 s: the VAD cuts longer speech
+    private static final float MAX_PHRASE_MOONSHINE_S = 8f; // Moonshine v2 gives nothing past ~9 s: the VAD cuts longer speech
+    private static final float MAX_PHRASE_S = 20f; // other offline models (Cohere Transcribe handles ~35 s)
 
     final String kind;
     final boolean punctuation;
+    private final float maxPhraseS;
     private OnlineRecognizer online;
     private OfflineRecognizer offline;
     private Vad vad;
@@ -57,6 +60,7 @@ final class SttEngine {
     private SttEngine(String kind, boolean punctuation) {
         this.kind = kind;
         this.punctuation = punctuation;
+        this.maxPhraseS = SttModels.MOONSHINE.equals(kind) ? MAX_PHRASE_MOONSHINE_S : MAX_PHRASE_S;
     }
 
     static JSONObject meta(File dir) throws Exception {
@@ -86,6 +90,11 @@ final class SttEngine {
         }
         OfflineModelConfig.Builder mc = OfflineModelConfig.builder().setTokens(tokens).setNumThreads(THREADS).setDebug(false);
         switch (kind) {
+            case SttModels.COHERE_TRANSCRIBE:
+                mc.setCohereTranscribe(OfflineCohereTranscribeModelConfig.builder()
+                        .setEncoder(path(dir, r, "encoder")).setDecoder(path(dir, r, "decoder"))
+                        .setLanguage("en").setUsePunct(true).setUseItn(true).build());
+                break;
             case SttModels.MOONSHINE:
                 OfflineMoonshineModelConfig.Builder ms = OfflineMoonshineModelConfig.builder().setEncoder(path(dir, r, "encoder"));
                 if (r.has("mergedDecoder")) ms.setMergedDecoder(path(dir, r, "mergedDecoder"));
@@ -113,7 +122,7 @@ final class SttEngine {
         if (vadModel != null) {
             SileroVadModelConfig s = SileroVadModelConfig.builder().setModel(vadModel.getAbsolutePath())
                     .setThreshold(0.5f).setMinSilenceDuration(0.5f).setMinSpeechDuration(0.25f)
-                    .setMaxSpeechDuration(MAX_PHRASE_S).setWindowSize(WINDOW).build();
+                    .setMaxSpeechDuration(e.maxPhraseS).setWindowSize(WINDOW).build();
             e.vad = new Vad(VadModelConfig.builder().setSileroVadModelConfig(s).setSampleRate(RATE).setNumThreads(1).setDebug(false).build());
         }
         return e;
@@ -138,9 +147,12 @@ final class SttEngine {
         return SttModels.tidy(t, punctuation);
     }
 
-    private String decodeOffline(float[] samples) {
+    private String decodeOffline(float[] samples, String language) {
         OfflineStream st = offline.createStream();
         try {
+            if (SttModels.COHERE_TRANSCRIBE.equals(kind) && SttModels.validCohereLang(language)) {
+                st.setOption("language", language);
+            }
             st.acceptWaveform(samples, RATE);
             offline.decode(st);
             return tidy(offline.getResult(st).getText());
@@ -149,7 +161,7 @@ final class SttEngine {
         }
     }
 
-    /** A whole recording (the sample in "Test model"), decoded the way dictation would. */
+    /** A whole recording (the English sample in "Test model"), decoded the way dictation would. */
     String transcribe(float[] samples) {
         final StringBuilder out = new StringBuilder();
         Session s = new Session(new Out() {
@@ -158,7 +170,7 @@ final class SttEngine {
                 if (out.length() > 0) out.append(' ');
                 out.append(text);
             }
-        });
+        }, "en");
         for (int i = 0; i < samples.length; i += 1600) s.accept(Arrays.copyOfRange(samples, i, Math.min(samples.length, i + 1600)));
         s.finish();
         return out.toString();
@@ -167,6 +179,7 @@ final class SttEngine {
     /** One dictation: feed audio as it comes, then finish() for the last phrase. */
     final class Session {
         private final Out out;
+        private final String language;
         private OnlineStream stream;
         private String last = "";
         // VAD models: samples not yet a full window, the speech heard so far (for partial results) and a short pre-roll
@@ -179,7 +192,12 @@ final class SttEngine {
         private static final int PARTIAL_EVERY = RATE * 3 / 2; // a preview of the phrase every 1.5 s of speech
 
         Session(Out out) {
+            this(out, null);
+        }
+
+        Session(Out out, String language) {
             this.out = out;
+            this.language = language;
             if (online != null) {
                 stream = online.createStream();
                 stream.acceptWaveform(new float[RATE / 4], RATE); // the first word needs a little lead-in
@@ -237,9 +255,9 @@ final class SttEngine {
                 speech.add(w);
                 speechN += w.length;
                 sincePartial += w.length;
-                if (sincePartial >= PARTIAL_EVERY && speechN < MAX_PHRASE_S * RATE && !behind) {
+                if (sincePartial >= PARTIAL_EVERY && speechN < maxPhraseS * RATE && !behind) {
                     sincePartial = 0;
-                    String t = SttModels.trimRepeats(decodeOffline(joined()));
+                    String t = SttModels.trimRepeats(decodeOffline(joined(), language));
                     if (!t.isEmpty()) out.partial(t);
                 }
             } else {
@@ -253,7 +271,7 @@ final class SttEngine {
             while (!vad.empty()) {
                 SpeechSegment seg = vad.front();
                 vad.pop();
-                String t = decodeOffline(seg.getSamples());
+                String t = decodeOffline(seg.getSamples(), language);
                 if (!t.isEmpty()) out.phrase(t);
                 speech.clear();
                 speechN = 0;
@@ -282,7 +300,7 @@ final class SttEngine {
                 return;
             }
             if (vad == null) {
-                String t = speechN > 0 ? decodeOffline(joined()) : "";
+                String t = speechN > 0 ? decodeOffline(joined(), language) : "";
                 if (!t.isEmpty()) out.phrase(t);
                 speech.clear();
                 speechN = 0;
