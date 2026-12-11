@@ -49,6 +49,7 @@ import java.util.zip.ZipInputStream;
  */
 final class LocalStt {
     static final String PREF = "sttModel";
+    static final String PREF_LANG = "sttLang";
     private static final String SAMPLE = "stt/sample.wav"; // LibriSpeech test-clean (CC BY 4.0), in the APK's assets
     static final String SAMPLE_TEXT = "After early nightfall the yellow lamps would light up here and there the squalid quarter of the brothels.";
     private static final long MAX_IMPORT = 2L << 30; // 2 GB: bigger than any model a phone can run
@@ -112,6 +113,16 @@ final class LocalStt {
         return a.getSharedPreferences("voice", 0).getString(PREF, "");
     }
 
+    String language() {
+        return SttModels.cohereLang(a.getSharedPreferences("voice", 0).getString(PREF_LANG, ""), Locale.getDefault().getLanguage());
+    }
+
+    void setLanguage(String code) {
+        if (!SttModels.validCohereLang(code)) return;
+        a.getSharedPreferences("voice", 0).edit().putString(PREF_LANG, code).apply();
+        emit(true);
+    }
+
     /** The chosen model's folder when it is on the phone and passed its check; null = use the phone's recogniser. */
     File chosenDir() {
         String id = chosen();
@@ -134,6 +145,7 @@ final class LocalStt {
         try {
             JSONObject o = new JSONObject();
             o.put("chosen", chosen());
+            o.put("language", language());
             o.put("sample", SAMPLE_TEXT);
             if (importing != null) o.put("importing", importing);
             if (importError != null) o.put("importError", importError);
@@ -150,7 +162,7 @@ final class LocalStt {
             }
             File[] dirs = root().listFiles();
             if (dirs != null) for (File d : dirs) {
-                if (seen.contains(d.getName()) || !d.getName().startsWith("custom-")) continue;
+                if (seen.contains(d.getName()) || !d.isDirectory() || "vad".equals(d.getName())) continue;
                 try {
                     JSONObject meta = SttEngine.meta(d);
                     JSONObject m = new JSONObject();
@@ -419,8 +431,12 @@ final class LocalStt {
                 }
                 SttModels.Detected det = SttModels.detect(names, repo);
                 if (det.kind == null) throw new Exception(det.error);
+                Set<String> need = new HashSet<>(det.roles.values());
+                for (String n : new ArrayList<>(need)) {
+                    if (byName.containsKey(n + ".data")) need.add(n + ".data");
+                }
                 long total = 0;
-                for (String n : new HashSet<>(det.roles.values())) total += byName.get(n).optLong("size");
+                for (String n : need) total += byName.get(n).optLong("size");
                 if (total > MAX_IMPORT) throw new Exception("This model is " + (total >> 20) + " MB: too big to run on a phone.");
                 if (root().getUsableSpace() < total + (50L << 20)) throw new Exception("Not enough free space: the model needs " + (total >> 20) + " MB.");
                 //noinspection ResultOfMethodCallIgnored
@@ -430,7 +446,7 @@ final class LocalStt {
                     progress.put(id, new long[]{0, total});
                 }
                 long[] done = {0};
-                for (String n : new HashSet<>(det.roles.values())) {
+                for (String n : need) {
                     JSONObject f = byName.get(n);
                     JSONObject lfs = f.optJSONObject("lfs");
                     String sha = lfs != null ? lfs.optString("oid", null) : null; // small files are in git, without a hash
@@ -513,7 +529,7 @@ final class LocalStt {
 
     private static boolean modelFile(String n) {
         String l = n.toLowerCase(Locale.ROOT);
-        return !n.startsWith(".") && (l.endsWith(".onnx") || l.endsWith(".ort") || l.endsWith(".txt"));
+        return !n.startsWith(".") && (l.endsWith(".onnx") || l.endsWith(".onnx.data") || l.endsWith(".ort") || l.endsWith(".txt"));
     }
 
     private String displayName(Uri u) {
@@ -824,7 +840,7 @@ final class LocalStt {
             SttEngine.Session s = engine.new Session(new SttEngine.Out() {
                 @Override public void partial(String text) { sink.partial(text); }
                 @Override public void phrase(String text) { sink.phrase(text); }
-            });
+            }, language());
             for (float[] f; (f = q.take()) != end; ) {
                 s.behind = q.size() > 5;
                 s.accept(f);

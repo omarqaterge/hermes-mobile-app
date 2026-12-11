@@ -20,11 +20,12 @@ The page reaches Android through the JavaScript interface `HermesAndroid` (class
 | `startListening` | none | nothing | `Voice.startListening` (dictation). Asks for `RECORD_AUDIO` first if needed. |
 | `startListeningOver` | none | nothing | `Voice.startListeningOver`: Live mode's barge-in, listening while a reply is being read without stopping it. Never asks for the microphone (only `end` when it isn't allowed). |
 | `stopListening` | none | nothing | `Voice.stopListening`. |
-| `listSttModels` | none | JSON string | `LocalStt.list`: `{chosen, sample, importing?, importError?, models: [{id, name, kind, size, live, punctuation, good, weak, licence, recommended, custom, source, state (none / downloading / checking / ready / failed), done, total, error, test, onDisk}]}`. |
+| `listSttModels` | none | JSON string | `LocalStt.list`: `{chosen, language, sample, importing?, importError?, models: [{id, name, kind, size, live, punctuation, good, weak, licence, recommended, custom, source, state (none / downloading / checking / ready / failed), done, total, error, test, onDisk}]}`. |
 | `downloadSttModel` | `id` | nothing | `LocalStt.download`: downloads a catalogue model (and Silero VAD when it needs one), then checks it; also "Try again" (files already there and intact are kept). Async: `stt-models` events. |
 | `cancelSttDownload` | `id` | nothing | Stops a download at its next block; the `.part` file stays so a new download resumes. |
 | `deleteSttModel` | `id` | nothing | Deletes the model's folder; back to the phone's recogniser if it was chosen. |
 | `setSttModel` | `id` (`""` = the phone's speech recognition) | nothing | `LocalStt.choose`: only a model that passed its check; frees the loaded model. |
+| `setSttLanguage` | `lang` (one of the 14 Cohere Transcribe language codes, e.g. `en`) | nothing | `LocalStt.setLanguage`: saves `sttLang` in `voice` preferences and emits `stt-models`; takes effect on the next Cohere Transcribe stream without reloading the model. |
 | `testSttModel` | `id` | nothing | Runs the model's check again in `SttProbe`; a model that fails it is no longer used. Async: `stt-models`. |
 | `addSttModelUrl` | `url` | nothing | `LocalStt.addFromUrl`: a Hugging Face model link (or `owner/repo`); lists the repo, downloads only the files the model needs, checks it. Async: `stt-models` with `importing` / `importError`. |
 | `pickSttModelFiles` | none | nothing | Opens Android's document picker (`ACTION_OPEN_DOCUMENT`, several files); the files go to `LocalStt.addFromFiles`. |

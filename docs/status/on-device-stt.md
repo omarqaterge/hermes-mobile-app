@@ -1,17 +1,17 @@
 # On-device speech-to-text
 
-**State** (2026-11-01): Settings → Voice → Speech recognition lets dictation and Live mode use a model on the phone
-(sherpa-onnx in the APK): four built-in English models to download (Moonshine Base recommended, Moonshine Tiny, NeMo
-FastConformer streaming, Zipformer streaming) or the user's own sherpa-onnx model from a Hugging Face link or the
-phone's files. Every model is checked on a test recording in a separate process (`SttProbe`) before use. The choice of
-default and the measurements are in docs/improvements.md ("On-device speech-to-text"). Tested on Android 15 and 8.0
-emulators; the browser check is in `tools/web-e2e/checks/13-player-and-voice.cjs`.
+**State** (2026-12-11): Settings → Voice → Speech recognition lets dictation and Live mode use a model on the phone
+(sherpa-onnx in the APK): the built-in default model is **Cohere Transcribe 2.0 Nano** (int4, 14 languages, ~481 MB,
+Apache-2.0, with a dictation language picker), replacing the four earlier English-only models (Moonshine Base,
+Moonshine Tiny, NeMo FastConformer, Zipformer). Verified on an Android 15 `arm64-v8a` emulator (0% WER on the English
+sample; the int8 variant produced garbled output on arm64 so int4 is used). Users can still bring any sherpa-onnx model
+from a Hugging Face link or the phone's files, and any previously downloaded model stays listed so it can still be used
+or deleted. Every model is checked on a test recording in a separate process (`SttProbe`) before use. The browser check
+is in `tools/web-e2e/checks/13-player-and-voice.cjs`.
 
-**Next:** measure speed, battery and real voices on phones and adjust the defaults (preview interval 1.5 s, VAD
-silence 0.5 s, two decoding threads); more languages in the catalogue (Moonshine has Chinese, Ukrainian and others, but
-under a non-commercial licence, so only by "your own model" for now); maybe load the chosen model when the composer
-opens, so the first dictation starts sooner.
+**Next:** measure Cohere Transcribe 2.0 Nano speed, memory and battery on real phones and adjust preview/VAD defaults
+if needed; maybe load the chosen model when the composer opens, so the first dictation starts sooner.
 
-**Needs a real phone:** the checklist in docs/manual-tests.md ("On-device dictation"), a 32-bit phone.
+**Needs a real phone:** the checklist in docs/manual-tests.md ("On-device dictation").
 
 **Links:** spec 4.6 "On-device dictation", 3.15 "Speech recognition", `tools/sherpa-onnx.sh`.
