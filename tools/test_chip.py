@@ -224,6 +224,45 @@ plugin._lock = real_lock
 check("a review clear does not drop a live turn", "race-1" in plugin._active)
 plugin._clear_status("race-1")
 
+print("ending a turn right as a heartbeat times out still sends Ready")
+real_dirty = plugin._status_dirty
+race_seen = threading.Event()
+ready_seen = threading.Event()
+orig_post = plugin._post
+
+
+def _watch_post(e):
+    ok = orig_post(e)
+    if race_seen.is_set() and e.get("kind") == "status" and e.get("working") is False:
+        ready_seen.set()
+    return ok
+
+
+class HeartbeatClearRace:
+    """Ends the active turn right after a heartbeat wait() times out (before _status_loop calls clear())."""
+    def wait(self, timeout=None):
+        got = real_dirty.wait(timeout)
+        if not got and timeout is not None and not race_seen.is_set():
+            race_seen.set()
+            plugin._on_session_end(session_id="race-hb", turn_id=None, interrupted=True)
+        return got
+
+    def set(self):
+        real_dirty.set()
+
+    def clear(self):
+        real_dirty.clear()
+
+
+plugin._post = _watch_post
+plugin._status_dirty = HeartbeatClearRace()
+plugin._on_stream_start(session_id="race-hb", turn_id="race-hb:1")
+check("heartbeat-timeout clear still sends Ready", race_seen.wait(2.0) and ready_seen.wait(2.0), last_status(0.0))
+plugin._post = orig_post
+plugin._status_dirty = real_dirty
+real_dirty.set()
+
+
 
 print("reply text via post_llm_call (Codex / non-streaming) and plain-words exit reasons")
 sent.clear()
