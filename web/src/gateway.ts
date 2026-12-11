@@ -6,6 +6,7 @@ import { isAway, markVisit, noteAway, noteBack } from './visit'
 import { rememberPrompt } from './recent'
 import { clearQueue, isPaused, queuedFor, restoreFirst, setPaused, takeFirst } from './queue'
 import { api } from './api'
+import { scheduleSettingsMirror } from './settings-sync'
 import { noteCloseReason, noteConn, noteConnFail, noteRpc, noteWsClose } from './diaglog'
 import { flushDiagToPlugin } from './diagnostics'
 import { approvalNeedsConfirm, confirmAllow, forgetApprovalConfirm } from './approval-lock'
@@ -492,6 +493,7 @@ export async function switchProfile(profile: string): Promise<void> {
   } catch {
     /* ignore */
   }
+  scheduleSettingsMirror()
   sessionLimit = SESSIONS_PAGE
   setState({ profile, active: null, opening: null, sessions: cachedSessions(profile), sessionsLoading: false, drawer: false, defaultModel: '', ...closeSubSheetIf() })
   void loadSessions()

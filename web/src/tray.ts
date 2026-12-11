@@ -9,6 +9,7 @@
 // - Settings → Appearance → Model bar: "Tucked away" (the default) or "Always open" (localStorage `hm.modelBar`,
 //   'tucked' | 'open'; absent = tucked): always open has no handle and is the layout from before the tray.
 import { useSyncExternalStore } from 'react'
+import { markSettingsDirty } from './settings-dirty'
 import { getState } from './store'
 
 export type ModelBarMode = 'tucked' | 'open'
@@ -77,6 +78,13 @@ export const modelBarMode = (): ModelBarMode => mode
 export function setModelBarMode(m: ModelBarMode): void {
   mode = m
   write(MODE_KEY, m)
+  emit()
+  markSettingsDirty()
+}
+
+/** Re-read the model bar preference from localStorage (used after settings restore). */
+export function reloadModelBarMode(): void {
+  mode = read(MODE_KEY) === 'open' ? 'open' : 'tucked'
   emit()
 }
 

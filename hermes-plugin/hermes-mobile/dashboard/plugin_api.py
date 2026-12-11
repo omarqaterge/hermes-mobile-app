@@ -2496,3 +2496,49 @@ def get_provider_usage(profile: Optional[str] = None, provider: Optional[str] = 
     """Normalized quota windows and account usage for the profile's providers."""
     home = _home(profile)
     return _provider_usage_mod().fetch_provider_usage(home=home, profile=profile, provider=provider, refresh=refresh)
+
+
+# ── Mirrored non-secret app UI settings (app_settings.py): survive APK reinstall ──
+
+_app_settings_lock = threading.Lock()
+
+
+def _app_settings_mod():
+    import importlib.util
+    import sys
+
+    mod = sys.modules.get("hm_app_settings")
+    if mod is not None:
+        return mod
+    with _app_settings_lock:
+        mod = sys.modules.get("hm_app_settings")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location("hm_app_settings", Path(__file__).resolve().parent.parent / "app_settings.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["hm_app_settings"] = mod
+    return mod
+
+
+class AppSettingsBody(BaseModel):
+    at: int = 0
+    settings: dict = {}
+
+
+@router.get("/app-settings")
+async def get_app_settings():
+    """Return mirrored non-secret app UI settings (global across profiles, fail-open)."""
+    try:
+        return _app_settings_mod().read_settings()
+    except Exception:
+        return {"at": 0, "settings": {}}
+
+
+@router.put("/app-settings")
+async def put_app_settings(body: AppSettingsBody):
+    """Store mirrored non-secret app UI settings (last-write-wins by `at`, allowlisted keys only)."""
+    m = _app_settings_mod()
+    try:
+        return m.write_settings(body.at, body.settings)
+    except m.AppSettingsError as e:
+        raise HTTPException(400, str(e))

@@ -75,7 +75,7 @@
 ### Medium / larger features (web & plugin work, final check on device)
 - [x] **Provider usage, quota & loading bars:** surface remaining quota and subscription/API consumption bars per provider and account (on-demand plugin endpoint with sanitization and 60 s cache, `ContextSheet` Account quota + *All providers* link to Settings → Models, `ModelSheet` compact preview, Settings → Models connected rows inline bars, `ProviderSheet` quota card, and `KeyPoolSection` per-account bars).
 - [ ] **Import a Hermux backup from Settings:** add backup import UI and restore path (backup currently only runs during uninstall).
-- [ ] **Survive APK reinstall without in-app uninstall:** mirror app-only settings (theme, voice, preferences) into Termux and restore them on first start after reinstall (chats, memory, skills, keys already survive).
+- [x] **Survive APK reinstall without in-app uninstall:** mirror safe non-secret app UI settings (theme, text size, glass, motion, model bar, voice, favourites, custom models, live mode, profile) into `~/.hermes/mobile/app-settings.json` (`GET`/`PUT /app-settings`) with debounced zero-polling sync and automatic restore on first connect after a fresh APK reinstall, strictly excluding `hm.yolo.v1` and security/approval keys.
 - [ ] **App language setting & translations:** add an i18n framework, language picker, and initial translations.
 - [ ] **Hermes & Hermes Desktop parity audit:** compare settings and features item by item against official Hermes and Hermes Desktop.
 - [ ] **Load earlier messages from Hermes** *(skipped earlier; revisit if desired)*: fetch chat history in pages (e.g. 50 on open + 50 per "Load earlier" tap) instead of downloading the whole transcript on open.

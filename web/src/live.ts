@@ -9,6 +9,7 @@ import { answerRequest, errText, sendPrompt } from './gateway'
 import { approvalKind, fireStep, hearRoute, hiddenKeepsSpeech, isOn, listeningAction, muteStep, overAction, overRestartDue, mayListenOver, replyAction, restartDue, type HearKind, type LiveFlags, type LivePhase } from './livestate'
 import { phoneDataTextOf } from './phone-data-request'
 import { leaveLockView } from './lockview'
+import { markSettingsDirty } from './settings-dirty'
 import { getState, subscribe, toast } from './store'
 import { canListenOver, liveBridge, onTtsDone, setLiveMuted, setLivePhase, speak, speakable, startListening, startListeningOver, stopListening, stopSpeaking, voiceErrorText, voiceInputAvailable } from './voice'
 
@@ -28,6 +29,7 @@ export function setLivePause(sec: number): void {
   } catch {
     /* ignore */
   }
+  markSettingsDirty()
 }
 const BARGE_KEY = 'hm.live.bargein'
 /** Talking while Hermes speaks cuts it off (Settings → Voice → Live mode → Interrupt by talking; on by default). */
@@ -44,6 +46,7 @@ export function setLiveBargeIn(on: boolean): void {
   } catch {
     /* ignore */
   }
+  markSettingsDirty()
 }
 /** Barge-in can work here: the setting is on and the phone app can listen while it speaks. */
 export const bargeInAvailable = (): boolean => getLiveBargeIn() && canListenOver()
