@@ -50,6 +50,7 @@ _log = logging.getLogger(__name__)
 _PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _PROFILE_IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
 _ENV_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # Auth files shared by symlink to <root>/<name> so OAuth token rotations and credential pools
 # share a single store and lock across every profile.
@@ -127,7 +128,7 @@ def profile_home(root: Path, profile: Optional[str]) -> Optional[Path]:
     if not _PROFILE_NAME.fullmatch(name):
         return None
     p = root / "profiles" / name
-    if not p.is_dir() or _profile_deleted(p):
+    if not p.is_dir() or p.is_symlink() or _profile_deleted(p):
         return None
     return p
 
@@ -492,11 +493,10 @@ def extract_custom_env_vars(cfg: Optional[Dict[str, Any]]) -> Set[str]:
         for pid, entry in providers.items():
             _scan_entry(entry, str(pid))
     legacy = cfg.get("custom_providers")
-    if isinstance(legacy, list):
-        for entry in legacy:
-            if isinstance(entry, dict):
-                _scan_entry(entry, str(entry.get("name") or ""))
-    return out
+    for entry in legacy if isinstance(legacy, list) else ():
+        if isinstance(entry, dict):
+            _scan_entry(entry, str(entry.get("name") or ""))
+    return {k for k in out if _ENV_NAME_RE.fullmatch(k) and not k.startswith(_NEVER_SHARE_PREFIXES)}
 
 
 def catalog_provider_env_vars() -> Set[str]:
@@ -568,15 +568,15 @@ def provider_env_vars_for_provider(provider_id: str) -> Set[str]:
 
 def is_provider_env_var(key: str, cfgs: Iterable[Optional[Dict[str, Any]]] = ()) -> bool:
     """True when ``key`` belongs to a built-in model provider or any custom provider."""
-    if not key:
+    if not key or not _ENV_NAME_RE.fullmatch(key):
+        return False
+    if key.startswith(_NEVER_SHARE_PREFIXES):
         return False
     if key.startswith("CUSTOM_ENDPOINT_"):
         return True
     for cfg in cfgs:
         if key in extract_custom_env_vars(cfg):
             return True
-    if key.startswith(_NEVER_SHARE_PREFIXES):
-        return False
     return key in catalog_provider_env_vars()
 
 
