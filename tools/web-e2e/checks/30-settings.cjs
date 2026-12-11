@@ -170,7 +170,7 @@ module.exports = async t => {
     await p.locator('.set-row', { hasText: 'Hermes agent' }).waitFor({ timeout: 5000 })
     const bHeads = (await p.locator('.screen .set-heading').allInnerTexts()).map(h => h.toLowerCase())
     const bRows = await p.locator('.screen .set-row .set-title').allInnerTexts()
-    check(JSON.stringify(bHeads) === '["updates","help","versions","developer","danger zone"]', `about & help: Updates, Help, Versions, Developer, then Uninstall last (${bHeads.join(' | ')})`)
+    check(JSON.stringify(bHeads) === '["updates","help","versions","developer","backup","danger zone"]', `about & help: Updates, Help, Versions, Developer, Backup, then Uninstall last (${bHeads.join(' | ')})`)
     const at = r => bRows.findIndex(x => x.startsWith(r))
     check(['App', 'Check for updates', 'Report a problem', 'Setup check', 'Status', 'Reconnect / start Hermux', 'Hermes agent', 'Last start-up'].every(r => at(r) >= 0) && bRows[bRows.length - 1] === 'Uninstall Hermux', `about & help: the update, help, version and developer rows moved here, Uninstall Hermux last (${bRows.join(', ')})`)
     check((await p.locator('.screen .set-row', { hasText: 'Uninstall Hermux' }).locator('.set-title.danger').count()) === 1, 'about & help: Uninstall Hermux is red')

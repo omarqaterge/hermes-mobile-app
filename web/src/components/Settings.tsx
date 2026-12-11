@@ -32,6 +32,7 @@ import { findSettingsTarget, flashElement } from '../flash'
 import { approvalLockAvailable, approvalLockState, confirmAlways, setApprovalLock } from '../approval-lock'
 import { SttSettings } from './SttSettings'
 import { chosenSttName, loadSttModels, sttAvailable, useSttModels } from '../stt'
+import { BackupSection } from './Backup'
 import { UninstallSection } from './Uninstall'
 import { ProviderList, ProviderListView, useCatalog } from './Providers'
 import { FallbackSection } from './Rotation'
@@ -1236,7 +1237,7 @@ function AccessPage({ openApprovalsMode }: { openApprovalsMode: () => void }) {
   )
 }
 
-/** About & help: updates, help, versions, the developer rows and Uninstall last. */
+/** About & help: updates, help, versions, the developer rows, backup and Uninstall last. */
 function AboutPage() {
   const conn = useStore(s => s.conn)
   const bootLine = useBootSummary()
@@ -1264,6 +1265,7 @@ function AboutPage() {
         <Row title="Last start-up" sub={bootLine || 'Not measured yet'} />
         <RemoteDebugRow />
       </Section>
+      <BackupSection />
       <UninstallSection />
     </>
   )
