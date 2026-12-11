@@ -13,7 +13,7 @@ The catalog is built from four calls, each scoped to the bot: `GET /api/env` (ke
 | Element | Looks like | Tap | States |
 |---|---|---|---|
 | Search providers (e.g. deepseek, groq) | Search field | Matches name, id, description, sign-in names, key variable names and addresses | "No provider matches. Try your own server below." |
-| Section Connected · N | Rows of connected providers; when any connected provider reports quota from `GET /provider-usage`, a "Refresh quota" button (aria-label "Refresh quota") sits above the section and each matching row shows its plan badge and compact quota loading bars (`InlineProviderUsage`) under its connected line | Opens the provider sheet | |
+| Section Connected · N | Rows of connected providers; when any connected provider reports quota or account balance from `GET /provider-usage`, a "Refresh quota" button (aria-label "Refresh quota") sits above the section and each matching row shows its plan badge and compact quota loading bars or balance summary (`InlineProviderUsage`) under its connected line | Opens the provider sheet | |
 | Section Popular | Not-connected providers from the fixed list Anthropic, OpenAI, Gemini, OpenRouter, xAI, DeepSeek, Mistral, Groq, in that order | Opens the sheet (Mistral and Groq open the endpoint sheet, they are presets) | |
 | Section All providers · N (or More while searching) | The rest, A–Z | Opens the sheet | |
 | Section Your own server (footer: "Any OpenAI-compatible API: vLLM, llama.cpp, LocalAI, a company gateway…") | Row "Add an OpenAI-compatible endpoint", sub "Its address, and a key if it needs one" | Opens the empty endpoint sheet | Only after the catalog loaded |
