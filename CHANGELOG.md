@@ -4,6 +4,10 @@ User-facing changes, newest first. Each release section collects what shipped si
 
 ## Unreleased
 
+## v0.9.14 (2026-12-11)
+
+- **Stronger security for shared providers, updates, and displayed replies.** Shared provider settings now strictly keep each bot's messaging and app tokens separate, update checks handle version text more safely, and the library that cleans formatted replies has been updated.
+
 ## v0.9.13 (2026-12-11)
 
 - **Share model providers and subscriptions across all bots.** Any API key, sign-in (Claude, ChatGPT, Grok, Nous, MiniMax, and others), credential pool, or custom server now works in every bot, while each bot keeps its own default model, fallback list, memory, chats, and skills. Removing a bot leaves shared providers untouched for the others.
