@@ -72,10 +72,20 @@ module.exports = async t => {
       windows: [{ label: 'API limit', used_percent: 58, reset_at: null, detail: '$29.00 / $50.00' }],
       details: ['Credits remaining: $21.00'],
       unavailable_reason: null
+    },
+    {
+      provider: 'deepseek',
+      label: 'DeepSeek',
+      plan: null,
+      available: true,
+      fetched_at: new Date().toISOString(),
+      windows: [],
+      details: ['Balance: $12.50 USD ($10.00 topped up, $2.50 granted)'],
+      unavailable_reason: null
     }
   ]
 
-  // Seed mock providers: Claude (2 pooled OAuth accounts) + OpenRouter key + sample quota.
+  // Seed mock providers: Claude (2 pooled OAuth accounts) + OpenRouter & DeepSeek keys + sample quota/balance.
   await mock({
     providerUsage: { providers: sampleProviders(42) },
     claudePool: [
@@ -83,7 +93,7 @@ module.exports = async t => {
       { index: 2, id: 'cl-a2', label: 'Account 2', auth_type: 'oauth', source: 'manual:hermes_pkce', priority: 1, last_status: 'exhausted', request_count: 42, token_preview: 'sk-a...2222', has_refresh: true }
     ],
     poolStatus: { 'cl-a2': 'exhausted' },
-    envSet: { OPENROUTER_API_KEY: 'sk-or-v1-mock-1234567890' }
+    envSet: { OPENROUTER_API_KEY: 'sk-or-v1-mock-1234567890', DEEPSEEK_API_KEY: 'sk-ds-mock-balance-0001' }
   })
 
   const errors = []
@@ -204,6 +214,10 @@ module.exports = async t => {
     () => check(true, 'usage: Settings → Models shows inline quota bars for connected OpenRouter'),
     () => check(false, 'usage: Settings → Models shows inline quota bars for connected OpenRouter')
   )
+  await connectedSec.locator('[data-provider-inline="deepseek"]', { hasText: 'Balance: $12.50 USD' }).waitFor({ timeout: 5000 }).then(
+    () => check(true, 'usage: Settings → Models shows inline balance for connected DeepSeek'),
+    () => check(false, 'usage: Settings → Models shows inline balance for connected DeepSeek')
+  )
   await pg.getByRole('button', { name: 'Refresh quota' }).first().waitFor({ timeout: 5000 }).then(
     () => check(true, 'usage: Settings → Models shows manual Refresh quota button'),
     () => check(false, 'usage: Settings → Models shows manual Refresh quota button')
@@ -303,5 +317,6 @@ module.exports = async t => {
 
   // Clean up mock state for subsequent checks.
   await fetch(MOCK + '/api/env', { method: 'DELETE', body: JSON.stringify({ key: 'OPENROUTER_API_KEY' }) })
+  await fetch(MOCK + '/api/env', { method: 'DELETE', body: JSON.stringify({ key: 'DEEPSEEK_API_KEY' }) })
   await mock({ providerUsage: { providers: [] }, claudePool: [], poolStatus: { 'cl-a2': null } })
 }

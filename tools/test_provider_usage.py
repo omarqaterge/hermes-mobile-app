@@ -405,6 +405,254 @@ check("timeout: hung provider bounded by OVERALL_TIMEOUT_S while fast sibling su
       elapsed < 1.2 and [p["provider"] for p in r_to["providers"]] == ["openrouter"],
       f"elapsed={elapsed:.2f}s providers={[p['provider'] for p in r_to['providers']]}")
 
+# 5b. DeepSeek & Moonshot/Kimi balance coverage, multi-key pool, HTTPS guard, and zero-HTTP unconfigured battery guard
+http_calls: list[tuple[str, bool, float]] = []
+http_responses: dict[tuple[str, str], dict[str, Any]] = {}
+
+
+def fake_balance_http(url: str, headers: dict[str, str], *, timeout: float):
+    auth = headers.get("Authorization", "")
+    has_bearer = auth.startswith("Bearer ") and len(auth) > 7
+    token = auth[7:] if has_bearer else ""
+    http_calls.append((url, has_bearer, timeout))
+    return http_responses.get((url, token))
+
+
+orig_http_get_json = m._http_get_json
+m._http_get_json = fake_balance_http
+secrets_map: dict[str, str] = {}
+sys.modules["agent.secret_scope"].get_secret_str = lambda name, default="": secrets_map.get(name, default)
+
+# Unconfigured DeepSeek and Kimi make zero HTTP calls (both filtered and full discovery)
+m.clear_cache()
+http_calls.clear()
+state["fetch_calls"].clear()
+r_ds_none = m.fetch_provider_usage(home=Path("/tmp/home-empty"), profile="default", provider="deepseek", refresh=True)
+r_km_none = m.fetch_provider_usage(home=Path("/tmp/home-empty"), profile="default", provider="kimi-coding", refresh=True)
+r_kmcn_none = m.fetch_provider_usage(home=Path("/tmp/home-empty"), profile="default", provider="kimi-coding-cn", refresh=True)
+r_all_none = m.fetch_provider_usage(home=Path("/tmp/home-empty"), profile="default", refresh=True)
+check(
+    "battery guard: unconfigured DeepSeek and Kimi make zero HTTP calls",
+    len(http_calls) == 0
+    and r_ds_none["providers"] == []
+    and r_km_none["providers"] == []
+    and r_kmcn_none["providers"] == []
+    and r_all_none["providers"] == [],
+    f"http_calls={len(http_calls)}",
+)
+
+# DeepSeek positive balance + topped-up/granted breakdown + custom /v1 base URL stripping
+m.clear_cache()
+http_calls.clear()
+ds_key = "ds-demo-key-alpha"
+secrets_map["DEEPSEEK_API_KEY"] = ds_key
+secrets_map["DEEPSEEK_BASE_URL"] = "https://api.deepseek.com/v1"
+http_responses[("https://api.deepseek.com/user/balance", ds_key)] = {
+    "is_available": True,
+    "balance_infos": [
+        {
+            "currency": "USD",
+            "total_balance": "12.50",
+            "granted_balance": "2.50",
+            "topped_up_balance": "10.00",
+        }
+    ],
+}
+r_ds = m.fetch_provider_usage(home=Path("/tmp/home-ds"), profile="default", provider="deepseek", refresh=True)
+ds_entry = r_ds["providers"][0] if r_ds["providers"] else {}
+check(
+    "deepseek: positive balance formats USD + topped up/granted breakdown and strips /v1",
+    ds_entry.get("provider") == "deepseek"
+    and ds_entry.get("label") == "DeepSeek"
+    and ds_entry.get("available") is True
+    and ds_entry.get("windows") == []
+    and ds_entry.get("details") == ["Balance: $12.50 USD ($10.00 topped up, $2.50 granted)"]
+    and len(http_calls) == 1
+    and http_calls[0][0] == "https://api.deepseek.com/user/balance"
+    and http_calls[0][1] is True
+    and "?" not in http_calls[0][0]
+    and http_calls[0][2] <= m.BALANCE_FETCH_TIMEOUT_S,
+)
+
+# DeepSeek rejects insecure remote HTTP custom base URL (allows loopback HTTP)
+m.clear_cache()
+http_calls.clear()
+secrets_map["DEEPSEEK_BASE_URL"] = "http://remote.example.com/v1"
+r_ds_http = m.fetch_provider_usage(home=Path("/tmp/home-ds"), profile="default", provider="deepseek", refresh=True)
+check(
+    "deepseek: insecure remote HTTP base URL rejected with zero network calls",
+    len(http_calls) == 0 and r_ds_http["providers"] == [],
+    f"http_calls={len(http_calls)}",
+)
+secrets_map.pop("DEEPSEEK_BASE_URL", None)
+
+# DeepSeek exhausted balance emits critical 100% window
+m.clear_cache()
+http_calls.clear()
+http_responses[("https://api.deepseek.com/user/balance", ds_key)] = {
+    "is_available": False,
+    "balance_infos": [
+        {
+            "currency": "USD",
+            "total_balance": "0.00",
+            "granted_balance": "0.00",
+            "topped_up_balance": "0.00",
+        }
+    ],
+}
+r_ds_ex = m.fetch_provider_usage(home=Path("/tmp/home-ds"), profile="default", provider="deepseek", refresh=True)
+ds_ex = r_ds_ex["providers"][0] if r_ds_ex["providers"] else {}
+check(
+    "deepseek: exhausted balance emits 100% Account balance window",
+    ds_ex.get("available") is True
+    and len(ds_ex.get("windows", [])) == 1
+    and ds_ex["windows"][0]["label"] == "Account balance"
+    and ds_ex["windows"][0]["used_percent"] == 100.0
+    and ds_ex["windows"][0]["detail"] == "Balance exhausted",
+)
+
+# DeepSeek multi-account pool skips dead entry and strips secrets
+m.clear_cache()
+http_calls.clear()
+secrets_map.pop("DEEPSEEK_API_KEY", None)
+ds_k1 = "sk-deepseek-pool-one-0001"
+ds_k2 = "sk-deepseek-pool-two-0002"
+ds_k3 = "sk-deepseek-pool-dead-0003"
+http_responses[("https://api.deepseek.com/user/balance", ds_k1)] = {
+    "is_available": True,
+    "balance_infos": [{"currency": "USD", "total_balance": "18.00", "granted_balance": "0.00", "topped_up_balance": "18.00"}],
+}
+http_responses[("https://api.deepseek.com/user/balance", ds_k2)] = {
+    "is_available": False,
+    "balance_infos": [{"currency": "USD", "total_balance": "0.00"}],
+}
+state["pools"]["deepseek"] = [
+    types.SimpleNamespace(id="ds-1", label="Primary", auth_type="api_key", last_status="ok", request_count=5, runtime_api_key=ds_k1, runtime_base_url=None),
+    types.SimpleNamespace(id="ds-2", label="owner@example.com", auth_type="api_key", last_status="exhausted", request_count=9, runtime_api_key=ds_k2, runtime_base_url=None),
+    types.SimpleNamespace(id="ds-3", label="Old key", auth_type="api_key", last_status="dead", request_count=1, runtime_api_key=ds_k3, runtime_base_url=None),
+]
+r_ds_pool = m.fetch_provider_usage(home=Path("/tmp/home-ds"), profile="default", provider="deepseek", refresh=True)
+ds_pool = r_ds_pool["providers"][0] if r_ds_pool["providers"] else {}
+ds_pool_dump = json.dumps(ds_pool)
+check(
+    "deepseek pool: 3 accounts returned, dead skipped (2 HTTP calls), secrets and emails stripped",
+    len(ds_pool.get("accounts", [])) == 3
+    and len(http_calls) == 2
+    and ds_pool["accounts"][0]["details"] == ["Balance: $18.00 USD"]
+    and ds_pool["accounts"][1]["label"] == "Key 2"
+    and ds_pool["accounts"][1]["windows"][0]["used_percent"] == 100.0
+    and ds_pool["accounts"][2]["status"] == "dead"
+    and ds_pool["accounts"][2]["available"] is False
+    and ds_k1 not in ds_pool_dump
+    and ds_k2 not in ds_pool_dump
+    and ds_k3 not in ds_pool_dump
+    and "owner@example.com" not in ds_pool_dump,
+    f"accounts={len(ds_pool.get('accounts', []))} calls={len(http_calls)}",
+)
+state["pools"].pop("deepseek", None)
+
+# Moonshot / Kimi global (kimi-coding) + CN (kimi-coding-cn): positive, cash/voucher breakdown, and exhausted
+m.clear_cache()
+http_calls.clear()
+kimi_key = "kimi-demo-global-key"
+kimi_cn_key = "kimi-demo-cn-key"
+secrets_map["MOONSHOT_API_KEY"] = kimi_key
+secrets_map["KIMI_CN_API_KEY"] = kimi_cn_key
+http_responses[("https://api.moonshot.ai/v1/users/me/balance", kimi_key)] = {
+    "code": 0,
+    "status": True,
+    "data": {"available_balance": 45.2, "cash_balance": 35.2, "voucher_balance": 10.0},
+}
+http_responses[("https://api.moonshot.cn/v1/users/me/balance", kimi_cn_key)] = {
+    "code": 0,
+    "status": True,
+    "data": {"available_balance": 88.5, "cash_balance": 88.5, "voucher_balance": 0.0},
+}
+r_kimi_all = m.fetch_provider_usage(home=Path("/tmp/home-kimi"), profile="default", refresh=True)
+kimi_by_id = {p["provider"]: p for p in r_kimi_all["providers"]}
+check(
+    "kimi-coding global: parses balance with cash/voucher breakdown via MOONSHOT_API_KEY",
+    "kimi-coding" in kimi_by_id
+    and kimi_by_id["kimi-coding"]["available"] is True
+    and kimi_by_id["kimi-coding"]["details"] == ["Balance: $45.20 ($35.20 cash, $10.00 voucher)"],
+)
+check(
+    "kimi-coding-cn: parses CNY balance with yen symbol",
+    "kimi-coding-cn" in kimi_by_id
+    and kimi_by_id["kimi-coding-cn"]["available"] is True
+    and kimi_by_id["kimi-coding-cn"]["details"] == ["Balance: \u00a588.50"],
+)
+check(
+    "discovery: only the 2 configured providers dispatched (unconfigured built-ins skipped)",
+    set(kimi_by_id.keys()) == {"kimi-coding", "kimi-coding-cn"} and len(http_calls) == 2,
+    f"providers={sorted(kimi_by_id.keys())} calls={len(http_calls)}",
+)
+
+# Kimi exhausted emits 100% Account balance window
+m.clear_cache()
+http_calls.clear()
+http_responses[("https://api.moonshot.ai/v1/users/me/balance", kimi_key)] = {
+    "code": 0,
+    "status": True,
+    "data": {"available_balance": 0.0, "cash_balance": 0.0, "voucher_balance": 0.0},
+}
+r_kimi_ex = m.fetch_provider_usage(home=Path("/tmp/home-kimi"), profile="default", provider="kimi-coding", refresh=True)
+km_ex = r_kimi_ex["providers"][0] if r_kimi_ex["providers"] else {}
+check(
+    "kimi-coding: exhausted balance emits 100% Account balance window",
+    km_ex.get("available") is True
+    and len(km_ex.get("windows", [])) == 1
+    and km_ex["windows"][0]["label"] == "Account balance"
+    and km_ex["windows"][0]["used_percent"] == 100.0
+    and km_ex["windows"][0]["detail"] == "Balance exhausted",
+)
+
+# Kimi multi-key credential pool + HTTPS guard + .env file lookup
+m.clear_cache()
+http_calls.clear()
+secrets_map.clear()
+km_k1 = "kimi-pool-live-1"
+km_k2 = "kimi-pool-dead-2"
+http_responses[("https://api.moonshot.ai/v1/users/me/balance", km_k1)] = {
+    "code": 0,
+    "status": True,
+    "data": {"available_balance": 19.75, "cash_balance": 19.75, "voucher_balance": 0.0},
+}
+state["pools"]["kimi-coding"] = [
+    types.SimpleNamespace(id="km-1", label="Team", auth_type="api_key", last_status="ok", request_count=2, runtime_api_key=km_k1, runtime_base_url=None),
+    types.SimpleNamespace(id="km-2", label="Revoked", auth_type="api_key", last_status="dead", request_count=1, runtime_api_key=km_k2, runtime_base_url=None),
+]
+r_km_pool = m.fetch_provider_usage(home=Path("/tmp/home-kimi"), profile="default", provider="kimi-coding", refresh=True)
+km_pool = r_km_pool["providers"][0] if r_km_pool["providers"] else {}
+check(
+    "kimi-coding pool: live key fetched and dead key skipped (1 HTTP call)",
+    len(km_pool.get("accounts", [])) == 2
+    and len(http_calls) == 1
+    and km_pool["accounts"][0]["details"] == ["Balance: $19.75"]
+    and km_pool["accounts"][1]["status"] == "dead"
+    and km_pool["accounts"][1]["available"] is False,
+    f"calls={len(http_calls)}",
+)
+state["pools"].pop("kimi-coding", None)
+
+check(
+    "safe URL: loopback HTTP allowed, remote HTTP rejected, query rejected",
+    m._safe_balance_url("http://127.0.0.1:8080/v1", "https://api.deepseek.com", "/user/balance", strip_v1=True)
+    == "http://127.0.0.1:8080/user/balance"
+    and m._safe_balance_url("http://api.moonshot.ai/v1", "https://api.moonshot.ai/v1", "/users/me/balance") is None
+    and m._safe_balance_url("https://api.deepseek.com?api_key=leak", "https://api.deepseek.com", "/user/balance") is None,
+)
+
+with tempfile.TemporaryDirectory() as env_tmp:
+    env_home = Path(env_tmp)
+    (env_home / ".env").write_text('DEEPSEEK_API_KEY="ds-from-dotenv"\n', encoding="utf-8")
+    check("dotenv check: detects configured DeepSeek key locally", m._is_provider_configured("deepseek", env_home) is True)
+    check("dotenv check: unconfigured Kimi remains False", m._is_provider_configured("kimi-coding", env_home) is False)
+
+secrets_map.clear()
+m._http_get_json = orig_http_get_json
+sys.modules["agent.secret_scope"].get_secret_str = lambda name, default="": default
+
 # 6. FastAPI route GET /api/plugins/hermes-mobile/provider-usage via TestClient
 try:
     from fastapi import FastAPI

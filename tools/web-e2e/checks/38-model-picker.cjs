@@ -1,7 +1,7 @@
 // The chat's model picker: the list kept between opens (shown at once), the live refresh only when due or asked for,
 // one refresh at a time, an error with Try again instead of "Loading models…" forever; and Setup check offered when
 // the dashboard doesn't answer at all.
-const { WEB, rpcs, sleep, check, mock, nativeShell, settingsPage } = require('../lib.cjs')
+const { WEB, calls, rpcs, sleep, check, mock, nativeShell, settingsPage, settingsSection } = require('../lib.cjs')
 
 module.exports = async t => {
   const { browser } = t
@@ -108,4 +108,105 @@ module.exports = async t => {
   await sp.evaluate(() => (window.__httpDown = ''))
   await sp.locator('.topbar .title', { hasText: /^Setup check$/ }).first().waitFor({ timeout: 5000 }).then(() => check(true, 'unreachable: Setup check opens'), () => check(false, 'unreachable: Setup check opens'))
   await sp.close()
+
+  // Dynamic catalog UX, battery discipline, and redesign glass/no-nested-blur discipline:
+  // (1) Top Refresh button beside Search models…, (2) defer automatic live refresh while a chat reply is working
+  // while keeping manual Refresh immediate, (3) 24-model per-provider DOM cap with "Show all N models" + full search,
+  // (4) no nested backdrop-filter on .model-refresh-btn / .model-more-btn inside .sheet.
+  const httpLive = () => calls().filter(c => c.path === '/api/model/options' && String(c.query || '').includes('refresh=true')).length
+  const dyn = await browser.newPage({ viewport: { width: 375, height: 812 } })
+  const openChatModelSheet = async () => {
+    await dyn.getByRole('button', { name: 'Add', exact: true }).click()
+    await dyn.locator('.picker-opt', { hasText: 'mock-model' }).click()
+    await dyn.locator('.sheet .sheet-title', { hasText: 'Model' }).waitFor({ timeout: 5000 })
+  }
+  const closeChatModelSheet = async () => {
+    await dyn.mouse.click(187, 20)
+    await dyn.locator('.sheet .sheet-title', { hasText: 'Model' }).waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+  }
+
+  await mock({ models: { mark: true, fail: false, delay: 0, extraCount: 30 } })
+  await dyn.goto(WEB + '/')
+  await dyn.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+  await dyn.evaluate(() => localStorage.removeItem('hm.modelOptions.v1'))
+
+  // Open on idle chat -> 33 models total (mock-model, mock-sonnet, 30 extras, mock-live), capped at 24 initially.
+  await openChatModelSheet()
+  await dyn.getByRole('button', { name: /^Show all 33 models$/ }).waitFor({ timeout: 5000 }).then(
+    () => check(true, 'model picker: caps large provider list at 24 and offers Show all N models'),
+    () => check(false, 'model picker: caps large provider list at 24 and offers Show all N models')
+  )
+  check((await dyn.locator('.sheet .model-row').count()) === 24, `model picker: renders 24 rows before expand (${await dyn.locator('.sheet .model-row').count()})`)
+  {
+    const glassInfo = await dyn.locator('.sheet').evaluate(el => {
+      const btn = el.querySelector('.model-refresh-btn')
+      const more = el.querySelector('.model-more-btn')
+      const bs = btn ? getComputedStyle(btn) : null
+      const ms = more ? getComputedStyle(more) : null
+      return {
+        btnBackdrop: bs ? (bs.backdropFilter || bs.webkitBackdropFilter || 'none') : 'missing',
+        moreBackdrop: ms ? (ms.backdropFilter || ms.webkitBackdropFilter || 'none') : 'missing',
+        overflow: el.scrollWidth > el.clientWidth + 1
+      }
+    })
+    check(glassInfo.btnBackdrop === 'none' && glassInfo.moreBackdrop === 'none' && !glassInfo.overflow, `model picker: no nested backdrop-filter on refresh/more buttons and no overflow (${JSON.stringify(glassInfo)})`)
+  }
+  // Search matches models past the 24-row cap immediately.
+  await dyn.locator('.sheet input.search').fill('mock-extra-30')
+  await dyn.locator('.sheet .model-row', { hasText: 'mock-extra-30' }).waitFor({ timeout: 3000 }).then(
+    () => check(true, 'model picker: search finds models beyond the 24-row cap'),
+    () => check(false, 'model picker: search finds models beyond the 24-row cap')
+  )
+  await dyn.locator('.sheet input.search').fill('')
+  // Expand with "Show all 33 models".
+  await dyn.getByRole('button', { name: /^Show all 33 models$/ }).click()
+  check((await dyn.locator('.sheet .model-row').count()) === 33, `model picker: Show all expands to every model (${await dyn.locator('.sheet .model-row').count()})`)
+
+  // Top Refresh button triggers live refresh without scrolling to the footer.
+  const topLive0 = live()
+  await dyn.getByRole('button', { name: 'Refresh models' }).click()
+  for (let i = 0; i < 30 && live() === topLive0; i++) await sleep(100)
+  check(live() - topLive0 === 1, `model picker: top Refresh models button triggers live refresh (${live() - topLive0})`)
+  await closeChatModelSheet()
+
+  // Open a working/streaming chat (s-run) with a stale cache: automatic live refresh is deferred, manual Refresh still works.
+  await dyn.evaluate(() => localStorage.removeItem('hm.modelOptions.v1'))
+  await dyn.getByRole('button', { name: /^Sessions/ }).click()
+  await dyn.locator('.session-row', { hasText: 'Running chat' }).first().click()
+  await dyn.locator('.status-line').waitFor({ timeout: 5000 })
+  const workLive0 = live()
+  await openChatModelSheet()
+  await dyn.locator('.sheet .model-row').first().waitFor({ timeout: 5000 })
+  // Fixed wait required to verify that no automatic live refresh fires while the chat is working.
+  await sleep(250)
+  check(live() === workLive0, `model picker: defers automatic live refresh while a chat reply is working (${live() - workLive0})`)
+  await dyn.getByRole('button', { name: 'Refresh models' }).click()
+  for (let i = 0; i < 30 && live() === workLive0; i++) await sleep(100)
+  check(live() - workLive0 === 1, `model picker: manual Refresh models still works while a reply is working (${live() - workLive0})`)
+  await closeChatModelSheet()
+
+  // Settings ModelPicker (Settings → Models → New chats use): top Refresh button + 24-model cap + expansion + no nested blur.
+  await dyn.getByRole('button', { name: /^Sessions/ }).click()
+  await dyn.getByRole('button', { name: 'Settings', exact: true }).click()
+  await settingsPage(dyn, 'Models')
+  await settingsSection(dyn, /^New chats use$/).getByRole('button').first().click()
+  await dyn.locator('.sheet .sheet-title', { hasText: 'Model ·' }).waitFor({ timeout: 5000 })
+  await dyn.getByRole('button', { name: /^Show all 33 models$/ }).waitFor({ timeout: 5000 }).then(
+    () => check(true, 'settings model picker: caps large provider list at 24'),
+    () => check(false, 'settings model picker: caps large provider list at 24')
+  )
+  check((await dyn.locator('.sheet .picker-opt').count()) === 24, `settings model picker: renders 24 rows before expand (${await dyn.locator('.sheet .picker-opt').count()})`)
+  {
+    const btnBackdrop = await dyn.locator('.sheet .model-refresh-btn').evaluate(el => getComputedStyle(el).backdropFilter || getComputedStyle(el).webkitBackdropFilter || 'none')
+    check(btnBackdrop === 'none', `settings model picker: no nested backdrop-filter on .model-refresh-btn (${btnBackdrop})`)
+  }
+  const setLive0 = httpLive()
+  await dyn.getByRole('button', { name: 'Refresh models' }).click()
+  for (let i = 0; i < 30 && httpLive() === setLive0; i++) await sleep(100)
+  check(httpLive() - setLive0 === 1, `settings model picker: top Refresh models button triggers live refresh (${httpLive() - setLive0})`)
+  await dyn.getByRole('button', { name: /^Show all 33 models$/ }).click()
+  check((await dyn.locator('.sheet .picker-opt').count()) === 33, `settings model picker: Show all expands to every model (${await dyn.locator('.sheet .picker-opt').count()})`)
+
+  await mock({ models: { mark: false, fail: false, delay: 0, extraCount: 0 } })
+  await dyn.close()
 }

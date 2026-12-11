@@ -5,8 +5,9 @@ import { savedTheme, setTheme, type Theme } from '../theme'
 import { autoReadOn, loadVoices, saveTtsConfig, setAutoRead, testVoice, ttsAvailable, ttsConfig, useVoice, type TtsConfig } from '../voice'
 import { confirmDialog } from '../dialog'
 import { confirmLooseApprovals } from '../access-confirm'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api, qs, refreshLogins } from '../api'
+import type { ModelOptionsResult } from '@hermes/shared/gateway-contract.generated'
 import { REASONING_EFFORT_VALUES } from '@hermes/shared/reasoning-effort'
 import { defaultAccess, errText, loadDefaultModel, loadProfiles, reconnectNow, type Access } from '../gateway'
 import { closeScreen, getState, setState, toast, useStore } from '../store'
@@ -16,7 +17,7 @@ import { useBootSummary } from '../boot'
 import { checkForUpdate, isNewer, startUpdate, useUpdate } from '../update'
 import { WhatsNewSections } from './WhatsNew'
 import { checkHermes, compat, mismatchLine, useHermesBuild } from '../hermes-update'
-import { EmbeddedShell, MemoryScreen, ScreenShell, Sheet, Status, useLoader } from './Screens'
+import { EmbeddedShell, LoadError, MemoryScreen, ScreenShell, Sheet, Status, useLoader } from './Screens'
 import { useBackHandler } from '../backstack'
 import { getLiveBargeIn, getLivePause, setLiveBargeIn, setLivePause } from '../live'
 import { askUnlock, lockAssist, lockAssistAvailable, lockView, setLockAssist } from '../lockview'
@@ -48,7 +49,8 @@ import { addCustom, customCandidate, useCustoms, withCustoms } from '../custommo
 import { Icon, type IconName } from './icons'
 import { recheckModel, useModelReady } from '../model-ready'
 import { takeSettingsStart } from '../settings-open'
-import { modelsChanged } from '../modelcache'
+import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
+import { LOGIN_LIMIT_MS, cachedModels, liveOnce, modelsChanged, refreshDue, refreshing, saveModels, slim, visibleModels, type ModelList } from '../modelcache'
 import { clearProviderUsageCache } from '../provider-usage'
 import { BotTag } from './BotTag'
 import { AboutThis } from './AboutThis'
@@ -75,18 +77,15 @@ function ApprovalLockRow() {
   )
 }
 
-interface ModelProvider {
-  slug: string
-  name: string
-  is_current?: boolean
-  authenticated?: boolean
-  models?: string[]
-  free_tier?: boolean
-}
-interface ModelOptions {
-  model?: string
-  provider?: string
-  providers?: ModelProvider[]
+/** Kept list usable on open: when narrowed to specific providers (`only`) or right after a connect (`refresh`), wait for Hermes if none of them is in the kept list yet. */
+function keptFor(profile: string, only?: string[], refresh?: boolean): ModelList | null {
+  const list = cachedModels(profile)
+  if (!list) return null
+  const auth = list.providers.filter(p => p.authenticated !== false)
+  if (refresh && !auth.length) return null
+  if (!only?.length) return list
+  const want = new Set(only.map(s => s.toLowerCase()))
+  return auth.some(p => want.has(p.slug.toLowerCase())) ? list : null
 }
 
 /** «redacted:sk-o…f800» → sk-o…f800 */
@@ -113,25 +112,64 @@ export async function setProfileModel(profile: string, provider: string, model: 
 /** `noEffort` hides the reasoning pills (a fallback model has no reasoning level of its own here). */
 /** `allBots` (Settings → Models with several bots) adds the switch "Set one model for all bots" above the list. */
 export function ModelPicker({ profile, target, onPick, onClose, refresh, only, noEffort, allBots }: { profile: string; target: string; onPick: (provider: string, model: string, effort: string) => Promise<void>; onClose: () => void; refresh?: boolean; only?: string[]; noEffort?: boolean; allBots?: { on: boolean; onChange: (v: boolean) => void } }) {
-  const [data, setData] = useState<ModelOptions | null>(null)
+  // The list shown last time, at once (Hermes takes seconds to build it on a phone); Hermes's answer replaces it.
+  const [data, setData] = useState<ModelList | null>(() => keptFor(profile, only, refresh))
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [effort, setEffort] = useState('medium')
+  const [updating, setUpdating] = useState(() => Boolean(refresh) || refreshing(profile))
+  const [tries, setTries] = useState(0) // Try again / Refresh the list: load once more
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const forced = useRef(false)
   useEffect(() => {
     // `refresh` right after a new sign-in or key: Hermes's 1 h model-list cache doesn't know that provider yet.
-    // Cached list first (instant), then a live one so models released since the cache was written show up.
+    // Otherwise: cached catalog first (fast), then a live refresh only when due, already running, or asked for.
     let gone = false
-    const load = (live: boolean) => api<ModelOptions>('GET', `/api/model/options?${qs({ profile, ...(live ? { refresh: 'true' } : {}) })}`, undefined, { profile: false })
-    if (refresh) load(true).then(setData).catch(e => setErr(errText(e)))
-    else {
-      load(false).then(r => !gone && setData(r)).catch(e => setErr(errText(e)))
-      refreshLogins(profile).then(() => load(true)).then(r => !gone && (setData(r), setErr(''))).catch(() => {})
+    let live = false // a live list arrived: a later plain read (maybe staler) must not replace it
+    setErr('')
+    const load = (fresh: boolean) => api<ModelOptionsResult>('GET', `/api/model/options?${qs({ profile, ...(fresh ? { refresh: 'true' } : {}) })}`, undefined, { profile: false })
+    if (!refresh) {
+      const plain = load(false)
+      plain
+        .then(r => {
+          if (gone || live) return
+          const list = slim(r)
+          saveModels(profile, list, false)
+          setData(list)
+          setErr('')
+        })
+        .catch(() => {})
+      timeLimit(plain, LOAD_LIMIT_MS).catch(e => !gone && !live && setErr(errText(e)))
+    }
+    if (refresh || forced.current || refreshDue(profile) || refreshing(profile)) {
+      forced.current = false
+      setUpdating(true)
+      const req = liveOnce(profile, () =>
+        timeLimit(refreshLogins(profile), LOGIN_LIMIT_MS)
+          .catch(() => null)
+          .then(() => load(true))
+      )
+      req
+        .then(list => {
+          if (gone) return
+          live = true
+          setData(list)
+          setErr('')
+        })
+        .catch(() => {})
+        .finally(() => !gone && setUpdating(false))
+      if (refresh) timeLimit(req, LOAD_LIMIT_MS).catch(e => !gone && !live && setErr(errText(e)))
     }
     return () => {
       gone = true
     }
-  }, [profile, refresh])
+  }, [profile, refresh, tries])
+  const again = (live: boolean) => {
+    haptic()
+    forced.current = live
+    setTries(n => n + 1)
+  }
   const cur = (data?.provider || '').replace(/^custom:/, '')
   const customs = useCustoms()
   const connected = useMemo(
@@ -170,36 +208,66 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
           <ToggleRow title="Set one model for all bots" sub={allBots.on ? 'The model you pick goes to every bot' : undefined} on={allBots.on} onChange={allBots.onChange} />
         </div>
       )}
-      <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="model-search-row">
+        <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+        <button
+          type="button"
+          className="model-refresh-btn"
+          aria-label="Refresh models"
+          disabled={updating}
+          onClick={() => again(true)}
+        >
+          {updating ? 'Updating…' : 'Refresh'}
+        </button>
+      </div>
       <div className="sheet-scroll">
-        {err && <div className="notice notice-error">{err}</div>}
+        {err && !data && <LoadError error={err} onRetry={() => again(Boolean(refresh))} />}
         {!data && !err && <div className="dim pad">Loading models…</div>}
         {data && !providers.length && !q && <div className="dim pad">No connected providers. Connect one under Settings → Models → Add a provider.</div>}
-        {providers.map(p => (
-          <div key={p.slug} className="picker-block">
-            <div className="picker-group">
-              {p.name}
-              {p.free_tier ? <span className="tag">free</span> : null}
-            </div>
-            {p.models.map(m => {
-              const on = m === data?.model && p.slug === cur
-              return (
+        {providers.map(p => {
+          const vis = visibleModels(p.models, {
+            searching: Boolean(q.trim()),
+            expanded: Boolean(expanded[p.slug]),
+            currentModel: p.slug === cur ? data?.model : null
+          })
+          return (
+            <div key={p.slug} className="picker-block">
+              <div className="picker-group">
+                {p.name}
+                {p.free_tier ? <span className="tag">free</span> : null}
+              </div>
+              {vis.models.map(m => {
+                const on = m === data?.model && p.slug === cur
+                return (
+                  <button
+                    key={m}
+                    className={`picker-opt${on ? ' on' : ''}`}
+                    aria-pressed={on}
+                    disabled={busy}
+                    onClick={() => pick(p.slug, m)}
+                  >
+                    <span className="set-text">
+                      <span className="set-title">{m}</span>
+                    </span>
+                    <span className="picker-check">{on ? <Icon n="check" /> : null}</span>
+                  </button>
+                )
+              })}
+              {vis.truncated && (
                 <button
-                  key={m}
-                  className={`picker-opt${on ? ' on' : ''}`}
-                  aria-pressed={on}
-                  disabled={busy}
-                  onClick={() => pick(p.slug, m)}
+                  type="button"
+                  className="model-more-btn"
+                  onClick={() => {
+                    haptic()
+                    setExpanded(prev => ({ ...prev, [p.slug]: true }))
+                  }}
                 >
-                  <span className="set-text">
-                    <span className="set-title">{m}</span>
-                  </span>
-                  <span className="picker-check">{on ? <Icon n="check" /> : null}</span>
+                  Show all {vis.total} models
                 </button>
-              )
-            })}
-          </div>
-        ))}
+              )}
+            </div>
+          )
+        })}
         {typed && connected.length > 0 && (
           <div className="picker-block typed-group">
             <div className="picker-group">Use “{typed}”</div>
@@ -213,7 +281,18 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
             ))}
           </div>
         )}
-        {data && !q && providers.length > 0 && <div className="dim small pad">Missing a model? Type its exact name in the search box to use it.</div>}
+        {data && !q && (
+          <div className="dim small pad model-foot">
+            {providers.length > 0 && 'Missing a model? Type its exact name in the search box to use it. '}
+            {updating ? (
+              <span className="model-updating">Updating the list…</span>
+            ) : (
+              <button className="report-link" onClick={() => again(true)}>
+                Refresh the list
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </Sheet>
   )

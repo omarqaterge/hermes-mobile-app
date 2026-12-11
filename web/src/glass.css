@@ -130,6 +130,8 @@
 .sheet .report-link,
 .sheet .usage-plan,
 .sheet .usage-refresh-btn,
+.sheet .model-refresh-btn,
+.sheet .model-more-btn,
 .sheet .usage-window-pct.warn {
   color: var(--glass-accent);
 }
@@ -193,7 +195,9 @@ html[data-glass='off'] .sheet .picker-opt.on .set-title,
 html[data-glass='off'] .sheet .mini,
 html[data-glass='off'] .sheet .report-link,
 html[data-glass='off'] .sheet .usage-plan,
-html[data-glass='off'] .sheet .usage-refresh-btn {
+html[data-glass='off'] .sheet .usage-refresh-btn,
+html[data-glass='off'] .sheet .model-refresh-btn,
+html[data-glass='off'] .sheet .model-more-btn {
   color: var(--accent);
 }
 html[data-glass='off'] .sheet .usage-window-pct.warn {
@@ -372,7 +376,8 @@ html[data-glass='off'] .bar-bottom .quote-bar {
 :is(.sheet, .slash-menu) .usage-preview,
 :is(.sheet, .slash-menu) .usage-account-card,
 :is(.sheet, .slash-menu) .usage-plan,
-:is(.sheet, .slash-menu) .usage-refresh-btn {
+:is(.sheet, .slash-menu) .usage-refresh-btn,
+:is(.sheet, .slash-menu) .model-refresh-btn {
   background-color: var(--glass-group);
   border-color: var(--glass-edge);
 }
@@ -387,7 +392,8 @@ html[data-glass='off'] :is(.sheet, .slash-menu) .dialog-list,
 html[data-glass='off'] :is(.sheet, .slash-menu) .hit-row,
 html[data-glass='off'] :is(.sheet, .slash-menu) .usage-card,
 html[data-glass='off'] :is(.sheet, .slash-menu) .usage-preview,
-html[data-glass='off'] :is(.sheet, .slash-menu) .usage-account-card {
+html[data-glass='off'] :is(.sheet, .slash-menu) .usage-account-card,
+html[data-glass='off'] :is(.sheet, .slash-menu) .model-refresh-btn {
   background-color: var(--surface-2);
   border-color: var(--border);
 }

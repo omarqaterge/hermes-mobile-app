@@ -238,7 +238,8 @@ html[data-motion='full'] .seg button,
 html[data-motion='full'] .compress-go,
 html[data-motion='full'] .goal-line,
 html[data-motion='full'] .todos-head,
-html[data-motion='full'] .usage-refresh-btn {
+html[data-motion='full'] .usage-refresh-btn,
+html[data-motion='full'] .model-refresh-btn {
   transition: scale var(--motion-bounce) var(--spring-bounce);
 }
 html[data-motion='full'] .icon-btn:active:not(:disabled),
@@ -247,7 +248,8 @@ html[data-motion='full'] .send:active:not(:disabled),
 html[data-motion='full'] .tts-btn:active:not(:disabled),
 html[data-motion='full'] .seg button:active:not(:disabled),
 html[data-motion='full'] .compress-go:active:not(:disabled),
-html[data-motion='full'] .usage-refresh-btn:active:not(:disabled) {
+html[data-motion='full'] .usage-refresh-btn:active:not(:disabled),
+html[data-motion='full'] .model-refresh-btn:active:not(:disabled) {
   scale: 0.92;
   transition: scale var(--motion-quick) var(--ease-fade);
 }
