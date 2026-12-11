@@ -271,7 +271,7 @@ function ProviderSheet({ entry: e, profile, onClose, onChanged, onConnected, onT
     })
   }
   const removeField = (f: Field) =>
-    void confirmDialog({ title: `Remove ${f.env}?`, message: 'The saved value is deleted from this bot’s .env.', confirmLabel: 'Remove', danger: true }).then(ok => ok && run(delEnv(f.env), `${f.env} removed`))
+    void confirmDialog({ title: `Remove ${f.env}?`, message: 'The saved value is deleted from all bots’ .env.', confirmLabel: 'Remove', danger: true }).then(ok => ok && run(delEnv(f.env), `${f.env} removed`))
   const editField = (f: Field) =>
     void promptDialog({ title: f.env, message: f.description || undefined, value: f.secret ? '' : f.preview, placeholder: f.secret ? 'Paste here' : 'Value', confirmLabel: 'Save' }).then(v => {
       if (v == null) return
@@ -287,12 +287,13 @@ function ProviderSheet({ entry: e, profile, onClose, onChanged, onConnected, onT
   }
   const termux = (s: SignIn) => {
     const a = s.account
-    if (s.kind === 'termux' && signInTermux(a.id, profile)) {
+    // Sign-ins are shared across all profiles via the default home's auth store.
+    if (s.kind === 'termux' && signInTermux(a.id, 'default')) {
       onTermux()
       toast('Follow the steps in Termux, then come back here')
       return
     }
-    void copyText(cliFor(a as OAuthProvider, profile))
+    void copyText(cliFor(a as OAuthProvider, 'default'))
     toast(
       s.kind === 'termux'
         ? 'Couldn’t open Termux. The command is copied: paste it in Termux inside Debian (~/bin/hermes-debian opens it)'
@@ -303,10 +304,20 @@ function ProviderSheet({ entry: e, profile, onClose, onChanged, onConnected, onT
   }
   const signOut = (s: SignIn) => {
     haptic()
-    void run(api('DELETE', `/api/providers/oauth/${encodeURIComponent(s.account.id)}?${p}`, undefined, { profile: false }), `Signed out of ${s.label}`)
+    // Clear from default (the shared auth store); also clear a named profile if an older plugin kept a local copy.
+    const id = encodeURIComponent(s.account.id)
+    const call =
+      profile && profile !== 'default'
+        ? api('DELETE', `/api/providers/oauth/${id}?${qs({ profile: 'default' })}`, undefined, { profile: false }).catch(err =>
+            api('DELETE', `/api/providers/oauth/${id}?${p}`, undefined, { profile: false }).catch(() => {
+              throw err
+            })
+          )
+        : api('DELETE', `/api/providers/oauth/${id}?${p}`, undefined, { profile: false })
+    void run(call, `Signed out of ${s.label}`)
   }
   const removeEndpoint = () =>
-    void confirmDialog({ title: `Remove ${e.name}?`, message: 'Hermux forgets this endpoint and its key.', confirmLabel: 'Remove', danger: true }).then(
+    void confirmDialog({ title: `Remove ${e.name}?`, message: 'Hermux forgets this endpoint and its key for all bots.', confirmLabel: 'Remove', danger: true }).then(
       ok => ok && e.endpoint && run(api('DELETE', `/api/providers/custom-endpoints/${encodeURIComponent(e.endpoint.id)}?${p}`, undefined, { profile: false }), `${e.name} removed`).then(done => done && onClose())
     )
 
@@ -349,7 +360,7 @@ function ProviderSheet({ entry: e, profile, onClose, onChanged, onConnected, onT
           </Section>
         )}
         {e.key && (
-          <Section title="API key" footer={`Saved in Hermux’s .env on this phone (${e.key.env}). It never leaves the phone except to call ${e.name}.`}>
+          <Section title="API key" footer={`Saved in Hermux’s .env on this phone (${e.key.env}) and shared with all bots. It never leaves the phone except to call ${e.name}.`}>
             {e.key.set && (
               <Row
                 title="Saved key"
@@ -528,7 +539,7 @@ function EndpointSheet({ preset, profile, onClose, onSaved }: { preset: Preset; 
             <input className="mono" autoCapitalize="off" autoCorrect="off" value={model} onChange={ev => setModel(ev.target.value)} placeholder="e.g. mistral-large-latest" />
           </label>
         )}
-        <div className="dim small">The key is saved in Hermux’s .env on this phone, not in its config file.</div>
+        <div className="dim small">The key is saved in Hermux’s .env on this phone, not in its config file, and shared with all bots.</div>
       </div>
       <div className="sheet-actions">
         <button className="btn primary" disabled={busy || !ready} onClick={save}>

@@ -82,5 +82,5 @@ export const qs = (params: Record<string, string | number | undefined>) =>
     .join('&')
 
 /** Renews an expired Claude-subscription token on the phone (never throws), so the next model list can be the live one. */
-export const refreshLogins = (): Promise<unknown> =>
-  api('POST', '/api/plugins/hermes-mobile/refresh-logins', {}, { profile: false }).catch(() => null)
+export const refreshLogins = (profile?: string): Promise<unknown> =>
+  api('POST', `/api/plugins/hermes-mobile/refresh-logins${profile ? `?${qs({ profile })}` : ''}`, {}, { profile: false }).catch(() => null)

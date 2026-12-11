@@ -10,3 +10,5 @@ __pycache__/
 *.keystore
 out/
 hermes-plugin/hermes-mobile/BUILD_STAMP
+.hermes.md
+.handoff/

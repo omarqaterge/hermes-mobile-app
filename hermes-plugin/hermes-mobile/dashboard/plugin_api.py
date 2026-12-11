@@ -418,6 +418,228 @@ def _install_token_guard() -> None:
 _install_token_guard()
 
 
+# ── shared model providers, subscriptions, keys and custom endpoints across all profiles ──
+_SHARED_READ_PATHS = frozenset({
+    "/api/model/options",
+    "/api/env",
+    "/api/providers/oauth",
+    "/api/providers/custom-endpoints",
+    "/api/credentials/pool",
+})
+_MAX_SYNC_BODY = 256 * 1024  # PUT/DELETE /api/env and PUT /api/config JSON bodies are tiny
+
+
+def _shared_providers_mod():
+    import importlib.util
+
+    mod = sys.modules.get("hm_shared_providers")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(
+            "hm_shared_providers", Path(__file__).resolve().parent.parent / "shared_providers.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["hm_shared_providers"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def _root_and_own_profile() -> tuple[Optional[Path], str]:
+    """(root_home, process_profile_name); (None, 'default') when Hermes home isn't resolvable."""
+    try:
+        from hermes_constants import get_hermes_home
+        base = Path(get_hermes_home())
+    except Exception:
+        return None, "default"
+    if base.parent.name == "profiles":
+        return base.parent.parent, base.name
+    return base, "default"
+
+
+def _query_profile(query_bytes: bytes) -> Optional[str]:
+    if not query_bytes:
+        return None
+    from urllib.parse import parse_qs
+
+    vals = parse_qs(query_bytes.decode("latin-1"), keep_blank_values=False).get("profile")
+    return vals[0].strip() if vals and vals[0].strip() else None
+
+
+def _sync_after_write(method: str, path: str, query: bytes, raw_body: Optional[bytes]) -> None:
+    """Propagate a completed provider/key/custom-endpoint/profile write to every Hermes profile."""
+    from urllib.parse import unquote
+
+    root, own_profile = _root_and_own_profile()
+    if root is None:
+        return
+    sp = _shared_providers_mod()
+    q_profile = _query_profile(query)
+    body_obj = None
+    if raw_body:
+        try:
+            parsed = json.loads(raw_body.decode("utf-8"))
+            if isinstance(parsed, dict):
+                body_obj = parsed
+        except Exception:
+            body_obj = None
+    b_profile = str(body_obj.get("profile") or "").strip() if body_obj else ""
+    req_profile = b_profile or q_profile
+    source = own_profile if not req_profile or req_profile.lower() == "current" else req_profile
+
+    if method == "POST" and path in ("/api/profiles", "/api/profiles/import"):
+        link_profiles(root)
+        sp.sync_all(root)
+        return
+    if method == "POST" and path == "/api/providers/custom-endpoints":
+        sp.propagate_custom_providers(root, source)
+        return
+    if method == "DELETE" and path.startswith("/api/providers/custom-endpoints/"):
+        tail = unquote(path[len("/api/providers/custom-endpoints/"):]).strip("/")
+        if tail and "/" not in tail:
+            sp.propagate_custom_providers(root, source, deleted_id=tail)
+        return
+    if method in ("PUT", "DELETE") and path == "/api/env":
+        key = str((body_obj or {}).get("key") or "").strip()
+        if key:
+            sp.propagate_env_key(root, source, key)
+        return
+    if method == "PUT" and path == "/api/config":
+        cfg = (body_obj or {}).get("config")
+        if isinstance(cfg, dict):
+            if "providers" in cfg or "custom_providers" in cfg:
+                sp.propagate_custom_providers(root, source)
+            if "credential_pool_strategies" in cfg:
+                sp.propagate_pool_strategies(root, source)
+        return
+    if method == "DELETE" and path.startswith("/api/credentials/pool/"):
+        parts = [unquote(x) for x in path[len("/api/credentials/pool/"):].strip("/").split("/") if x]
+        if len(parts) == 2:
+            sp.propagate_provider_env_vars(root, source, parts[0])
+        return
+    if method == "DELETE" and path == "/api/providers/oauth/anthropic":
+        sp.clear_shared_anthropic_oauth(root)
+
+
+def _sync_before_read() -> None:
+    root, _ = _root_and_own_profile()
+    if root is None:
+        return
+    sp = _shared_providers_mod()
+    if sp.ensure_synced(root):
+        link_profiles(root)
+
+
+class _SharedProvidersGuard:
+    """ASGI middleware: keeps providers, subscriptions, keys and custom endpoints shared across all profiles."""
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    def _needs_body(method: str, path: str) -> bool:
+        return (method in ("PUT", "DELETE") and path == "/api/env") or (method == "PUT" and path == "/api/config")
+
+    @staticmethod
+    def _is_watched_write(method: str, path: str) -> bool:
+        if method == "POST" and path in ("/api/profiles", "/api/profiles/import", "/api/providers/custom-endpoints"):
+            return True
+        if method == "DELETE" and (
+            path.startswith("/api/providers/custom-endpoints/")
+            or path.startswith("/api/credentials/pool/")
+            or path == "/api/providers/oauth/anthropic"
+        ):
+            return True
+        return _SharedProvidersGuard._needs_body(method, path)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+
+        if (method == "GET" and path in _SHARED_READ_PATHS) or (
+            method == "POST"
+            and (path == "/api/credentials/pool" or (path.startswith("/api/providers/oauth/") and path.endswith("/start")))
+        ):
+            import asyncio
+
+            try:
+                await asyncio.to_thread(_sync_before_read)
+            except Exception as e:
+                _log.warning("hermes-mobile: shared provider pre-read sync failed: %s", e)
+            return await self.app(scope, receive, send)
+
+        if not self._is_watched_write(method, path):
+            return await self.app(scope, receive, send)
+
+        raw_body: Optional[bytes] = None
+        inner_receive = receive
+        if self._needs_body(method, path):
+            chunks: list[dict] = []
+            buf = bytearray()
+            too_big = False
+            while True:
+                msg = await receive()
+                chunks.append(msg)
+                if msg.get("type") != "http.request":
+                    break
+                b = msg.get("body", b"")
+                if len(buf) + len(b) > _MAX_SYNC_BODY:
+                    too_big = True
+                    break
+                buf.extend(b)
+                if not msg.get("more_body"):
+                    break
+            if not too_big:
+                raw_body = bytes(buf)
+            idx = 0
+
+            async def replay_receive():
+                nonlocal idx
+                if idx < len(chunks):
+                    m = chunks[idx]
+                    idx += 1
+                    return m
+                return await receive()
+
+            inner_receive = replay_receive
+
+        status_code = 0
+        synced = False
+        query = scope.get("query_string") or b""
+
+        async def watching_send(message):
+            nonlocal status_code, synced
+            mtype = message.get("type")
+            if mtype == "http.response.start":
+                status_code = int(message.get("status", 0))
+            elif mtype == "http.response.body" and not message.get("more_body") and not synced:
+                synced = True
+                if 200 <= status_code < 300:
+                    import asyncio
+
+                    try:
+                        await asyncio.to_thread(_sync_after_write, method, path, query, raw_body)
+                    except Exception as e:
+                        _log.warning("hermes-mobile: shared provider sync failed: %s", e)
+            await send(message)
+
+        await self.app(scope, inner_receive, watching_send)
+
+
+def _install_shared_providers_guard() -> None:
+    server = sys.modules.get("hermes_cli.web_server")
+    app = getattr(server, "app", None)
+    if app is None or any(getattr(m.cls, "__name__", "") == "_SharedProvidersGuard" for m in app.user_middleware):
+        return
+    try:
+        app.add_middleware(_SharedProvidersGuard)
+    except Exception as e:
+        _log.error("hermes-mobile: shared providers middleware not installed: %s", e)
+
+
+_install_shared_providers_guard()
+
+
 def _own_port(request) -> int:
     """The port of the dashboard that received ``request``: this very process. Its own WebSocket goes there."""
     server = getattr(request, "scope", {}).get("server") if request is not None else None
@@ -1507,11 +1729,10 @@ class OrderPrefs(BaseModel):
 
 
 @router.post("/refresh-logins")
-async def refresh_logins():
+async def refresh_logins(profile: Optional[str] = None):
     """Refresh an expired Claude-subscription token so the model picker can ask Anthropic for the live list.
     Hermes's own list fetch is read-only and never refreshes (only a real Claude request does), so after a day on
     another model the token is stale, the fetch 401s and the picker falls back to Hermes's built-in (older) list."""
-    import asyncio
 
     def work() -> dict:
         try:
@@ -1522,7 +1743,7 @@ async def refresh_logins():
         except Exception as e:  # no Anthropic login, or Hermes changed its internals: the picker just shows what it can
             return {"ok": False, "error": str(e)[:200]}
 
-    return await asyncio.to_thread(work)
+    return await _in_profile(profile, work)
 
 
 @router.get("/prefs")
@@ -2026,7 +2247,17 @@ async def claude_login_start(profile: Optional[str] = None):
 async def claude_login_finish(body: ClaudeFinish, profile: Optional[str] = None):
     m = _claude_login_mod()
     try:
-        return await _in_profile(profile, lambda: m.finish(body.session_id, body.code, profile))
+        def _finish():
+            # Ensure auth.json is linked across profiles before saving so the login lands in the shared root store.
+            root, _ = _root_and_own_profile()
+            if root is not None:
+                try:
+                    _shared_providers_mod().sync_auth_files(root)
+                except Exception:
+                    pass
+            return m.finish(body.session_id, body.code, profile)
+
+        return await _in_profile(profile, _finish)
     except m.LoginError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -2077,7 +2308,35 @@ def link_profiles(root: Optional[Path] = None) -> list[str]:
 
 @router.post("/profiles/link")
 async def profiles_link():
-    return {"linked": link_profiles()}
+    import asyncio
+
+    def _run():
+        linked = link_profiles()
+        root, _ = _root_and_own_profile()
+        if root is not None:
+            try:
+                _shared_providers_mod().sync_all(root)
+            except Exception as e:
+                _log.warning("hermes-mobile: shared provider sync on profiles/link failed: %s", e)
+        return {"linked": linked}
+
+    return await asyncio.to_thread(_run)
+
+
+@router.post("/providers/sync")
+async def providers_sync():
+    """Merge and mirror all model providers, subscriptions, keys and custom endpoints across every profile."""
+    import asyncio
+
+    def _run():
+        root, _ = _root_and_own_profile()
+        if root is None:
+            return {"ok": False, "auth": [], "config": [], "env": []}
+        link_profiles(root)
+        res = _shared_providers_mod().sync_all(root)
+        return {"ok": True, **res}
+
+    return await asyncio.to_thread(_run)
 
 
 # Rows Hermes stores as role=user that the user never typed: model-switch notices, compaction summaries, background
@@ -2131,6 +2390,9 @@ def post_sent_counts(body: SentCountsBody, profile: Optional[str] = None):
 
 try:  # the dashboard imports this file once at start
     link_profiles()
+    _root_boot, _ = _root_and_own_profile()
+    if _root_boot is not None:
+        _shared_providers_mod().sync_all(_root_boot)
 except Exception:
     pass
 
