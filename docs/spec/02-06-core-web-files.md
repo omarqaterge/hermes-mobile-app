@@ -27,7 +27,7 @@ These files carry the plumbing every screen uses. Screens are in 3.
   (`httpAsync` → `window.__hmHttp(id, status, body)`); in a browser through the dev server's `/__api` proxy. It adds
   `profile=` unless `profile: false` or the path has one, parses JSON, throws `ApiError` ("Hermux unreachable: …"
   for status 0, the server's `detail` or "HTTP n" for ≥ 400). Also `qs` and `refreshLogins`
-  (`POST /refresh-logins`, never throws).
+  (`refreshLogins(profile?)`, `POST /refresh-logins` with optional `?profile=`, never throws).
 - `gateway.ts` — the WebSocket client (`JsonRpcGatewayClient`, 120 s request timeout, own heartbeat off) and
   everything about chats: connect/reconnect/liveness, `rpc`, sessions and profiles, open/new/delete/rename/
   archive/branch, send/steer/slash commands, attachments, model and reasoning, access modes, server requests,

@@ -404,3 +404,10 @@ heard), and the kill left `.git/index.lock` in the Hermes checkout, so the next 
 - [ ] With a reply running in another chat, opening the picker no longer slows that reply.
 - [ ] Stop the dashboard (Hermes running without the plugin's dashboard): Settings → Model providers shows
       "Hermux unreachable" with a "Setup check" link that opens Setup check; Back returns to Settings.
+
+## Changing fallback models (not yet on a phone)
+
+- [ ] Under Settings → Model providers → Fallback models, tap an existing fallback model and pick another model: it
+      replaces that entry in place (toast "Fallback changed to <model>") and survives leaving and reopening Settings.
+- [ ] For a secondary bot (or a bot whose `config.yaml` has an older `fallback_model` entry): tap it to change it,
+      reorder it with ↑ ↓ or remove it with ✕; the change saves for that bot and persists across a reload.

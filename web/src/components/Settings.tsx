@@ -128,7 +128,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
       forced.current = false
       setUpdating(true)
       const req = liveOnce(profile, () =>
-        timeLimit(refreshLogins(), LOGIN_LIMIT_MS)
+        timeLimit(refreshLogins(profile), LOGIN_LIMIT_MS)
           .catch(() => null)
           .then(() => load(true))
       )
@@ -405,11 +405,13 @@ function KeysTab({ scope, setScope }: { scope: string; setScope: (s: string) => 
 function KeySheet({ scope, keyName, row, onClose, onSaved }: { scope: string; keyName: string; row?: EnvRow; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(keyName)
   const [value, setValue] = useState('')
-  const [all, setAll] = useState(false)
+  const key = name.trim().toUpperCase()
+  const sharedProvider = row?.category === 'provider' || key.startsWith('CUSTOM_ENDPOINT_')
+  const [all, setAll] = useState(sharedProvider)
   const [shown, setShown] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const target = all ? '*' : scope
-  const key = name.trim().toUpperCase()
+  const effectiveAll = sharedProvider || all
+  const target = effectiveAll ? '*' : scope
 
   const run = async (what: 'save' | 'remove') => {
     setBusy(true)
@@ -424,7 +426,7 @@ function KeySheet({ scope, keyName, row, onClose, onSaved }: { scope: string; ke
     setBusy(false)
     if (ok) {
       modelsChanged() // a provider key: the chat's model picker fetches its live list again
-      toast(what === 'save' ? `${key} saved${all ? ' for all bots' : ''}` : `${key} removed${all ? ' from all bots' : ''}`)
+      toast(what === 'save' ? `${key} saved${effectiveAll ? ' for all bots' : ''}` : `${key} removed${effectiveAll ? ' from all bots' : ''}`)
       onSaved()
       onClose()
     }
@@ -468,13 +470,17 @@ function KeySheet({ scope, keyName, row, onClose, onSaved }: { scope: string; ke
             placeholder="Paste here"
           />
         </label>
-        <Section footer={`Saved to ${all ? 'every profile’s' : `${scope}’s`} .env on the phone. New chats pick it up.`}>
-          <ToggleRow title="Apply to all bots" on={all} onChange={setAll} />
-        </Section>
+        {sharedProvider ? (
+          <div className="dim small pad">Model provider keys are shared with every bot on this phone. New chats pick it up.</div>
+        ) : (
+          <Section footer={`Saved to ${all ? 'every profile’s' : `${scope}’s`} .env on the phone. New chats pick it up.`}>
+            <ToggleRow title="Apply to all bots" on={all} onChange={setAll} />
+          </Section>
+        )}
       </div>
       <div className="sheet-actions">
         {row?.is_set && (
-          <button className="btn danger" disabled={busy} onClick={() => void confirmDialog({ title: `Remove ${key}?`, message: all ? 'It is removed from all bots.' : 'The saved value is deleted.', confirmLabel: 'Remove', danger: true }).then(ok => { if (ok) void run('remove') })}>
+          <button className="btn danger" disabled={busy} onClick={() => void confirmDialog({ title: `Remove ${key}?`, message: effectiveAll ? 'It is removed from all bots.' : 'The saved value is deleted.', confirmLabel: 'Remove', danger: true }).then(ok => { if (ok) void run('remove') })}>
             Remove
           </button>
         )}
@@ -1317,10 +1323,10 @@ export function SettingsScreen() {
       {page === 'models' && <ModelsTab />}
       {page === 'accounts' && (
         <>
-          <ProfileChips value={scope} onChange={setScope} label="Sign-ins for" />
+          <ProfileChips value={scope} onChange={setScope} label="Models for" />
           <FallbackSection key={scope} profile={scope} version={rotation} />
           <ProviderList profile={scope} onChange={() => setRotation(v => v + 1)} onPicked={() => void loadProfiles()} />
-          <div className="dim small pad">Every provider this agent version supports. ChatGPT, Claude, Grok, Nous and MiniMax sign in right here (Claude can also sign in from Termux). Tool keys are under Settings → API keys.</div>
+          <div className="dim small pad">Every provider this agent version supports — shared with all bots. ChatGPT, Claude, Grok, Nous and MiniMax sign in right here (Claude can also sign in from Termux). Tool keys are under Settings → API keys.</div>
         </>
       )}
       {page === 'keys' && <KeysTab scope={scope} setScope={setScope} />}
