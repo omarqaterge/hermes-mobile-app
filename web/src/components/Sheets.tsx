@@ -51,7 +51,7 @@ export function ModelSheet() {
   const [q, setQ] = useState('')
   const [err, setErr] = useState('')
   const [updating, setUpdating] = useState(() => refreshing(profile))
-  const [tries, setTries] = useState(0) // Try again / Refresh the list: load once more
+  const [tries, setTries] = useState(0) // Try again / Refresh: load once more
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const forced = useRef(false)
   const workingRef = useRef(Boolean(active?.running))
@@ -265,16 +265,9 @@ export function ModelSheet() {
             ))}
           </div>
         )}
-        {data && !q && (
+        {data && !q && providers.length > 0 && (
           <div className="dim small pad model-foot">
-            Missing a model? Type its exact name in the search box to use it.{' '}
-            {updating ? (
-              <span className="model-updating">Updating the list…</span>
-            ) : (
-              <button className="report-link" onClick={() => again(true)}>
-                Refresh the list
-              </button>
-            )}
+            Missing a model? Type its exact name in the search box to use it.
           </div>
         )}
       </div>

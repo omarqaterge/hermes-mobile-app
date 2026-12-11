@@ -96,11 +96,14 @@ final class PluginSync {
         return running && System.currentTimeMillis() - runningSince < LOST_MS;
     }
 
-    /** The service started: compare the installed plugin with the APK's, once per app version and at most every 6 h. */
+    /** The service started: compare the installed plugin with the APK's, once per app version or bundled plugin hash and at most every 6 h. */
     static void onServiceStart(Context c) {
         SharedPreferences p = prefs(c);
         long v = versionCode(c);
-        boolean newApp = p.getLong("plugin_checked_version", -1) != v;
+        String[] a = apk(c);
+        String hash = a != null ? a[1] : "";
+        boolean newApp = p.getLong("plugin_checked_version", -1) != v
+                || (!hash.isEmpty() && !hash.equals(p.getString("plugin_checked_hash", "")));
         if (!newApp && System.currentTimeMillis() - p.getLong("plugin_checked_at", 0) < CHECK_EVERY_MS) {
             maybeApply(c); // a version found older before (or a try that was busy) may go now
             return;
@@ -222,7 +225,9 @@ final class PluginSync {
             runningMode = mode;
             SharedPreferences.Editor e = prefs(app).edit();
             if ("apply".equals(mode)) e.putLong("plugin_try_at", runningSince);
-            else e.putLong("plugin_checked_at", runningSince).putLong("plugin_checked_version", versionCode(app));
+            else e.putLong("plugin_checked_at", runningSince)
+                    .putLong("plugin_checked_version", versionCode(app))
+                    .putString("plugin_checked_hash", a[1]);
             e.apply();
             app.startForegroundService(i);
             pageUpdate();

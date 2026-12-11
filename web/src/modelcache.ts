@@ -1,6 +1,6 @@
 // The model pickers' list (chat and Settings), kept between opens so a picker shows at once. Hermes builds the list on
 // the phone, and its live refresh (every provider's catalog fetched again) is slow there and competes with a running
-// reply, so it runs at most every REFRESH_EVERY_MS per profile (or when asked with "Refresh the list" / after a new
+// reply, so it runs at most every REFRESH_EVERY_MS per profile (or when asked with "Refresh" / after a new
 // sign-in or key), not on every open, and never twice at the same time: a refresh still running when the sheet closes
 // finishes and fills the next open.
 import type { ModelOptionsResult } from '@hermes/shared/gateway-contract.generated'
