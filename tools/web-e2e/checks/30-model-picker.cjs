@@ -49,11 +49,12 @@ module.exports = async t => {
   check(plain() - plain1 === 1, `model picker: the plain read still runs on a re-open (${plain() - plain1})`)
   // Hermes's answer is what counts: its plain read (here without the live-only model) replaces the kept list.
   check((await pg.locator('.model-row', { hasText: 'mock-live' }).count()) === 0 && (await pg.locator('.model-row', { hasText: 'mock-sonnet' }).count()) >= 1, 'model picker: Hermes’s answer replaces the kept list')
-  // Refresh the list: asks for the live list now.
-  await pg.getByRole('button', { name: 'Refresh the list' }).click()
+  // Refresh: asks for the live list now, with no duplicate footer "Refresh the list" button.
+  check((await pg.getByRole('button', { name: 'Refresh the list' }).count()) === 0, 'model picker: no duplicate footer Refresh the list button')
+  await pg.getByRole('button', { name: 'Refresh models' }).click()
   for (let i = 0; i < 30 && live() === live1; i++) await sleep(100)
-  check(live() - live1 === 1, `model picker: Refresh the list asks for the live list (${live() - live1})`)
-  await pg.getByRole('button', { name: 'Refresh the list' }).waitFor({ timeout: 5000 }).then(() => check(true, 'model picker: Refresh the list comes back when the refresh is done'), () => check(false, 'model picker: Refresh the list comes back when the refresh is done'))
+  check(live() - live1 === 1, `model picker: Refresh asks for the live list (${live() - live1})`)
+  await pg.locator('.sheet .model-refresh-btn:not([disabled])').waitFor({ timeout: 5000 }).then(() => check(true, 'model picker: Refresh comes back when the refresh is done'), () => check(false, 'model picker: Refresh comes back when the refresh is done'))
   await close()
 
   // A sign-in or key change makes the next open ask for the live list again.
@@ -115,7 +116,7 @@ module.exports = async t => {
   await sp.close()
 
   // Settings → Default models picker: shares hm.modelOptions.v1 with the chat picker, opens at once with the kept list,
-  // refreshes only when due or on "Refresh the list", and shows LoadError + Try again on failure.
+  // refreshes only when due or on "Refresh", and shows LoadError + Try again on failure.
   const dp = await browser.newPage({ viewport: { width: 375, height: 812 } })
   const httpLive = () => calls().filter(c => c.path === '/api/model/options' && /refresh=true/.test(c.query || '')).length
   const httpPlain = () => calls().filter(c => c.path === '/api/model/options' && !/refresh=true/.test(c.query || '')).length
@@ -154,11 +155,12 @@ module.exports = async t => {
   check(httpPlain() - hPlain1 === 1, `settings model picker: plain read still runs on re-open (${httpPlain() - hPlain1})`)
   check((await dp.locator('.picker-opt', { hasText: 'mock-live' }).count()) === 0 && (await dp.locator('.picker-opt', { hasText: 'mock-sonnet' }).count()) >= 1, 'settings model picker: Hermes’s answer replaces the kept list')
 
-  // Refresh the list asks for the live list now.
-  await dp.getByRole('button', { name: 'Refresh the list' }).click()
+  // Refresh asks for the live list now, with no duplicate footer "Refresh the list" button.
+  check((await dp.getByRole('button', { name: 'Refresh the list' }).count()) === 0, 'settings model picker: no duplicate footer Refresh the list button')
+  await dp.getByRole('button', { name: 'Refresh models' }).click()
   for (let i = 0; i < 30 && httpLive() === hLive1; i++) await sleep(100)
-  check(httpLive() - hLive1 === 1, `settings model picker: Refresh the list asks for the live list (${httpLive() - hLive1})`)
-  await dp.locator('.picker-opt', { hasText: 'mock-live' }).waitFor({ timeout: 5000 }).then(() => check(true, 'settings model picker: live list arrives on Refresh the list'), () => check(false, 'settings model picker: live list arrives on Refresh the list'))
+  check(httpLive() - hLive1 === 1, `settings model picker: Refresh asks for the live list (${httpLive() - hLive1})`)
+  await dp.locator('.picker-opt', { hasText: 'mock-live' }).waitFor({ timeout: 5000 }).then(() => check(true, 'settings model picker: live list arrives on Refresh'), () => check(false, 'settings model picker: live list arrives on Refresh'))
   await closeSettingsPicker()
 
   // Failure with nothing kept: LoadError with Try again and Report a problem.
