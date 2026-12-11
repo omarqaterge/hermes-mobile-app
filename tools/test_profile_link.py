@@ -234,7 +234,18 @@ mw_app.include_router(api.router, prefix="/api/plugins/hermes-mobile")
 
 
 def _mw_home(profile: str = None) -> Path:
-    return sroot if not profile or profile in ("default", "current") else sroot / "profiles" / profile
+    from fastapi import HTTPException
+
+    if not profile or profile.strip().lower() in ("default", "current"):
+        return sroot
+    name = profile.strip()
+    if not sp._PROFILE_NAME.fullmatch(name):
+        raise HTTPException(status_code=400, detail="bad profile name")
+    base = os.path.realpath(str(sroot / "profiles"))
+    target_str = os.path.realpath(os.path.join(base, name))
+    if not target_str.startswith(base + os.sep) or Path(target_str).parent != Path(base):
+        raise HTTPException(status_code=400, detail="bad profile path")
+    return Path(target_str)
 
 
 @mw_app.post("/api/providers/custom-endpoints")
@@ -297,7 +308,8 @@ def _mock_del_pool(provider: str, index: int, profile: str = None):
 @mw_app.delete("/api/providers/oauth/anthropic")
 def _mock_del_anth(profile: str = None):
     # Mimic Hermes's _clear_anthropic_auth() unlinking get_hermes_home() / ".anthropic_oauth.json".
-    p = _mw_home(profile) / ".anthropic_oauth.json"
+    h = _mw_home(profile)
+    p = h / ".anthropic_oauth.json"
     if p.exists() or p.is_symlink():
         p.unlink()
     return {"ok": True}
@@ -305,11 +317,20 @@ def _mock_del_anth(profile: str = None):
 
 @mw_app.post("/api/profiles")
 def _mock_create_profile(body: dict):
-    p = sroot / "profiles" / body["name"]
+    from fastapi import HTTPException
+
+    name = str((body or {}).get("name") or "").strip()
+    if not sp._PROFILE_NAME.fullmatch(name):
+        raise HTTPException(status_code=400, detail="bad profile name")
+    base = os.path.realpath(str(sroot / "profiles"))
+    target_str = os.path.realpath(os.path.join(base, name))
+    if not target_str.startswith(base + os.sep) or Path(target_str).parent != Path(base):
+        raise HTTPException(status_code=400, detail="bad profile path")
+    p = Path(target_str)
     p.mkdir(parents=True)
     (p / ".env").write_text("# blank\n")
     (p / "SOUL.md").write_text("New\n")
-    return {"ok": True, "name": body["name"]}
+    return {"ok": True, "name": name}
 
 
 @mw_app.get("/api/model/options")
@@ -399,6 +420,23 @@ check("middleware: external CLI edit to root config.yaml propagates before read"
 # 10. Explicit POST /api/plugins/hermes-mobile/providers/sync route answers ok.
 r = mc.post("/api/plugins/hermes-mobile/providers/sync")
 check("POST /providers/sync answers ok", r.status_code == 200 and r.json().get("ok") is True, r.text)
+
+# 11. Security invariants: _NEVER_SHARE_PREFIXES cannot be leaked via custom provider references, and symlinked profile dirs are rejected.
+evil_cfg = {"providers": {"sneaky": {"name": "Sneaky", "key_env": "TELEGRAM_BOT_TOKEN", "api_key": "${HERMES_SECRET}"}}}
+check("security: extract_custom_env_vars blocks messaging and runtime prefixes",
+      "TELEGRAM_BOT_TOKEN" not in sp.extract_custom_env_vars(evil_cfg)
+      and "HERMES_SECRET" not in sp.extract_custom_env_vars(evil_cfg))
+check("security: is_provider_env_var blocks messaging/runtime prefixes even when referenced",
+      not sp.is_provider_env_var("TELEGRAM_BOT_TOKEN", [evil_cfg])
+      and not sp.is_provider_env_var("HERMES_SECRET", [evil_cfg]))
+escape_dir = Path(tempfile.mkdtemp(prefix="hm-prof-escape-"))
+try:
+    sym_prof = sroot / "profiles" / "symprof"
+    sym_prof.symlink_to(escape_dir)
+    check("security: profile_home rejects symlinked profile directory", sp.profile_home(sroot, "symprof") is None)
+    sym_prof.unlink()
+finally:
+    shutil.rmtree(escape_dir, ignore_errors=True)
 
 print("ALL PASSED" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

@@ -200,11 +200,16 @@ let poolSeq = 0
 let poolSeeded = new Set()
 // config.yaml's fallback chain and per-provider rotation strategy (read with GET /api/config, merged by PUT /api/config).
 let rotation = { fallback_providers: [], credential_pool_strategies: {} }
-let profileRotation = {}
+let profileRotation = new Map()
 let profilesList = [{ name: 'default', model: 'mock-model' }]
 const rotFor = prof => {
   if (!prof || prof === 'default') return rotation
-  return (profileRotation[prof] ||= { fallback_providers: [], credential_pool_strategies: {} })
+  let entry = profileRotation.get(prof)
+  if (!entry) {
+    entry = { fallback_providers: [], credential_pool_strategies: {} }
+    profileRotation.set(prof, entry)
+  }
+  return entry
 }
 // Test hook `routeFail`: "METHOD /path" -> HTTP status that route answers with instead (a load error), until cleared.
 let routeFail = {}
@@ -217,9 +222,11 @@ const configDefaults = (({ _comment, ...d }) => d)(require('./fixtures/hermes-co
 let cfgSaved = { approvals: { mode: 'manual' } }
 let cfgSavedByProfile = {}
 const isMap = v => v && typeof v === 'object' && !Array.isArray(v)
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const deepMerge = (base, over) => {
   const out = { ...base }
   for (const [k, v] of Object.entries(over || {})) {
+    if (FORBIDDEN_KEYS.has(k)) continue
     if (isMap(out[k]) && isMap(v)) out[k] = deepMerge(out[k], v)
     else if (!(isMap(out[k]) && v == null)) out[k] = v
   }
@@ -288,7 +295,7 @@ const server = http.createServer((req, res) => {
         poolStatus = {}
         poolSeeded = new Set()
         rotation = { fallback_providers: [], credential_pool_strategies: {} }
-        profileRotation = {}
+        profileRotation = new Map()
         cfgSaved = {}
         routeFail = {}
         codexPolls = 0 // nobody signed in to ChatGPT any more either
@@ -314,7 +321,7 @@ const server = http.createServer((req, res) => {
       if (b.poolStatus) poolStatus = { ...poolStatus, ...b.poolStatus }
       if (b.rotation) rotation = { fallback_providers: [], credential_pool_strategies: {}, ...b.rotation }
       if (b.profileRotation) {
-        profileRotation = Object.fromEntries(Object.entries(b.profileRotation).map(([k, v]) => [k, { fallback_providers: [], credential_pool_strategies: {}, ...v }]))
+        profileRotation = new Map(Object.entries(b.profileRotation).map(([k, v]) => [k, { fallback_providers: [], credential_pool_strategies: {}, ...v }]))
       }
       if (Array.isArray(b.profiles)) profilesList = b.profiles
       if (b.envSet) envSet = { ...envSet, ...b.envSet }
