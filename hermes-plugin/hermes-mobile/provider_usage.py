@@ -16,16 +16,19 @@ import concurrent.futures
 import contextlib
 import contextvars
 import copy
+import json
 import logging
 import math
 import os
 import re
 import threading
 import time
+import urllib.parse
+import urllib.request
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 _log = logging.getLogger(__name__)
 
@@ -34,15 +37,41 @@ MAX_CACHE_ENTRIES = 32
 MAX_WORKERS = 4
 OVERALL_TIMEOUT_S = 10.0
 PER_FETCH_TIMEOUT_S = 8.0
+BALANCE_FETCH_TIMEOUT_S = 6.0
 MAX_ACCOUNTS_PER_PROVIDER = 8
+MAX_BALANCE_RESPONSE_BYTES = 65536
 
-BUILTIN_PROVIDERS = ("openai-codex", "anthropic", "openrouter", "nous")
+BUILTIN_PROVIDERS = (
+    "openai-codex",
+    "anthropic",
+    "openrouter",
+    "nous",
+    "deepseek",
+    "kimi-coding",
+    "kimi-coding-cn",
+)
+_DIRECT_BALANCE_PROVIDERS = frozenset({"deepseek", "kimi-coding", "kimi-coding-cn"})
 
 PROVIDER_LABELS: dict[str, str] = {
     "openai-codex": "ChatGPT",
     "anthropic": "Claude",
     "openrouter": "OpenRouter",
     "nous": "Nous Portal",
+    "deepseek": "DeepSeek",
+    "kimi-coding": "Kimi",
+    "kimi-coding-cn": "Kimi (China)",
+}
+
+_DEEPSEEK_DEFAULT_BASE_URL = "https://api.deepseek.com"
+_KIMI_GLOBAL_DEFAULT_BASE_URL = "https://api.moonshot.ai/v1"
+_KIMI_CN_DEFAULT_BASE_URL = "https://api.moonshot.cn/v1"
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_CURRENCY_SYMBOLS: dict[str, str] = {
+    "USD": "$",
+    "CNY": "\u00a5",
+    "RMB": "\u00a5",
+    "EUR": "\u20ac",
+    "GBP": "\u00a3",
 }
 
 _VALID_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -447,14 +476,308 @@ def _fetch_nous_snapshot(timeout: float) -> Any:
     return None
 
 
+class _BalanceWindow(NamedTuple):
+    label: str
+    used_percent: Optional[float] = None
+    reset_at: Any = None
+    detail: Optional[str] = None
+
+
+class _BalanceSnapshot(NamedTuple):
+    provider: str
+    source: str
+    fetched_at: datetime
+    title: str = "Account balance"
+    plan: Optional[str] = None
+    windows: tuple[_BalanceWindow, ...] = ()
+    details: tuple[str, ...] = ()
+    unavailable_reason: Optional[str] = None
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects so Bearer tokens are never forwarded across origins."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _resolve_env_value(names: tuple[str, ...], home: Optional[Path]) -> str:
+    """Resolve the first non-empty env/secret value for ``names`` without network I/O."""
+    for name in names:
+        try:
+            from agent.secret_scope import get_secret_str
+
+            val = get_secret_str(name, "").strip()
+            if val:
+                return val
+        except Exception:
+            pass
+        val = os.environ.get(name, "").strip()
+        if val:
+            return val
+    if home is not None:
+        env_file = home / ".env"
+        try:
+            if env_file.is_file():
+                parsed: dict[str, str] = {}
+                for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    line = raw_line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    if k.startswith("export "):
+                        k = k[7:].strip()
+                    v = v.strip()
+                    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                        v = v[1:-1].strip()
+                    if k and v:
+                        parsed[k] = v
+                for name in names:
+                    if parsed.get(name):
+                        return parsed[name]
+        except OSError:
+            pass
+    return ""
+
+
+def _safe_balance_url(
+    base_url: Optional[str],
+    default_base: str,
+    suffix: str,
+    *,
+    strip_v1: bool = False,
+) -> Optional[str]:
+    """Build a safe balance endpoint URL, enforcing HTTPS for all non-loopback hosts."""
+    raw = str(base_url or "").strip() or default_base
+    try:
+        parsed = urllib.parse.urlparse(raw)
+    except ValueError:
+        return None
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if not host or parsed.username is not None or parsed.password is not None:
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    if scheme == "http":
+        if host not in _LOOPBACK_HOSTS:
+            return None
+    elif scheme != "https":
+        return None
+    path = (parsed.path or "").rstrip("/")
+    if strip_v1 and path.lower().endswith("/v1"):
+        path = path[:-3].rstrip("/")
+    if not path.lower().endswith(suffix.lower()):
+        path = f"{path}{suffix}"
+    return urllib.parse.urlunparse((scheme, parsed.netloc, path, "", "", ""))
+
+
+def _http_get_json(url: str, headers: dict[str, str], *, timeout: float) -> Optional[dict[str, Any]]:
+    """Perform a bounded GET JSON request with Bearer auth in headers (never in URL query)."""
+    eff_timeout = max(0.2, min(float(timeout), BALANCE_FETCH_TIMEOUT_S))
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    opener = None
+    try:
+        from hermes_cli.urllib_security import open_credentialed_url
+
+        opener = open_credentialed_url
+    except Exception:
+        opener = None
+    try:
+        if opener is not None:
+            ctx = opener(req, timeout=eff_timeout)
+        else:
+            ctx = urllib.request.build_opener(_NoRedirectHandler()).open(req, timeout=eff_timeout)
+        with ctx as resp:
+            raw = resp.read(MAX_BALANCE_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_BALANCE_RESPONSE_BYTES:
+                return None
+            data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _parse_amount(value: Any) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _format_currency_amount(amount: float, currency: str) -> str:
+    curr = str(currency or "").strip().upper()
+    sym = _CURRENCY_SYMBOLS.get(curr, "")
+    if sym and curr:
+        return f"{sym}{amount:.2f} {curr}"
+    if curr:
+        return f"{amount:.2f} {curr}"
+    return f"${amount:.2f}"
+
+
+def _parse_deepseek_balance(payload: dict[str, Any]) -> Optional[_BalanceSnapshot]:
+    """Parse DeepSeek GET /user/balance JSON into a normalized balance snapshot."""
+    if not isinstance(payload, dict):
+        return None
+    is_available = payload.get("is_available")
+    raw_infos = payload.get("balance_infos")
+    if is_available is None and not isinstance(raw_infos, list):
+        return None
+    infos = raw_infos if isinstance(raw_infos, list) else []
+
+    parsed_rows: list[tuple[str, float, Optional[float], Optional[float]]] = []
+    for item in infos:
+        if not isinstance(item, dict):
+            continue
+        total = _parse_amount(item.get("total_balance"))
+        if total is None:
+            continue
+        curr = str(item.get("currency") or "").strip().upper()
+        granted = _parse_amount(item.get("granted_balance"))
+        topped_up = _parse_amount(item.get("topped_up_balance"))
+        parsed_rows.append((curr, total, granted, topped_up))
+
+    exhausted = (is_available is False) or (bool(parsed_rows) and all(row[1] <= 0.0 for row in parsed_rows))
+    if not parsed_rows and is_available is not False:
+        return None
+
+    now = datetime.now(timezone.utc)
+    if exhausted:
+        return _BalanceSnapshot(
+            provider="deepseek",
+            source="balance_api",
+            fetched_at=now,
+            windows=(_BalanceWindow(label="Account balance", used_percent=100.0, detail="Balance exhausted"),),
+        )
+
+    positive = [row for row in parsed_rows if row[1] > 0.0] or parsed_rows[:1]
+    details: list[str] = []
+    for curr, total, granted, topped_up in positive:
+        sym = _CURRENCY_SYMBOLS.get(curr, "")
+        line = f"Balance: {_format_currency_amount(total, curr)}"
+        if topped_up is not None and topped_up > 0.0 and granted is not None and granted > 0.0:
+            line += f" ({sym}{topped_up:.2f} topped up, {sym}{granted:.2f} granted)"
+        details.append(line)
+
+    return _BalanceSnapshot(
+        provider="deepseek",
+        source="balance_api",
+        fetched_at=now,
+        details=tuple(details),
+    )
+
+
+def _fetch_deepseek_snapshot(
+    *,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+    timeout: float = BALANCE_FETCH_TIMEOUT_S,
+    home: Optional[Path] = None,
+) -> Optional[_BalanceSnapshot]:
+    """Fetch DeepSeek account balance (0 network I/O when no credential is configured)."""
+    key = str(api_key or "").strip() or _resolve_env_value(("DEEPSEEK_API_KEY",), home)
+    if not key:
+        return None
+    eff_base = str(base_url or "").strip() or _resolve_env_value(("DEEPSEEK_BASE_URL",), home) or _DEEPSEEK_DEFAULT_BASE_URL
+    url = _safe_balance_url(eff_base, _DEEPSEEK_DEFAULT_BASE_URL, "/user/balance", strip_v1=True)
+    if not url:
+        return None
+    payload = _http_get_json(
+        url,
+        {"Authorization": f"Bearer {key}", "Accept": "application/json"},
+        timeout=min(timeout, BALANCE_FETCH_TIMEOUT_S),
+    )
+    if payload is None:
+        return None
+    return _parse_deepseek_balance(payload)
+
+
+def _parse_kimi_balance(provider: str, payload: dict[str, Any]) -> Optional[_BalanceSnapshot]:
+    """Parse Moonshot / Kimi GET /v1/users/me/balance JSON into a normalized balance snapshot."""
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        data = payload
+    available = _parse_amount(data.get("available_balance"))
+    if available is None:
+        return None
+    cash = _parse_amount(data.get("cash_balance"))
+    voucher = _parse_amount(data.get("voucher_balance"))
+    sym = "\u00a5" if provider == "kimi-coding-cn" else "$"
+
+    now = datetime.now(timezone.utc)
+    if available <= 0.0:
+        return _BalanceSnapshot(
+            provider=provider,
+            source="balance_api",
+            fetched_at=now,
+            windows=(_BalanceWindow(label="Account balance", used_percent=100.0, detail="Balance exhausted"),),
+        )
+
+    line = f"Balance: {sym}{available:.2f}"
+    if cash is not None and cash > 0.0 and voucher is not None and voucher > 0.0:
+        line += f" ({sym}{cash:.2f} cash, {sym}{voucher:.2f} voucher)"
+    return _BalanceSnapshot(
+        provider=provider,
+        source="balance_api",
+        fetched_at=now,
+        details=(line,),
+    )
+
+
+def _fetch_kimi_snapshot(
+    provider: str,
+    *,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+    timeout: float = BALANCE_FETCH_TIMEOUT_S,
+    home: Optional[Path] = None,
+) -> Optional[_BalanceSnapshot]:
+    """Fetch Moonshot / Kimi account balance (0 network I/O when no credential is configured)."""
+    if provider == "kimi-coding-cn":
+        key_vars = ("KIMI_CN_API_KEY",)
+        base_vars = ("KIMI_CN_BASE_URL",)
+        default_base = _KIMI_CN_DEFAULT_BASE_URL
+    else:
+        key_vars = ("KIMI_API_KEY", "KIMI_CODING_API_KEY", "MOONSHOT_API_KEY")
+        base_vars = ("KIMI_BASE_URL", "MOONSHOT_BASE_URL")
+        default_base = _KIMI_GLOBAL_DEFAULT_BASE_URL
+
+    key = str(api_key or "").strip() or _resolve_env_value(key_vars, home)
+    if not key:
+        return None
+    eff_base = str(base_url or "").strip() or _resolve_env_value(base_vars, home) or default_base
+    url = _safe_balance_url(eff_base, default_base, "/users/me/balance", strip_v1=False)
+    if not url:
+        return None
+    payload = _http_get_json(
+        url,
+        {"Authorization": f"Bearer {key}", "Accept": "application/json"},
+        timeout=min(timeout, BALANCE_FETCH_TIMEOUT_S),
+    )
+    if payload is None:
+        return None
+    return _parse_kimi_balance(provider, payload)
+
+
 def _fetch_single_snapshot(
     provider: str,
     *,
     base_url: Optional[str] = None,
     api_key: Optional[str] = None,
     timeout: float = PER_FETCH_TIMEOUT_S,
+    home: Optional[Path] = None,
 ) -> Any:
     """Fetch one AccountUsageSnapshot for ``provider`` (fail-open -> None)."""
+    if provider == "deepseek":
+        return _fetch_deepseek_snapshot(base_url=base_url, api_key=api_key, timeout=timeout, home=home)
+    if provider in ("kimi-coding", "kimi-coding-cn"):
+        return _fetch_kimi_snapshot(provider, base_url=base_url, api_key=api_key, timeout=timeout, home=home)
     if provider == "nous":
         return _fetch_nous_snapshot(timeout)
     try:
@@ -496,25 +819,13 @@ def _is_provider_configured(provider: str, home: Optional[Path]) -> bool:
         except Exception:
             return False
     if provider == "openrouter":
-        try:
-            from agent.secret_scope import get_secret_str
-
-            if get_secret_str("OPENROUTER_API_KEY", "").strip():
-                return True
-        except Exception:
-            pass
-        if os.environ.get("OPENROUTER_API_KEY", "").strip():
-            return True
-        if home is not None:
-            env_file = home / ".env"
-            try:
-                if env_file.is_file():
-                    for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-                        if line.strip().startswith("OPENROUTER_API_KEY=") and line.split("=", 1)[1].strip():
-                            return True
-            except OSError:
-                pass
-        return False
+        return bool(_resolve_env_value(("OPENROUTER_API_KEY",), home))
+    if provider == "deepseek":
+        return bool(_resolve_env_value(("DEEPSEEK_API_KEY",), home))
+    if provider == "kimi-coding":
+        return bool(_resolve_env_value(("KIMI_API_KEY", "KIMI_CODING_API_KEY", "MOONSHOT_API_KEY"), home))
+    if provider == "kimi-coding-cn":
+        return bool(_resolve_env_value(("KIMI_CN_API_KEY",), home))
     if provider == "nous":
         try:
             from agent import account_usage as au
@@ -595,7 +906,11 @@ def _run_bounded(
     return results
 
 
-def _fetch_provider_record(provider: str, deadline: float) -> Optional[dict[str, Any]]:
+def _fetch_provider_record(
+    provider: str,
+    deadline: float,
+    home: Optional[Path] = None,
+) -> Optional[dict[str, Any]]:
     """Fetch one provider (plus per-account breakdown when pooled with >1 entry)."""
     entries = _load_pool_entries(provider)
     remaining = max(0.1, deadline - time.monotonic())
@@ -604,7 +919,7 @@ def _fetch_provider_record(provider: str, deadline: float) -> Optional[dict[str,
         capped = entries[:MAX_ACCOUNTS_PER_PROVIDER]
         # Nous portal fetch does not accept per-entry tokens; fetch once for the primary entry.
         if provider == "nous":
-            snap = _fetch_single_snapshot(provider, timeout=min(remaining, PER_FETCH_TIMEOUT_S))
+            snap = _fetch_single_snapshot(provider, timeout=min(remaining, PER_FETCH_TIMEOUT_S), home=home)
             norm = normalize_snapshot(provider, snap)
             accounts: list[dict[str, Any]] = []
             for idx, entry in enumerate(capped, start=1):
@@ -656,8 +971,8 @@ def _fetch_provider_record(provider: str, deadline: float) -> Optional[dict[str,
                 fetch_tasks.append(
                     (
                         idx,
-                        lambda p=provider, u=base_url, k=token, t=t_budget: _fetch_single_snapshot(
-                            p, base_url=u, api_key=k, timeout=t
+                        lambda p=provider, u=base_url, k=token, t=t_budget, h=home: _fetch_single_snapshot(
+                            p, base_url=u, api_key=k, timeout=t, home=h
                         ),
                     )
                 )
@@ -704,7 +1019,21 @@ def _fetch_provider_record(provider: str, deadline: float) -> Optional[dict[str,
             "accounts": accounts,
         }
 
-    snap = _fetch_single_snapshot(provider, timeout=min(remaining, PER_FETCH_TIMEOUT_S))
+    single_key = None
+    single_base = None
+    if len(entries) == 1 and provider in _DIRECT_BALANCE_PROVIDERS:
+        if _entry_status(entries[0]) == "dead":
+            return None
+        single_key = _entry_token(entries[0]) or None
+        single_base = _entry_base_url(entries[0])
+
+    snap = _fetch_single_snapshot(
+        provider,
+        base_url=single_base,
+        api_key=single_key,
+        timeout=min(remaining, PER_FETCH_TIMEOUT_S),
+        home=home,
+    )
     if snap is None:
         return None
     return normalize_snapshot(provider, snap)
@@ -741,13 +1070,19 @@ def fetch_provider_usage(
     providers_out: list[dict[str, Any]] = []
 
     with _profile_scope(home, profile):
-        targets = [prov_filter] if prov_filter else _discover_providers(home)
+        if prov_filter:
+            if prov_filter in _DIRECT_BALANCE_PROVIDERS and not _is_provider_configured(prov_filter, home):
+                targets: list[str] = []
+            else:
+                targets = [prov_filter]
+        else:
+            targets = _discover_providers(home)
         if len(targets) == 1:
-            rec = _fetch_provider_record(targets[0], deadline)
+            rec = _fetch_provider_record(targets[0], deadline, home)
             if rec is not None:
                 providers_out.append(rec)
         elif len(targets) > 1:
-            tasks = [(p, lambda p=p: _fetch_provider_record(p, deadline)) for p in targets]
+            tasks = [(p, lambda p=p: _fetch_provider_record(p, deadline, home)) for p in targets]
             fetched = _run_bounded(tasks, deadline)
             for p in targets:
                 rec = fetched.get(p)

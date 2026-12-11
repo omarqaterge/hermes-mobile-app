@@ -71,11 +71,21 @@ module.exports = async t => {
       windows: [{ label: 'API key quota', used_percent: 78, reset_at: null, detail: '$4.40 of $20.00 remaining' }],
       details: ['Credits balance: $15.60'],
       unavailable_reason: null
+    },
+    {
+      provider: 'deepseek',
+      label: 'DeepSeek',
+      plan: null,
+      available: true,
+      fetched_at: new Date().toISOString(),
+      windows: [],
+      details: ['Balance: $12.50 USD ($10.00 topped up, $2.50 granted)'],
+      unavailable_reason: null
     }
   ]
 
   await mock({
-    envSet: { OPENROUTER_API_KEY: 'sk-or-v1-mock-quota-0001' },
+    envSet: { OPENROUTER_API_KEY: 'sk-or-v1-mock-quota-0001', DEEPSEEK_API_KEY: 'sk-ds-mock-balance-0001' },
     claudePool: [
       { index: 1, id: 'cl-a1', label: 'Account 1', auth_type: 'oauth', source: 'manual:hermes_pkce', priority: 0, last_status: 'ok', request_count: 14, token_preview: 'sk-a...1111', has_refresh: true },
       { index: 2, id: 'cl-a2', label: 'Account 2', auth_type: 'oauth', source: 'manual:hermes_pkce', priority: 1, last_status: 'exhausted', request_count: 48, token_preview: 'sk-a...2222', has_refresh: true }
@@ -166,6 +176,10 @@ module.exports = async t => {
     () => check(true, 'usage: ProviderList shows inline quota bars for connected OpenRouter'),
     () => check(false, 'usage: ProviderList shows inline quota bars for connected OpenRouter')
   )
+  await pg.locator('[data-provider-inline="deepseek"]', { hasText: 'Balance: $12.50 USD' }).waitFor({ timeout: 5000 }).then(
+    () => check(true, 'usage: ProviderList shows inline balance for connected DeepSeek'),
+    () => check(false, 'usage: ProviderList shows inline balance for connected DeepSeek')
+  )
 
   // Open Claude detail sheet -> full Account quota section + per-account bars in Keys and logins.
   await pg.locator('.providers .set-row', { hasText: 'Anthropic (Claude)' }).first().click()
@@ -238,5 +252,6 @@ module.exports = async t => {
 
   // Clean up mock state for subsequent checks.
   await fetch(MOCK + '/api/env', { method: 'DELETE', body: JSON.stringify({ key: 'OPENROUTER_API_KEY' }) })
+  await fetch(MOCK + '/api/env', { method: 'DELETE', body: JSON.stringify({ key: 'DEEPSEEK_API_KEY' }) })
   await mock({ providerUsage: { providers: [] }, claudePool: [], poolStatus: { 'cl-a2': null } })
 }

@@ -174,6 +174,87 @@ module.exports = async t => {
   await dp.locator('.picker-opt', { hasText: 'mock-sonnet' }).first().waitFor({ timeout: 5000 }).then(() => check(true, 'settings model picker: Try again loads the list'), () => check(false, 'settings model picker: Try again loads the list'))
   check((await dp.locator('.sheet .load-error').count()) === 0, 'settings model picker: error clears once the list is there')
   await closeSettingsPicker()
-  await mock({ models: { mark: false, fail: false, delay: 0 } })
+  await mock({ models: { mark: false, fail: false, delay: 0, extraCount: 0 } })
   await dp.close()
+
+  // Dynamic catalog UX & battery discipline:
+  // (1) Top Refresh button beside Search models…, (2) defer automatic live refresh while a chat reply is working
+  // while keeping manual Refresh immediate, (3) 24-model per-provider DOM cap with "Show all N models" + full search.
+  const dyn = await browser.newPage({ viewport: { width: 375, height: 812 } })
+  const openChatModelSheet = async () => {
+    await dyn.getByRole('button', { name: 'Add', exact: true }).click()
+    await dyn.locator('.picker-opt', { hasText: 'mock-model' }).click()
+    await dyn.locator('.sheet .sheet-title', { hasText: 'Model' }).waitFor({ timeout: 5000 })
+  }
+  const closeChatModelSheet = async () => {
+    await dyn.mouse.click(187, 20)
+    await dyn.locator('.sheet .sheet-title', { hasText: 'Model' }).waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+  }
+
+  await mock({ models: { mark: true, fail: false, delay: 0, extraCount: 30 } })
+  await dyn.goto(WEB + '/')
+  await dyn.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+  await dyn.evaluate(() => localStorage.removeItem('hm.modelOptions.v1'))
+
+  // Open on idle chat -> 33 models total (mock-model, mock-sonnet, 30 extras, mock-live), capped at 24 initially.
+  await openChatModelSheet()
+  await dyn.getByRole('button', { name: /^Show all 33 models$/ }).waitFor({ timeout: 5000 }).then(
+    () => check(true, 'model picker: caps large provider list at 24 and offers Show all N models'),
+    () => check(false, 'model picker: caps large provider list at 24 and offers Show all N models')
+  )
+  check((await dyn.locator('.sheet .model-row').count()) === 24, `model picker: renders 24 rows before expand (${await dyn.locator('.sheet .model-row').count()})`)
+  // Search matches models past the 24-row cap immediately.
+  await dyn.locator('.sheet input.search').fill('mock-extra-30')
+  await dyn.locator('.sheet .model-row', { hasText: 'mock-extra-30' }).waitFor({ timeout: 3000 }).then(
+    () => check(true, 'model picker: search finds models beyond the 24-row cap'),
+    () => check(false, 'model picker: search finds models beyond the 24-row cap')
+  )
+  await dyn.locator('.sheet input.search').fill('')
+  // Expand with "Show all 33 models".
+  await dyn.getByRole('button', { name: /^Show all 33 models$/ }).click()
+  check((await dyn.locator('.sheet .model-row').count()) === 33, `model picker: Show all expands to every model (${await dyn.locator('.sheet .model-row').count()})`)
+
+  // Top Refresh button triggers live refresh without scrolling to the footer.
+  const topLive0 = live()
+  await dyn.getByRole('button', { name: 'Refresh models' }).click()
+  for (let i = 0; i < 30 && live() === topLive0; i++) await sleep(100)
+  check(live() - topLive0 === 1, `model picker: top Refresh models button triggers live refresh (${live() - topLive0})`)
+  await closeChatModelSheet()
+
+  // Open a working/streaming chat (s-run) with a stale cache: automatic live refresh is deferred, manual Refresh still works.
+  await dyn.evaluate(() => localStorage.removeItem('hm.modelOptions.v1'))
+  await dyn.getByRole('button', { name: /^Sessions/ }).click()
+  await dyn.locator('.session-row', { hasText: 'Running chat' }).first().click()
+  await dyn.locator('.status-line').waitFor({ timeout: 5000 })
+  const workLive0 = live()
+  await openChatModelSheet()
+  await dyn.locator('.sheet .model-row').first().waitFor({ timeout: 5000 })
+  // Fixed wait required to verify that no automatic live refresh fires while the chat is working.
+  await sleep(250)
+  check(live() === workLive0, `model picker: defers automatic live refresh while a chat reply is working (${live() - workLive0})`)
+  await dyn.getByRole('button', { name: 'Refresh models' }).click()
+  for (let i = 0; i < 30 && live() === workLive0; i++) await sleep(100)
+  check(live() - workLive0 === 1, `model picker: manual Refresh models still works while a reply is working (${live() - workLive0})`)
+  await closeChatModelSheet()
+
+  // Settings ModelPicker: top Refresh button + 24-model cap + expansion.
+  await dyn.getByRole('button', { name: /^Sessions/ }).click()
+  await dyn.locator('.nav-tile', { hasText: 'Settings' }).click()
+  await dyn.locator('.set-row', { hasText: 'Default models' }).click()
+  await dyn.locator('.set-row', { hasText: 'Set one model for all bots' }).click()
+  await dyn.locator('.sheet .sheet-title', { hasText: 'Model ·' }).waitFor({ timeout: 5000 })
+  await dyn.getByRole('button', { name: /^Show all 33 models$/ }).waitFor({ timeout: 5000 }).then(
+    () => check(true, 'settings model picker: caps large provider list at 24'),
+    () => check(false, 'settings model picker: caps large provider list at 24')
+  )
+  check((await dyn.locator('.sheet .picker-opt').count()) === 24, `settings model picker: renders 24 rows before expand (${await dyn.locator('.sheet .picker-opt').count()})`)
+  const setLive0 = httpLive()
+  await dyn.getByRole('button', { name: 'Refresh models' }).click()
+  for (let i = 0; i < 30 && httpLive() === setLive0; i++) await sleep(100)
+  check(httpLive() - setLive0 === 1, `settings model picker: top Refresh models button triggers live refresh (${httpLive() - setLive0})`)
+  await dyn.getByRole('button', { name: /^Show all 33 models$/ }).click()
+  check((await dyn.locator('.sheet .picker-opt').count()) === 33, `settings model picker: Show all expands to every model (${await dyn.locator('.sheet .picker-opt').count()})`)
+
+  await mock({ models: { mark: false, fail: false, delay: 0, extraCount: 0 } })
+  await dyn.close()
 }

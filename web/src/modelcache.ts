@@ -10,6 +10,36 @@ const KEY = 'hm.modelOptions.v1'
 export const REFRESH_EVERY_MS = 10 * 60_000
 /** How long a model picker's live refresh waits for the subscription-token renewal before going on without it. */
 export const LOGIN_LIMIT_MS = 8000
+/** Maximum models rendered per provider when not searching (before tapping "Show all N models"). */
+export const INITIAL_PER_PROVIDER = 24
+
+export interface VisibleModels {
+  models: string[]
+  total: number
+  truncated: boolean
+}
+
+/**
+ * Slice a provider's model list for initial rendering so large dynamic catalogs (100–250+ models)
+ * stay instant and low-CPU on phones. Searching or expanding returns every model; otherwise at
+ * most `limit` models are returned, always keeping `currentModel` visible when present.
+ */
+export function visibleModels(
+  models: readonly string[],
+  opts: { searching?: boolean; expanded?: boolean; currentModel?: string | null; limit?: number } = {}
+): VisibleModels {
+  const total = models.length
+  const limit = opts.limit ?? INITIAL_PER_PROVIDER
+  if (opts.searching || opts.expanded || total <= limit) {
+    return { models: [...models], total, truncated: false }
+  }
+  const head = models.slice(0, limit)
+  const cur = opts.currentModel
+  if (cur && !head.includes(cur) && models.includes(cur)) {
+    head[limit - 1] = cur
+  }
+  return { models: head, total, truncated: true }
+}
 
 /** The parts of a `model.options` answer the picker draws: no prices, limits or usage. */
 export type ModelList = Pick<ModelOptionsResult, 'model' | 'provider'> & {

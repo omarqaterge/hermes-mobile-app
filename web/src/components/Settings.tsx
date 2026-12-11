@@ -39,7 +39,7 @@ import { pluginRow, runPluginUpdate, usePluginState } from '../plugin-sync'
 import { onlySlugs } from '../providers'
 import { addCustom, customCandidate, useCustoms, withCustoms } from '../custommodels'
 import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
-import { LOGIN_LIMIT_MS, cachedModels, liveOnce, modelsChanged, refreshDue, refreshing, saveModels, slim, type ModelList } from '../modelcache'
+import { LOGIN_LIMIT_MS, cachedModels, liveOnce, modelsChanged, refreshDue, refreshing, saveModels, slim, visibleModels, type ModelList } from '../modelcache'
 
 // ── shared ───────────────────────────────────────────────────
 
@@ -103,6 +103,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
   const [effort, setEffort] = useState('medium')
   const [updating, setUpdating] = useState(() => Boolean(refresh) || refreshing(profile))
   const [tries, setTries] = useState(0) // Try again / Refresh the list: load once more
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const forced = useRef(false)
   useEffect(() => {
     // `refresh` right after a new sign-in or key: Hermes's 1 h model-list cache doesn't know that provider yet.
@@ -185,35 +186,65 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
           ))}
         </div>
       )}
-      <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="model-search-row">
+        <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+        <button
+          type="button"
+          className="model-refresh-btn"
+          aria-label="Refresh models"
+          disabled={updating}
+          onClick={() => again(true)}
+        >
+          {updating ? 'Updating…' : 'Refresh'}
+        </button>
+      </div>
       <div className="sheet-scroll">
         {err && !data && <LoadError error={err} onRetry={() => again(Boolean(refresh))} />}
         {!data && !err && <div className="dim pad">Loading models…</div>}
         {data && !providers.length && !q && <div className="dim pad">No connected providers. Connect one under Settings → Model providers.</div>}
-        {providers.map(p => (
-          <div key={p.slug} className="picker-block">
-            <div className="picker-group">
-              {p.name}
-              {p.free_tier ? <span className="tag">free</span> : null}
-            </div>
-            {p.models.map(m => {
-              const on = m === data?.model && p.slug === cur
-              return (
+        {providers.map(p => {
+          const vis = visibleModels(p.models, {
+            searching: Boolean(q.trim()),
+            expanded: Boolean(expanded[p.slug]),
+            currentModel: p.slug === cur ? data?.model : null
+          })
+          return (
+            <div key={p.slug} className="picker-block">
+              <div className="picker-group">
+                {p.name}
+                {p.free_tier ? <span className="tag">free</span> : null}
+              </div>
+              {vis.models.map(m => {
+                const on = m === data?.model && p.slug === cur
+                return (
+                  <button
+                    key={m}
+                    className={`picker-opt${on ? ' on' : ''}`}
+                    disabled={busy}
+                    onClick={() => pick(p.slug, m)}
+                  >
+                    <span className="set-text">
+                      <span className="set-title">{m}</span>
+                    </span>
+                    <span className="picker-check">{on ? '✓' : ''}</span>
+                  </button>
+                )
+              })}
+              {vis.truncated && (
                 <button
-                  key={m}
-                  className={`picker-opt${on ? ' on' : ''}`}
-                  disabled={busy}
-                  onClick={() => pick(p.slug, m)}
+                  type="button"
+                  className="model-more-btn"
+                  onClick={() => {
+                    haptic()
+                    setExpanded(prev => ({ ...prev, [p.slug]: true }))
+                  }}
                 >
-                  <span className="set-text">
-                    <span className="set-title">{m}</span>
-                  </span>
-                  <span className="picker-check">{on ? '✓' : ''}</span>
+                  Show all {vis.total} models
                 </button>
-              )
-            })}
-          </div>
-        ))}
+              )}
+            </div>
+          )
+        })}
         {typed && connected.length > 0 && (
           <div className="picker-block typed-group">
             <div className="picker-group">Use “{typed}”</div>

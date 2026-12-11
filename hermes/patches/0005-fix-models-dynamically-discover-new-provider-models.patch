@@ -1,0 +1,518 @@
+From 3acec40cc8e549612a9520e043bf28450fab8e2e Mon Sep 17 00:00:00 2001
+From: omarqaterge <omarqaterge@gmail.com>
+Date: Fri, 11 Dec 2026 21:40:13 +0100
+Subject: [PATCH] fix(models): dynamically discover new provider models
+
+Stop dropping newly released models behind static provider lists:
+
+- OpenAI API (_openai_catalog): keep accessible curated models first in
+  curated order, then append newly released live chat/reasoning models
+  from /v1/models after filtering non-chat entries (embeddings, whisper,
+  tts, image/video generation, moderation, legacy completions, realtime,
+  audio, search) and dated snapshot aliases whose base alias is present.
+- Google Gemini (GeminiProfile.fetch_models): query native v1beta
+  /models?pageSize=100 using header auth (x-goog-api-key, never in the
+  URL query), keep generateContent chat models, strip the models/
+  prefix, filter non-chat/generation models, and delegate custom or
+  /openai-compat base URLs to ProviderProfile.fetch_models. Zero network
+  calls when no API key is configured.
+- OpenRouter (fetch_openrouter_models): keep curated favorites at the
+  top in curated order, then append remaining live tool-calling chat
+  models from the same /api/v1/models response sorted newest-first and
+  capped at 250 extra entries so disk caches and payloads stay lean.
+
+Tests: tests/hermes_cli/test_dynamic_model_discovery.py.
+---
+ hermes_cli/models.py                          |  87 ++++++-
+ plugins/model-providers/gemini/__init__.py    |  89 ++++++-
+ .../test_dynamic_model_discovery.py           | 236 ++++++++++++++++++
+ 3 files changed, 399 insertions(+), 13 deletions(-)
+ create mode 100644 tests/hermes_cli/test_dynamic_model_discovery.py
+
+diff --git a/hermes_cli/models.py b/hermes_cli/models.py
+index abc390a2ea..f65f1291cb 100644
+--- a/hermes_cli/models.py
++++ b/hermes_cli/models.py
+@@ -573,6 +573,9 @@ def _fetch_live_catalog_index(url: str, timeout: float, opener) -> Optional[tupl
+     return live_items, live_by_id
+ 
+ 
++_OPENROUTER_EXTRA_LIVE_CAP = 250
++
++
+ def fetch_openrouter_models(
+     timeout: float = 8.0, *, force_refresh: bool = False, cache_only: bool = False) -> list[tuple[str, str]]:
+     """Return the curated OpenRouter picker list, refreshed from the live catalog when possible.
+@@ -618,7 +621,10 @@ def fetch_openrouter_models(
+     if _openrouter_reasoning_caps_cache is None and seeded is not None:
+         _openrouter_reasoning_caps_cache = seeded
+ 
++    from hermes_cli.chat_catalog import catalog_item_is_generation
++
+     curated: list[tuple[str, str]] = []
++    seen_ids: set[str] = set()
+     silent_default = get_preferred_silent_default_model("openrouter")
+     for preferred_id, _ in fallback:
+         live_item = live_by_id.get(preferred_id)
+@@ -633,6 +639,37 @@ def fetch_openrouter_models(
+         else:
+             desc = "free" if _openrouter_model_is_free(live_item.get("pricing")) else ""
+         curated.append((preferred_id, desc))
++        seen_ids.add(preferred_id.lower())
++
++    # Append newly released live tool-calling chat models from the same /api/v1/models payload
++    # (newest first, capped at _OPENROUTER_EXTRA_LIVE_CAP to keep caches and mobile payloads lean).
++    extras: list[tuple[float, str, str]] = []
++    for item in live_items:
++        if not isinstance(item, dict):
++            continue
++        mid = str(item.get("id") or "").strip()
++        if not mid:
++            continue
++        low = mid.lower()
++        if low in seen_ids:
++            continue
++        if not _openrouter_model_supports_tools(item) or catalog_item_is_generation(item):
++            continue
++        seen_ids.add(low)
++        raw_created = item.get("created")
++        try:
++            created_ts = float(raw_created) if raw_created is not None and not isinstance(raw_created, bool) else 0.0
++        except (TypeError, ValueError):
++            created_ts = 0.0
++        if mid == silent_default:
++            desc = "default"
++        else:
++            desc = "free" if _openrouter_model_is_free(item.get("pricing")) else ""
++        extras.append((created_ts, mid, desc))
++
++    extras.sort(key=lambda row: (-row[0], row[1].lower()))
++    for _, mid, desc in extras[:_OPENROUTER_EXTRA_LIVE_CAP]:
++        curated.append((mid, desc))
+ 
+     if not curated:
+         return list(cached or fallback)
+@@ -1421,6 +1458,31 @@ def _anthropic_catalog(normalized: str, force_refresh: bool) -> list[str]:
+     return live if cfg_base_url else _merge_unique(curated, live)
+ 
+ 
++_OPENAI_NON_CHAT_RE = re.compile(
++    r"(?i)(?:^|[/_.-])(?:"
++    r"embedding|whisper|tts|dall-e|gpt-image|chatgpt-image|sora|"
++    r"moderation|omni-moderation|babbage|davinci|curie|ada|"
++    r"realtime|transcribe|audio|search"
++    r")(?:$|[/_.-])"
++)
++_OPENAI_DATED_SNAPSHOT_RE = re.compile(r"-(?:20\d{2}-\d{2}-\d{2}|(?:0[1-9]|1[0-2])\d{2})$")
++
++
++def _openai_is_live_chat_model(model_id: str, live_lower: set[str]) -> bool:
++    """True when an official OpenAI /v1/models id is a chat/reasoning model worth listing."""
++    mid = str(model_id or "").strip()
++    if not mid:
++        return False
++    from hermes_cli.chat_catalog import is_known_non_chat_model
++
++    if _OPENAI_NON_CHAT_RE.search(mid) or is_known_non_chat_model(mid):
++        return False
++    base = _OPENAI_DATED_SNAPSHOT_RE.sub("", mid)
++    if base != mid and base.lower() in live_lower:
++        return False
++    return True
++
++
+ def _openai_catalog(normalized: str, force_refresh: bool) -> Optional[list[str]]:
+     api_key = os.getenv("OPENAI_API_KEY", "").strip()
+     if not api_key:
+@@ -1428,13 +1490,8 @@ def _openai_catalog(normalized: str, force_refresh: bool) -> Optional[list[str]]
+     base = _openai_discovery_base_url(normalized)
+     # Custom OpenAI-compatible endpoints serve a small curated catalog — use it verbatim. Official
+     # OpenAI hosts (canonical and data-residency regional) return 120+ embeddings/whisper/tts/…
+-    # entries, so intersect with the curated agentic catalog so ``/model`` matches ``hermes model``.
+-    # Model not in live /v1/models — check the curated catalog before rejecting. Providers may omit models
+-    # from their live listing that are still valid (stale cache, partial rollout, gated previews). Use the
+-    # pure-catalog helper (no extra live fetch) so we only accept models Hermes actually ships. (#46850)
+-    # Their /v1/models listing is access-scoped and authoritative — a model absent from it is one this key
+-    # CANNOT serve, so the curated soft-accept would manufacture a selection that 400s at first use. Custom
+-    # OpenAI-compatible proxies keep the fallback (incomplete listings are common there).
++    # entries, so keep curated models first (intersected with live) and append additional live
++    # chat/reasoning models after filtering non-chat entries and redundant dated snapshots.
+     from hermes_cli.providers import is_official_openai_host
+ 
+     try:
+@@ -1447,12 +1504,22 @@ def _openai_catalog(normalized: str, force_refresh: bool) -> Optional[list[str]]
+         return live
+     live_lower = {m.lower() for m in live}
+     curated = list(_PROVIDER_MODELS.get(normalized, []))
+-    # Curated order, only models the account has access to; an account serving none of them (rare)
+-    # falls back to curated so the picker still offers sane defaults.
++    # Curated order first, only models the account has access to; then newly released live
++    # chat/reasoning models returned by /v1/models.
+     discovered = [m for m in curated if m.lower() in live_lower]
++    seen = {m.lower() for m in discovered}
+     # Astra is intentionally absent from offline/static catalogs: the official API's
+     # account-scoped /models response is the only source that may advertise it.
+-    discovered.extend(m for m in live if is_astra_model(m))
++    for m in live:
++        low = m.lower()
++        if low not in seen and is_astra_model(m):
++            seen.add(low)
++            discovered.append(m)
++    for m in live:
++        low = m.lower()
++        if low not in seen and _openai_is_live_chat_model(m, live_lower):
++            seen.add(low)
++            discovered.append(m)
+     return discovered or curated or live
+ 
+ 
+diff --git a/plugins/model-providers/gemini/__init__.py b/plugins/model-providers/gemini/__init__.py
+index ad99a7b3f3..1d459defd4 100644
+--- a/plugins/model-providers/gemini/__init__.py
++++ b/plugins/model-providers/gemini/__init__.py
+@@ -1,17 +1,100 @@
+ """Google Gemini (AI Studio) provider profile.
+ 
+ Reports api_mode="chat_completions" but runs on GeminiNativeClient; this
+-profile carries auth/endpoint metadata and the thinking_config translation hook.
++profile carries auth/endpoint metadata, live native model discovery, and
++the thinking_config translation hook.
+ """
+ 
++import json
++import logging
++import re
++import urllib.request
+ from typing import Any
++from urllib.parse import urlparse
+ 
+ from providers import register_provider
+-from providers.base import ProviderProfile
++from providers.base import ProviderProfile, _profile_user_agent
++
++logger = logging.getLogger(__name__)
++
++_GEMINI_NON_CHAT_RE = re.compile(
++    r"(?i)(?:^|[/_.-])(?:"
++    r"embedding|imagen|veo|aqa|bison|gecko|tts|native-audio|audio"
++    r")(?:$|[/_.-])"
++)
+ 
+ 
+ class GeminiProfile(ProviderProfile):
+-    """Gemini — translate reasoning_config to thinking_config in extra_body."""
++    """Gemini — native /models discovery and thinking_config translation."""
++
++    def fetch_models(
++        self,
++        *,
++        api_key: str | None = None,
++        base_url: str | None = None,
++        timeout: float = 8.0,
++    ) -> list[str] | None:
++        """Fetch live Gemini chat models from the native v1beta endpoint via header auth."""
++        if not self.supports_model_listing:
++            return None
++        key = (api_key or "").strip()
++        if not key:
++            return None
++
++        effective_base = (base_url or self.base_url or "").strip().rstrip("/")
++        if not effective_base:
++            return None
++
++        parsed = urlparse(effective_base)
++        host = (parsed.hostname or "").lower()
++        path = (parsed.path or "").rstrip("/").lower()
++        if host != "generativelanguage.googleapis.com" or path.endswith("/openai"):
++            return super().fetch_models(api_key=key, base_url=effective_base, timeout=timeout)
++
++        from hermes_cli.chat_catalog import chat_catalog_ids
++        from hermes_cli.urllib_security import open_credentialed_url
++
++        url = f"{effective_base}/models?pageSize=100"
++        req = urllib.request.Request(url)
++        req.add_header("x-goog-api-key", key)
++        req.add_header("Accept", "application/json")
++        req.add_header("User-Agent", _profile_user_agent())
++        for k, v in self.default_headers.items():
++            req.add_header(k, v)
++
++        try:
++            with open_credentialed_url(req, timeout=timeout) as resp:
++                data = json.loads(resp.read().decode())
++        except Exception as exc:
++            logger.debug("fetch_models(%s): %s", self.name, exc)
++            return None
++
++        raw_models = data.get("models", []) if isinstance(data, dict) else []
++        if not isinstance(raw_models, list):
++            return None
++
++        candidates: list[dict[str, Any]] = []
++        seen: set[str] = set()
++        for entry in raw_models:
++            if not isinstance(entry, dict):
++                continue
++            methods = entry.get("supportedGenerationMethods")
++            if not isinstance(methods, list) or "generateContent" not in methods:
++                continue
++            raw_name = str(entry.get("name") or "").strip()
++            mid = raw_name[7:] if raw_name.startswith("models/") else raw_name
++            if not mid or _GEMINI_NON_CHAT_RE.search(mid):
++                continue
++            low = mid.lower()
++            if low in seen:
++                continue
++            seen.add(low)
++            item = dict(entry)
++            item["id"] = mid
++            candidates.append(item)
++
++        ids = chat_catalog_ids(candidates)
++        return ids or None
+ 
+     def build_extra_body(self, *, session_id: str | None = None, **context: Any) -> dict[str, Any]:
+         """Native: ``thinking_config``; OpenAI-compat /openai subpath:
+diff --git a/tests/hermes_cli/test_dynamic_model_discovery.py b/tests/hermes_cli/test_dynamic_model_discovery.py
+new file mode 100644
+index 0000000000..664b3a609a
+--- /dev/null
++++ b/tests/hermes_cli/test_dynamic_model_discovery.py
+@@ -0,0 +1,236 @@
++"""Tests for dynamic provider model discovery (OpenAI, Gemini native, OpenRouter)."""
++
++from __future__ import annotations
++
++import json
++from unittest.mock import patch
++
++import hermes_cli.models as models_mod
++from hermes_cli.models import _openai_catalog, fetch_openrouter_models
++
++
++class _FakeResp:
++    def __init__(self, payload: dict):
++        self._raw = json.dumps(payload).encode("utf-8")
++        self.headers = {}
++
++    def __enter__(self):
++        return self
++
++    def __exit__(self, exc_type, exc, tb):
++        return False
++
++    def read(self):
++        return self._raw
++
++
++class TestOpenAIDynamicDiscovery:
++    def test_appends_new_live_chat_models_and_filters_non_chat_and_dated_snapshots(self, monkeypatch):
++        monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test-key")
++        monkeypatch.setattr(models_mod, "_PROVIDER_MODELS", {"openai": ["gpt-4.1", "o3", "gpt-unavailable"]})
++
++        live_ids = [
++            "gpt-4.1",
++            "gpt-4.1-2025-04-14",
++            "o3",
++            "gpt-5.4",
++            "gpt-5.5",
++            "gpt-5.5-2026-09-01",
++            "o5",
++            "gpt-4-0613",
++            "gpt-4",
++            "gpt-3.5-turbo",
++            "gpt-3.5-turbo-0125",
++            "gpt-6-2026-11-01",  # base alias absent -> keep dated release
++            "text-embedding-3-large",
++            "whisper-1",
++            "tts-1-hd",
++            "dall-e-3",
++            "gpt-image-1",
++            "chatgpt-image-latest",
++            "sora-2",
++            "omni-moderation-latest",
++            "babbage-002",
++            "davinci-002",
++            "curie-001",
++            "ada-002",
++            "gpt-4o-realtime-preview",
++            "gpt-4o-transcribe",
++            "gpt-4o-audio-preview",
++            "gpt-4o-search-preview",
++        ]
++
++        with (
++            patch("hermes_cli.models._openai_discovery_base_url", return_value="https://api.openai.com/v1"),
++            patch("hermes_cli.models.fetch_api_models", return_value=live_ids) as fetch_mock,
++        ):
++            got = _openai_catalog("openai", force_refresh=True)
++
++        assert fetch_mock.call_count == 1
++        assert got is not None
++        # Curated accessible models stay first in curated order; inaccessible curated model is omitted.
++        assert got[:2] == ["gpt-4.1", "o3"]
++        assert "gpt-unavailable" not in got
++        # Newly released live chat/reasoning models are discovered automatically.
++        for expected in ("gpt-5.4", "gpt-5.5", "o5", "gpt-4", "gpt-3.5-turbo", "gpt-6-2026-11-01"):
++            assert expected in got
++        # Dated snapshots with base alias present are omitted.
++        for redundant in ("gpt-4.1-2025-04-14", "gpt-5.5-2026-09-01", "gpt-4-0613", "gpt-3.5-turbo-0125"):
++            assert redundant not in got
++        # Non-chat entries are excluded.
++        for non_chat in (
++            "text-embedding-3-large",
++            "whisper-1",
++            "tts-1-hd",
++            "dall-e-3",
++            "gpt-image-1",
++            "chatgpt-image-latest",
++            "sora-2",
++            "omni-moderation-latest",
++            "babbage-002",
++            "davinci-002",
++            "curie-001",
++            "ada-002",
++            "gpt-4o-realtime-preview",
++            "gpt-4o-transcribe",
++            "gpt-4o-audio-preview",
++            "gpt-4o-search-preview",
++        ):
++            assert non_chat not in got
++
++
++class TestGeminiNativeDiscovery:
++    def _profile(self):
++        from providers import get_provider_profile
++
++        prof = get_provider_profile("gemini")
++        assert prof is not None
++        return prof
++
++    def test_no_key_makes_zero_network_calls(self):
++        prof = self._profile()
++        with patch("hermes_cli.urllib_security.open_credentialed_url") as opener:
++            assert prof.fetch_models(api_key=None) is None
++            assert prof.fetch_models(api_key="   ") is None
++        assert opener.call_count == 0
++
++    def test_native_v1beta_uses_header_auth_and_filters_models(self):
++        prof = self._profile()
++        seen_reqs = []
++
++        payload = {
++            "models": [
++                {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent", "countTokens"]},
++                {"name": "models/gemini-3.6-flash", "supportedGenerationMethods": ["generateContent"]},
++                {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
++                {"name": "models/gemini-embedding-exp", "supportedGenerationMethods": ["generateContent"]},
++                {"name": "models/imagen-3.0-generate-002", "supportedGenerationMethods": ["generateContent"]},
++                {"name": "models/veo-2.0-generate-001", "supportedGenerationMethods": ["generateContent"]},
++                {"name": "models/aqa", "supportedGenerationMethods": ["generateContent"]},
++                {"name": "models/chat-bison-001", "supportedGenerationMethods": ["generateContent"]},
++                {"name": "models/embedding-gecko-001", "supportedGenerationMethods": ["generateContent"]},
++                {"name": "models/gemini-2.5-flash-preview-tts", "supportedGenerationMethods": ["generateContent"]},
++                {"name": "models/gemini-2.5-flash-native-audio", "supportedGenerationMethods": ["generateContent"]},
++                {"name": "models/gemini-2.5-flash-image-preview", "supportedGenerationMethods": ["generateContent"]},
++            ]
++        }
++
++        def fake_open(req, *, timeout=8.0, **kw):
++            seen_reqs.append(req)
++            return _FakeResp(payload)
++
++        with patch("hermes_cli.urllib_security.open_credentialed_url", side_effect=fake_open):
++            got = prof.fetch_models(api_key="AIzaTestKeyOnlyInHeader")
++
++        assert got == ["gemini-2.5-pro", "gemini-3.6-flash"]
++        assert len(seen_reqs) == 1
++        req = seen_reqs[0]
++        assert req.full_url == "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
++        assert "AIzaTestKeyOnlyInHeader" not in req.full_url
++        assert req.get_header("X-goog-api-key") == "AIzaTestKeyOnlyInHeader"
++
++    def test_openai_compat_or_custom_host_delegates_to_super(self):
++        prof = self._profile()
++        from providers.base import ProviderProfile
++
++        with patch.object(ProviderProfile, "fetch_models", return_value=["proxy-gemini"]) as super_fetch:
++            got_compat = prof.fetch_models(
++                api_key="test-key",
++                base_url="https://generativelanguage.googleapis.com/v1beta/openai",
++            )
++            got_proxy = prof.fetch_models(
++                api_key="test-key",
++                base_url="https://proxy.example.com/v1",
++            )
++
++        assert got_compat == ["proxy-gemini"]
++        assert got_proxy == ["proxy-gemini"]
++        assert super_fetch.call_count == 2
++
++
++class TestOpenRouterDynamicDiscovery:
++    def test_appends_newest_live_tool_models_with_250_cap(self, monkeypatch):
++        monkeypatch.setattr(
++            models_mod,
++            "OPENROUTER_MODELS",
++            [("curated/first", ""), ("curated/second", "")],
++        )
++        monkeypatch.setattr(models_mod, "_openrouter_catalog_cache", None)
++
++        items = [
++            {
++                "id": "curated/first",
++                "created": 1000,
++                "pricing": {"prompt": "0.001", "completion": "0.002"},
++                "supported_parameters": ["tools"],
++            },
++            {
++                "id": "curated/second",
++                "created": 900,
++                "pricing": {"prompt": "0", "completion": "0"},
++                "supported_parameters": ["tools"],
++            },
++            {
++                "id": "vendor/no-tools",
++                "created": 999999,
++                "pricing": {"prompt": "0.001", "completion": "0.002"},
++                "supported_parameters": ["temperature"],
++            },
++            {
++                "id": "vendor/flux-image-gen",
++                "created": 999998,
++                "pricing": {"prompt": "0.001", "completion": "0.002"},
++                "supported_parameters": ["tools"],
++                "architecture": {"output_modalities": ["image"]},
++            },
++        ]
++        # Add 260 extra live tool-calling models with distinct timestamps to verify newest-first + 250 cap.
++        for i in range(260):
++            items.append(
++                {
++                    "id": f"vendor/model-{i:03d}",
++                    "created": 2000 + i,
++                    "pricing": {"prompt": "0.001", "completion": "0.002"},
++                    "supported_parameters": ["tools"],
++                }
++            )
++
++        with (
++            patch("hermes_cli.model_catalog.get_curated_openrouter_models", return_value=[]),
++            patch("hermes_cli.models._urlopen_model_catalog_request", return_value=_FakeResp({"data": items})) as opener,
++            patch("hermes_cli.models._write_openrouter_catalog_disk"),
++        ):
++            models = fetch_openrouter_models(force_refresh=True)
++
++        assert opener.call_count == 1
++        ids = [mid for mid, _ in models]
++        # Curated favorites stay at the top in exact curated order.
++        assert ids[:2] == ["curated/first", "curated/second"]
++        # Non-tool and generation models are skipped.
++        assert "vendor/no-tools" not in ids
++        assert "vendor/flux-image-gen" not in ids
++        # Total = 2 curated + 250 extra cap = 252, newest live release immediately after curated.
++        assert len(ids) == 252
++        assert ids[2] == "vendor/model-259"
++        assert ids[-1] == "vendor/model-010"
++        assert "vendor/model-009" not in ids
