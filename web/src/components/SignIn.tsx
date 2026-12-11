@@ -16,6 +16,7 @@ import { toast } from '../store'
 import { Sheet } from './Screens'
 import { Spinner } from './Spinner'
 import { modelsChanged } from '../modelcache'
+import { clearProviderUsageCache } from '../provider-usage'
 
 /** One credential in a provider's pool, as Hermes lists it (redacted: a preview, never the token). */
 export interface PoolEntry {
@@ -63,6 +64,7 @@ export function withPoolStatus<P extends { id: string; status?: Status }>(provid
 export function afterSignIn(): void {
   void loadDefaultModel(true)
   modelsChanged()
+  clearProviderUsageCache()
   void rpc('model.options', { refresh: true }).catch(() => {})
 }
 

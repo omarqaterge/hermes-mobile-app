@@ -2,7 +2,7 @@
 
 **State:** In progress on `redesign` (updated 2026-11-29). All 3 open `redesign` follow-up PRs (`#241`–`#243`) and all 7 quick/contained non-phone backlog items are merged into `redesign` (`#244`–`#263`); remaining non-phone work consists of the larger web/plugin features below.
 
-**Next:** Work through the larger web/plugin features (provider usage/quota & loading bars, backup import from Settings, APK reinstall settings mirror, app language/translations, Hermes Desktop parity audit) or phone-verify `redesign` once a device is available.
+**Next:** Work through the remaining larger web/plugin features (backup import from Settings, APK reinstall settings mirror, app language/translations, Hermes Desktop parity audit) or phone-verify `redesign` once a device is available.
 
 **Needs a real phone:** Trying the `redesign` build on a phone (gate for merging `redesign` into `main`), Live mode continuous STT + redesigned screen, notification reading/summarization, on-device LLM, Cactus STT, Clicky-style overlay, phone screenshots for the README, and confirming the 8 already-built items listed under "Built, awaiting phone confirmation".
 
@@ -73,7 +73,7 @@
 - [x] **Animation story:** documented the cohesive motion narrative across Web (`motion.css`, `agent-motion.css`, `motion.ts`, `agentmotion.ts`) and native Android (`IslandMotion.java`) in `docs/design/animation-story.md` and linked it from `README.md`.
 
 ### Medium / larger features (web & plugin work, final check on device)
-- [ ] **Provider usage, quota & loading bars:** surface remaining quota and subscription/API consumption bars per provider and account.
+- [x] **Provider usage, quota & loading bars:** surface remaining quota and subscription/API consumption bars per provider and account (on-demand plugin endpoint with sanitization and 60 s cache, `ContextSheet` Account quota + *All providers* link to Settings → Models, `ModelSheet` compact preview, Settings → Models connected rows inline bars, `ProviderSheet` quota card, and `KeyPoolSection` per-account bars).
 - [ ] **Import a Hermux backup from Settings:** add backup import UI and restore path (backup currently only runs during uninstall).
 - [ ] **Survive APK reinstall without in-app uninstall:** mirror app-only settings (theme, voice, preferences) into Termux and restore them on first start after reinstall (chats, memory, skills, keys already survive).
 - [ ] **App language setting & translations:** add an i18n framework, language picker, and initial translations.

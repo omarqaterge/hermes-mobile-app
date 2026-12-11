@@ -49,6 +49,7 @@ import { Icon, type IconName } from './icons'
 import { recheckModel, useModelReady } from '../model-ready'
 import { takeSettingsStart } from '../settings-open'
 import { modelsChanged } from '../modelcache'
+import { clearProviderUsageCache } from '../provider-usage'
 import { BotTag } from './BotTag'
 import { AboutThis } from './AboutThis'
 import { toastNewChats } from '../newchats'
@@ -362,6 +363,7 @@ function KeySheet({ scope, keyName, row, onClose, onSaved }: { scope: string; ke
     setBusy(false)
     if (ok) {
       modelsChanged() // a provider key: the chat's model picker fetches its live list again
+      clearProviderUsageCache()
       toastNewChats(what === 'save' ? `${key} saved${effectiveAll ? ' for all bots' : ''}` : `${key} removed${effectiveAll ? ' from all bots' : ''}`)
       onSaved()
       onClose()
