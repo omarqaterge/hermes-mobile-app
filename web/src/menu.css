@@ -272,3 +272,14 @@ html[data-glass='off'] .picker-card .picker-opt + .picker-opt,
 .details .set-sub .mono {
   overflow-wrap: anywhere;
 }
+
+[dir='rtl'] .menu-head {
+  padding: 2px 2px 0 0;
+}
+[dir='rtl'] .menu-row {
+  text-align: right;
+}
+[dir='rtl'] .menu-action-count {
+  left: auto;
+  right: calc(100% - 6px);
+}

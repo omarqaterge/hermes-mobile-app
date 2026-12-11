@@ -2,6 +2,7 @@
 // twin of Desktop's Models / Keys / Config pages. All writes go through the dashboard REST API,
 // scoped with ?profile=, so Hermes validates and stores them exactly as Desktop would.
 import { savedTheme, setTheme, type Theme } from '../theme'
+import { LANG_OPTIONS, langNativeName, resolveLang, setLang, useLang, type LangChoice } from '../i18n'
 import { autoReadOn, loadVoices, saveTtsConfig, setAutoRead, testVoice, ttsAvailable, ttsConfig, useVoice, type TtsConfig } from '../voice'
 import { confirmDialog } from '../dialog'
 import { confirmLooseApprovals } from '../access-confirm'
@@ -24,7 +25,7 @@ import { askUnlock, lockAssist, lockAssistAvailable, lockView, setLockAssist } f
 import { Collapse, IconChip, Row, Section, SelectRow, Segmented, SliderRow, ToggleRow, type Option } from './ui'
 import { DefaultAccessRow } from './AutoAccess'
 import { accessSummary, approvalsModeNote, configApprovalsUpdate, isLooseApprovals, recheckApprovalsMode, useApprovalsMode } from '../approvals-mode'
-import { SETTINGS_PAGE_NAME, searchSettings, type SettingsEntry, type SettingsPageId } from '../settings-search'
+import { pageName, searchSettings, type SettingsEntry, type SettingsPageId } from '../settings-search'
 import { loadLiveSettings } from '../settings-live'
 import { setGlass, setMotionLevel, useGlass, useMotionLevel, type MotionLevel } from '../motion'
 import { setModelBarMode, useTray, type ModelBarMode } from '../tray'
@@ -113,6 +114,7 @@ export async function setProfileModel(profile: string, provider: string, model: 
 /** `noEffort` hides the reasoning pills (a fallback model has no reasoning level of its own here). */
 /** `allBots` (Settings → Models with several bots) adds the switch "Set one model for all bots" above the list. */
 export function ModelPicker({ profile, target, onPick, onClose, refresh, only, noEffort, allBots }: { profile: string; target: string; onPick: (provider: string, model: string, effort: string) => Promise<void>; onClose: () => void; refresh?: boolean; only?: string[]; noEffort?: boolean; allBots?: { on: boolean; onChange: (v: boolean) => void } }) {
+  const { t } = useLang()
   // The list shown last time, at once (Hermes takes seconds to build it on a phone); Hermes's answer replaces it.
   const [data, setData] = useState<ModelList | null>(() => keptFor(profile, only, refresh))
   const [err, setErr] = useState('')
@@ -194,7 +196,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
       .finally(() => setBusy(false))
   }
   return (
-    <Sheet title={`Model · ${target}`} onClose={onClose}>
+    <Sheet title={t('modelPicker.titleTarget', { target })} onClose={onClose}>
       {!noEffort && (
         <div className="effort-row">
           {REASONING_EFFORT_VALUES.map(e => (
@@ -210,21 +212,21 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
         </div>
       )}
       <div className="model-search-row">
-        <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+        <input className="search" placeholder={t('modelPicker.searchPlaceholder')} value={q} onChange={e => setQ(e.target.value)} />
         <button
           type="button"
           className="model-refresh-btn"
-          aria-label="Refresh models"
+          aria-label={t('modelPicker.refreshAria')}
           disabled={updating}
           onClick={() => again(true)}
         >
-          {updating ? 'Updating…' : 'Refresh'}
+          {updating ? t('common.updating') : t('common.refresh')}
         </button>
       </div>
       <div className="sheet-scroll">
         {err && !data && <LoadError error={err} onRetry={() => again(Boolean(refresh))} />}
-        {!data && !err && <div className="dim pad">Loading models…</div>}
-        {data && !providers.length && !q && <div className="dim pad">No connected providers. Connect one under Settings → Models → Add a provider.</div>}
+        {!data && !err && <div className="dim pad">{t('modelPicker.loading')}</div>}
+        {data && !providers.length && !q && <div className="dim pad">{t('modelPicker.noProviders')}</div>}
         {providers.map(p => {
           const vis = visibleModels(p.models, {
             searching: Boolean(q.trim()),
@@ -235,7 +237,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
             <div key={p.slug} className="picker-block">
               <div className="picker-group">
                 {p.name}
-                {p.free_tier ? <span className="tag">free</span> : null}
+                {p.free_tier ? <span className="tag">{t('modelPicker.free')}</span> : null}
               </div>
               {vis.models.map(m => {
                 const on = m === data?.model && p.slug === cur
@@ -263,7 +265,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
                     setExpanded(prev => ({ ...prev, [p.slug]: true }))
                   }}
                 >
-                  Show all {vis.total} models
+                  {t('modelPicker.showAll', { count: vis.total })}
                 </button>
               )}
             </div>
@@ -271,7 +273,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
         })}
         {typed && connected.length > 0 && (
           <div className="picker-block typed-group">
-            <div className="picker-group">Use “{typed}”</div>
+            <div className="picker-group">{t('modelPicker.useTyped', { typed })}</div>
             {connected.map(p => (
               <button key={p.slug} className="picker-opt" disabled={busy} aria-label={`Use ${typed} with ${p.name}`} onClick={() => pick(p.slug, typed, true)}>
                 <span className="set-text">
@@ -284,7 +286,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
         )}
         {data && !q && providers.length > 0 && (
           <div className="dim small pad model-foot">
-            Missing a model? Type its exact name in the search box to use it.
+            {t('modelPicker.missingHint')}
           </div>
         )}
       </div>
@@ -907,8 +909,6 @@ const THEMES: Array<{ id: Theme; label: string; bg: string; bar: string; user: s
   { id: 'light', label: 'Light', bg: '#ffffff', bar: '#ebe9e2', user: '#8c600e', dim: '#d6d3c8' },
   { id: 'system', label: 'System', bg: 'linear-gradient(135deg,#000000 50%,#ffffff 50%)', bar: '#8a8a8a', user: '#c48f1c', dim: '#777777' }
 ]
-const THEME_NAME: Record<Theme, string> = { default: 'Default', oled: 'OLED black', light: 'Light', system: 'System' }
-
 const MOTION_OPTIONS: Array<{ value: MotionLevel; label: string }> = [
   { value: 'full', label: 'Full' },
   { value: 'reduced', label: 'Reduced' },
@@ -933,6 +933,7 @@ const EFFECTS_FOOT = "Until you choose, Animations follows your phone: Off when 
 type TextSize = number | 'phone'
 
 function AppearancePage() {
+  const { choice: langChoice, t } = useLang()
   const scale = useStore(s => s.textScale)
   const [choice, setChoice] = useState<number | null>(savedTextChoice) // null: Phone default
   const phone = usePhoneTextScale()
@@ -943,39 +944,68 @@ function AppearancePage() {
   const motion = useMotionLevel()
   const modelBar = useTray().mode
   const [theme, setThemeState] = useState<Theme>(savedTheme)
+  const themeLabel = (id: Theme) =>
+    id === 'default'
+      ? t('settings.appearance.themeDefault')
+      : id === 'oled'
+        ? t('settings.appearance.themeOled')
+        : id === 'light'
+          ? t('settings.appearance.themeLight')
+          : t('settings.appearance.themeSystem')
+  const langOptions: Option[] = LANG_OPTIONS.map(o =>
+    o.value === 'system'
+      ? {
+          value: 'system',
+          label: t('settings.lang.followPhone'),
+          sub: langNativeName(resolveLang('system'))
+        }
+      : {
+          value: o.value,
+          label: o.nativeLabel,
+          sub: o.englishLabel !== o.nativeLabel ? o.englishLabel : undefined
+        }
+  )
+  const motionOptions: Array<{ value: MotionLevel; label: string }> = MOTION_OPTIONS.map(o => ({
+    value: o.value,
+    label: o.value === 'full' ? t('settings.appearance.motionFull') : o.value === 'reduced' ? t('settings.appearance.motionReduced') : t('settings.appearance.motionOff')
+  }))
+  const modelBarOptions: Array<{ value: ModelBarMode; label: string }> = MODEL_BAR_OPTIONS.map(o => ({
+    value: o.value,
+    label: o.value === 'tucked' ? t('settings.appearance.modelBarTucked') : t('settings.appearance.modelBarOpen')
+  }))
   return (
     <>
-      <Section title="Theme" footer="System follows your phone: OLED black when it is in dark mode, Light when it is not.">
+      <Section title={t('settings.appearance.theme')} footer={t('settings.appearance.themeFooter')}>
         <div className="theme-grid">
-          {THEMES.map(t => (
+          {THEMES.map(th => (
             <button
-              key={t.id}
-              className={`theme-card${theme === t.id ? ' on' : ''}`}
-              aria-pressed={theme === t.id}
+              key={th.id}
+              className={`theme-card${theme === th.id ? ' on' : ''}`}
+              aria-pressed={theme === th.id}
               onClick={() => {
                 haptic()
-                setThemeState(t.id)
-                setTheme(t.id)
+                setThemeState(th.id)
+                setTheme(th.id)
               }}
             >
-              <div className="theme-prev" style={{ background: t.bg }}>
-                <i className="a" style={{ background: t.bar }} />
-                <i className="b" style={{ background: t.user }} />
-                <i className="c" style={{ background: t.dim }} />
+              <div className="theme-prev" style={{ background: th.bg }}>
+                <i className="a" style={{ background: th.bar }} />
+                <i className="b" style={{ background: th.user }} />
+                <i className="c" style={{ background: th.dim }} />
               </div>
               <div className="theme-name">
-                {t.label}
-                {theme === t.id && <span className="tick"><Icon n="check" /></span>}
+                {themeLabel(th.id)}
+                {theme === th.id && <span className="tick"><Icon n="check" /></span>}
               </div>
             </button>
           ))}
         </div>
       </Section>
-      <Section title="Text size" footer={`Phone default follows your phone’s font size (${Math.round(phone * 100)}% here).`}>
-        <div className="size-preview">The quick brown fox jumps over the lazy dog.</div>
+      <Section title={t('settings.appearance.textSize')} footer={`Phone default follows your phone’s font size (${Math.round(phone * 100)}% here).`}>
+        <div className="size-preview">{t('settings.appearance.textSizePreview')}</div>
         <Segmented<TextSize>
           className="seg-text"
-          options={[{ value: 'phone' as TextSize, label: 'Phone default' }, ...TEXT_SIZES.map(v => ({ value: v as TextSize, label: `${Math.round(v * 100)}%` }))]}
+          options={[{ value: 'phone' as TextSize, label: t('settings.appearance.phoneDefault') }, ...TEXT_SIZES.map(v => ({ value: v as TextSize, label: `${Math.round(v * 100)}%` }))]}
           value={choice == null ? 'phone' : (TEXT_SIZES.find(v => Math.abs(v - scale) < 0.01) ?? 1)}
           onChange={v => {
             const picked = v === 'phone' ? null : v
@@ -984,24 +1014,35 @@ function AppearancePage() {
           }}
         />
       </Section>
-      <Section title="Effects" footer={EFFECTS_FOOT}>
-        <ToggleRow icon="sparkles" tone="purple" title="Glass effects" sub="Bars and sheets let the chat show through" on={glass} onChange={setGlass} />
+      <Section title={t('settings.appearance.language')} footer={t('settings.appearance.languageFooter')}>
+        <SelectRow
+          icon="globe"
+          tone="blue"
+          title={t('settings.appearance.language')}
+          sub={langChoice === 'system' ? t('settings.lang.followPhoneValue', { lang: langNativeName(resolveLang('system')) }) : undefined}
+          options={langOptions}
+          value={langChoice}
+          onChange={v => setLang(v as LangChoice)}
+        />
+      </Section>
+      <Section title={t('settings.section.effects')} footer={EFFECTS_FOOT}>
+        <ToggleRow icon="sparkles" tone="purple" title={t('settings.appearance.glassEffects')} sub={t('settings.appearance.glassEffectsSub')} on={glass} onChange={setGlass} />
         <div className="set-row static">
           <span className="set-text">
-            <span className="set-title">Animations</span>
+            <span className="set-title">{t('settings.appearance.animations')}</span>
             <span className="set-sub">{MOTION_SUB[motion]}</span>
           </span>
         </div>
-        <Segmented options={MOTION_OPTIONS} value={motion} onChange={setMotionLevel} />
+        <Segmented options={motionOptions} value={motion} onChange={setMotionLevel} />
       </Section>
-      <Section title="Chat screen" footer={MODEL_BAR_FOOT}>
+      <Section title={t('settings.section.chatScreen')} footer={MODEL_BAR_FOOT}>
         <div className="set-row static">
           <span className="set-text">
-            <span className="set-title">Model bar</span>
+            <span className="set-title">{t('settings.appearance.modelBar')}</span>
             <span className="set-sub">{MODEL_BAR_SUB[modelBar]}</span>
           </span>
         </div>
-        <Segmented options={MODEL_BAR_OPTIONS} value={modelBar} onChange={setModelBarMode} />
+        <Segmented options={modelBarOptions} value={modelBar} onChange={setModelBarMode} />
       </Section>
     </>
   )
@@ -1010,7 +1051,6 @@ function AppearancePage() {
 // ── screen: the main page (attention cards, two sections of rows), each row opening its own page ─
 
 type Page = SettingsPageId
-const PAGE_TITLE: Record<Page, string> = SETTINGS_PAGE_NAME
 /** Where Back goes from a page (every other page goes back to the main page). */
 const PARENT: Partial<Record<Page, Page>> = { stt: 'voice', add: 'models', keys: 'models', memory: 'hermes', config: 'hermes' }
 /** The pages that apply to one bot (`scope`): with several bots their top bar names it (BotTag). */
@@ -1074,30 +1114,39 @@ function AttentionCards({ go }: { go: (p: Page) => void }) {
 }
 
 function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => void }) {
+  const { locale, t } = useLang()
   const [q, setQ] = useState('')
   // The names from the running Hermes (connectors, providers, config options, skills, bots) load when a search starts.
   const [liveN, setLiveN] = useState(0)
   const searching = q.trim() !== ''
   useEffect(() => (searching ? loadLiveSettings(() => setLiveN(n => n + 1)) : undefined), [searching])
-  const hits = useMemo(() => searchSettings(q), [q, liveN])
+  const hits = useMemo(() => searchSettings(q), [q, liveN, locale])
   const model = useStore(s => s.defaultModel || s.profiles.find(p => p.name === s.profile)?.model || '')
   const [theme] = useState<Theme>(savedTheme)
   const [access] = useState<Access>(defaultAccess)
   const hermesMode = useApprovalsMode({ fresh: true })
   const notify = useNotifyState()
+  const themeName =
+    theme === 'default'
+      ? t('settings.appearance.themeDefault')
+      : theme === 'oled'
+        ? t('settings.appearance.themeOled')
+        : theme === 'light'
+          ? t('settings.appearance.themeLight')
+          : t('settings.appearance.themeSystem')
   const search = (
     <label className="set-search">
       <span aria-hidden="true"><Icon n="search" /></span>
-      <input placeholder="Search settings" aria-label="Search settings" value={q} autoCapitalize="off" autoCorrect="off" onChange={e => setQ(e.target.value)} />
-      {q && <button className="set-search-clear" aria-label="Clear search" onClick={() => setQ('')}><Icon n="close" /></button>}
+      <input placeholder={t('settings.searchPlaceholder')} aria-label={t('settings.searchPlaceholder')} value={q} autoCapitalize="off" autoCorrect="off" onChange={e => setQ(e.target.value)} />
+      {q && <button className="set-search-clear" aria-label={t('settings.clearSearch')} onClick={() => setQ('')}><Icon n="close" /></button>}
     </label>
   )
   if (q.trim()) {
     return (
       <>
         {search}
-        <Section title={hits.length ? `Results · ${hits.length}` : undefined}>
-          {hits.length ? hits.map(h => <Row key={`${h.page}/${h.where}/${h.title}`} title={h.title} sub={<>{h.where}{h.sub ? ` · ${h.sub}` : ''}</>} chevron onClick={() => pick(h)} />) : <div className="dim pad">No settings match “{q.trim()}”</div>}
+        <Section title={hits.length ? t('settings.results', { count: hits.length }) : undefined}>
+          {hits.length ? hits.map(h => <Row key={`${h.page}/${h.where}/${h.title}`} title={h.title} sub={<>{h.where}{h.sub ? ` · ${h.sub}` : ''}</>} chevron onClick={() => pick(h)} />) : <div className="dim pad">{t('settings.noResults', { query: q.trim() })}</div>}
         </Section>
       </>
     )
@@ -1106,17 +1155,17 @@ function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => 
     <div className="set-main">
       {search}
       <AttentionCards go={go} />
-      <Section title="Hermux">
-        <Row icon="sparkles" tone="blue" title="Models" value={model || 'None yet'} chevron onClick={() => go('models')} />
-        <Row icon="plug" tone="teal" title="Connectors" sub="Mail, web search, apps and services" chevron onClick={() => go('connectors')} />
-        <Row icon="sliders" tone="purple" title="Behaviour" sub="Memory, long chats, limits, sub-agents" chevron onClick={() => go('hermes')} />
-        <Row icon="shield" tone="green" title="Access & privacy" value={accessSummary(access, hermesMode) || undefined} chevron onClick={() => go('access')} />
+      <Section title={t('settings.section.hermux')}>
+        <Row icon="sparkles" tone="blue" title={t('settings.page.models')} value={model || t('settings.hub.noneYet')} chevron onClick={() => go('models')} />
+        <Row icon="plug" tone="teal" title={t('settings.page.connectors')} sub={t('settings.hub.connectorsSub')} chevron onClick={() => go('connectors')} />
+        <Row icon="sliders" tone="purple" title={t('settings.page.hermes')} sub={t('settings.hub.behaviourSub')} chevron onClick={() => go('hermes')} />
+        <Row icon="shield" tone="green" title={t('settings.page.access')} value={accessSummary(access, hermesMode) || undefined} chevron onClick={() => go('access')} />
       </Section>
-      <Section title="This app">
-        <Row icon="palette" tone="purple" title="Appearance" value={THEME_NAME[theme]} chevron onClick={() => go('appearance')} />
-        <Row icon="speaker" tone="teal" title="Voice" sub="Read aloud, dictation, Live mode" chevron onClick={() => go('voice')} />
-        <Row icon="bell" tone="blue" title="Notifications" value={notifyChoicesAvailable() ? notifySummary(notify) : undefined} chevron onClick={() => go('notifications')} />
-        <Row icon="info" tone="gray" title="About & help" value={appVersion()} chevron onClick={() => go('about')} />
+      <Section title={t('settings.section.thisApp')}>
+        <Row icon="palette" tone="purple" title={t('settings.page.appearance')} value={themeName} chevron onClick={() => go('appearance')} />
+        <Row icon="speaker" tone="teal" title={t('settings.page.voice')} sub={t('settings.hub.voiceSub')} chevron onClick={() => go('voice')} />
+        <Row icon="bell" tone="blue" title={t('settings.page.notifications')} value={notifyChoicesAvailable() ? notifySummary(notify) : undefined} chevron onClick={() => go('notifications')} />
+        <Row icon="info" tone="gray" title={t('settings.page.about')} value={appVersion()} chevron onClick={() => go('about')} />
       </Section>
     </div>
   )
@@ -1239,30 +1288,31 @@ function AccessPage({ openApprovalsMode }: { openApprovalsMode: () => void }) {
 
 /** About & help: updates, help, versions, the developer rows, backup and Uninstall last. */
 function AboutPage() {
+  const { t } = useLang()
   const conn = useStore(s => s.conn)
   const bootLine = useBootSummary()
   // The open chat knows the version; without one, the health check (/api/status) does.
   const hermesVersion = useStore(s => s.active?.info?.version || s.health?.version || '')
-  const connLabel = conn === 'open' ? 'Connected' : conn === 'connecting' ? 'Connecting…' : 'Offline'
+  const connLabel = conn === 'open' ? t('settings.connection.connected') : conn === 'connecting' ? t('settings.connection.connecting') : t('settings.connection.offline')
   return (
     <>
-      <Section title="Updates">
-        <Row title="App" value={appVersion()} />
+      <Section title={t('settings.section.updates')}>
+        <Row title={t('settings.about.app')} value={appVersion()} />
         <UpdateRow />
         <WhatsNewRow />
       </Section>
-      <Section title="Help">
+      <Section title={t('settings.section.help')}>
         <ReportRow />
-        <Row icon="check" tone="teal" title="Setup check" sub="Permissions, background running, the plugin" chevron onClick={() => setState({ screen: 'setup' })} />
-        <Row icon="signal" tone="green" title="Status" value={connLabel} chevron onClick={() => setState({ sheet: 'status' })} />
-        <Row icon="refresh" tone="blue" title="Reconnect / start Hermux" onClick={() => { reconnectNow(); toast('Reconnecting…') }} />
+        <Row icon="check" tone="teal" title={t('settings.connection.setupCheck')} sub={t('settings.connection.setupCheckSub')} chevron onClick={() => setState({ screen: 'setup' })} />
+        <Row icon="signal" tone="green" title={t('settings.connection.status')} value={connLabel} chevron onClick={() => setState({ sheet: 'status' })} />
+        <Row icon="refresh" tone="blue" title={t('settings.connection.reconnect')} onClick={() => { reconnectNow(); toast(t('settings.connection.reconnecting')) }} />
       </Section>
-      <Section title="Versions">
+      <Section title={t('settings.section.versions')}>
         <HermesRow version={hermesVersion ? `v${String(hermesVersion).replace(/^v/, '')}` : '—'} />
         <PluginRow />
       </Section>
-      <Section title="Developer">
-        <Row title="Last start-up" sub={bootLine || 'Not measured yet'} />
+      <Section title={t('settings.section.developer')}>
+        <Row title={t('settings.about.lastStartup')} sub={bootLine || t('settings.about.notMeasured')} />
         <RemoteDebugRow />
       </Section>
       <BackupSection />
@@ -1436,12 +1486,13 @@ function BgAppsSection() {
 
 /** "Check for updates" / "Update to x.y.z": one tap downloads the newest release and opens the system installer. */
 function UpdateRow() {
+  const { t } = useLang()
   const u = useUpdate()
   useEffect(() => {
     void checkForUpdate()
   }, [])
   const busy = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'installing'
-  const title = u.phase === 'available' || u.phase === 'permission' ? `Update to ${u.latest}` : 'Check for updates'
+  const title = u.phase === 'available' || u.phase === 'permission' ? `Update to ${u.latest}` : t('settings.about.checkUpdates')
   const sub =
     u.phase === 'checking' ? 'Checking…'
     : u.phase === 'uptodate'
@@ -1471,6 +1522,7 @@ function UpdateRow() {
 
 /** The Hermux plugin inside Hermes, against this app's copy (plugin-sync.ts). Nothing outside the app. */
 function PluginRow() {
+  const { t } = useLang()
   const st = usePluginState()
   if (!st) return null
   const row = pluginRow(st)
@@ -1478,7 +1530,7 @@ function PluginRow() {
     <Row
       icon="puzzle"
       tone={row.tone}
-      title="Hermux plugin"
+      title={t('settings.about.hermuxPlugin')}
       value={row.value}
       sub={row.sub}
       disabled={!row.action}
@@ -1493,6 +1545,7 @@ function PluginRow() {
 
 /** "What's new" under the update row while a newer release is offered: opens the changelog of every version since this one. */
 function WhatsNewRow() {
+  const { t } = useLang()
   const u = useUpdate()
   const [open, setOpen] = useState(false)
   if (!u.notes.length || !isNewer(u.latest, appVersion())) return null
@@ -1500,9 +1553,9 @@ function WhatsNewRow() {
   const canUpdate = u.phase === 'available' || u.phase === 'permission'
   return (
     <>
-      <Row icon="note" tone="purple" title="What's new" sub={n === 1 ? `In ${u.latest}` : `${n} versions since yours (${appVersion()})`} chevron onClick={() => setOpen(true)} />
+      <Row icon="note" tone="purple" title={t('settings.about.whatsNew')} sub={n === 1 ? `In ${u.latest}` : `${n} versions since yours (${appVersion()})`} chevron onClick={() => setOpen(true)} />
       {open && (
-        <Sheet title="What's new" onClose={() => setOpen(false)}>
+        <Sheet title={t('settings.about.whatsNew')} onClose={() => setOpen(false)}>
           <div className="sheet-scroll whats-new">
             <WhatsNewSections notes={u.notes} />
           </div>
@@ -1521,6 +1574,7 @@ function WhatsNewRow() {
 
 /** The phone's Hermes: its version, and a warning when it is a different build than the one this app was made for. */
 function HermesRow({ version }: { version: string }) {
+  const { t } = useLang()
   const h = useHermesBuild()
   const app = useUpdate()
   useEffect(() => {
@@ -1528,10 +1582,11 @@ function HermesRow({ version }: { version: string }) {
   }, [])
   const mismatch = ['newer', 'older'].includes(compat(h.current))
   const sub = mismatch ? mismatchLine(app.phase === 'available' ? app.latest : null) : undefined
-  return <Row icon="health" tone={mismatch ? 'gold' : 'teal'} title="Hermes agent" value={version} sub={sub} />
+  return <Row icon="health" tone={mismatch ? 'gold' : 'teal'} title={t('settings.about.hermuxAgent')} value={version} sub={sub} />
 }
 
 export function SettingsScreen() {
+  useLang()
   const current = useStore(s => s.profile)
   const opened = useStore(s => s.screenProfile)
   const [start] = useState(takeSettingsStart) // opened on a page from elsewhere (the chat's model sheet, the empty chat, the Auto picker)
@@ -1590,7 +1645,7 @@ export function SettingsScreen() {
   const bump = () => setRotation(v => v + 1)
   return (
     <ScreenShell
-      title={PAGE_TITLE[page]}
+      title={pageName(page)}
       onBack={page === 'hub' ? undefined : back}
       actions={page === 'memory' ? <span className="lib-actions" ref={setSlot} /> : BOT_PAGES.has(page) ? <BotTag profile={scope} /> : undefined}
     >

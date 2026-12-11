@@ -11,6 +11,7 @@ import { Icon, type IconName } from './icons'
 import { Sheet } from './Screens'
 import { Row, Section } from './ui'
 import { openLibrary } from '../library'
+import { useLang } from '../i18n'
 
 // The side panel: a glass sheet that lies over the chat (8 px in from the left, top and bottom edges), or, on a wide
 // screen, the docked column. Top, pinned: the search field. Then, scrolling with the list: three rows (Scheduled,
@@ -25,6 +26,7 @@ function refreshPanelValues(): void {
 }
 
 export function Drawer() {
+  const { t } = useLang()
   const open = useStore(s => s.drawer)
   const profiles = useStore(s => s.profiles)
   const profile = useStore(s => s.profile)
@@ -75,11 +77,11 @@ export function Drawer() {
   return (
     <>
       <div className={`drawer-backdrop${open ? ' show' : ''}`} onClick={() => setState({ drawer: false })} />
-      <aside ref={aside} className={`drawer${open ? ' open' : ''}`} aria-label="Chats">
+      <aside ref={aside} className={`drawer${open ? ' open' : ''}`} aria-label={t('drawer.chats')}>
         <div className="drawer-top">
-          <input className="search" aria-label="Search chats" placeholder="Search chats" value={q} onChange={e => setQ(e.target.value)} />
+          <input className="search" aria-label={t('drawer.searchChats')} placeholder={t('drawer.searchChats')} value={q} onChange={e => setQ(e.target.value)} />
           {/* Only shown while the list is docked on a wide screen (styles.css): hides it, also from Settings and other pages. */}
-          <button className="icon-btn side-hide" aria-label="Hide the chat list" onClick={() => { haptic(); setSideHidden(true) }}>
+          <button className="icon-btn side-hide" aria-label={t('drawer.hideChatList')} onClick={() => { haptic(); setSideHidden(true) }}>
             <Icon n="panelClose" />
           </button>
         </div>
@@ -92,12 +94,12 @@ export function Drawer() {
             <span className="avatar sm" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
             <span className="bot-btn-name">{name}</span>
           </button>
-          <button className="icon-btn" aria-label="Settings" onClick={() => go('settings')}>
+          <button className="icon-btn" aria-label={t('drawer.navSettings')} onClick={() => go('settings')}>
             <Icon n="settings" />
           </button>
-          <button className="btn primary new-chat" aria-label="New chat" onClick={() => startDraft()}>
+          <button className="btn primary new-chat" aria-label={t('drawer.newChat')} onClick={() => startDraft()}>
             <Icon n="plus" />
-            <span className="new-chat-label">New chat</span>
+            <span className="new-chat-label">{t('drawer.newChat')}</span>
           </button>
         </div>
       </aside>
@@ -109,11 +111,12 @@ export function Drawer() {
 /** The three rows at the top of the scrolling area. The values arrive after the panel has opened; they are read here, so a
  *  value that lands re-renders these rows and not the chat list beside them. */
 function PanelRows({ go }: { go: (screen: Exclude<Screen, null>) => void }) {
+  const { t } = useLang()
   const values = usePanelValues()
   const rows: { icon: IconName; label: string; value?: string; onClick: () => void }[] = [
-    { icon: 'clock', label: 'Scheduled', value: values.scheduled, onClick: () => go('cron') },
-    { icon: 'sparkles', label: 'Skills', value: values.skills, onClick: () => go('skills') },
-    { icon: 'folder', label: 'Library', onClick: () => { haptic(); openLibrary(); setState({ drawer: false }) } }
+    { icon: 'clock', label: t('drawer.scheduled'), value: values.scheduled, onClick: () => go('cron') },
+    { icon: 'sparkles', label: t('drawer.skills'), value: values.skills, onClick: () => go('skills') },
+    { icon: 'folder', label: t('drawer.library'), onClick: () => { haptic(); openLibrary(); setState({ drawer: false }) } }
   ]
   return (
     <div className="panel-rows">
@@ -130,6 +133,7 @@ function PanelRows({ go }: { go: (screen: Exclude<Screen, null>) => void }) {
 
 /** The bots, the current one marked (a tap switches), then what this bot remembers and Manage bots. */
 function BotSheet({ onClose }: { onClose: () => void }) {
+  const { t } = useLang()
   const profiles = useStore(s => s.profiles)
   const profile = useStore(s => s.profile)
   const current = profiles.find(p => p.name === profile)
@@ -138,7 +142,7 @@ function BotSheet({ onClose }: { onClose: () => void }) {
     setState({ screen, screenProfile: null, drawer: false })
   }
   return (
-    <Sheet title="Bots" onClose={onClose}>
+    <Sheet title={t('drawer.navBots')} onClose={onClose}>
       <div className="sheet-scroll">
         <div className="bot-list">
           {profiles.map(p => (
@@ -163,7 +167,7 @@ function BotSheet({ onClose }: { onClose: () => void }) {
         </div>
         <Section>
           <Row icon="brain" tone="purple" title={`What ${botName(current, profile)} remembers`} chevron onClick={() => open('memory')} />
-          <Row icon="bot" tone="gold" title="Manage bots" chevron onClick={() => open('bots')} />
+          <Row icon="bot" tone="gold" title={t('drawer.manageBotsTitle')} chevron onClick={() => open('bots')} />
         </Section>
       </div>
     </Sheet>

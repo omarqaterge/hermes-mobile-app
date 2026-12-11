@@ -5,6 +5,7 @@ import { haptic } from './bridge'
 import { useBackHandler } from './backstack'
 import { useSheetDrag } from './components/useSheetDrag'
 import { iconOf, type IconName } from './components/icons'
+import { useLang } from './i18n'
 import { motionLevel } from './motion'
 
 interface Base {
@@ -51,6 +52,7 @@ export const promptDialog = (o: Base & { placeholder?: string; value?: string; m
 const LEAVE_MS = 240 // motion.css: --motion-base, the length of motion-sink
 
 function Dialog({ req }: { req: Req }) {
+  const { t } = useLang()
   const [text, setText] = useState(req.kind === 'prompt' ? req.value || '' : '')
   const [leaving, setLeaving] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -102,10 +104,10 @@ function Dialog({ req }: { req: Req }) {
         )}
         <div className="dialog-actions">
           <button className="btn" onClick={() => done(false)}>
-            {req.cancelLabel || 'Cancel'}
+            {req.cancelLabel || t('common.cancel')}
           </button>
           <button className={`btn ${req.danger ? 'danger-solid' : 'primary'}`} disabled={!ready} onClick={() => done(true)}>
-            {req.confirmLabel || (req.danger ? 'Delete' : 'OK')}
+            {req.confirmLabel || (req.danger ? t('common.delete') : t('common.ok'))}
           </button>
         </div>
       </div>

@@ -321,3 +321,38 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
   margin-bottom: 4px;
   overflow-wrap: anywhere;
 }
+
+/* RTL side panel: floats 8 px from the right edge (or docked on the right on wide screens). */
+[dir='rtl'] .drawer {
+  left: auto;
+  right: 8px;
+  transform: translateX(calc(100% + 44px));
+}
+[dir='rtl'] .drawer.open {
+  transform: none;
+}
+[dir='rtl'] .panel-row,
+[dir='rtl'] .bot-btn {
+  text-align: right;
+}
+[dir='rtl'] .panel-row-value {
+  text-align: left;
+}
+[dir='rtl'] .needs-dot {
+  margin-right: 0;
+  margin-left: 6px;
+}
+[dir='rtl'] .needs-dot.on-menu {
+  right: auto;
+  left: 6px;
+  margin: 0;
+}
+@media (min-width: 840px) {
+  html[dir='rtl']:not([data-side='hidden']) .drawer {
+    left: auto;
+    right: 0;
+    border-right: 0;
+    border-left: 1px solid var(--border);
+    transform: none;
+  }
+}

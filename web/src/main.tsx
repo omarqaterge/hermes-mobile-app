@@ -12,6 +12,7 @@ import './subagents-core.css' // sub-agents: what shows before their lazy bundle
 import './settings.css' // the Settings main page: one-line rows and the attention cards
 import './pages.css' // the inner pages: centred widths, 44 px targets, empty states, the bot tag, Light contrast
 import './agent-motion.css' // the animations that show the agent at work (agentmotion.ts)
+import { applyLang, savedLang } from './i18n'
 import { applyLook } from './motion'
 import { applyTheme, savedTheme } from './theme'
 import { bootMark } from './boot'
@@ -24,6 +25,7 @@ bootMark('script')
 startAppLog()
 startRemoteBlock() // tell the shell whether the chat on screen has read phone data (it starts every page load blocked)
 
+applyLang(savedLang())
 applyTheme(savedTheme())
 applyLook() // glass and motion level: the person's choice, else what the phone can carry (decided once, here)
 openFirstRun() // a fresh install starts in the setup flow, not in a chat waiting for a Hermes that isn't installed

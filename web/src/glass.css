@@ -65,6 +65,12 @@
   --glass-field: rgba(255, 255, 255, 0.7);
   --scrim: rgba(20, 18, 12, 0.35);
 }
+:root[dir='rtl']:not([data-oled]) {
+  --glass-highlight: radial-gradient(120% 90% at 90% -20%, rgba(255, 255, 255, 0.1), transparent 50%);
+}
+:root[dir='rtl'][data-theme='light'] {
+  --glass-highlight: radial-gradient(120% 90% at 90% -20%, rgba(255, 255, 255, 0.6), transparent 50%);
+}
 
 /* ── the material ──
    Two forms with the same look. Bars and sheets carry the blur on a layer under their content (`::before`), so the

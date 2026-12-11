@@ -21,6 +21,7 @@ import { BotTag } from './BotTag'
 import { jobPaused, jobRunning, lastFailed, lastRunWords, nextRunWords, type Job } from '../jobwords'
 import { refreshPanelValues } from '../panelvalues'
 import { jobEditSchedule, parseSchedule, scheduleMismatch, type ValidSchedule } from '../schedule'
+import { useLang } from '../i18n'
 
 // ── shared building blocks ──────────────────────────────────
 
@@ -29,6 +30,7 @@ import { jobEditSchedule, parseSchedule, scheduleMismatch, type ValidSchedule } 
 export const EmbeddedShell = createContext<{ slot: HTMLElement | null } | null>(null)
 
 export function ScreenShell({ title, actions, children, onBack, className }: { title: string; actions?: ReactNode; children: ReactNode; onBack?: () => void; className?: string }) {
+  const { t } = useLang()
   const embedded = useContext(EmbeddedShell)
   const titleId = useId()
   if (embedded) return <>{embedded.slot && actions ? createPortal(actions, embedded.slot) : null}{children}</>
@@ -37,7 +39,7 @@ export function ScreenShell({ title, actions, children, onBack, className }: { t
   return (
     <div className={className ? `screen ${className}` : 'screen'} role="region" aria-labelledby={titleId}>
       <header className="topbar">
-        <button className="back-btn" aria-label="Back" onClick={() => (onBack ? onBack() : closeScreen())}>
+        <button className="back-btn" aria-label={t('common.back')} onClick={() => (onBack ? onBack() : closeScreen())}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M14.5 5.5 8 12l6.5 6.5" />
           </svg>
@@ -107,6 +109,7 @@ function openSetupCheck() {
 }
 
 export function LoadError({ error, onRetry }: { error: string; onRetry?: () => void }) {
+  const { t } = useLang()
   // The dashboard didn't answer at all (api.ts): Setup check finds and fixes what stopped it.
   const unreachable = error.startsWith('Hermux unreachable')
   return (
@@ -116,7 +119,7 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
         {unreachable && (
           <>
             <button className="report-link" onClick={openSetupCheck}>
-              Setup check
+              {t('settings.connection.setupCheck')}
             </button>
             {' · '}
           </>
@@ -125,7 +128,7 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
       </span>
       {onRetry && (
         <button className="btn" onClick={onRetry}>
-          Try again
+          {t('common.tryAgain')}
         </button>
       )}
     </div>
@@ -135,8 +138,9 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
 /** A list's load state: the error, "Loading…", or when it is empty `emptyState` (an `EmptyState`, ui.tsx) or else the
  *  dim `emptyText`. */
 export function Status({ loading, error, empty, emptyText, emptyState, onRetry }: { loading: boolean; error: string; empty: boolean; emptyText: string; emptyState?: ReactNode; onRetry?: () => void }) {
+  const { t } = useLang()
   if (error) return <LoadError error={error} onRetry={onRetry} />
-  if (loading && empty) return <div className="dim pad">Loading…</div>
+  if (loading && empty) return <div className="dim pad">{t('common.loading')}</div>
   if (empty && emptyState) return <>{emptyState}</>
   if (empty && emptyText) return <div className="dim pad">{emptyText}</div>
   return null

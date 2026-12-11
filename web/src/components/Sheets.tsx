@@ -28,6 +28,7 @@ import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
 import { LOGIN_LIMIT_MS, cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, visibleModels, type ModelList } from '../modelcache'
 import { findProviderUsage } from '../provider-usage'
 import { ModelQuotaPreview, ProviderUsageCard, useProviderUsage } from './ProviderUsage'
+import { useLang } from '../i18n'
 
 function Shell({ title, children, onClose }: { title: string; children: React.ReactNode; onClose?: () => void }) {
   const close = onClose ?? (() => setState({ sheet: null }))
@@ -44,6 +45,7 @@ function Shell({ title, children, onClose }: { title: string; children: React.Re
 }
 
 export function ModelSheet() {
+  const { t } = useLang()
   const active = useStore(s => s.active)
   const profile = useStore(s => s.profile)
   // The list shown last time, at once (Hermes takes seconds to build it on a phone); Hermes's answer replaces it.
@@ -183,7 +185,7 @@ export function ModelSheet() {
     )
   }
   return (
-    <Shell title="Model">
+    <Shell title={t('modelPicker.title')}>
       <div className="effort-row">
         {REASONING_EFFORT_VALUES.map(e => (
           <button
@@ -200,24 +202,24 @@ export function ModelSheet() {
         ))}
       </div>
       <div className="model-search-row">
-        <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+        <input className="search" placeholder={t('modelPicker.searchPlaceholder')} value={q} onChange={e => setQ(e.target.value)} />
         <button
           type="button"
           className="model-refresh-btn"
-          aria-label="Refresh models"
+          aria-label={t('modelPicker.refreshAria')}
           disabled={updating}
           onClick={() => again(true)}
         >
-          {updating ? 'Updating…' : 'Refresh'}
+          {updating ? t('common.updating') : t('common.refresh')}
         </button>
       </div>
       <div className="sheet-scroll">
         {err && !data && <LoadError error={err} onRetry={() => again(false)} />}
-        {!data && !err && <div className="dim pad">Loading models…</div>}
+        {!data && !err && <div className="dim pad">{t('modelPicker.loading')}</div>}
         {quotaEntry && <ModelQuotaPreview entry={quotaEntry} />}
         {favRows.length > 0 && (
           <div className="group fav-group">
-            <div className="group-title">Favourites</div>
+            <div className="group-title">{t('modelPicker.favourites')}</div>
             {favRows.map(({ p, m }) => row(p, m, p.name))}
           </div>
         )}
@@ -232,7 +234,7 @@ export function ModelSheet() {
             <div key={p.slug} className="group">
               <div className="group-title">
                 {p.name}
-                {p.free_tier ? <span className="tag">free</span> : null}
+                {p.free_tier ? <span className="tag">{t('modelPicker.free')}</span> : null}
               </div>
               {vis.models.map(m => row(p, m))}
               {vis.truncated && (
@@ -244,7 +246,7 @@ export function ModelSheet() {
                     setExpanded(prev => ({ ...prev, [p.slug]: true }))
                   }}
                 >
-                  Show all {vis.total} models
+                  {t('modelPicker.showAll', { count: vis.total })}
                 </button>
               )}
             </div>
@@ -252,7 +254,7 @@ export function ModelSheet() {
         })}
         {typed && connected.length > 0 && (
           <div className="group typed-group">
-            <div className="group-title">Use “{typed}”</div>
+            <div className="group-title">{t('modelPicker.useTyped', { typed })}</div>
             {connected.map(p => (
               <div key={p.slug} className="row model-row">
                 <button className="model-pick" aria-label={`Use ${typed} with ${p.name}`} onClick={() => pick(p.slug, typed, true)}>
@@ -265,13 +267,13 @@ export function ModelSheet() {
         )}
         {data && !q && providers.length > 0 && (
           <div className="dim small pad model-foot">
-            Missing a model? Type its exact name in the search box to use it.
+            {t('modelPicker.missingHint')}
           </div>
         )}
         {/* Last row: Settings on Add a provider; Back there comes back to this chat (settings-open.ts). */}
         <button className="row model-add" onClick={() => { haptic(); openSettingsOn('add') }}>
           <Icon n="plus" />
-          <span>Add a provider</span>
+          <span>{t('modelPicker.addProvider')}</span>
         </button>
       </div>
     </Shell>
@@ -755,6 +757,7 @@ export function useCompress(onDone?: () => void): { busy: boolean; run: () => vo
 
 /** The chat's context window: how full it is, what Hermes reports about tokens, cost and cache, active provider quota, and a Compress button. */
 export function ContextSheet() {
+  const { t } = useLang()
   const ctx = useStore(s => s.active?.ctx)
   const usage = useStore(s => s.active?.usage)
   const running = useStore(s => s.active?.running ?? false)
@@ -770,38 +773,38 @@ export function ContextSheet() {
     openSettingsOn('models')
   }
   return (
-    <Shell title="Context window">
+    <Shell title={t('context.title')}>
       <div className="sheet-scroll">
         {ctx ? (
           <>
-            <div className="ctx-bar" role="img" aria-label={`${Math.round(pct)}% used`}>
+            <div className="ctx-bar" role="img" aria-label={t('context.usedPct', { pct: Math.round(pct) })}>
               <div className={`ctx-bar-fill ${pct >= 90 ? 'full' : pct >= 80 ? 'warn' : ''}`} style={{ width: `${pct}%` }} />
             </div>
-            <div className="ctx-figures">{Math.round(pct)}% used</div>
+            <div className="ctx-figures">{t('context.usedPct', { pct: Math.round(pct) })}</div>
             <div>
-              {ctx.used.toLocaleString()} of {ctx.max.toLocaleString()} tokens
+              {t('context.tokensOf', { used: ctx.used.toLocaleString(), max: ctx.max.toLocaleString() })}
             </div>
-            {usage?.context_estimated ? <div className="dim small">estimated by Hermux</div> : null}
+            {usage?.context_estimated ? <div className="dim small">{t('context.estimated')}</div> : null}
           </>
         ) : (
-          <div className="dim">Nothing to show yet.</div>
+          <div className="dim">{t('context.empty')}</div>
         )}
         {usage && (usage.input != null || usage.output != null) ? (
           <div className="ctx-row">
-            This chat so far: input {(usage.input ?? 0).toLocaleString()} · output {(usage.output ?? 0).toLocaleString()}
+            {t('context.soFar', { input: (usage.input ?? 0).toLocaleString(), output: (usage.output ?? 0).toLocaleString() })}
           </div>
         ) : null}
-        {usage?.cost_usd != null ? <div className="ctx-row">Cost: {fmtCost(usage.cost_usd)}</div> : null}
-        {usage?.cache_hit_pct != null ? <div className="ctx-row">Cache hits: {Math.round(usage.cache_hit_pct)}%</div> : null}
+        {usage?.cost_usd != null ? <div className="ctx-row">{t('context.cost', { cost: fmtCost(usage.cost_usd) })}</div> : null}
+        {usage?.cache_hit_pct != null ? <div className="ctx-row">{t('context.cacheHits', { pct: Math.round(usage.cache_hit_pct) })}</div> : null}
         <button className="btn block ctx-compress" disabled={running || busy || !ctx} onClick={run}>
-          {busy ? <Spinner small /> : 'Compress older turns'}
+          {busy ? <Spinner small /> : t('context.compressOlder')}
         </button>
-        {running ? <div className="dim small">Wait for the reply to finish</div> : null}
+        {running ? <div className="dim small">{t('context.waitFinish')}</div> : null}
         <div className="usage-section">
           <div className="usage-section-head">
-            <span className="usage-section-title">Account quota</span>
+            <span className="usage-section-title">{t('context.accountQuota')}</span>
             <button className="report-link small" onClick={openModels}>
-              All providers
+              {t('context.allProviders')}
             </button>
           </div>
           <ProviderUsageCard
@@ -810,7 +813,7 @@ export function ContextSheet() {
             refreshing={quota.refreshing}
             error={quota.error}
             onRefresh={quota.refresh}
-            emptyText="No quota data reported for this provider."
+            emptyText={t('context.noQuotaData')}
           />
         </div>
       </div>
