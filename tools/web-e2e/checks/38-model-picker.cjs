@@ -49,11 +49,12 @@ module.exports = async t => {
   check(plain() - plain1 === 1, `model picker: the plain read still runs on a re-open (${plain() - plain1})`)
   // Hermes's answer is what counts: its plain read (here without the live-only model) replaces the kept list.
   check((await pg.locator('.model-row', { hasText: 'mock-live' }).count()) === 0 && (await pg.locator('.model-row', { hasText: 'mock-sonnet' }).count()) >= 1, 'model picker: Hermes’s answer replaces the kept list')
-  // Refresh the list: asks for the live list now.
-  await pg.getByRole('button', { name: 'Refresh the list' }).click()
+  // Refresh: asks for the live list now, with no duplicate footer "Refresh the list" button.
+  check((await pg.getByRole('button', { name: 'Refresh the list' }).count()) === 0, 'model picker: no duplicate footer Refresh the list button')
+  await pg.getByRole('button', { name: 'Refresh models' }).click()
   for (let i = 0; i < 30 && live() === live1; i++) await sleep(100)
-  check(live() - live1 === 1, `model picker: Refresh the list asks for the live list (${live() - live1})`)
-  await pg.getByRole('button', { name: 'Refresh the list' }).waitFor({ timeout: 5000 }).then(() => check(true, 'model picker: Refresh the list comes back when the refresh is done'), () => check(false, 'model picker: Refresh the list comes back when the refresh is done'))
+  check(live() - live1 === 1, `model picker: Refresh asks for the live list (${live() - live1})`)
+  await pg.locator('.sheet .model-refresh-btn:not([disabled])').waitFor({ timeout: 5000 }).then(() => check(true, 'model picker: Refresh comes back when the refresh is done'), () => check(false, 'model picker: Refresh comes back when the refresh is done'))
   await close()
 
   // A sign-in or key change makes the next open ask for the live list again.
@@ -185,17 +186,22 @@ module.exports = async t => {
   check(live() - workLive0 === 1, `model picker: manual Refresh models still works while a reply is working (${live() - workLive0})`)
   await closeChatModelSheet()
 
-  // Settings ModelPicker (Settings → Models → New chats use): top Refresh button + 24-model cap + expansion + no nested blur.
+  // Settings ModelPicker (Settings → Models → New chats use): opens cleanly with top Refresh button, no duplicate
+  // footer "Refresh the list" button, 24-model cap + expansion + no nested blur.
   await dyn.getByRole('button', { name: /^Sessions/ }).click()
   await dyn.getByRole('button', { name: 'Settings', exact: true }).click()
   await settingsPage(dyn, 'Models')
   await settingsSection(dyn, /^New chats use$/).getByRole('button').first().click()
-  await dyn.locator('.sheet .sheet-title', { hasText: 'Model ·' }).waitFor({ timeout: 5000 })
+  await dyn.locator('.sheet .sheet-title', { hasText: 'Model ·' }).waitFor({ timeout: 5000 }).then(
+    () => check(true, 'settings model picker: New chats use row opens ModelPicker'),
+    () => check(false, 'settings model picker: New chats use row opens ModelPicker')
+  )
   await dyn.getByRole('button', { name: /^Show all 33 models$/ }).waitFor({ timeout: 5000 }).then(
     () => check(true, 'settings model picker: caps large provider list at 24'),
     () => check(false, 'settings model picker: caps large provider list at 24')
   )
   check((await dyn.locator('.sheet .picker-opt').count()) === 24, `settings model picker: renders 24 rows before expand (${await dyn.locator('.sheet .picker-opt').count()})`)
+  check((await dyn.getByRole('button', { name: 'Refresh the list' }).count()) === 0, 'settings model picker: no duplicate footer Refresh the list button')
   {
     const btnBackdrop = await dyn.locator('.sheet .model-refresh-btn').evaluate(el => getComputedStyle(el).backdropFilter || getComputedStyle(el).webkitBackdropFilter || 'none')
     check(btnBackdrop === 'none', `settings model picker: no nested backdrop-filter on .model-refresh-btn (${btnBackdrop})`)
@@ -204,6 +210,10 @@ module.exports = async t => {
   await dyn.getByRole('button', { name: 'Refresh models' }).click()
   for (let i = 0; i < 30 && httpLive() === setLive0; i++) await sleep(100)
   check(httpLive() - setLive0 === 1, `settings model picker: top Refresh models button triggers live refresh (${httpLive() - setLive0})`)
+  await dyn.locator('.sheet .model-refresh-btn:not([disabled])').waitFor({ timeout: 5000 }).then(
+    () => check(true, 'settings model picker: Refresh comes back when the refresh is done'),
+    () => check(false, 'settings model picker: Refresh comes back when the refresh is done')
+  )
   await dyn.getByRole('button', { name: /^Show all 33 models$/ }).click()
   check((await dyn.locator('.sheet .picker-opt').count()) === 33, `settings model picker: Show all expands to every model (${await dyn.locator('.sheet .picker-opt').count()})`)
 

@@ -590,7 +590,7 @@ phone shows, in the order a person meets them. Try each on the redesign build, t
 
 - [ ] Open a chat's model picker twice: the second open shows the list at once (no "Loading models…"), and the list
       matches the providers that are signed in on that profile.
-- [ ] "Refresh the list" shows "Updating the list…", then new models a provider added show up.
+- [ ] "Refresh" shows "Updating…", then new models a provider added show up.
 - [ ] Sign in to a provider (or save a key), then open the picker: its models are there after the refresh.
 - [ ] With a reply running in another chat, opening the picker no longer slows that reply.
 - [ ] Stop the dashboard (Hermes running without the plugin's dashboard): Settings → Model providers shows

@@ -5,15 +5,18 @@
 # A patch upstream already contains reads as "upstream" or "applied" and is skipped; one that no longer fits
 # stops `apply` with nothing changed. Restart the Hermes dashboard afterwards so the change is loaded.
 set -euo pipefail
+export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1
 cmd=${1:-status}
 dir=$(cd "${2:-$(dirname "$0")/../hermes/patches}" && pwd)
 cd "${HERMES_AGENT_DIR:-$HOME/.hermes/hermes-agent}"
 
 state() {
   # A patch taken from an upstream commit (its "From <sha>" line) is in once Hermes contains that commit.
+  # Check local object existence first so unknown commits (local patches) fail immediately from the pack index
+  # instead of walking history or triggering partial-clone promisor fetches.
   local sha
   sha=$(sed -n '1s/^From \([0-9a-f]\{40\}\) .*/\1/p' "$1")
-  if [ -n "$sha" ] && git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then echo upstream
+  if [ -n "$sha" ] && git cat-file -e "${sha}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then echo upstream
   elif git apply -R --check "$1" 2>/dev/null; then echo applied
   elif git apply --check "$1" 2>/dev/null; then echo pending
   else echo conflict; fi
