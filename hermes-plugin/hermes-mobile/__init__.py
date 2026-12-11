@@ -76,6 +76,7 @@ ACTIVITY_REPLACE_ERRORS = (errno.ELOOP, errno.ENXIO, errno.EACCES, errno.EPERM) 
 REVIEW_STALE = 60  # background work that stops reporting for this long is over (it fires no session_end)
 _btw_turns: set = set()  # turn ids of /btw side questions (a fork on the same session, like the review)
 _status_dirty = threading.Event()
+_status_changed = False  # guarded by _lock so a hook between wait() and clear() is never lost
 _key_cache: dict = {}  # _key(): its local_auth.KeyFile reader
 _PROC_ID = f"{os.getpid()}-{secrets.token_hex(4)}"  # unique per plugin process (survives pid reuse across restarts)
 _turn_seq = 0  # monotonic per-process turn counter under _lock
@@ -695,7 +696,7 @@ def _set_status(session_id: str, text: str, short: str = "Working", review: bool
                 step: bool = False, unless_live: bool = False, turn_id=None) -> None:
     """unless_live: do nothing when a real (non-review) turn of this chat has a status; the check and the change
     happen under one hold of the lock, so a real turn that starts meanwhile is never replaced."""
-    global _turn_seq
+    global _turn_seq, _status_changed
     if not session_id or session_id in _subagents:
         return
     if not review and short not in ("Approve?", "Asking"):
@@ -722,7 +723,8 @@ def _set_status(session_id: str, text: str, short: str = "Working", review: bool
             turn["steps"] += 1
         _active[session_id] = {"text": text, "short": short, "ts": now, "profile": _profile(), "review": review,
                                "tool": tool, "turn": turn}
-    _status_dirty.set()
+        _status_changed = True
+        _status_dirty.set()
     _publish_activity()
 
 
@@ -738,13 +740,15 @@ def _phone_app_short(session_id: str) -> str:
 
 def _clear_status(session_id: str, only_review: bool = False) -> None:
     """only_review: clear only a background-work label; a real turn's status stays (checked under the lock)."""
+    global _status_changed
     _dbg(f"clear {session_id}")
     with _lock:
         cur = _active.get(session_id)
         if only_review and not (cur and cur.get("review")):
             return
         _active.pop(session_id, None)
-    _status_dirty.set()
+        _status_changed = True
+        _status_dirty.set()
     _publish_activity()
 
 
@@ -793,27 +797,27 @@ def _title_for(session_id: str) -> str:
 
 
 def _status_loop() -> None:
+    global _status_changed
     last_sent = 0.0
     while True:
         # Battery: beat only while something is active; an idle process sleeps until a hook marks a change.
         with _lock:
-            idle = not _active
+            idle = not _active and not _status_changed
         changed = _status_dirty.wait(timeout=None if idle else HEARTBEAT)
-        _status_dirty.clear()
         now = time.time()
         with _lock:
+            changed = changed or _status_changed
+            _status_changed = False
+            _status_dirty.clear()
             stale = [s for s, v in _active.items() if now - v["ts"] > _stale_after(v)]
             for sid in stale:
                 _active.pop(sid, None)
                 _dbg(f"stale-expired {sid}")
                 _event("turn", "stale", chat=_alias(sid))
-        if stale:
-            _publish_activity()
-        # Only report changes: several Hermes processes load this plugin, and an idle one
-        # must never overwrite another process's "working" status with a periodic "Ready".
-        with _lock:
+            # Only report changes: several Hermes processes load this plugin, and an idle one
+            # must never overwrite another process's "working" status with a periodic "Ready".
             beat = bool(_active)
-        if beat:
+        if stale or beat:
             _publish_activity()  # keeps this process's entry fresh for the app banner
         if not changed and not stale and not beat:
             continue  # heartbeat: while working, re-send so the app can tell we are alive
