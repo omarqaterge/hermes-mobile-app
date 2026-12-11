@@ -219,6 +219,7 @@ module.exports = async t => {
     await sleep(500)
     check(rpcs('session.create').some(c => c.params.model === 'mock-sonnet'), 'tapping a favourite picks it')
   }
+  await mock({ appSettings: { at: 0, settings: {} } })
   await page.evaluate(() => localStorage.clear())
   await page.goto(WEB + '/')
   await page.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
@@ -252,6 +253,7 @@ module.exports = async t => {
     check((await page.locator('.model-row', { hasText: 'org/brand-new:1' }).count()) === 0, 'Forget removes it')
     await page.keyboard.press('Escape').catch(() => {})
   }
+  await mock({ appSettings: { at: 0, settings: {} } })
   await page.evaluate(() => localStorage.clear())
   await page.goto(WEB + '/')
   await page.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
@@ -279,6 +281,7 @@ module.exports = async t => {
     check((await page.getByPlaceholder('Message Hermux').inputValue()) === 'kept text', 'typed text stays in the composer')
   }
   await page.getByPlaceholder('Message Hermux').fill('')
+  await mock({ appSettings: { at: 0, settings: {} } })
   await page.evaluate(() => localStorage.clear())
   await page.goto(WEB + '/')
   await page.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
