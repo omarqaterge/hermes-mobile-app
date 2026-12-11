@@ -206,7 +206,7 @@ export const ar: Messages = {
   'settings.appearance.textSizePreview': 'صف خلق خود كمثل الشمس إذ بزغت يحظى الضجيع بها نجلاء معطار.',
   'settings.appearance.phoneDefault': 'افتراضي الهاتف',
   'settings.appearance.language': 'اللغة',
-  'settings.appearance.languageFooter': 'تغيّر لغة التطبيق فوراً. يطابق خيار اتباع لغة الهاتف لغة جهازك عند دعمها.',
+  'settings.appearance.languageFooter': 'تغيّر لغة التطبيق فوراً، أو تتبع لغة هاتفك عند دعمها.',
   'settings.appearance.glassEffects': 'تأثيرات الزجاج',
   'settings.appearance.glassEffectsSub': 'الأشرطة واللوائح تُظهر المحادثة خلفها',
   'settings.appearance.animations': 'الحركة',

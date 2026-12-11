@@ -206,7 +206,7 @@ export const zh: Messages = {
   'settings.appearance.textSizePreview': '敏捷的棕色狐狸跳过了懒惰的狗。',
   'settings.appearance.phoneDefault': '跟随手机默认',
   'settings.appearance.language': '语言',
-  'settings.appearance.languageFooter': '立即切换应用语言。跟随手机语言会在受支持时自动匹配系统语言。',
+  'settings.appearance.languageFooter': '立即切换应用语言，或在受支持时自动跟随手机系统语言。',
   'settings.appearance.glassEffects': '毛玻璃效果',
   'settings.appearance.glassEffectsSub': '底栏与弹窗呈现半透明对话背景',
   'settings.appearance.animations': '动画',

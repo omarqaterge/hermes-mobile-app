@@ -206,7 +206,7 @@ export const es: Messages = {
   'settings.appearance.textSizePreview': 'El veloz murciélago hindú comía feliz cardillo y kiwi.',
   'settings.appearance.phoneDefault': 'Predeterminado del teléfono',
   'settings.appearance.language': 'Idioma',
-  'settings.appearance.languageFooter': 'Cambia el idioma de la app al instante. Seguir idioma del teléfono usa el idioma de tu dispositivo si es compatible.',
+  'settings.appearance.languageFooter': 'Cambia el idioma de la app al instante o sigue el idioma de tu teléfono si es compatible.',
   'settings.appearance.glassEffects': 'Efectos de cristal',
   'settings.appearance.glassEffectsSub': 'Las barras y paneles dejan entrever el chat',
   'settings.appearance.animations': 'Animaciones',

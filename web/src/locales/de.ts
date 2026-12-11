@@ -206,7 +206,7 @@ export const de: Messages = {
   'settings.appearance.textSizePreview': 'Franz jagt im komplett verwahrlosten Taxi quer durch Bayern.',
   'settings.appearance.phoneDefault': 'Gerätestandard',
   'settings.appearance.language': 'Sprache',
-  'settings.appearance.languageFooter': 'Ändert die App-Sprache sofort. Gerätesprache folgen übernimmt die Sprache deines Telefons, sofern unterstützt.',
+  'settings.appearance.languageFooter': 'Ändert die App-Sprache sofort oder folgt der Sprache deines Telefons, sofern unterstützt.',
   'settings.appearance.glassEffects': 'Glaseffekte',
   'settings.appearance.glassEffectsSub': 'Leisten und Blätter lassen den Chat durchscheinen',
   'settings.appearance.animations': 'Animationen',

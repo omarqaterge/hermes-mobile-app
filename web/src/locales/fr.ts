@@ -206,7 +206,7 @@ export const fr: Messages = {
   'settings.appearance.textSizePreview': 'Portez ce vieux whisky au juge blond qui fume.',
   'settings.appearance.phoneDefault': 'Défaut du téléphone',
   'settings.appearance.language': 'Langue',
-  'settings.appearance.languageFooter': 'Change la langue de l’application immédiatement. Suivre la langue du téléphone utilise celle de votre appareil si elle est prise en charge.',
+  'settings.appearance.languageFooter': 'Change la langue de l’application immédiatement, ou suit celle de votre téléphone si elle est prise en charge.',
   'settings.appearance.glassEffects': 'Effets de verre',
   'settings.appearance.glassEffectsSub': 'Les barres et panneaux laissent entrevoir la discussion',
   'settings.appearance.animations': 'Animations',

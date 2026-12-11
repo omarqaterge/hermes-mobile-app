@@ -206,7 +206,7 @@ export const en = {
   'settings.appearance.textSizePreview': 'The quick brown fox jumps over the lazy dog.',
   'settings.appearance.phoneDefault': 'Phone default',
   'settings.appearance.language': 'Language',
-  'settings.appearance.languageFooter': 'Changes the app language right away. Follow phone language matches your phone when supported.',
+  'settings.appearance.languageFooter': 'Changes the app language right away, or follows your phone when supported.',
   'settings.appearance.glassEffects': 'Glass effects',
   'settings.appearance.glassEffectsSub': 'Bars and sheets let the chat show through',
   'settings.appearance.animations': 'Animations',
