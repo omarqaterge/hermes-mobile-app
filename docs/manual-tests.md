@@ -736,3 +736,11 @@ Settings → Appearance → Animations Full, glass on, unless a step says otherw
 - [ ] After messages on three different days, the next start shows the card once the chat is open, never while a
       reply runs. "Star on GitHub" opens the repository in the browser; the card never shows again. On another
       install: "Not now", then the next start shows nothing.
+
+## Changing fallback models (not yet on a phone)
+
+- [ ] Under Settings → Models → If the model fails → Fallback models, tap an existing fallback model and pick another
+      model: it replaces that entry in place (toast "Fallback changed to <model>") and survives leaving and reopening
+      Settings.
+- [ ] For a secondary bot (or a bot whose `config.yaml` has an older `fallback_model` entry): tap it to change it,
+      reorder it or remove it; the change saves for that bot and persists across a reload.

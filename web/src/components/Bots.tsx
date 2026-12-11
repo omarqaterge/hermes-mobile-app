@@ -145,7 +145,7 @@ function CreateSheet({ profiles, onClose, onCreated }: { profiles: Profile[]; on
             </button>
           ))}
         </div>
-        <div className="dim small">{cloneFrom ? `Copies ${cloneFrom}’s settings, keys, skills and SOUL.md (not its chats or memory).` : 'A fresh bot with the bundled skills.'}</div>
+        <div className="dim small">{cloneFrom ? `Copies ${cloneFrom}’s settings, keys, skills and SOUL.md (not its chats or memory).` : 'A fresh bot with the bundled skills and your shared model providers.'}</div>
         <label className="field">
           <span>What is it for? (optional)</span>
           <input value={description} onChange={e => setDescription(e.target.value)} placeholder="Linear algebra tutor" />
@@ -179,7 +179,7 @@ function BotSheet({ p, onClose, onChanged }: { p: Profile; onClose: () => void; 
   const del = async () => {
     const typed = await promptDialog({
       title: `Delete “${p.name}”?`,
-      message: 'This deletes the bot and ALL its chats, memory, skills and keys. It cannot be undone. Type its name to confirm.',
+      message: 'This deletes the bot and ALL its chats, memory and skills. Shared model providers stay for your other bots. It cannot be undone. Type its name to confirm.',
       placeholder: p.name,
       match: p.name,
       confirmLabel: 'Delete bot',
