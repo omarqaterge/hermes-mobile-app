@@ -9,6 +9,7 @@ const HTML_REPLY = 'Page:\n\n```html\n<!doctype html>\n<h1 id="t">Hello frame</h
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const zlib = require('zlib')
 const { WebSocketServer } = require('ws')
 
 const LOG = process.env.HM_E2E_LOG || path.join(os.tmpdir(), 'hm-web-e2e-calls.jsonl')
@@ -160,9 +161,11 @@ function poolList() {
 
 const FILE_TEXT = { 'table.csv': 'a,b\n1,2', 'page.html': '<h1>Hi</h1>', 'code.py': 'print("x")' }
 const server = http.createServer((req, res) => {
-  let body = ''
-  req.on('data', c => (body += c))
+  const chunks = []
+  req.on('data', c => chunks.push(c))
   req.on('end', () => {
+    const rawBody = Buffer.concat(chunks)
+    const body = rawBody.toString('utf8')
     const url = new URL(req.url, 'http://x')
     log({ http: req.method, path: url.pathname, query: url.search, body: body ? safeJson(body) : null })
     const send = (o, status = 200) => {
@@ -335,6 +338,52 @@ const server = http.createServer((req, res) => {
         if (at >= appSettingsStore.at) appSettingsStore = { at, settings: clean }
       }
       return send(appSettingsStore)
+    }
+    if (p === '/api/plugins/hermes-mobile/backup/export' && req.method === 'POST') {
+      const b = JSON.parse(body || '{}')
+      const gz = zlib.gzipSync(Buffer.from('mock-hermux-backup-tar'))
+      const filename = 'hermux-backup-20261211-120000.tar.gz'
+      if (b.encoding === 'base64') {
+        return send({ filename, content_type: 'application/gzip', data_base64: gz.toString('base64'), size_bytes: gz.length })
+      }
+      res.writeHead(200, {
+        'Content-Type': 'application/gzip',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Content-Length': gz.length,
+        'Cache-Control': 'no-store'
+      })
+      return res.end(gz)
+    }
+    if (p === '/api/plugins/hermes-mobile/backup/inspect' && req.method === 'POST') {
+      if (!rawBody.length) return send({ detail: 'empty backup archive' }, 400)
+      return send({
+        valid: true,
+        files: 14,
+        chats_db: true,
+        memories: 3,
+        skills: 2,
+        profiles: ['work'],
+        has_keys: true,
+        has_app_settings: true,
+        skipped: 1,
+        size_bytes: rawBody.length
+      })
+    }
+    if (p === '/api/plugins/hermes-mobile/backup/import' && req.method === 'POST') {
+      if (!rawBody.length) return send({ detail: 'empty backup archive' }, 400)
+      const restoreKeys = url.searchParams.get('restore_keys') === 'true'
+      return send({
+        ok: true,
+        restored_files: 14,
+        skipped: 1,
+        profiles: ['work'],
+        restored_keys: restoreKeys,
+        app_settings: {
+          'hm.theme': 'light',
+          'hm.textScale': '1.1',
+          'hm.yolo.v1': '{"s-1":true}'
+        }
+      })
     }
     if (p === '/api/plugins/hermes-mobile/media') {
       // The shell's media URL (plugin /media): a file with byte ranges (parse_range, 206 + Content-Range). The mock has no phone files,

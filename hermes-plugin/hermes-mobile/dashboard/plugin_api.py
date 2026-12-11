@@ -2089,3 +2089,203 @@ async def put_app_settings(body: AppSettingsBody):
         return m.write_settings(body.at, body.settings)
     except m.AppSettingsError as e:
         raise HTTPException(400, str(e))
+
+
+# ── Backup export, inspection, and import (backup.py): plain defs run blocking tar/IO off the event loop ──
+
+_backup_lock = threading.Lock()
+
+
+def _backup_mod():
+    import importlib.util
+    import sys
+
+    mod = sys.modules.get("hm_backup")
+    if mod is not None:
+        return mod
+    with _backup_lock:
+        mod = sys.modules.get("hm_backup")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location("hm_backup", Path(__file__).resolve().parent.parent / "backup.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["hm_backup"] = mod
+    return mod
+
+
+def _parse_multipart_file_fallback(raw: bytes, content_type: str) -> bytes:
+    """Extract the `file` part from a multipart/form-data body using stdlib only."""
+    from email.parser import BytesParser
+    from email.policy import default
+
+    header = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1")
+    msg = BytesParser(policy=default).parsebytes(header + raw)
+    if not msg.is_multipart():
+        raise HTTPException(400, "invalid multipart upload")
+    for part in msg.iter_parts():
+        if part.get_param("name", header="content-disposition") == "file":
+            payload = part.get_payload(decode=True)
+            if payload is not None:
+                return payload
+    raise HTTPException(400, "missing file upload")
+
+
+async def _read_backup_upload_async(request: Request, max_bytes: int) -> bytes:
+    import base64
+
+    ctype = (request.headers.get("content-type") or "").strip()
+    ctype_low = ctype.lower()
+    is_json = ctype_low.startswith("application/json")
+    is_multipart = ctype_low.startswith("multipart/form-data")
+    # JSON base64 or multipart adds framing overhead; check both raw and decoded limits.
+    wire_limit = ((max_bytes * 4) // 3 + 4096) if is_json else (max_bytes + 65536 if is_multipart else max_bytes)
+
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            if int(cl) > wire_limit:
+                raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+        except ValueError:
+            pass
+
+    if is_multipart:
+        try:
+            form = await request.form()
+        except RuntimeError:
+            # python-multipart not installed: fall back to bounded raw stream + stdlib MIME parser.
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > wire_limit:
+                    raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+                chunks.append(chunk)
+            data = _parse_multipart_file_fallback(b"".join(chunks), ctype)
+            if len(data) > max_bytes:
+                raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+            return data
+        try:
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(400, "missing file upload")
+            chunks = []
+            total = 0
+            while True:
+                chunk = await upload.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            await form.close()
+
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > wire_limit:
+            raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+
+    if is_json:
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise HTTPException(400, "invalid JSON backup payload")
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("data_base64"), str):
+            raise HTTPException(400, "missing data_base64 field")
+        b64 = parsed["data_base64"]
+        if len(b64) > ((max_bytes * 4) // 3 + 16):
+            raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+        try:
+            decoded = base64.b64decode(b64, validate=True)
+        except Exception:
+            raise HTTPException(400, "invalid base64 backup payload")
+        if len(decoded) > max_bytes:
+            raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+        return decoded
+
+    return raw
+
+
+def _read_backup_upload(request: Request, max_bytes: int) -> bytes:
+    import anyio
+
+    return anyio.from_thread.run(_read_backup_upload_async, request, max_bytes)
+
+
+def _post_backup_import(root: Path) -> None:
+    try:
+        link_profiles(root)
+    except Exception:
+        pass
+    try:
+        _shared_providers_mod().sync_all(root)
+    except Exception:
+        pass
+
+
+class BackupExportBody(BaseModel):
+    include_keys: bool = False
+    settings: Optional[dict] = None
+    encoding: Optional[str] = None
+
+
+@router.post("/backup/export")
+def post_backup_export(body: Optional[BackupExportBody] = None):
+    """Export ~/.hermes (excluding bulk/cache/code dirs, and keys by default) plus sanitized app settings."""
+    import base64
+    from fastapi.responses import Response
+
+    req = body or BackupExportBody()
+    m = _backup_mod()
+    try:
+        data, filename = m.export_backup(_home(None), include_keys=req.include_keys, settings=req.settings)
+    except m.BackupError as e:
+        raise HTTPException(e.status_code, str(e))
+    if req.encoding == "base64":
+        return {
+            "filename": filename,
+            "content_type": "application/gzip",
+            "data_base64": base64.b64encode(data).decode("ascii"),
+            "size_bytes": len(data),
+        }
+    return Response(
+        content=data,
+        media_type="application/gzip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/backup/inspect")
+def post_backup_inspect(request: Request):
+    """Validate and preview a .tar.gz backup archive without modifying disk."""
+    m = _backup_mod()
+    raw = _read_backup_upload(request, m.MAX_UPLOAD_BYTES)
+    try:
+        return m.inspect_backup(raw)
+    except m.BackupError as e:
+        raise HTTPException(e.status_code, str(e))
+
+
+@router.post("/backup/import")
+def post_backup_import(request: Request, restore_keys: bool = False):
+    """Validate and atomically restore a .tar.gz backup into ~/.hermes (keys off by default)."""
+    m = _backup_mod()
+    raw = _read_backup_upload(request, m.MAX_UPLOAD_BYTES)
+    try:
+        return m.import_backup(
+            _home(None),
+            raw,
+            restore_keys=bool(restore_keys),
+            on_post_import=_post_backup_import,
+        )
+    except m.BackupError as e:
+        raise HTTPException(e.status_code, str(e))

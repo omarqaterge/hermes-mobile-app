@@ -28,6 +28,7 @@ import { findSettingsTarget, flashElement } from '../flash'
 import { approvalLockAvailable, approvalLockState, confirmAlways, setApprovalLock } from '../approval-lock'
 import { SttSettings } from './SttSettings'
 import { chosenSttName, loadSttModels, sttAvailable, useSttModels } from '../stt'
+import { BackupSection } from './Backup'
 import { UninstallSection } from './Uninstall'
 import { ProviderList } from './Providers'
 import { FallbackSection } from './Rotation'
@@ -1018,6 +1019,7 @@ function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => 
         <StatsRow />
         <RemoteDebugRow />
       </Section>
+      <BackupSection />
       <UninstallSection />
     </>
   )

@@ -50,6 +50,7 @@ const STATIC: SettingsEntry[] = [
   e('hub', 'Hermux plugin', 'Settings › About', undefined, 'plugin update sync'),
   e('hub', 'Share anonymous usage stats', 'Settings › About', undefined, 'analytics telemetry privacy'),
   e('hub', 'Remote debugging', 'Settings › About', undefined, 'developer adb'),
+  e('hub', 'Backup & restore', 'Settings › Backup', 'Save or restore chats, memories, skills and settings', 'backup restore import export archive tar'),
   e('hub', 'Uninstall Hermux', 'Settings › Danger zone', 'Hermux, Debian, chats, Termux and the helper apps', 'remove delete backup'),
   // Appearance
   e('appearance', 'Theme', 'Appearance', 'Default, OLED black, Light or System', 'dark light oled black system colors'),
