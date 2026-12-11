@@ -1494,6 +1494,45 @@ textarea {
   outline: none;
   resize: none;
 }
+.model-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.model-search-row .search {
+  flex: 1;
+  min-width: 0;
+}
+.model-refresh-btn {
+  flex: none;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--accent);
+  font-size: 0.84rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.model-refresh-btn:active {
+  background: var(--press);
+}
+.model-refresh-btn:disabled {
+  opacity: 0.55;
+}
+.model-more-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--accent);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.model-more-btn:active {
+  background: var(--press);
+}
 .sheet-actions {
   display: flex;
   gap: 8px;

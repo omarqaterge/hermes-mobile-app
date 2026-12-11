@@ -136,8 +136,10 @@ const NESTED_START = { children: {}, counts: {}, running: [], hits: [], rows: {}
 let nested = { ...NESTED_START }
 // The plugin's /tool-result: the stored output of a finished tool call, by tool_id (filled by every tool.complete the mock sends).
 const toolResults = new Map()
-// The chat model picker's model.options: {fail, mark, delay} (see the RPC case), set through /__mock {models: {...}}.
-let modelsMock = { fail: false, mark: false, delay: 0 }
+// The chat model picker's model.options: {fail, mark, delay, extraCount} (see the RPC case), set through /__mock {models: {...}}.
+const MAX_MODEL_DELAY_MS = 10_000
+const MAX_MODEL_EXTRA_COUNT = 200
+let modelsMock = { fail: false, mark: false, delay: 0, extraCount: 0 }
 // The plugin's /memory (MEMORY.md / USER.md) and /bots, kept so POST /memory and PUT /bots/<name> change what the next GET says.
 const memory = { memory: { target: 'memory', entries: ['x', 'y'], used: 1100, limit: 2200 }, user: { target: 'user', entries: ['z'], used: 10, limit: 1375 } }
 let botKeep = []
@@ -316,7 +318,24 @@ const server = http.createServer((req, res) => {
       if (b.looseStatus !== undefined) looseStatus = b.looseStatus
       if (b.quickCommands) quickCommands = b.quickCommands
       if (typeof b.catalogWarning === 'string') catalogWarning = b.catalogWarning
-      if (b.models) modelsMock = { ...modelsMock, ...b.models }
+      if (b.models && typeof b.models === 'object') {
+        if (b.models.delay !== undefined) {
+          const d = b.models.delay
+          if (typeof d !== 'number' || !Number.isFinite(d) || d < 0 || d > MAX_MODEL_DELAY_MS) {
+            return send({ detail: `models.delay must be a number between 0 and ${MAX_MODEL_DELAY_MS}` }, 400)
+          }
+          modelsMock.delay = d
+        }
+        if (b.models.fail !== undefined) modelsMock.fail = Boolean(b.models.fail)
+        if (b.models.mark !== undefined) modelsMock.mark = Boolean(b.models.mark)
+        if (b.models.extraCount !== undefined) {
+          const n = b.models.extraCount
+          if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > MAX_MODEL_EXTRA_COUNT) {
+            return send({ detail: `models.extraCount must be an integer between 0 and ${MAX_MODEL_EXTRA_COUNT}` }, 400)
+          }
+          modelsMock.extraCount = n
+        }
+      }
       if (b.claudeSignedIn !== undefined) claudePool = b.claudeSignedIn ? [claudeEntry()] : []
       if (Array.isArray(b.claudePool)) claudePool = b.claudePool
       if (b.providerUsage !== undefined) providerUsageMock = b.providerUsage || { providers: [] }
@@ -683,10 +702,15 @@ const server = http.createServer((req, res) => {
       return send({ ok: true, key: b.key, config_updates: [] })
     }
     if (p === '/api/model/options') {
-      const providers = [{ slug: 'mock', name: 'Mock', authenticated: true, models: ['mock-model', 'mock-sonnet'] }]
+      if (modelsMock.fail) return send({ detail: 'model catalog unavailable' }, 503)
+      const refresh = url.searchParams.get('refresh') === 'true'
+      const extras = Array.from({ length: modelsMock.extraCount }, (_, i) => `mock-extra-${i + 1}`)
+      const list = ['mock-model', 'mock-sonnet', ...extras, ...(modelsMock.mark && refresh ? ['mock-live'] : [])]
+      const providers = [{ slug: 'mock', name: 'Mock', authenticated: true, models: list }]
       if (envSet.DEEPSEEK_API_KEY) providers.push({ slug: 'deepseek', name: 'DeepSeek', authenticated: true, models: ['deepseek-chat', 'deepseek-reasoner'] })
       for (const e of endpoints) providers.push({ slug: e.id, name: e.name, authenticated: true, models: e.models })
-      return send({ model: 'mock-model', provider: 'mock', providers })
+      const answer = () => send({ model: 'mock-model', provider: 'mock', providers })
+      return modelsMock.delay && !refresh ? setTimeout(answer, modelsMock.delay) : answer()
     }
     if (p === '/api/model/set') return send({ ok: true })
     if (p === '/api/dashboard/plugins') return send([{ name: 'hermes-mobile' }, { name: 'kanban' }])
@@ -1050,7 +1074,8 @@ wss.on('connection', ws => {
         // fail: every model.options call fails (the picker's error + Try again); mark: a live (refresh) answer
         // lists one more model, so a check can tell the live list from the cached one.
         if (modelsMock.fail) return ws.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: 5033, message: 'model catalog unavailable' } }))
-        const list = ['mock-model', 'mock-sonnet', ...(modelsMock.mark && params.refresh ? ['mock-live'] : [])]
+        const extras = Array.from({ length: modelsMock.extraCount }, (_, i) => `mock-extra-${i + 1}`)
+        const list = ['mock-model', 'mock-sonnet', ...extras, ...(modelsMock.mark && params.refresh ? ['mock-live'] : [])]
         const answer = () => reply({ model: 'mock-model', provider: 'mock', providers: [{ slug: 'mock', name: 'Mock', authenticated: true, models: list }] })
         return modelsMock.delay && !params.refresh ? later(modelsMock.delay, answer) : answer() // delay: a slow plain read
       }

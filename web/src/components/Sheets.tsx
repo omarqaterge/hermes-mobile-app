@@ -25,12 +25,9 @@ import { Icon } from './icons'
 import { Row as SetRow, Section } from './ui'
 import { LoadError } from './Screens'
 import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
-import { cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, type ModelList } from '../modelcache'
+import { LOGIN_LIMIT_MS, cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, visibleModels, type ModelList } from '../modelcache'
 import { findProviderUsage } from '../provider-usage'
 import { ModelQuotaPreview, ProviderUsageCard, useProviderUsage } from './ProviderUsage'
-
-/** How long the model picker's live refresh waits for the subscription-token renewal before going on without it. */
-const LOGIN_LIMIT_MS = 8000
 
 function Shell({ title, children, onClose }: { title: string; children: React.ReactNode; onClose?: () => void }) {
   const close = onClose ?? (() => setState({ sheet: null }))
@@ -55,7 +52,10 @@ export function ModelSheet() {
   const [err, setErr] = useState('')
   const [updating, setUpdating] = useState(() => refreshing(profile))
   const [tries, setTries] = useState(0) // Try again / Refresh the list: load once more
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const forced = useRef(false)
+  const workingRef = useRef(Boolean(active?.running))
+  workingRef.current = Boolean(active?.running)
   useEffect(() => {
     let gone = false
     let live = false // a live list arrived: a later plain read (maybe staler) must not replace it
@@ -73,9 +73,11 @@ export function ModelSheet() {
       })
       .catch(() => {})
     timeLimit(plain, LOAD_LIMIT_MS).catch(e => !gone && !live && setErr(errText(e)))
-    // The live list (every catalog fetched again) only when the last one is old, or when asked: it is slow on a phone
-    // and runs beside a reply. One already running (opened before) is waited for instead of starting another.
-    if (forced.current || refreshDue(profile) || refreshing(profile)) {
+    // The live list (every catalog fetched again) only when the last one is old, or when asked: it is slow on a phone.
+    // While a reply is streaming (`working`), defer automatic background live refresh so it never competes for proot
+    // CPU/radio; manual Refresh (`forced`) always runs immediately, and an already-running refresh is rejoined.
+    const working = workingRef.current
+    if (forced.current || refreshing(profile) || (!working && refreshDue(profile))) {
       forced.current = false
       setUpdating(true)
       liveOnce(profile, () =>
@@ -197,7 +199,18 @@ export function ModelSheet() {
           </button>
         ))}
       </div>
-      <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="model-search-row">
+        <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+        <button
+          type="button"
+          className="model-refresh-btn"
+          aria-label="Refresh models"
+          disabled={updating}
+          onClick={() => again(true)}
+        >
+          {updating ? 'Updating…' : 'Refresh'}
+        </button>
+      </div>
       <div className="sheet-scroll">
         {err && !data && <LoadError error={err} onRetry={() => again(false)} />}
         {!data && !err && <div className="dim pad">Loading models…</div>}
@@ -208,15 +221,35 @@ export function ModelSheet() {
             {favRows.map(({ p, m }) => row(p, m, p.name))}
           </div>
         )}
-        {providers.map(p => (
-          <div key={p.slug} className="group">
-            <div className="group-title">
-              {p.name}
-              {p.free_tier ? <span className="tag">free</span> : null}
+        {providers.map(p => {
+          const isCurProvider = p.slug === currentProvider || `custom:${p.slug}` === currentProvider
+          const vis = visibleModels(p.models, {
+            searching: Boolean(q.trim()),
+            expanded: Boolean(expanded[p.slug]),
+            currentModel: isCurProvider ? currentModel : null
+          })
+          return (
+            <div key={p.slug} className="group">
+              <div className="group-title">
+                {p.name}
+                {p.free_tier ? <span className="tag">free</span> : null}
+              </div>
+              {vis.models.map(m => row(p, m))}
+              {vis.truncated && (
+                <button
+                  type="button"
+                  className="model-more-btn"
+                  onClick={() => {
+                    haptic()
+                    setExpanded(prev => ({ ...prev, [p.slug]: true }))
+                  }}
+                >
+                  Show all {vis.total} models
+                </button>
+              )}
             </div>
-            {p.models.map(m => row(p, m))}
-          </div>
-        ))}
+          )
+        })}
         {typed && connected.length > 0 && (
           <div className="group typed-group">
             <div className="group-title">Use “{typed}”</div>
