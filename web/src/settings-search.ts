@@ -70,6 +70,7 @@ const STATIC: SettingsEntry[] = [
   e('about', 'Hermes agent', 'About & help → Versions', undefined, 'hermux hermes version agent'),
   e('about', 'Hermux plugin', 'About & help → Versions', undefined, 'plugin update sync'),
   e('about', 'Remote debugging', 'About & help → Developer', undefined, 'developer adb'),
+  e('about', 'Backup & restore', 'About & help → Backup', 'Save or restore chats, memories, skills and settings', 'backup restore import export archive tar'),
   e('about', 'Uninstall Hermux', 'About & help → Danger zone', 'Hermux, Debian, chats, Termux and the helper apps', 'remove delete backup'),
   // Appearance
   e('appearance', 'Theme', 'Appearance', 'Default, OLED black, Light or System', 'dark light oled black system colors'),
