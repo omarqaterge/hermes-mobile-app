@@ -7,7 +7,7 @@
 // (the profile's .env), sign-ins → /api/providers/oauth (device code in the app; Claude in Termux via the bridge's
 // signInTermux, the existing entry point), own servers → /api/providers/custom-endpoints. Keys only ever travel in a
 // JSON body, never in a URL, and are never logged.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api, qs } from '../api'
 import { copyText, haptic, openExternal, signInTermux } from '../bridge'
 import { confirmDialog, promptDialog } from '../dialog'
@@ -23,6 +23,8 @@ import { Row, Section, SelectRow } from './ui'
 import { Icon } from './icons'
 import { modelsChanged } from '../modelcache'
 import { toastNewChats } from '../newchats'
+import { clearProviderUsageCache, findProviderUsage, type ProviderUsageEntry } from '../provider-usage'
+import { InlineProviderUsage, ProviderUsageCard, useProviderUsage } from './ProviderUsage'
 
 const loadCatalog = async (profile: string) => {
   const p = qs({ profile })
@@ -76,6 +78,8 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
   const needed = useRef(false) // the bot had no model when the sheet opened
 
   const changed = () => {
+    modelsChanged()
+    clearProviderUsageCache()
     reload()
     onChange?.()
     void loadDefaultModel(true)
@@ -117,6 +121,9 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
   const popular = shown.filter(e => !e.connected && e.rank < 100)
   const rest = shown.filter(e => !e.connected && e.rank >= 100)
   const open = openId ? list.find(e => e.id === openId) || null : null
+  const anyConnected = list.some(e => e.connected)
+  const usage = useProviderUsage(profile, { enabled: anyConnected && part !== 'add' })
+  const hasAnyQuota = Boolean(usage.data?.providers.some(p => p.available && (p.windows.length > 0 || p.details.length > 0)))
 
   const tap = (e: ProviderEntry) => {
     needed.current = Boolean(needsModel?.()) && !e.connected
@@ -127,21 +134,34 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
     needed.current = Boolean(needsModel?.())
     setCustom(OWN)
   }
-  const row = (e: ProviderEntry, sub?: string) => (
-    <Row
-      key={e.id}
-      title={
-        <span className="key-line">
-          <span className={e.connected ? 'dot-set' : 'dot-unset'} />
-          <span>{e.name}</span>
-        </span>
-      }
-      sub={sub ?? (e.connected ? connectedText(e) : e.blurb)}
-      value={e.connected || sub ? undefined : methods(e)}
-      chevron
-      onClick={() => tap(e)}
-    />
-  )
+  const row = (e: ProviderEntry, sub?: string) => {
+    const pUsage = e.connected ? findProviderUsage(usage.data?.providers, e.slugs) : null
+    return (
+      <Row
+        key={e.id}
+        title={
+          <span className="key-line">
+            <span className={e.connected ? 'dot-set' : 'dot-unset'} />
+            <span>{e.name}</span>
+          </span>
+        }
+        sub={
+          sub ??
+          (e.connected ? (
+            <>
+              <span>{connectedText(e)}</span>
+              {pUsage && <InlineProviderUsage entry={pUsage} />}
+            </>
+          ) : (
+            e.blurb
+          ))
+        }
+        value={e.connected || sub ? undefined : methods(e)}
+        chevron
+        onClick={() => tap(e)}
+      />
+    )
+  }
   const search = (
     <label className="set-search">
       <span aria-hidden="true"><Icon n="search" /></span>
@@ -167,7 +187,18 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
       {part === 'connected' ? (
         <>
           <Status loading={loading} error={error} empty={false} emptyText="" onRetry={reload} />
-          {connected.length > 0 && <Section title="Connected">{connected.map(e => row(e))}</Section>}
+          {connected.length > 0 && (
+            <>
+              {hasAnyQuota && (
+                <div className="usage-list-bar">
+                  <button className="usage-refresh-btn" aria-label="Refresh quota" onClick={usage.refresh} disabled={usage.refreshing}>
+                    {usage.refreshing ? 'Refreshing…' : 'Refresh quota'}
+                  </button>
+                </div>
+              )}
+              <Section title="Connected">{connected.map(e => row(e))}</Section>
+            </>
+          )}
         </>
       ) : part === 'add' ? (
         <>
@@ -182,7 +213,18 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
         <>
           {search}
           <Status loading={loading} error={error} empty={!loading && !error && !shown.length} emptyText="No provider matches. Try your own server below." onRetry={reload} />
-          {connected.length > 0 && <Section title={`Connected · ${connected.length}`}>{connected.map(e => row(e))}</Section>}
+          {connected.length > 0 && (
+            <>
+              {hasAnyQuota && (
+                <div className="usage-list-bar">
+                  <button className="usage-refresh-btn" aria-label="Refresh quota" onClick={usage.refresh} disabled={usage.refreshing}>
+                    {usage.refreshing ? 'Refreshing…' : 'Refresh quota'}
+                  </button>
+                </div>
+              )}
+              <Section title={`Connected · ${connected.length}`}>{connected.map(e => row(e))}</Section>
+            </>
+          )}
           {popular.length > 0 && <Section title="Popular">{popular.map(e => row(e))}</Section>}
           {rest.length > 0 && <Section title={q.trim() ? 'More' : `All providers · ${rest.length}`}>{rest.map(e => row(e))}</Section>}
           {own}
@@ -192,6 +234,10 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
         <ProviderSheet
           entry={open}
           profile={profile}
+          usage={findProviderUsage(usage.data?.providers, open.slugs)}
+          usageLoading={usage.loading}
+          usageRefreshing={usage.refreshing}
+          onRefreshUsage={usage.refresh}
           onClose={() => setOpenId(null)}
           onChanged={changed}
           onConnected={() => connectedNow(open.slugs)}
@@ -233,8 +279,33 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
   )
 }
 
-/** One provider: its sign-ins, its API key, its other settings, then the model picker for it. */
-function ProviderSheet({ entry: e, profile, onClose, onChanged, onConnected, onTermux, onPicked }: { entry: ProviderEntry; profile: string; onClose: () => void; onChanged: () => void; onConnected: () => void; onTermux: () => void; onPicked: () => void }) {
+/** One provider: its sign-ins, its API key, its quota, its other settings, then the model picker for it. */
+function ProviderSheet({
+  entry: e,
+  profile,
+  usage,
+  usageLoading,
+  usageRefreshing,
+  onRefreshUsage,
+  onClose,
+  onChanged,
+  onConnected,
+  onTermux,
+  onPicked
+}: {
+  entry: ProviderEntry
+  profile: string
+  usage: ProviderUsageEntry | null
+  usageLoading: boolean
+  usageRefreshing: boolean
+  onRefreshUsage: () => void
+  onClose: () => void
+  onChanged: () => void
+  onConnected: () => void
+  onTermux: () => void
+  onPicked: () => void
+}) {
+  const quotaHeadingId = useId()
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
   const [device, setDevice] = useState<OAuthProvider | null>(null)
@@ -251,6 +322,7 @@ function ProviderSheet({ entry: e, profile, onClose, onChanged, onConnected, onT
       .then(() => {
         toast(ok)
         modelsChanged() // the chat's model picker fetches its live list again on its next open
+        clearProviderUsageCache()
         onChanged()
         return true
       })
@@ -327,6 +399,17 @@ function ProviderSheet({ entry: e, profile, onClose, onChanged, onConnected, onT
     <Sheet title={e.name} onClose={onClose}>
       <div className="sheet-scroll">
         <div className="dim small pad">{e.connected ? connectedText(e) : e.blurb}</div>
+        {e.connected && (usage || (usageLoading && e.slugs.some(s => ['openai-codex', 'anthropic', 'openrouter', 'nous'].includes(s)))) && (
+          <section className="set-section" role="group" aria-labelledby={quotaHeadingId}>
+            <h3 className="set-heading" id={quotaHeadingId}>Account quota</h3>
+            <ProviderUsageCard
+              entry={usage}
+              loading={usageLoading}
+              refreshing={usageRefreshing}
+              onRefresh={onRefreshUsage}
+            />
+          </section>
+        )}
         {e.endpoint && (
           <Section title="Endpoint">
             <Row title="Address" sub={<span className="mono small">{e.endpoint.base_url}</span>} />
@@ -381,7 +464,7 @@ function ProviderSheet({ entry: e, profile, onClose, onChanged, onConnected, onT
             {e.url && <Row title="Get a key" trailing={<Icon n="external" />} sub={hostOf(e.url)} onClick={() => openExternal(e.url)} />}
           </Section>
         )}
-        <KeyPoolSection entry={e} profile={profile} onChanged={onChanged} />
+        <KeyPoolSection entry={e} profile={profile} onChanged={onChanged} providerUsage={usage} />
         {extra && !more && <Row title="More settings" sub="Base URL and other options" chevron onClick={() => setMore(true)} />}
         {extra && more && (
           <Section title="Settings">

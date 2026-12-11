@@ -35,7 +35,7 @@ const e = (page: SettingsPageId, title: string, where: string, sub?: string, wor
 
 const STATIC: SettingsEntry[] = [
   // The main page: Hermux
-  e('models', 'Models', 'Settings → Hermux', 'The model new chats use, providers and keys', 'model bot profile provider default', null),
+  e('models', 'Models', 'Settings → Hermux', 'The model new chats use, providers and keys', 'model bot profile provider default quota usage limits remaining credits', null),
   e('connectors', 'Connectors', 'Settings → Hermux', 'Mail, web search, apps and services', 'mcp integrations services plugins skills home assistant', null),
   e('hermes', 'Behaviour', 'Settings → Hermux', 'Memory, long chats, limits, sub-agents', 'hermux settings agent hermes config safety', null),
   e('access', 'Access & privacy', 'Settings → Hermux', 'Approvals, phone data, background apps, what stays on this phone', 'permissions privacy security', null),
@@ -46,7 +46,7 @@ const STATIC: SettingsEntry[] = [
   e('about', 'About & help', 'Settings → This app', 'Updates, help, versions', 'version info', null),
   // Models
   e('models', 'New chats use', 'Settings → Models', 'Which model each bot starts with', 'default models model bot profile'),
-  e('models', 'Connected', 'Settings → Models', 'The providers this bot can use', 'model providers sign-ins accounts'),
+  e('models', 'Connected', 'Settings → Models', 'The providers this bot can use', 'model providers sign-ins accounts quota usage limits remaining credits'),
   e('add', 'Add a provider', 'Settings → Models', 'Sign in, paste an API key or use your own server', 'model providers connect login account chatgpt claude openai nous grok minimax', null),
   e('keys', 'All keys', 'Settings → Models', 'Every key of providers and tools', 'api keys token secret env openai tavily', null),
   // Behaviour

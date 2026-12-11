@@ -113,7 +113,10 @@
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .status-line,
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .tts-time,
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .mi-sub,
-:is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .bg-card-action {
+:is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .bg-card-action,
+:is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .usage-section-title,
+:is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .usage-window-pct,
+:is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .usage-window-meta {
   color: var(--glass-dim);
 }
 .glass .goal-line,
@@ -123,11 +126,16 @@
 .glass .tts-speed,
 .glass .bg-card-title,
 .sheet .picker-opt.on .set-title,
-.sheet .mini {
+.sheet .mini,
+.sheet .report-link,
+.sheet .usage-plan,
+.sheet .usage-refresh-btn,
+.sheet .usage-window-pct.warn {
   color: var(--glass-accent);
 }
 :is(.sheet, .toast) .menu-item.danger,
 :is(.sheet, .toast) .set-title.danger,
+.sheet .usage-window-pct.critical,
 .toast.toast-error {
   color: var(--glass-err);
 }
@@ -169,7 +177,10 @@ html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .status-line,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .tts-time,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .mi-sub,
-html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .bg-card-action {
+html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .bg-card-action,
+html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .usage-section-title,
+html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .usage-window-pct,
+html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .usage-window-meta {
   color: var(--dim);
 }
 html[data-glass='off'] .glass .goal-line,
@@ -179,11 +190,18 @@ html[data-glass='off'] .glass .mini,
 html[data-glass='off'] .glass .tts-speed,
 html[data-glass='off'] .glass .bg-card-title,
 html[data-glass='off'] .sheet .picker-opt.on .set-title,
-html[data-glass='off'] .sheet .mini {
+html[data-glass='off'] .sheet .mini,
+html[data-glass='off'] .sheet .report-link,
+html[data-glass='off'] .sheet .usage-plan,
+html[data-glass='off'] .sheet .usage-refresh-btn {
   color: var(--accent);
+}
+html[data-glass='off'] .sheet .usage-window-pct.warn {
+  color: var(--warn);
 }
 html[data-glass='off'] :is(.sheet, .toast) .menu-item.danger,
 html[data-glass='off'] :is(.sheet, .toast) .set-title.danger,
+html[data-glass='off'] .sheet .usage-window-pct.critical,
 html[data-glass='off'] .toast.toast-error {
   color: var(--err);
 }
@@ -349,7 +367,12 @@ html[data-glass='off'] .bar-bottom .quote-bar {
 :is(.sheet, .slash-menu) .search,
 :is(.sheet, .slash-menu) .sheet-code,
 :is(.sheet, .slash-menu) .dialog-list,
-:is(.sheet, .slash-menu) .hit-row {
+:is(.sheet, .slash-menu) .hit-row,
+:is(.sheet, .slash-menu) .usage-card,
+:is(.sheet, .slash-menu) .usage-preview,
+:is(.sheet, .slash-menu) .usage-account-card,
+:is(.sheet, .slash-menu) .usage-plan,
+:is(.sheet, .slash-menu) .usage-refresh-btn {
   background-color: var(--glass-group);
   border-color: var(--glass-edge);
 }
@@ -361,8 +384,16 @@ html[data-glass='off'] :is(.sheet, .slash-menu) .set-card,
 html[data-glass='off'] :is(.sheet, .slash-menu) .mi-icon,
 html[data-glass='off'] :is(.sheet, .slash-menu) .sheet-code,
 html[data-glass='off'] :is(.sheet, .slash-menu) .dialog-list,
-html[data-glass='off'] :is(.sheet, .slash-menu) .hit-row {
+html[data-glass='off'] :is(.sheet, .slash-menu) .hit-row,
+html[data-glass='off'] :is(.sheet, .slash-menu) .usage-card,
+html[data-glass='off'] :is(.sheet, .slash-menu) .usage-preview,
+html[data-glass='off'] :is(.sheet, .slash-menu) .usage-account-card {
   background-color: var(--surface-2);
+  border-color: var(--border);
+}
+html[data-glass='off'] :is(.sheet, .slash-menu) .usage-plan,
+html[data-glass='off'] :is(.sheet, .slash-menu) .usage-refresh-btn {
+  background-color: var(--surface);
   border-color: var(--border);
 }
 html[data-glass='off'] :is(.sheet, .slash-menu) .sheet-input,

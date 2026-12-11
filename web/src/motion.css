@@ -88,7 +88,8 @@ html[data-motion='off'] .flow-progress-bar > span,
 html[data-motion='off'] .chat.pull-release > :not(.pull-hint):not(.jump),
 html[data-motion='off'] .scrubber::before,
 html[data-motion='off'] .chevron,
-html[data-motion='off'] .seg button {
+html[data-motion='off'] .seg button,
+html[data-motion='off'] .usage-bar-fill {
   transition-duration: 0s !important;
   transition-delay: 0s !important;
 }
@@ -101,7 +102,11 @@ html:not([data-motion='full']) .send.mic.on,
 html:not([data-motion='full']) .canvas-btn.writing .canvas-dot,
 html:not([data-motion='full']) .canvas-btn.writing::after,
 html:not([data-motion='full']) .skeleton-msg span,
-html:not([data-motion='full']) .canvas-skeleton span {
+html:not([data-motion='full']) .canvas-skeleton span,
+html:not([data-motion='full']) .usage-skel-label,
+html:not([data-motion='full']) .usage-skel-pct,
+html:not([data-motion='full']) .usage-skel-bar,
+html:not([data-motion='full']) .usage-refresh-bar {
   animation: none !important;
 }
 html:not([data-motion='full']) .session-title.working {
@@ -113,6 +118,10 @@ html:not([data-motion='full']) .session-title.working {
 html[data-app-away] *,
 html[data-app-away] *::before,
 html[data-app-away] *::after,
+html[data-paused] .usage-skel-label,
+html[data-paused] .usage-skel-pct,
+html[data-paused] .usage-skel-bar,
+html[data-paused] .usage-refresh-bar,
 [data-motion-paused],
 [data-motion-paused] * {
   animation-play-state: paused !important;
@@ -228,7 +237,8 @@ html[data-motion='full'] .title-btn,
 html[data-motion='full'] .seg button,
 html[data-motion='full'] .compress-go,
 html[data-motion='full'] .goal-line,
-html[data-motion='full'] .todos-head {
+html[data-motion='full'] .todos-head,
+html[data-motion='full'] .usage-refresh-btn {
   transition: scale var(--motion-bounce) var(--spring-bounce);
 }
 html[data-motion='full'] .icon-btn:active:not(:disabled),
@@ -236,7 +246,8 @@ html[data-motion='full'] .btn:active:not(:disabled),
 html[data-motion='full'] .send:active:not(:disabled),
 html[data-motion='full'] .tts-btn:active:not(:disabled),
 html[data-motion='full'] .seg button:active:not(:disabled),
-html[data-motion='full'] .compress-go:active:not(:disabled) {
+html[data-motion='full'] .compress-go:active:not(:disabled),
+html[data-motion='full'] .usage-refresh-btn:active:not(:disabled) {
   scale: 0.92;
   transition: scale var(--motion-quick) var(--ease-fade);
 }
