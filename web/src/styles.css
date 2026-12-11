@@ -4122,3 +4122,15 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
 .usage-sheet-pad { padding: 10px 14px; }
 @keyframes usage-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
 @keyframes usage-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+/* Backup & restore sheet (Settings → Backup) */
+.backup-sheet > * { flex-shrink: 0; }
+.backup-action-row { padding: 10px 14px 12px; display: flex; gap: 8px; }
+.backup-action-row .btn { width: 100%; }
+.backup-err { padding: 8px 14px 10px; font-size: 13px; color: var(--err); }
+.backup-preview { margin: 4px 14px 10px; padding: 12px; border-radius: 12px; background: var(--surface2, var(--press)); border: 1px solid var(--border); }
+.backup-preview-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.backup-preview-name { font-weight: 600; font-size: 14px; color: var(--text); word-break: break-all; }
+.backup-preview-size { font-size: 12px; color: var(--dim); flex-shrink: 0; }
+.backup-preview-meta { margin-top: 4px; font-size: 12px; color: var(--dim); }
+.backup-preview-list { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text); }

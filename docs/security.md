@@ -135,6 +135,12 @@ scanning with push protection is on, and a release is built only from a commit o
   is checked against a SHA-256 inside the signed APK before anything is unpacked.
 - **Its own logs stay clean.** The diagnostic log is checked against a fixed shape when written, so messages, tool data,
   paths and chat IDs can't get in; it leaves the phone only in a report you submit.
+- **Backups stay data-only and keys stay off by default.** Saving a backup from Settings leaves out API keys and sign-ins
+  unless you turn them on, skips symlinks outside `~/.hermes`, and strips security settings such as `hm.yolo.v1`.
+  Inspecting and restoring a backup enforce 50 MiB upload, 200 MiB unpacked and 10,000-entry limits, refuse path
+  traversal, absolute paths, symlinks, hardlinks, devices and FIFOs, restore only an explicit allowlist of Hermes data
+  files (never `plugins/`, `hermes-agent/`, `bin/`, or shell dotfiles), write restored credential files with `0o600`
+  permissions only when you explicitly opt in, and ask for confirmation before replacing existing data.
 - **Few permissions, all explained.** The app declares no accessibility service, no device admin, no "draw over other
   apps" permission, and no permission to send SMS, write contacts, use the camera or use precise location:
 
