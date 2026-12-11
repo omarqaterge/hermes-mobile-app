@@ -5,6 +5,7 @@ import './share'
 import './notif-answer'
 import './styles.css'
 import { applyTheme, savedTheme } from './theme'
+import { applyLang, savedLang } from './i18n'
 import { bootMark } from './boot'
 import { openFirstRun } from './components/Setup'
 import { startStats } from './stats'
@@ -16,6 +17,7 @@ startAppLog()
 startRemoteBlock() // tell the shell whether the chat on screen has read phone data (it starts every page load blocked)
 
 applyTheme(savedTheme())
+applyLang(savedLang())
 openFirstRun() // a fresh install starts in the setup flow, not in a chat waiting for a Hermes that isn't installed
 
 createRoot(document.getElementById('root')!).render(<App />)

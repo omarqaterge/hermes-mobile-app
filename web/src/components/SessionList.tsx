@@ -12,17 +12,18 @@ import { confirmDialog } from '../dialog'
 import { ago, lastActive } from '../unread'
 import { orderChats, recentIds } from '../chatorder'
 import { Chevron } from './ui'
+import { t as tr, useLang } from '../i18n'
 
 function dayLabel(ms?: number): string {
-  if (!ms) return 'Older'
+  if (!ms) return tr('drawer.older')
   const d = new Date(ms)
   const now = new Date()
   const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000)
-  if (days <= 0) return 'Today'
-  if (days === 1) return 'Yesterday'
-  if (days < 7) return 'This week'
-  if (days < 31) return 'This month'
-  return 'Older'
+  if (days <= 0) return tr('drawer.today')
+  if (days === 1) return tr('drawer.yesterday')
+  if (days < 7) return tr('drawer.thisWeek')
+  if (days < 31) return tr('drawer.thisMonth')
+  return tr('drawer.older')
 }
 
 // ── one swipeable row ────────────────────────────────────────
@@ -430,6 +431,7 @@ function SessionMenu({
 
 // ── the list ─────────────────────────────────────────────────
 export function SessionList({ query }: { query: string }) {
+  const { t } = useLang()
   const sessions = useStore(s => s.sessions)
   const loading = useStore(s => s.sessionsLoading)
   const profile = useStore(s => s.profile)
@@ -641,12 +643,12 @@ export function SessionList({ query }: { query: string }) {
 
   return (
     <>
-      {loading && sessions.length === 0 && <div className="dim pad">Loading sessions…</div>}
-      {!loading && sessions.length === 0 && <div className="dim pad">No sessions yet</div>}
+      {loading && sessions.length === 0 && <div className="dim pad">{t('drawer.loadingSessions')}</div>}
+      {!loading && sessions.length === 0 && <div className="dim pad">{t('drawer.noSessions')}</div>}
       {(pinnedRows.length > 0 || pinZone) && (
         <>
           <div className="group-title">
-            📌 Pinned{hover === 'unpin' && <span className="pin-hint"> · release to unpin</span>}
+            📌 {t('drawer.pinned')}{hover === 'unpin' && <span className="pin-hint"> · release to unpin</span>}
           </div>
           <div ref={pinnedRef} className={hover === 'pin' ? 'pin-list drop-hot' : 'pin-list'}>
             {pinnedRows.map((s, i) => row(s, 'pinned', i))}
@@ -656,10 +658,10 @@ export function SessionList({ query }: { query: string }) {
       )}
       {!grouped && chats.length > 0 && (
         <div className="group-title">
-          Chats
+          {t('drawer.chats')}
           {order.manual && (
             <button className="mini" onClick={() => setOrder(o => ({ ...o, manual: recentIds(sessions.filter(x => !o.pinned.includes(x.id)), lastActive) }))}>
-              Sort by recent
+              {t('drawer.sortByRecent')}
             </button>
           )}
         </div>
@@ -667,7 +669,7 @@ export function SessionList({ query }: { query: string }) {
       <div ref={chatsRef}>{chatChildren}</div>
       {hits && hits.length > 0 && (
         <>
-          <div className="group-title">In messages</div>
+          <div className="group-title">{t('drawer.inMessages')}</div>
           {hits.map(h => (
             <button
               key={h.id}
@@ -704,11 +706,11 @@ export function SessionList({ query }: { query: string }) {
             loadMoreSessions().catch(e => toast(errText(e), 'error'))
           }}
         >
-          {loading ? 'Loading…' : 'Show older chats'}
+          {loading ? t('common.loading') : t('drawer.showOlderChats')}
         </button>
       )}
       <button className="archived-toggle" onClick={() => setArchivedOpen(v => !v)}>
-        🗄 Archived {archived ? `(${archived.length})` : ''} <span className="chev"><Chevron open={archivedOpen} /></span>
+        🗄 {t('drawer.archived')} {archived ? `(${archived.length})` : ''} <span className="chev"><Chevron open={archivedOpen} /></span>
       </button>
       {menu &&
         createPortal(

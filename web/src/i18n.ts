@@ -1,0 +1,161 @@
+// Lightweight zero-dependency i18n with instant language & RTL switching (no page reload).
+// Stored in localStorage `hm.lang` and mirrored via settings-sync.ts so APK reinstalls keep it.
+import { useSyncExternalStore } from 'react'
+import { markSettingsDirty } from './settings-dirty'
+import { en, type MessageKey, type Messages } from './locales/en'
+import { ar } from './locales/ar'
+import { es } from './locales/es'
+import { fr } from './locales/fr'
+import { de } from './locales/de'
+import { zh } from './locales/zh'
+
+export type { MessageKey, Messages }
+
+export type LocaleCode = 'en' | 'ar' | 'es' | 'fr' | 'de' | 'zh'
+export type LangChoice = 'system' | LocaleCode
+
+export const LANG_KEY = 'hm.lang'
+
+export const LOCALES: Record<LocaleCode, Messages> = { en, ar, es, fr, de, zh }
+
+const RTL_LOCALES = new Set<LocaleCode>(['ar'])
+
+export interface LangOption {
+  value: LangChoice
+  nativeLabel: string
+  englishLabel: string
+  rtl: boolean
+}
+
+export const LANG_OPTIONS: readonly LangOption[] = [
+  { value: 'system', nativeLabel: 'Follow phone language', englishLabel: 'Follow phone language', rtl: false },
+  { value: 'en', nativeLabel: 'English', englishLabel: 'English', rtl: false },
+  { value: 'ar', nativeLabel: 'العربية', englishLabel: 'Arabic', rtl: true },
+  { value: 'es', nativeLabel: 'Español', englishLabel: 'Spanish', rtl: false },
+  { value: 'fr', nativeLabel: 'Français', englishLabel: 'French', rtl: false },
+  { value: 'de', nativeLabel: 'Deutsch', englishLabel: 'German', rtl: false },
+  { value: 'zh', nativeLabel: '中文', englishLabel: 'Chinese (Simplified)', rtl: false }
+] as const
+
+const VALID_CHOICES = new Set<string>(LANG_OPTIONS.map(o => o.value))
+
+export function isValidLang(value: string): value is LangChoice {
+  return VALID_CHOICES.has(value)
+}
+
+export function langNativeName(code: LocaleCode): string {
+  return LANG_OPTIONS.find(o => o.value === code)?.nativeLabel ?? 'English'
+}
+
+export function savedLang(): LangChoice {
+  try {
+    const raw = localStorage.getItem(LANG_KEY)
+    if (raw && isValidLang(raw)) return raw
+  } catch {
+    /* ignore */
+  }
+  return 'system'
+}
+
+function detectSystemLocale(): LocaleCode {
+  if (typeof navigator === 'undefined') return 'en'
+  const tags =
+    Array.isArray(navigator.languages) && navigator.languages.length > 0
+      ? navigator.languages
+      : navigator.language
+        ? [navigator.language]
+        : []
+  for (const tag of tags) {
+    if (typeof tag !== 'string') continue
+    const prefix = tag.trim().toLowerCase().split(/[-_]/)[0]
+    if (prefix in LOCALES) return prefix as LocaleCode
+  }
+  return 'en'
+}
+
+export function resolveLang(choice?: LangChoice): LocaleCode {
+  const c = choice ?? currentChoice
+  if (c === 'system') return detectSystemLocale()
+  if (c in LOCALES) return c as LocaleCode
+  return 'en'
+}
+
+export function isRtl(code?: LocaleCode): boolean {
+  return RTL_LOCALES.has(code ?? currentLocale)
+}
+
+export function t(key: MessageKey, vars?: Record<string, string | number>): string {
+  const dict = LOCALES[currentLocale] ?? en
+  const raw = dict[key] ?? en[key] ?? key
+  if (!vars) return raw
+  return raw.replace(/\{(\w+)\}/g, (match, name: string) => (name in vars ? String(vars[name]) : match))
+}
+
+export interface LangState {
+  choice: LangChoice
+  locale: LocaleCode
+  rtl: boolean
+  t: typeof t
+}
+
+let currentChoice: LangChoice = savedLang()
+let currentLocale: LocaleCode = resolveLang(currentChoice)
+let snapshot: LangState = {
+  choice: currentChoice,
+  locale: currentLocale,
+  rtl: isRtl(currentLocale),
+  t
+}
+
+const listeners = new Set<() => void>()
+
+function emit(): void {
+  for (const fn of listeners) fn()
+}
+
+export function applyLang(choice?: LangChoice): void {
+  const nextChoice = choice !== undefined && isValidLang(choice) ? choice : savedLang()
+  const nextLocale = resolveLang(nextChoice)
+  const rtl = isRtl(nextLocale)
+  const changed = nextChoice !== currentChoice || nextLocale !== currentLocale
+  currentChoice = nextChoice
+  currentLocale = nextLocale
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = nextLocale
+    document.documentElement.dir = rtl ? 'rtl' : 'ltr'
+  }
+  if (changed) {
+    snapshot = { choice: nextChoice, locale: nextLocale, rtl, t }
+    emit()
+  }
+}
+
+export function setLang(choice: LangChoice): void {
+  const valid: LangChoice = isValidLang(choice) ? choice : 'system'
+  try {
+    localStorage.setItem(LANG_KEY, valid)
+  } catch {
+    /* ignore */
+  }
+  applyLang(valid)
+  markSettingsDirty()
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+function getSnapshot(): LangState {
+  return snapshot
+}
+
+export function useLang(): LangState {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener?.('languagechange', () => {
+    if (currentChoice === 'system') applyLang('system')
+  })
+}

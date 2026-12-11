@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { haptic } from './bridge'
 import { useBackHandler } from './backstack'
 import { useSheetDrag } from './components/useSheetDrag'
+import { useLang } from './i18n'
 
 interface Base {
   title: string
@@ -47,6 +48,7 @@ export const promptDialog = (o: Base & { placeholder?: string; value?: string; m
   new Promise(resolve => push({ kind: 'prompt', ...o, resolve }))
 
 function Dialog({ req }: { req: Req }) {
+  const { t } = useLang()
   const [text, setText] = useState(req.kind === 'prompt' ? req.value || '' : '')
   const input = useRef<HTMLInputElement>(null)
   const done = (v: boolean) => {
@@ -92,10 +94,10 @@ function Dialog({ req }: { req: Req }) {
         )}
         <div className="dialog-actions">
           <button className="btn" onClick={() => done(false)}>
-            {req.cancelLabel || 'Cancel'}
+            {req.cancelLabel || t('common.cancel')}
           </button>
           <button className={`btn ${req.danger ? 'danger-solid' : 'primary'}`} disabled={!ready} onClick={() => done(true)}>
-            {req.confirmLabel || (req.danger ? 'Delete' : 'OK')}
+            {req.confirmLabel || (req.danger ? t('common.delete') : t('common.ok'))}
           </button>
         </div>
       </div>

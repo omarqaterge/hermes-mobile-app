@@ -14,14 +14,16 @@ import { previewKind, type PreviewKind } from '../filekind'
 import { Linked } from './Linked'
 import { ReportLink } from './Report'
 import { LOAD_LIMIT_MS, timeLimit, TimeLimitError } from '../timelimit'
+import { useLang } from '../i18n'
 
 // ── shared building blocks ──────────────────────────────────
 
 export function ScreenShell({ title, actions, children, onBack, className }: { title: string; actions?: ReactNode; children: ReactNode; onBack?: () => void; className?: string }) {
+  const { t } = useLang()
   return (
     <div className={className ? `screen ${className}` : 'screen'}>
       <header className="topbar">
-        <button className="back-btn" aria-label="Back" onClick={() => (onBack ? onBack() : closeScreen())}>
+        <button className="back-btn" aria-label={t('common.back')} onClick={() => (onBack ? onBack() : closeScreen())}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M14.5 5.5 8 12l6.5 6.5" />
           </svg>
@@ -92,6 +94,7 @@ function openSetupCheck() {
 }
 
 export function LoadError({ error, onRetry }: { error: string; onRetry?: () => void }) {
+  const { t } = useLang()
   // The dashboard didn't answer at all (api.ts): Setup check finds and fixes what stopped it.
   const unreachable = error.startsWith('Hermux unreachable')
   return (
@@ -101,7 +104,7 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
         {unreachable && (
           <>
             <button className="report-link" onClick={openSetupCheck}>
-              Setup check
+              {t('settings.connection.setupCheck')}
             </button>
             {' · '}
           </>
@@ -110,7 +113,7 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
       </span>
       {onRetry && (
         <button className="btn" onClick={onRetry}>
-          Try again
+          {t('common.tryAgain')}
         </button>
       )}
     </div>

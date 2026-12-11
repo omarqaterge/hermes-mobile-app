@@ -52,6 +52,7 @@ import { bootMark } from './boot'
 import { UninstallResume } from './components/Uninstall'
 import { toggleSide, useSidePanel } from './sidepanel'
 import { cancelSettingsMirror, syncSettingsOnConnect } from './settings-sync'
+import { useLang } from './i18n'
 
 declare global {
   interface Window {
@@ -92,6 +93,7 @@ window.hermesResume = () => {
 window.hermesPause = () => noteAway(getState().active?.storedId)
 
 function Header() {
+  const { t } = useLang()
   const title = useStore(shownTitle)
   const settled = useStore(viewSettled) // false while another chat opens: `active` is not the chat on screen
   const profile = useStore(s => s.profile)
@@ -105,7 +107,7 @@ function Header() {
   const unread = useStore(s => s.unread.length > 0)
   const [wide, sideHidden] = useSidePanel()
   // Wide screens: ☰ hides or shows the docked chat list (sidepanel.ts); phones: it opens the drawer.
-  const menuLabel = wide ? (sideHidden ? 'Show chat list' : 'Hide chat list') : unread ? 'Sessions (unread chats)' : 'Sessions'
+  const menuLabel = wide ? (sideHidden ? t('header.showChatList') : t('header.hideChatList')) : unread ? t('header.sessionsUnread') : t('header.sessions')
   return (
     <header className="topbar">
       <button className="icon-btn menu-btn" aria-label={menuLabel} onClick={() => (wide ? toggleSide() : setState({ drawer: true }))}>
@@ -113,18 +115,18 @@ function Header() {
       </button>
       <button className="title-btn" onClick={() => setState({ sheet: 'status' })}>
         <span className="title">
-          <Title text={title} fallback={hasActive ? 'New chat' : 'Hermux'} />
+          <Title text={title} fallback={hasActive ? t('drawer.newChat') : 'Hermux'} />
         </span>
         <span className="subtitle">
-          <span className={`conn-dot ${dot}`} aria-label="Backend status" />
+          <span className={`conn-dot ${dot}`} aria-label={t('header.backendStatus')} />
           {reading ? <span className="reading-badge" title="Reading replies aloud">🔊</span> : null}
-          {profile !== 'default' ? profile : 'Hermux agent'}
+          {profile !== 'default' ? profile : t('header.hermuxAgent')}
         </span>
       </button>
       {(
         <button
           className={`icon-btn canvas-btn${canvasWriting ? ' writing' : ''}`}
-          aria-label={canvasWriting ? 'Canvas (Hermux is writing)' : 'Canvas'}
+          aria-label={canvasWriting ? t('header.canvasWriting') : t('header.canvas')}
           onClick={openChatCanvas}
         >
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -136,7 +138,7 @@ function Header() {
       )}
       <button
         className="icon-btn"
-        aria-label="Chat options"
+        aria-label={t('header.chatOptions')}
         disabled={!settled}
         onClick={() => setState({ sheet: hasActive ? 'chat-menu' : 'draft-menu' })}
       >
@@ -147,6 +149,7 @@ function Header() {
 }
 
 function ConnBanner() {
+  const { t } = useLang()
   const conn = useStore(s => s.conn)
   const detail = useStore(s => s.connDetail)
   const [secs, setSecs] = useState(0)
@@ -160,7 +163,7 @@ function ConnBanner() {
     return () => clearInterval(id)
   }, [conn])
   if (conn === 'open') return null
-  const label = detail || (conn === 'connecting' ? 'Connecting to Hermux…' : 'Hermux is offline')
+  const label = detail || (conn === 'connecting' ? t('header.connecting') : t('header.offline'))
   return (
     <div className="conn-banner">
       <Spinner small />
@@ -171,11 +174,11 @@ function ConnBanner() {
       </span>
       {secs >= 10 && (
         <button className="mini" onClick={() => setState({ screen: 'setup' })}>
-          Check setup
+          {t('header.checkSetup')}
         </button>
       )}
       <button className="mini" onClick={() => reconnectNow()}>
-        {secs >= 20 ? 'Restart Hermux' : 'Retry'}
+        {secs >= 20 ? t('header.restartHermux') : t('common.retry')}
       </button>
     </div>
   )
@@ -216,6 +219,7 @@ const compressDismissed = new Set<string>()
 
 /** Near a full context: offer to summarise older turns (session.compress) before Hermes starts forgetting. */
 function CompressHint() {
+  const { t } = useLang()
   const pct = useStore(s => s.active?.ctx?.percent ?? 0)
   const id = useStore(s => s.active?.storedId ?? '')
   const running = useStore(s => s.active?.running ?? false)
@@ -232,7 +236,7 @@ function CompressHint() {
         disabled={busy}
         onClick={run}
       >
-        {busy ? <Spinner small /> : 'Compress'}
+        {busy ? <Spinner small /> : t('header.compress')}
       </button>
       {!busy && (
         <button
@@ -281,6 +285,7 @@ function useElapsed(start: number | null, running: boolean): number {
 const GOAL_HIDDEN = new Set(['cleared', 'done', 'complete', 'completed', 'achieved'])
 
 function StatusBar() {
+  const { t } = useLang()
   const running = useStore(s => s.active?.running ?? false)
   const status = useStore(s => s.active?.status ?? '')
   const todos = useStore(s => s.active?.todos ?? EMPTY_TODOS)
@@ -297,7 +302,7 @@ function StatusBar() {
     <div className="statusbar">
       {running && (
         <div className="status-line">
-          <Spinner small /> <span className="status-text">{status || 'Working…'}</span>
+          <Spinner small /> <span className="status-text">{status || t('header.working')}</span>
           {elapsed >= 3000 ? <span className="dim small status-elapsed">{fmtClock(elapsed / 1000)}</span> : null}
           {tps ? <span className="dim small">~{tps} tok/s</span> : null}
         </div>
@@ -352,6 +357,7 @@ function suggestions(skills: CommandEntry[] | null): { text: string; label: stri
 }
 
 function Empty({ onPick }: { onPick: (t: string) => void }) {
+  const { t } = useLang()
   const profile = useStore(s => s.profile)
   const catalog = useCommandCatalog()
   const picks = useMemo(() => suggestions(catalog), [catalog, profile])
@@ -359,7 +365,7 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
     <div className="empty">
       <svg className="logo" viewBox="0 0 100 100" role="img" aria-label="Hermux" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
       <div className="empty-title">Hermux</div>
-      <div className="dim">{profile === 'default' ? 'Your agent, on your phone.' : `Profile: ${profile}`}</div>
+      <div className="dim">{profile === 'default' ? t('empty.tagline') : t('empty.profile', { profile })}</div>
       <div className="suggestions">
         {picks.map(s => (
           <button key={s.text} className="suggestion" onClick={() => onPick(s.text)}>
@@ -375,6 +381,7 @@ const WINDOW = 40
 
 /** The search bar under the header while searching inside the open chat. */
 function FindBar() {
+  const { t } = useLang()
   const find = useStore(s => s.find)
   const items = useStore(s => s.active?.items)
   const key = useStore(s => s.active?.storedId)
@@ -393,20 +400,20 @@ function FindBar() {
       <input
         autoFocus
         value={find.q}
-        placeholder="Search in this chat"
+        placeholder={t('header.searchInChat')}
         onChange={e => setState({ find: { q: e.target.value, i: 0 } })}
         onKeyDown={e => {
           if (e.key === 'Enter') go(e.shiftKey ? 1 : -1)
         }}
       />
       <span className="find-count dim">{find.q.trim() ? (n ? `${n - i} / ${n}` : 'none') : ''}</span>
-      <button className="icon-btn" aria-label="Previous match" disabled={!n} onClick={() => go(1)}>
+      <button className="icon-btn" aria-label={t('header.prevMatch')} disabled={!n} onClick={() => go(1)}>
         ↑
       </button>
-      <button className="icon-btn" aria-label="Next match" disabled={!n} onClick={() => go(-1)}>
+      <button className="icon-btn" aria-label={t('header.nextMatch')} disabled={!n} onClick={() => go(-1)}>
         ↓
       </button>
-      <button className="icon-btn" aria-label="Close search" onClick={close}>
+      <button className="icon-btn" aria-label={t('header.closeSearch')} onClick={close}>
         ✕
       </button>
     </div>
