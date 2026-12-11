@@ -16,6 +16,7 @@ import {
   syncSettingsOnConnect
 } from './settings-sync'
 import { getState, setState } from './store'
+import { applyLang } from './i18n'
 import { glassOn, motionLevel } from './motion'
 import { modelBarMode, resetTrayForTests } from './tray'
 
@@ -30,7 +31,10 @@ describe('settings-sync', () => {
     document.documentElement.removeAttribute('data-oled')
     document.documentElement.removeAttribute('data-glass')
     document.documentElement.removeAttribute('data-motion')
+    document.documentElement.removeAttribute('dir')
+    document.documentElement.removeAttribute('lang')
     document.documentElement.style.removeProperty('--scale')
+    applyLang('en')
     setState({
       conn: 'open',
       profile: 'default',
@@ -195,6 +199,18 @@ describe('settings-sync', () => {
     expect(localStorage.getItem('hm.favModels.v1')).toBeNull()
     expect(localStorage.getItem('hm.tts')).toBeNull()
     expect(localStorage.getItem('hm.yolo.v1')).toBeNull()
+  })
+
+  it('validates and applies hm.lang immediately on restore while rejecting invalid values', () => {
+    expect(applyMirroredSettings({ 'hm.lang': 'xx-invalid' })).toBe(0)
+    expect(localStorage.getItem('hm.lang')).toBeNull()
+
+    expect(applyMirroredSettings({ 'hm.lang': 'ar' })).toBe(1)
+    expect(localStorage.getItem('hm.lang')).toBe('ar')
+    expect(document.documentElement.dir).toBe('rtl')
+    expect(document.documentElement.lang).toBe('ar')
+
+    applyLang('en')
   })
 
   it('fails open quietly when older plugin returns 404', async () => {

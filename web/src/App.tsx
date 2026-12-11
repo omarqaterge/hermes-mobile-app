@@ -73,6 +73,7 @@ import { Icon } from './components/icons'
 import { barInsets, onBarInsets, watchBars } from './barinsets'
 import { lessMotion, motionLevel, setAppAway } from './motion'
 import { cancelSettingsMirror, syncSettingsOnConnect } from './settings-sync'
+import { useLang } from './i18n'
 
 declare global {
   interface Window {
@@ -126,6 +127,7 @@ document.addEventListener('visibilitychange', () => {
 setRequestChat(requestChat) // needsyou.ts stays free of gateway.ts
 
 function Header() {
+  const { t } = useLang()
   const title = useStore(shownTitle)
   const settled = useStore(viewSettled) // false while another chat opens: `active` is not the chat on screen
   const profile = useStore(s => s.profile)
@@ -143,12 +145,12 @@ function Header() {
   // the person comes before unread ones, in the name and in the dot.
   const needing = needs > 0 ? needsPhrase(needs) : ''
   const menuLabel = wide
-    ? `${sideHidden ? 'Show chat list' : 'Hide chat list'}${needing ? ` (${needing})` : ''}`
+    ? `${sideHidden ? t('header.showChatList') : t('header.hideChatList')}${needing ? ` (${needing})` : ''}`
     : needing
-      ? `Chats (${needing})`
+      ? `${t('drawer.chats')} (${needing})`
       : unread
-        ? 'Sessions (unread chats)'
-        : 'Sessions'
+        ? t('header.sessionsUnread')
+        : t('header.sessions')
   return (
     <header className="topbar">
       <button className="icon-btn menu-btn" aria-label={menuLabel} onClick={() => (wide ? toggleSide() : setState({ drawer: true }))}>
@@ -158,18 +160,18 @@ function Header() {
       <button className="title-btn" onClick={() => setState({ sheet: 'status' })}>
         {/* Keyed by the title: a renamed or newly opened chat's title arrives softly (agent-motion.css). */}
         <span className="title" key={title || ''}>
-          <Title text={title} fallback={hasActive ? 'New chat' : 'Hermux'} />
+          <Title text={title} fallback={hasActive ? t('drawer.newChat') : 'Hermux'} />
         </span>
         <span className="subtitle">
-          <span className={`conn-dot ${dot}`} aria-label="Backend status" />
+          <span className={`conn-dot ${dot}`} aria-label={t('header.backendStatus')} />
           {reading ? <span className="reading-badge" title="Reading replies aloud"><Icon n="speaker" label="Reading aloud" /></span> : null}
-          {profile !== 'default' ? profile : 'Hermux agent'}
+          {profile !== 'default' ? profile : t('header.hermuxAgent')}
         </span>
       </button>
       {(
         <button
           className={`icon-btn canvas-btn${canvasWriting ? ' writing' : ''}`}
-          aria-label={canvasWriting ? 'Canvas (Hermux is writing)' : 'Canvas'}
+          aria-label={canvasWriting ? t('header.canvasWriting') : t('header.canvas')}
           onClick={openChatCanvas}
         >
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -181,7 +183,7 @@ function Header() {
       )}
       <button
         className="icon-btn"
-        aria-label="Chat options"
+        aria-label={t('header.chatOptions')}
         disabled={!settled}
         onClick={() => setState({ sheet: hasActive ? 'chat-menu' : 'draft-menu' })}
       >
@@ -192,6 +194,7 @@ function Header() {
 }
 
 function ConnBanner() {
+  const { t } = useLang()
   const conn = useStore(s => s.conn)
   const detail = useStore(s => s.connDetail)
   const [secs, setSecs] = useState(0)
@@ -205,7 +208,7 @@ function ConnBanner() {
     return () => clearInterval(id)
   }, [conn])
   if (conn === 'open') return null
-  const label = detail || (conn === 'connecting' ? 'Connecting to Hermux…' : 'Hermux is offline')
+  const label = detail || (conn === 'connecting' ? t('header.connecting') : t('header.offline'))
   return (
     <div className="conn-banner">
       <Spinner small />
@@ -216,11 +219,11 @@ function ConnBanner() {
       </span>
       {secs >= 10 && (
         <button className="mini" onClick={() => setState({ screen: 'setup' })}>
-          Check setup
+          {t('header.checkSetup')}
         </button>
       )}
       <button className="mini" onClick={() => reconnectNow()}>
-        {secs >= 20 ? 'Restart Hermux' : 'Retry'}
+        {secs >= 20 ? t('header.restartHermux') : t('common.retry')}
       </button>
     </div>
   )
@@ -290,6 +293,7 @@ const compressDismissed = new Set<string>()
 
 /** Near a full context: offer to summarise older turns (session.compress) before Hermes starts forgetting. */
 function CompressHint() {
+  const { t } = useLang()
   const pct = useStore(s => s.active?.ctx?.percent ?? 0)
   const id = useStore(s => s.active?.storedId ?? '')
   const running = useStore(s => s.active?.running ?? false)
@@ -306,7 +310,7 @@ function CompressHint() {
         disabled={busy}
         onClick={run}
       >
-        {busy ? <Spinner small /> : 'Compress'}
+        {busy ? <Spinner small /> : t('header.compress')}
       </button>
       {!busy && (
         <button
@@ -388,6 +392,7 @@ function suggestions(skills: CommandEntry[] | null): { text: string; label: stri
 }
 
 function Empty({ onPick }: { onPick: (t: string) => void }) {
+  const { t } = useLang()
   const profile = useStore(s => s.profile)
   const catalog = useCommandCatalog()
   const picks = useMemo(() => suggestions(catalog), [catalog, profile])
@@ -398,7 +403,7 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
     <div className={noModel ? 'empty has-notice' : 'empty'}>
       <svg className="logo" viewBox="0 0 100 100" role="img" aria-label="Hermux" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
       <div className="empty-title">Hermux</div>
-      <div className="dim">{profile === 'default' ? 'Your agent, on your phone.' : `Profile: ${profile}`}</div>
+      <div className="dim">{profile === 'default' ? t('empty.tagline') : t('empty.profile', { profile })}</div>
       {noModel && (
         <div className="empty-notice" role="group" aria-label="No model connected yet">
           <span>No model connected yet</span>
@@ -422,6 +427,7 @@ const WINDOW = 40
 
 /** The search bar under the header while searching inside the open chat. */
 function FindBar() {
+  const { t } = useLang()
   const find = useStore(s => s.find)
   const items = useStore(s => s.active?.items)
   const key = useStore(s => s.active?.storedId)
@@ -440,20 +446,20 @@ function FindBar() {
       <input
         autoFocus
         value={find.q}
-        placeholder="Search in this chat"
+        placeholder={t('header.searchInChat')}
         onChange={e => setState({ find: { q: e.target.value, i: 0 } })}
         onKeyDown={e => {
           if (e.key === 'Enter') go(e.shiftKey ? 1 : -1)
         }}
       />
       <span className="find-count dim">{find.q.trim() ? (n ? `${n - i} / ${n}` : 'none') : ''}</span>
-      <button className="icon-btn" aria-label="Previous match" disabled={!n} onClick={() => go(1)}>
+      <button className="icon-btn" aria-label={t('header.prevMatch')} disabled={!n} onClick={() => go(1)}>
         <Icon n="arrowUp" />
       </button>
-      <button className="icon-btn" aria-label="Next match" disabled={!n} onClick={() => go(-1)}>
+      <button className="icon-btn" aria-label={t('header.nextMatch')} disabled={!n} onClick={() => go(-1)}>
         <Icon n="arrowDown" />
       </button>
-      <button className="icon-btn" aria-label="Close search" onClick={close}>
+      <button className="icon-btn" aria-label={t('header.closeSearch')} onClick={close}>
         <Icon n="close" />
       </button>
     </div>

@@ -26,6 +26,7 @@ import { trayFirstSend, trayForChat, useTray } from '../tray'
 import { composerLight, noteSent } from '../agentmotion'
 import { EdgeLight } from './AgentMotion'
 import { bgForChat } from '../bgapp'
+import { useLang } from '../i18n'
 
 const EMPTY: Attachment[] = []
 
@@ -56,6 +57,12 @@ const EFFORT_SHORT: Record<string, string> = { medium: 'med', minimal: 'min', no
 const useSubAgentsRun = (): boolean => useNested(useStore(s => s.active?.storedId ?? '')).live > 0
 
 export function Composer({ injected, onInjected }: { injected: string | null; onInjected: () => void }) {
+  const { t } = useLang()
+  const attachOptions: Option[] = [
+    { ...ATTACH_OPTIONS[0], label: t('composer.camera'), sub: t('composer.cameraSub') },
+    { ...ATTACH_OPTIONS[1], label: t('composer.photo'), sub: t('composer.photoSub') },
+    { ...ATTACH_OPTIONS[2], label: t('composer.file'), sub: t('composer.fileSub') }
+  ]
   // Each chat keeps its own unsent text; the new-chat screen has one per profile.
   const draftKey = useStore(s => s.active?.storedId || `new:${s.profile}`)
   const fresh = useStore(s => (s.active?.items.length ?? 0) === 0)
@@ -285,7 +292,15 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
   }
 
   const offline = conn !== 'open' || !!opening
-  const placeholder = opening ? 'Opening your chat…' : quotes.length && !text ? 'Ask about the quote…' : offline ? 'Offline: type now, it sends when Hermux is back' : running ? 'Queue or steer a follow-up…' : 'Message Hermux'
+  const placeholder = opening
+    ? t('composer.opening')
+    : quotes.length && !text
+      ? t('composer.quotePlaceholder')
+      : offline
+        ? t('composer.offlinePlaceholder')
+        : running
+          ? t('composer.runningPlaceholder')
+          : t('composer.placeholder')
 
   // Fit the box to its text (or placeholder). Measure again when the placeholder changes and when Live mode
   // gives the box back: a chat switched while it was hidden was measured at the wrong width and stayed 2 rows.
@@ -362,7 +377,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
       <QuoteBar onExplain={sel => void send({ quotes: [sel], typed: 'Explain this.' })} />
       {showMenu && (
         <div className="slash-menu" role="listbox">
-          {catalog == null && <div className="dim small pad">Loading commands…</div>}
+          {catalog == null && <div className="dim small pad">{t('composer.loadingCommands')}</div>}
           {matches.map(c => (
             <button key={`${c.kind}:${c.name}`} className="slash-item" onMouseDown={e => e.preventDefault()} onClick={() => pick(c)}>
               <span className="slash-name">
@@ -405,7 +420,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
           ))}
           {attaching > 0 && (
             <span className="chip">
-              <Spinner small /> Attaching…
+              <Spinner small /> {t('composer.attaching')}
             </span>
           )}
           {attachments.length > 1 && (
@@ -479,7 +494,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
                   <path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4z" />
                 </svg>
                 {/* Keyed by their values: a new model or level arrives softly (agent-motion.css). */}
-                <span className="model-chip-name" key={model || ''}>{model ? model.replace(/^.*\//, '') : 'Choose a model'}</span>
+                <span className="model-chip-name" key={model || ''}>{model ? model.replace(/^.*\//, '') : t('composer.chooseModel')}</span>
                 {effort && model ? <span className="model-chip-effort" key={effort}>{EFFORT_SHORT[effort] ?? effort}</span> : null}
               </button>
               <AutoButton />
@@ -506,7 +521,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
             <Icon n={expanded ? 'shrink' : 'expand'} size={16} />
           </button>
         )}
-        <button className="icon-btn" aria-label="Add" onClick={() => { haptic(); setAttachMenu(true) }} disabled={offline}>
+        <button className="icon-btn" aria-label={t('composer.add')} onClick={() => { haptic(); setAttachMenu(true) }} disabled={offline}>
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M12 5v14M5 12h14" />
           </svg>
@@ -548,15 +563,15 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
         />
         {stashMenu && (
           <PickerSheet
-            title="Stashed drafts"
+            title={t('composer.stashedDrafts')}
             options={[
               ...stashList.map(st => ({
                 value: st.id,
                 label: (st.text.trim().split('\n')[0] || '').slice(0, 60),
-                sub: `${ago(st.at)} · ${(st.chat && plainTitle(getState().sessions.find(x => x.id === st.chat)?.title)) || 'New chat'}`,
+                sub: `${ago(st.at)} · ${(st.chat && plainTitle(getState().sessions.find(x => x.id === st.chat)?.title)) || t('drawer.newChat')}`,
                 tone: 'gray' as const
               })),
-              { value: 'clear', label: 'Clear all stashed drafts', tone: 'red' as const, icon: line('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3') }
+              { value: 'clear', label: t('composer.clearStashedDrafts'), tone: 'red' as const, icon: line('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3') }
             ]}
             value=""
             onPick={unstash}
@@ -565,18 +580,18 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
         )}
         {attachMenu && (
           <PickerSheet
-            title="Add"
+            title={t('composer.add')}
             options={[
               {
                 value: 'model',
-                label: model ? model.replace(/^.*\//, '') : 'Choose a model',
+                label: model ? model.replace(/^.*\//, '') : t('composer.chooseModel'),
                 sub: `Model${effort ? ` · ${({ medium: 'medium', minimal: 'minimal' } as Record<string, string>)[effort] ?? effort} reasoning` : ''}: tap to change`,
                 tone: 'teal',
                 icon: line('M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z')
               },
-              ...ATTACH_OPTIONS,
-              ...(text.trim() ? [{ value: 'stash', label: 'Stash draft', sub: 'Put this text aside and clear the box', tone: 'gray' as const, icon: line('M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM3 4h18v4H3zM12 11v5M9.5 13.5L12 16l2.5-2.5') }] : []),
-              ...(stashList.length ? [{ value: 'stashes', label: `Stashed drafts (${stashList.length})`, sub: stashList[0].text.trim().slice(0, 50), tone: 'gray' as const, icon: line('M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5') }] : [])
+              ...attachOptions,
+              ...(text.trim() ? [{ value: 'stash', label: t('composer.stashDraft'), sub: t('composer.stashDraftSub'), tone: 'gray' as const, icon: line('M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM3 4h18v4H3zM12 11v5M9.5 13.5L12 16l2.5-2.5') }] : []),
+              ...(stashList.length ? [{ value: 'stashes', label: t('composer.stashedDraftsCount', { count: stashList.length }), sub: stashList[0].text.trim().slice(0, 50), tone: 'gray' as const, icon: line('M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5') }] : [])
             ]}
             value=""
             onPick={v => (v === 'model' ? setState({ sheet: 'model' }) : v === 'stash' ? stashDraft() : v === 'stashes' ? setStashMenu(true) : (v === 'camera' ? cameraInput : v === 'photo' ? photoInput : fileInput).current?.click())}
@@ -585,7 +600,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
         )}
         <button
           className="icon-btn"
-          aria-label="Commands"
+          aria-label={t('composer.commands')}
           onMouseDown={e => e.preventDefault()}
           onClick={() => {
             const el = ta.current
@@ -640,7 +655,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
         {!text.trim() && !quotes.length && !running && !listening && liveAvailable() && (
           <button key="live"
             className="send live-btn"
-            aria-label="Live conversation"
+            aria-label={t('composer.liveConversation')}
             title={`Live: talk, pause ${fmtPause(getLivePause())} to send, Hermux answers out loud`}
             disabled={busy || offline}
             onClick={() => {
@@ -656,7 +671,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
         {!text.trim() && !quotes.length && !running && !subAgentsRun && !listening && voiceInputAvailable() ? (
           <button key="mic"
             className="send mic"
-            aria-label="Dictate"
+            aria-label={t('composer.dictate')}
             disabled={busy || offline}
             onClick={() => {
               haptic()
@@ -675,11 +690,11 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12h-2z"/></svg>
           </button>
         ) : listening ? (
-          <button key="mic-on" className="send mic on" aria-label="Stop dictation" onClick={() => { haptic(); stopListening() }}>
+          <button key="mic-on" className="send mic on" aria-label={t('composer.stopDictation')} onClick={() => { haptic(); stopListening() }}>
             <span className="stop-square" />
           </button>
         ) : (running || subAgentsRun) && !text.trim() && !quotes.length ? (
-          <button key="stop" className="send stop" aria-label="Stop" disabled={!!opening} onClick={() => {
+          <button key="stop" className="send stop" aria-label={t('composer.stop')} disabled={!!opening} onClick={() => {
             if (getState().opening) return
             haptic()
             // Stopping work that goes on without a reply is an action: over the lock screen it waits for an unlock.
@@ -690,12 +705,12 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
           </button>
         ) : running ? (
           <Fragment key="run">
-            <button className="send steer" aria-label="Steer" title="Send into the running task now" onClick={() => void send()} disabled={busy || !!opening}>
-              Steer
+            <button className="send steer" aria-label={t('composer.steer')} title="Send into the running task now" onClick={() => void send()} disabled={busy || !!opening}>
+              {t('composer.steer')}
             </button>
             <button
               className="send queue"
-              aria-label={queue.items.length >= QUEUE_MAX ? 'Queue (full)' : attachments.length ? 'Queue (remove attachments first)' : 'Queue'}
+              aria-label={queue.items.length >= QUEUE_MAX ? 'Queue (full)' : attachments.length ? 'Queue (remove attachments first)' : t('composer.queue')}
               title="Send after the running reply ends"
               onClick={() => void send(undefined, 'queue')}
               disabled={busy || !!opening || !chatId || text.trimStart().startsWith('/') || attachments.length > 0 || queue.items.length >= QUEUE_MAX}
@@ -705,7 +720,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
             </button>
           </Fragment>
         ) : (
-          <button key="send" className="send" aria-label={conn !== 'open' ? 'Send when back online' : 'Send'} onClick={() => void send()} disabled={(!text.trim() && !quotes.length) || busy || !!opening}>
+          <button key="send" className="send" aria-label={conn !== 'open' ? t('composer.sendOffline') : t('composer.send')} onClick={() => void send()} disabled={(!text.trim() && !quotes.length) || busy || !!opening}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21.85 12.5c.8-.35.8-1.5 0-1.84L3.4 2.6c-.66-.29-1.39.2-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg>
           </button>
         )}

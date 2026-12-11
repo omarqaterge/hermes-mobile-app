@@ -3,8 +3,9 @@
 These files carry the plumbing every screen uses. Screens are in 3.
 
 - `main.tsx` — entry point; imports `secure-bridge.ts` first, then the styles (`styles.css`, then `glass.css` and
-  `motion.css`), applies the theme and the look (`applyLook`), opens the first-run flow on a fresh install and renders
+  `motion.css`), applies the saved language (`applyLang`), theme and the look (`applyLook`), opens the first-run flow on a fresh install and renders
   `App` (3.1).
+- `i18n.ts` and `locales/{en,ar,es,fr,de,zh}.ts` — lightweight zero-dependency app internationalisation and RTL support: `LANG_KEY` (`hm.lang`), `LocaleCode`, `LangChoice`, `LangOption`, `LANG_OPTIONS`, `LOCALES`, `MessageKey`, `Messages`, `LangState`, `isValidLang`, `langNativeName`, `savedLang`, `resolveLang`, `isRtl`, `t`, `applyLang` (sets `<html lang>` and `<html dir="rtl|ltr">` live without reload), `setLang` (persists and notifies `settings-dirty.ts`), and `useLang` (`useSyncExternalStore` React hook). English (`locales/en.ts`) is the typed source of truth; `i18n.test.ts` enforces 100% key and `{var}` placeholder parity across all locales.
 - `glass.css` — the glass material (`docs/decisions/glass-and-motion.md`): its tokens per theme (`--glass-filter`,
   `--glass-tint`, `--glass-sheen`, `--glass-highlight`, `--glass-edge`, `--glass-edge-hi`, `--glass-edge-lo`,
   `--glass-shadow`, `--glass-bar-shadow`, `--glass-dim`, `--glass-accent`, `--glass-err`, `--glass-group`,

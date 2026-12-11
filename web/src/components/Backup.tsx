@@ -11,20 +11,22 @@ import {
 import { haptic } from '../bridge'
 import { confirmDialog } from '../dialog'
 import { errText } from '../gateway'
+import { useLang } from '../i18n'
 import { toast } from '../store'
 import { Sheet } from './Screens'
 import { Row, Section, ToggleRow } from './ui'
 
 export function BackupSection() {
+  const { t } = useLang()
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Section title="Backup" footer="Save a backup file of your chats, memories, skills and settings, or restore one anytime.">
+      <Section title={t('settings.section.backup')} footer={t('backup.footer')}>
         <Row
           icon="save"
           tone="blue"
-          title="Backup & restore"
-          sub="Save or restore chats, memories, skills and settings"
+          title={t('backup.title')}
+          sub={t('backup.rowSub')}
           chevron
           onClick={() => setOpen(true)}
         />
@@ -35,6 +37,7 @@ export function BackupSection() {
 }
 
 export function BackupSheet({ onClose }: { onClose: () => void }) {
+  const { t } = useLang()
   const [includeKeys, setIncludeKeys] = useState(false)
   const [saving, setSaving] = useState(false)
   const [inspecting, setInspecting] = useState(false)
@@ -54,7 +57,7 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
     setErr('')
     try {
       await exportBackup(includeKeys)
-      toast('Backup saved')
+      toast(t('backup.savedToast'))
     } catch (e) {
       const msg = errText(e)
       setErr(msg)
@@ -89,9 +92,9 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
     if (busy || !file || !preview) return
     haptic()
     const ok = await confirmDialog({
-      title: 'Restore this backup?',
-      message: 'This replaces your current chats, memories, and settings with the backup.',
-      confirmLabel: 'Restore backup',
+      title: t('backup.restoreConfirmTitle'),
+      message: t('backup.restoreConfirmMsg'),
+      confirmLabel: t('backup.restoreBtn'),
       danger: true
     })
     if (!ok) return
@@ -99,7 +102,7 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
     setErr('')
     try {
       await importBackup(file, preview.has_keys && restoreKeys)
-      toast('Backup restored')
+      toast(t('backup.restoredToast'))
       setFile(null)
       setPreview(null)
       setRestoreKeys(false)
@@ -115,36 +118,36 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
   const summary = preview ? summarizePreview(preview) : []
 
   return (
-    <Sheet title="Backup & restore" onClose={onClose}>
+    <Sheet title={t('backup.title')} onClose={onClose}>
       <div className="sheet-scroll backup-sheet">
-        <Section title="Save a backup">
+        <Section title={t('backup.saveSection')}>
           <ToggleRow
             icon="key"
             tone="gold"
-            title="Include API keys and sign-ins"
-            sub="Keep off unless moving to a trusted device"
+            title={t('backup.includeKeys')}
+            sub={t('backup.includeKeysSub')}
             on={includeKeys}
             onChange={setIncludeKeys}
           />
           <div className="backup-action-row">
             <button type="button" className="btn primary" disabled={busy} onClick={() => void onSave()}>
-              {saving ? 'Saving…' : 'Save backup'}
+              {saving ? t('backup.saving') : t('backup.saveBtn')}
             </button>
           </div>
         </Section>
 
-        <Section title="Restore from backup">
+        <Section title={t('backup.restoreSection')}>
           <input
             ref={fileRef}
             type="file"
             accept=".tar.gz,.tgz,application/gzip,application/x-gzip"
-            aria-label="Backup file"
+            aria-label={t('backup.fileInputAria')}
             hidden
             onChange={e => void onFileSelected(e.target.files?.[0] ?? null)}
           />
           <div className="backup-action-row">
             <button type="button" className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
-              {inspecting ? 'Inspecting…' : 'Choose backup file'}
+              {inspecting ? t('backup.inspecting') : t('backup.chooseFile')}
             </button>
           </div>
 
@@ -171,8 +174,8 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
             <ToggleRow
               icon="key"
               tone="gold"
-              title="Also restore API keys and sign-ins"
-              sub="Off by default. Turn on only for a backup you trust"
+              title={t('backup.alsoRestoreKeys')}
+              sub={t('backup.alsoRestoreKeysSub')}
               on={restoreKeys}
               onChange={setRestoreKeys}
             />
@@ -181,7 +184,7 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
           {preview && file && (
             <div className="backup-action-row">
               <button type="button" className="btn danger-solid" disabled={busy} onClick={() => void onRestore()}>
-                {restoring ? 'Restoring…' : 'Restore backup'}
+                {restoring ? t('backup.restoring') : t('backup.restoreBtn')}
               </button>
             </div>
           )}
@@ -189,7 +192,7 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
       </div>
       <div className="sheet-actions">
         <button type="button" className="btn" disabled={restoring} onClick={onClose}>
-          Close
+          {t('common.close')}
         </button>
       </div>
     </Sheet>

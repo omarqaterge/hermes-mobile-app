@@ -22,6 +22,10 @@
   --motion-stagger: 28ms; /* between rows arriving in a list */
   /* How far things travel (1 = all the way); Reduced sets no travel, so what remains of an arrival is its fade. */
   --motion-move: 1;
+  --motion-dir: 1;
+}
+:root[dir='rtl'] {
+  --motion-dir: -1;
 }
 @supports (transition-timing-function: linear(0, 1)) {
   :root {
@@ -201,7 +205,7 @@ html[data-motion='full'] .app:has(> .sheet-backdrop) > .stage {
 }
 @keyframes motion-page {
   from {
-    translate: calc(var(--motion-move) * 9%) 0;
+    translate: calc(var(--motion-move) * var(--motion-dir) * 9%) 0;
     scale: calc(1 - var(--motion-move) * 0.02);
     opacity: 0;
   }

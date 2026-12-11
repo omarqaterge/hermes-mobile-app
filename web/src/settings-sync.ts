@@ -8,6 +8,7 @@
 import { api } from './api'
 import { reloadCustoms } from './custommodels'
 import { reloadFavs } from './favs'
+import { applyLang, isValidLang, savedLang, t } from './i18n'
 import { applyLook } from './motion'
 import { registerSettingsMirror } from './settings-dirty'
 import { getState, setState, toast } from './store'
@@ -99,6 +100,7 @@ export function applyTextScale(scale: number): void {
 
 function isValidSettingValue(key: string, value: string): boolean {
   if (key === 'hm.theme') return VALID_THEMES.has(value)
+  if (key === 'hm.lang') return isValidLang(value)
   if (key === 'hm.glass') return value === '1' || value === '0'
   if (key === 'hm.motion') return VALID_MOTIONS.has(value)
   if (key === 'hm.modelBar') return VALID_MODEL_BARS.has(value)
@@ -145,6 +147,9 @@ export function applyMirroredSettings(
 
   if (applied.has('hm.theme') || applied.has('hm.oled')) {
     applyTheme(savedTheme())
+  }
+  if (applied.has('hm.lang')) {
+    applyLang(savedLang())
   }
   if (applied.has('hm.glass') || applied.has('hm.motion')) {
     applyLook()
@@ -241,7 +246,7 @@ export async function syncSettingsOnConnect(
     if (applied > 0) {
       lastSyncedJson = snapshotOf(collectMirroredSettings())
       writeLocal(SYNCED_KEY, String(serverAt))
-      toast('Your Hermux settings were restored.')
+      toast(t('settings.restoredToast'))
       return 'restored'
     }
     return 'noop'

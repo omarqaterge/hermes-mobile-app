@@ -1,6 +1,7 @@
 // Provider quota & account usage loading bars (accessible, glass/motion-compliant, zero polling timers).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { haptic } from '../bridge'
+import { t, useLang } from '../i18n'
 import { pauseWhenHidden } from '../motion'
 import {
   accountStatusText,
@@ -52,7 +53,7 @@ export function useProviderUsage(
         })
         .catch(() => {
           if (seq.current !== id) return
-          setError('Could not load quota right now.')
+          setError(t('usage.loadError'))
         })
         .finally(() => {
           if (seq.current !== id) return
@@ -139,10 +140,11 @@ export function UsageBar({
 
 /** Subtle opacity-pulse placeholder while provider usage is loading (pauses when hidden/reduced/off). */
 export function UsageSkeleton({ compact = false }: { compact?: boolean }) {
+  const { t } = useLang()
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => (ref.current ? pauseWhenHidden(ref.current) : undefined), [])
   return (
-    <div ref={ref} className={`usage-skeleton${compact ? ' compact' : ''}`} role="status" aria-label="Loading account quota">
+    <div ref={ref} className={`usage-skeleton${compact ? ' compact' : ''}`} role="status" aria-label={t('usage.loadingAria')}>
       <div className="usage-skel-row">
         <span className="usage-skel-label" />
         <span className="usage-skel-pct" />
@@ -192,6 +194,7 @@ export function ProviderUsageCard({
   onRefresh?: () => void
   emptyText?: string
 }) {
+  const { t } = useLang()
   if (loading && !entry) {
     return (
       <div className={`usage-card${compact ? ' compact' : ''}`}>
@@ -207,7 +210,7 @@ export function ProviderUsageCard({
           <span className="dim small">{error}</span>
           {onRefresh && (
             <button className="usage-refresh-btn" onClick={onRefresh} disabled={refreshing}>
-              Refresh
+              {t('common.refresh')}
             </button>
           )}
         </div>
@@ -223,7 +226,7 @@ export function ProviderUsageCard({
           <span className="dim small">{emptyText}</span>
           {onRefresh && (
             <button className="usage-refresh-btn" onClick={onRefresh} disabled={refreshing}>
-              {refreshing ? 'Refreshing…' : 'Refresh'}
+              {refreshing ? t('common.refreshing') : t('common.refresh')}
             </button>
           )}
         </div>
@@ -245,11 +248,11 @@ export function ProviderUsageCard({
           {onRefresh && (
             <button
               className="usage-refresh-btn"
-              aria-label="Refresh quota"
+              aria-label={t('usage.refreshAria')}
               onClick={onRefresh}
               disabled={refreshing}
             >
-              {refreshing ? 'Refreshing…' : 'Refresh'}
+              {refreshing ? t('common.refreshing') : t('common.refresh')}
             </button>
           )}
         </div>
@@ -276,7 +279,7 @@ export function ProviderUsageCard({
         </>
       ) : (
         <div className="dim small usage-unavailable">
-          {entry.unavailable_reason || emptyText || 'Quota data is not available for this provider.'}
+          {entry.unavailable_reason || emptyText || t('usage.unavailable')}
         </div>
       )}
     </div>

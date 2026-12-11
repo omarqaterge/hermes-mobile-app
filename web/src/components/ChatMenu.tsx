@@ -13,12 +13,14 @@ import { chatMarkdown } from '../export'
 import { useOrder } from '../order'
 import { archiveChat, deleteChat, pinChat } from '../chatactions'
 import { Icon } from './icons'
+import { useLang } from '../i18n'
 import { MenuAction, MenuActions, MenuGroup, MenuHeader, MenuNote, MenuRow, MenuSheet } from './ui'
 
 /** The chat's title (the branch icon for a branch), the dim line under it, and the Rename button (a pencil), which swaps
  *  the header for the field "Chat title" and Save. Save closes the menu (`onDone`) and renames through the dashboard,
  *  keeping a branch's mark; toast "Renamed". */
 export function ChatMenuHeader({ id, title, fallback, sub, onDone }: { id: string; title?: string | null; fallback: string; sub?: string; onDone: () => void }) {
+  const { t } = useLang()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(plainTitle(title))
   if (editing)
@@ -33,9 +35,9 @@ export function ChatMenuHeader({ id, title, fallback, sub, onDone }: { id: strin
             .catch(err => toast(errText(err), 'error'))
         }}
       >
-        <input className="sheet-input" autoFocus aria-label="Chat title" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Chat title" />
+        <input className="sheet-input" autoFocus aria-label={t('chatMenu.chatTitle')} value={draft} onChange={e => setDraft(e.target.value)} placeholder={t('chatMenu.chatTitle')} />
         <button className="btn" type="submit">
-          Save
+          {t('common.save')}
         </button>
       </form>
     )
@@ -46,7 +48,7 @@ export function ChatMenuHeader({ id, title, fallback, sub, onDone }: { id: strin
       action={
         <button
           className="icon-btn menu-head-btn"
-          aria-label="Rename"
+          aria-label={t('chatMenu.rename')}
           onClick={() => {
             haptic()
             setEditing(true)
@@ -63,6 +65,7 @@ const botName = (p?: { display_name?: string | null; name?: string }, fallback =
 
 /** The header's Chat options on an open chat. */
 export function ChatMenuSheet() {
+  const { t } = useLang()
   const active = useStore(s => s.active)
   const running = useStore(s => s.active?.running ?? false)
   const profiles = useStore(s => s.profiles)
@@ -83,31 +86,31 @@ export function ChatMenuSheet() {
   const sub = [active.info.model, bot].filter(Boolean).join(' · ')
   const label = plainTitle(active.title)
   return (
-    <MenuSheet label="Chat options" onClose={close}>
-      <ChatMenuHeader id={id} title={active.title} fallback="New chat" sub={sub} onDone={close} />
+    <MenuSheet label={t('header.chatOptions')} onClose={close}>
+      <ChatMenuHeader id={id} title={active.title} fallback={t('drawer.newChat')} sub={sub} onDone={close} />
       <MenuActions>
-        <MenuAction icon="search" label="Search" name="Search in chat" onClick={act(() => setState({ find: { q: '', i: 0 } }))} />
+        <MenuAction icon="search" label={t('chatMenu.search')} name={t('chatMenu.searchInChat')} onClick={act(() => setState({ find: { q: '', i: 0 } }))} />
         <MenuAction
           icon="note"
-          label="Canvas"
-          name={canvasCount ? `Canvas (${canvasCount} document${canvasCount === 1 ? '' : 's'})` : 'Canvas'}
+          label={t('chatMenu.canvas')}
+          name={canvasCount ? `Canvas (${canvasCount} document${canvasCount === 1 ? '' : 's'})` : t('chatMenu.canvas')}
           count={canvasCount}
           onClick={act(() => openCanvas())}
         />
         <MenuAction
           icon="share"
-          label="Share"
-          name="Share chat"
+          label={t('chatMenu.share')}
+          name={t('chatMenu.shareChat')}
           onClick={act(() => {
             if (!shareText(label || 'Chat', chatMarkdown(active))) toast('Copied as Markdown (sharing works in the phone app)')
           })}
         />
-        <MenuAction icon="pin" label={pinned ? 'Unpin' : 'Pin'} name={pinned ? 'Unpin' : 'Pin to top'} onClick={act(() => pinChat(profile, id, !pinned))} />
+        <MenuAction icon="pin" label={pinned ? t('chatMenu.unpin') : t('chatMenu.pin')} name={pinned ? t('chatMenu.unpin') : 'Pin to top'} onClick={act(() => pinChat(profile, id, !pinned))} />
       </MenuActions>
       <MenuGroup>
         <MenuRow
           icon="speaker"
-          title="Read replies aloud"
+          title={t('chatMenu.readRepliesAloud')}
           sub={hasChatOverride(id) ? 'Only this chat' : 'Follows the setting for all chats'}
           on={reading}
           onSwitch={on => {
@@ -117,13 +120,13 @@ export function ChatMenuSheet() {
         />
       </MenuGroup>
       <MenuGroup>
-        <MenuRow icon="undo" title="Undo last turn" disabled={running} sub={running ? 'Wait for the reply to finish' : undefined} onClick={act(() => void undoLast())} />
-        <MenuRow icon="rewind" title="File checkpoints" chevron onClick={() => setState({ sheet: 'rollback' })} />
-        <MenuRow icon="info" title="Chat details" chevron onClick={() => setState({ sheet: 'session-actions' })} />
+        <MenuRow icon="undo" title={t('chatMenu.undoLastTurn')} disabled={running} sub={running ? t('context.waitFinish') : undefined} onClick={act(() => void undoLast())} />
+        <MenuRow icon="rewind" title={t('chatMenu.fileCheckpoints')} chevron onClick={() => setState({ sheet: 'rollback' })} />
+        <MenuRow icon="info" title={t('chatMenu.chatDetails')} chevron onClick={() => setState({ sheet: 'session-actions' })} />
       </MenuGroup>
       <MenuGroup>
-        <MenuRow icon="archive" title="Archive" onClick={act(() => void archiveChat(profile, id, true))} />
-        <MenuRow icon="trash" title="Delete" danger onClick={act(() => void deleteChat(profile, id, label))} />
+        <MenuRow icon="archive" title={t('chatMenu.archive')} onClick={act(() => void archiveChat(profile, id, true))} />
+        <MenuRow icon="trash" title={t('common.delete')} danger onClick={act(() => void deleteChat(profile, id, label))} />
       </MenuGroup>
     </MenuSheet>
   )
@@ -131,15 +134,16 @@ export function ChatMenuSheet() {
 
 /** The header's Chat options on the empty new-chat screen: only what makes sense before the first message. */
 export function DraftMenuSheet() {
+  const { t } = useLang()
   const reading = useDraftAutoRead()
   const close = () => setState({ sheet: null })
   return (
-    <MenuSheet label="Chat options" onClose={close}>
-      <MenuHeader title="New chat" />
+    <MenuSheet label={t('header.chatOptions')} onClose={close}>
+      <MenuHeader title={t('drawer.newChat')} />
       <MenuGroup>
         <MenuRow
           icon="speaker"
-          title="Read replies aloud"
+          title={t('chatMenu.readRepliesAloud')}
           sub="Applies once the chat starts"
           on={reading}
           onSwitch={on => {
@@ -148,7 +152,7 @@ export function DraftMenuSheet() {
           }}
         />
       </MenuGroup>
-      <MenuNote>Rename, pin, archive and delete are available once you have sent a message.</MenuNote>
+      <MenuNote>{t('chatMenu.draftHint')}</MenuNote>
     </MenuSheet>
   )
 }

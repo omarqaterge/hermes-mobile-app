@@ -18,6 +18,7 @@ import { ChatMenuHeader } from './ChatMenu'
 import { Icon } from './icons'
 import { NestedRows, NestedToggle } from './SubAgentsCore'
 import { forgetChat, noteStored, searchNested, useChatsWithAgents, useNested, useRunningChats, type NestedHit } from '../subagents'
+import { useLang } from '../i18n'
 
 /** A scheduled job's run (source "cron"): a clock and the job's name. */
 function RunSource({ s }: { s: SessionListRow }) {
@@ -450,6 +451,7 @@ function SessionMenu({
  *  (`needs-still`): two repeating animations at most. Only this wrapper follows that state, so a reply starting or
  *  ending redraws no row of the list (the rows are the same elements). */
 function NeedsGroup({ children }: { children: ReactNode }) {
+  const { t } = useLang()
   const activeId = useStore(s => s.active?.storedId)
   const runs = useStore(s => Boolean(s.active?.running))
   const agents = useNested(activeId ?? '').live
@@ -467,6 +469,7 @@ export function SessionList({ query }: { query: string }) {
   const sessions = useStore(s => s.sessions)
   const loading = useStore(s => s.sessionsLoading)
   const profile = useStore(s => s.profile)
+  const { t } = useLang()
   const activeId = useStore(s => s.active?.storedId)
   const needs = useListedNeeds()
   const [order, setOrder] = useOrder(profile)
@@ -685,13 +688,25 @@ export function SessionList({ query }: { query: string }) {
 
   // Date headings in the normal view; one flat "Chats" list while rearranging or in custom order.
   // Headings are siblings of the rows (same parent, stable keys) so rows never remount mid-gesture.
+  const translateDay = (lbl: string) =>
+    lbl === 'Today'
+      ? t('drawer.today')
+      : lbl === 'Yesterday'
+        ? t('drawer.yesterday')
+        : lbl === 'This week'
+          ? t('drawer.thisWeek')
+          : lbl === 'This month'
+            ? t('drawer.thisMonth')
+            : lbl === 'Older'
+              ? t('drawer.older')
+              : lbl
   const grouped = !order.manual
   const chatChildren: React.ReactNode[] = []
   let lastLabel = ''
   const asOf = snap.at || Date.now()
   chats.forEach((s, i) => {
     if (grouped) {
-      const label = dayLabel(activity(s), asOf) // the day of the snapshot's last activity
+      const label = translateDay(dayLabel(activity(s), asOf)) // the day of the snapshot's last activity
       if (label !== lastLabel) {
         chatChildren.push(
           <div key={`h:${label}`} className="group-title" role="heading" aria-level={2}>
@@ -706,15 +721,15 @@ export function SessionList({ query }: { query: string }) {
 
   return (
     <>
-      {loading && sessions.length === 0 && <div className="dim pad">Loading chats…</div>}
-      {!loading && sessions.length === 0 && <div className="dim pad">No chats yet</div>}
+      {loading && sessions.length === 0 && <div className="dim pad">{t('drawer.loadingChats')}</div>}
+      {!loading && sessions.length === 0 && <div className="dim pad">{t('drawer.noChats')}</div>}
       {needRows.length > 0 && (
         <NeedsGroup>{needRows.map(({ s, need }, i) => row(s, null, i, need))}</NeedsGroup>
       )}
       {(pinnedRows.length > 0 || pinZone) && (
         <>
           <div id="pinned-title" className="group-title" role="heading" aria-level={2}>
-            <Icon n="pin" /> Pinned{hover === 'unpin' && <span className="pin-hint"> · release to unpin</span>}
+            <Icon n="pin" /> {t('drawer.pinned')}{hover === 'unpin' && <span className="pin-hint"> · release to unpin</span>}
           </div>
           <div ref={pinnedRef} role="group" aria-labelledby="pinned-title" className={hover === 'pin' ? 'pin-list drop-hot' : 'pin-list'}>
             {pinnedRows.map((s, i) => row(s, 'pinned', i))}
@@ -724,10 +739,10 @@ export function SessionList({ query }: { query: string }) {
       )}
       {!grouped && chats.length > 0 && (
         <div className="group-title">
-          Chats
+          {t('drawer.chats')}
           {order.manual && (
             <button className="mini" onClick={() => setOrder(o => ({ ...o, manual: recentIds(sessions.filter(x => !o.pinned.includes(x.id)), lastActive) }))}>
-              Sort by recent
+              {t('drawer.sortByRecent')}
             </button>
           )}
         </div>
@@ -735,7 +750,7 @@ export function SessionList({ query }: { query: string }) {
       <div ref={chatsRef}>{chatChildren}</div>
       {hits && hits.length > 0 && (
         <>
-          <div className="group-title">In messages</div>
+          <div className="group-title">{t('drawer.inMessages')}</div>
           {hits.map(h => (
             <button
               key={h.id}
@@ -772,11 +787,11 @@ export function SessionList({ query }: { query: string }) {
             loadMoreSessions().catch(e => toast(errText(e), 'error'))
           }}
         >
-          {loading ? 'Loading…' : 'Show older chats'}
+          {loading ? t('common.loading') : t('drawer.showOlderChats')}
         </button>
       )}
       <button className="archived-toggle" onClick={() => setArchivedOpen(v => !v)}>
-        <Icon n="archive" /> Archived {archived ? `(${archived.length})` : ''} <span className="chev"><Chevron open={archivedOpen} /></span>
+        <Icon n="archive" /> {t('drawer.archived')} {archived ? `(${archived.length})` : ''} <span className="chev"><Chevron open={archivedOpen} /></span>
       </button>
       {menu &&
         createPortal(
