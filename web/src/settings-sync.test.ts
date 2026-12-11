@@ -15,6 +15,7 @@ import {
   scheduleSettingsMirror,
   syncSettingsOnConnect
 } from './settings-sync'
+import { applyLang } from './i18n'
 import { getState, setState } from './store'
 
 describe('settings-sync', () => {
@@ -26,6 +27,7 @@ describe('settings-sync', () => {
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.removeAttribute('data-oled')
     document.documentElement.style.removeProperty('--scale')
+    applyLang('en')
     setState({
       conn: 'open',
       profile: 'default',
@@ -150,6 +152,7 @@ describe('settings-sync', () => {
   it('ignores malformed JSON and invalid values in applyMirroredSettings', () => {
     const count = applyMirroredSettings({
       'hm.theme': 'not-a-theme',
+      'hm.lang': 'xx-invalid',
       'hm.textScale': 'NaN',
       'hm.favModels.v1': '{broken json',
       'hm.customModels.v1': '{"not":"array"}',
@@ -161,9 +164,18 @@ describe('settings-sync', () => {
     expect(count).toBe(1)
     expect(localStorage.getItem('hm.live.pause')).toBe('3.5')
     expect(localStorage.getItem('hm.theme')).toBeNull()
+    expect(localStorage.getItem('hm.lang')).toBeNull()
     expect(localStorage.getItem('hm.favModels.v1')).toBeNull()
     expect(localStorage.getItem('hm.tts')).toBeNull()
     expect(localStorage.getItem('hm.yolo.v1')).toBeNull()
+  })
+
+  it('applies valid hm.lang immediately when restored', () => {
+    const count = applyMirroredSettings({ 'hm.lang': 'ar' })
+    expect(count).toBe(1)
+    expect(localStorage.getItem('hm.lang')).toBe('ar')
+    expect(document.documentElement.lang).toBe('ar')
+    expect(document.documentElement.dir).toBe('rtl')
   })
 
   it('fails open quietly when older plugin returns 404', async () => {

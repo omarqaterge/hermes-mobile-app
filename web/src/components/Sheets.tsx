@@ -28,6 +28,7 @@ import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
 import { LOGIN_LIMIT_MS, cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, visibleModels, type ModelList } from '../modelcache'
 import { findProviderUsage } from '../provider-usage'
 import { ProviderUsageCard, useProviderUsage } from './ProviderUsage'
+import { useLang } from '../i18n'
 
 function Shell({ title, children, onClose }: { title: string; children: React.ReactNode; onClose?: () => void }) {
   const close = onClose ?? (() => setState({ sheet: null }))
@@ -44,6 +45,7 @@ function Shell({ title, children, onClose }: { title: string; children: React.Re
 }
 
 export function ModelSheet() {
+  const { t } = useLang()
   const active = useStore(s => s.active)
   const profile = useStore(s => s.profile)
   // The list shown last time, at once (Hermes takes seconds to build it on a phone); Hermes's answer replaces it.
@@ -183,7 +185,7 @@ export function ModelSheet() {
     )
   }
   return (
-    <Shell title="Model">
+    <Shell title={t('modelPicker.title')}>
       <div className="effort-row">
         {REASONING_EFFORT_VALUES.map(e => (
           <button
@@ -200,26 +202,26 @@ export function ModelSheet() {
         ))}
       </div>
       <div className="model-search-row">
-        <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+        <input className="search" placeholder={t('modelPicker.searchPlaceholder')} value={q} onChange={e => setQ(e.target.value)} />
         <button
           type="button"
           className="model-refresh-btn"
-          aria-label="Refresh models"
+          aria-label={t('modelPicker.refreshAria')}
           disabled={updating}
           onClick={() => again(true)}
         >
-          {updating ? 'Updating…' : 'Refresh'}
+          {updating ? t('common.updating') : t('common.refresh')}
         </button>
       </div>
       <div className="sheet-scroll">
         {err && !data && <LoadError error={err} onRetry={() => again(false)} />}
-        {!data && !err && <div className="dim pad">Loading models…</div>}
+        {!data && !err && <div className="dim pad">{t('modelPicker.loading')}</div>}
         {quotaEntry?.available && (quotaEntry.windows.length > 0 || quotaEntry.details.length > 0) && (
           <ProviderUsageCard entry={quotaEntry} compact />
         )}
         {favRows.length > 0 && (
           <div className="group fav-group">
-            <div className="group-title">Favourites</div>
+            <div className="group-title">{t('modelPicker.favourites')}</div>
             {favRows.map(({ p, m }) => row(p, m, p.name))}
           </div>
         )}
@@ -234,7 +236,7 @@ export function ModelSheet() {
             <div key={p.slug} className="group">
               <div className="group-title">
                 {p.name}
-                {p.free_tier ? <span className="tag">free</span> : null}
+                {p.free_tier ? <span className="tag">{t('modelPicker.free')}</span> : null}
               </div>
               {vis.models.map(m => row(p, m))}
               {vis.truncated && (
@@ -246,7 +248,7 @@ export function ModelSheet() {
                     setExpanded(prev => ({ ...prev, [p.slug]: true }))
                   }}
                 >
-                  Show all {vis.total} models
+                  {t('modelPicker.showAll', { count: vis.total })}
                 </button>
               )}
             </div>
@@ -254,7 +256,7 @@ export function ModelSheet() {
         })}
         {typed && connected.length > 0 && (
           <div className="group typed-group">
-            <div className="group-title">Use “{typed}”</div>
+            <div className="group-title">{t('modelPicker.useTyped', { typed })}</div>
             {connected.map(p => (
               <div key={p.slug} className="row model-row">
                 <button className="model-pick" aria-label={`Use ${typed} with ${p.name}`} onClick={() => pick(p.slug, typed, true)}>
@@ -267,7 +269,7 @@ export function ModelSheet() {
         )}
         {data && !q && providers.length > 0 && (
           <div className="dim small pad model-foot">
-            Missing a model? Type its exact name in the search box to use it.
+            {t('modelPicker.missingHint')}
           </div>
         )}
       </div>
@@ -323,6 +325,7 @@ export function CommandsSheet({ onPick }: { onPick: (cmd: string) => void }) {
 
 /** The header ⋮: things you can do to this chat (rename, pin, archive, undo, details, delete). */
 export function ChatMenuSheet() {
+  const { t } = useLang()
   const active = useStore(s => s.active)
   const running = useStore(s => s.active?.running ?? false)
   const [editing, setEditing] = useState(false)
@@ -343,7 +346,7 @@ export function ChatMenuSheet() {
       <div className="sheet session-menu" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
         <div className="sheet-title session-menu-title">
-          <Title text={active.title} fallback="New chat" />
+          <Title text={active.title} fallback={t('drawer.newChat')} />
         </div>
         {editing ? (
           <form
@@ -356,20 +359,20 @@ export function ChatMenuSheet() {
                 .catch(err => toast(errText(err), 'error'))
             }}
           >
-            <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder="Chat title" />
+            <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder={t('chatMenu.chatTitle')} />
             <button className="btn" type="submit">
-              Save
+              {t('common.save')}
             </button>
           </form>
         ) : (
           <div className="menu-list">
             <button className="menu-item" onClick={act(() => setState({ find: { q: '', i: 0 } }))}>
               <span className="mi-icon">🔍</span>
-              Search in chat
+              {t('chatMenu.searchInChat')}
             </button>
             <button className="menu-item" onClick={() => setEditing(true)}>
               <span className="mi-icon">✏️</span>
-              Rename
+              {t('chatMenu.rename')}
             </button>
             <button
               className="menu-item"
@@ -380,9 +383,9 @@ export function ChatMenuSheet() {
             >
               <span className="mi-icon gold">🔊</span>
               <span className="mi-text">
-                Read every reply aloud
+                {t('chatMenu.readAloud')}
                 <span className="mi-sub">
-                  {reading ? 'On' : 'Off'}
+                  {reading ? t('common.on') : t('common.off')}
                   {hasChatOverride(id) ? ' · this chat only' : autoReadFor(id) ? ' · all chats' : ''}
                 </span>
               </span>
@@ -390,8 +393,8 @@ export function ChatMenuSheet() {
             <button className="menu-item" onClick={act(() => openCanvas())}>
               <span className="mi-icon gold">🗒</span>
               <span className="mi-text">
-                Canvas
-                <span className="mi-sub">{canvasCount ? `${canvasCount} document${canvasCount === 1 ? '' : 's'}` : 'Documents, notes and pages beside the chat'}</span>
+                {t('chatMenu.canvas')}
+                <span className="mi-sub">{canvasCount ? `${canvasCount} document${canvasCount === 1 ? '' : 's'}` : t('chatMenu.canvasSub')}</span>
               </span>
             </button>
             <button
@@ -402,24 +405,24 @@ export function ChatMenuSheet() {
             >
               <span className="mi-icon">📤</span>
               <span className="mi-text">
-                Share chat
-                <span className="mi-sub">As Markdown, to any app</span>
+                {t('chatMenu.shareChat')}
+                <span className="mi-sub">{t('chatMenu.shareChatSub')}</span>
               </span>
             </button>
             <button className="menu-item" onClick={() => setState({ sheet: 'rollback' })}>
               <span className="mi-icon">⏪</span>
               <span className="mi-text">
-                File checkpoints
-                <span className="mi-sub">See and undo Hermux's file changes</span>
+                {t('chatMenu.fileCheckpoints')}
+                <span className="mi-sub">{t('chatMenu.fileCheckpointsSub')}</span>
               </span>
             </button>
             <button className="menu-item" disabled={running} onClick={act(() => void undoLast())}>
               <span className="mi-icon">↶</span>
-              Undo last turn
+              {t('chatMenu.undoLastTurn')}
             </button>
             <button className="menu-item" onClick={() => setState({ sheet: 'session-actions' })}>
               <span className="mi-icon">ℹ️</span>
-              Chat details
+              {t('chatMenu.chatDetails')}
             </button>
             <button
               className="menu-item danger"
@@ -433,7 +436,7 @@ export function ChatMenuSheet() {
               })}
             >
               <span className="mi-icon red">🗑</span>
-              Delete
+              {t('common.delete')}
             </button>
           </div>
         )}
@@ -444,6 +447,7 @@ export function ChatMenuSheet() {
 
 /** The header ⋮ on the empty new-chat screen: only what makes sense before the first message. */
 export function DraftMenuSheet() {
+  const { t } = useLang()
   const reading = useDraftAutoRead()
   const drag = useSheetDrag(() => setState({ sheet: null }))
   const close = () => setState({ sheet: null })
@@ -451,7 +455,7 @@ export function DraftMenuSheet() {
     <div className="sheet-backdrop" onClick={close}>
       <div className="sheet session-menu" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
-        <div className="sheet-title session-menu-title">New chat</div>
+        <div className="sheet-title session-menu-title">{t('drawer.newChat')}</div>
         <div className="menu-list">
           <button
             className="menu-item"
@@ -464,16 +468,16 @@ export function DraftMenuSheet() {
           >
             <span className="mi-icon gold">🔊</span>
             <span className="mi-text">
-              Read every reply aloud
-              <span className="mi-sub">{reading ? 'On' : 'Off'} · applies once the chat starts</span>
+              {t('chatMenu.readAloud')}
+              <span className="mi-sub">{reading ? t('common.on') : t('common.off')} · applies once the chat starts</span>
             </span>
           </button>
           <button className="menu-item" onClick={() => setState({ sheet: 'model' })}>
             <span className="mi-icon">🤖</span>
-            Change model
+            {t('chatMenu.changeModel')}
           </button>
         </div>
-        <div className="dim pad small">Rename, pin, archive and delete are available once you have sent a message.</div>
+        <div className="dim pad small">{t('chatMenu.draftHint')}</div>
       </div>
     </div>
   )
@@ -907,6 +911,7 @@ export function useCompress(onDone?: () => void): { busy: boolean; run: () => vo
 
 /** The chat's context window: how full it is, what Hermes reports about tokens, cost and cache, active provider quota, and a Compress button. */
 export function ContextSheet() {
+  const { t } = useLang()
   const ctx = useStore(s => s.active?.ctx)
   const usage = useStore(s => s.active?.usage)
   const running = useStore(s => s.active?.running ?? false)
@@ -922,38 +927,38 @@ export function ContextSheet() {
     setState({ sheet: null, screen: 'settings', settingsPage: 'accounts', screenProfile: null, screenBack: null })
   }
   return (
-    <Shell title="Context window">
+    <Shell title={t('context.title')}>
       <div className="sheet-scroll">
         {ctx ? (
           <>
-            <div className="ctx-bar" role="img" aria-label={`${Math.round(pct)}% used`}>
+            <div className="ctx-bar" role="img" aria-label={t('context.usedPct', { pct: Math.round(pct) })}>
               <div className={`ctx-bar-fill ${pct >= 90 ? 'full' : pct >= 80 ? 'warn' : ''}`} style={{ width: `${pct}%` }} />
             </div>
-            <div className="ctx-figures">{Math.round(pct)}% used</div>
+            <div className="ctx-figures">{t('context.usedPct', { pct: Math.round(pct) })}</div>
             <div>
-              {ctx.used.toLocaleString()} of {ctx.max.toLocaleString()} tokens
+              {t('context.tokensOf', { used: ctx.used.toLocaleString(), max: ctx.max.toLocaleString() })}
             </div>
-            {usage?.context_estimated ? <div className="dim small">estimated by Hermux</div> : null}
+            {usage?.context_estimated ? <div className="dim small">{t('context.estimated')}</div> : null}
           </>
         ) : (
-          <div className="dim">Nothing to show yet.</div>
+          <div className="dim">{t('context.empty')}</div>
         )}
         {usage && (usage.input != null || usage.output != null) ? (
           <div className="ctx-row">
-            This chat so far: input {(usage.input ?? 0).toLocaleString()} · output {(usage.output ?? 0).toLocaleString()}
+            {t('context.soFar', { input: (usage.input ?? 0).toLocaleString(), output: (usage.output ?? 0).toLocaleString() })}
           </div>
         ) : null}
-        {usage?.cost_usd != null ? <div className="ctx-row">Cost: {fmtCost(usage.cost_usd)}</div> : null}
-        {usage?.cache_hit_pct != null ? <div className="ctx-row">Cache hits: {Math.round(usage.cache_hit_pct)}%</div> : null}
+        {usage?.cost_usd != null ? <div className="ctx-row">{t('context.cost', { cost: fmtCost(usage.cost_usd) })}</div> : null}
+        {usage?.cache_hit_pct != null ? <div className="ctx-row">{t('context.cacheHits', { pct: Math.round(usage.cache_hit_pct) })}</div> : null}
         <button className="btn block ctx-compress" disabled={running || busy || !ctx} onClick={run}>
-          {busy ? <Spinner small /> : 'Compress older turns'}
+          {busy ? <Spinner small /> : t('context.compressOlder')}
         </button>
-        {running ? <div className="dim small">Wait for the reply to finish</div> : null}
+        {running ? <div className="dim small">{t('context.waitFinish')}</div> : null}
         <div className="usage-section">
           <div className="usage-section-head">
-            <span className="usage-section-title">Account quota</span>
+            <span className="usage-section-title">{t('context.accountQuota')}</span>
             <button className="report-link small" onClick={openProviders}>
-              All providers
+              {t('context.allProviders')}
             </button>
           </div>
           <ProviderUsageCard
@@ -962,7 +967,7 @@ export function ContextSheet() {
             refreshing={quota.refreshing}
             error={quota.error}
             onRefresh={quota.refresh}
-            emptyText="No quota data reported for this provider."
+            emptyText={t('context.noQuotaData')}
           />
         </div>
       </div>

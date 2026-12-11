@@ -30,6 +30,7 @@ profile. Every read is wrapped in try/catch: a missing or corrupt value gives th
 | `hm.modelOptions.v1` | `modelcache.ts` | The chat and Settings model pickers' last list per profile `{<profile>: {list, liveAt}}`: only provider slug, name, models, signed-in, current and free-tier flags (no prices or usage), and when the last live list came (0 after `modelsChanged`). Shown at once on the next open. | Yes (per profile) |
 | `hm.customModels.v1` | `custommodels.ts` | Model ids typed into a model picker and picked once `[{p: provider, m: model}]`; shown as normal rows under their provider. | No (shared by all profiles) |
 | `hm.hermesSeen` | `hermes-update.ts` | The Hermes version already warned about ("This Hermux agent is a different version…"), so the toast shows once per version. | No |
+| `hm.lang` | `i18n.ts` (`LANG_KEY`) | App language choice: `'system'` (Follow phone language, default when unset), `'en'`, `'ar'` (RTL), `'es'`, `'fr'`, `'de'`, or `'zh'`. Validated and applied live on restore by `settings-sync.ts`. | No |
 | `hm.lastSession` | `gateway.ts`, `store.ts` | The chat to reopen on start: `{id, profile}`; used only when the profile matches. | Records the profile |
 | `hm.live.pause` (inventory name `hm.live`) | `live.ts` (`PAUSE_KEY`) | Live mode: seconds of silence before sending (0.5–10, default 2). | No |
 | `hm.live.bargein` | `live.ts` (`BARGE_KEY`) | Live mode: talking over Hermes cuts it off (`"0"` = off; anything else or absent = on). | No |
