@@ -58,6 +58,7 @@ const memory = { memory: { target: 'memory', entries: ['x', 'y'], used: 1100, li
 let botKeep = []
 let diagOn = true // the diagnostic log's switch on Hermes's side (plugin PUT /diag)
 let prefsOrder = null // PUT /prefs (the chat list's pinned / manual order)
+const bumped = [] // chats moved by /__mock {bump}, so {unbump: true} puts allSessions back as it was
 const APP_SETTINGS_ALLOWED = new Set([
   'hm.theme', 'hm.oled', 'hm.textScale', 'hm.tts', 'hm.autoread', 'hm.autoread.chats',
   'hm.favModels.v1', 'hm.customModels.v1', 'hm.live.pause', 'hm.live.bargein', 'hm.profile',
@@ -260,11 +261,24 @@ const server = http.createServer((req, res) => {
       if (b.bump) {
         // Like Hermes: session.list is sorted by last activity, so a chat that got a message moves to the front of the list.
         const i = allSessions.findIndex(x => x.id === b.bump)
+        bumped.push({ id: b.bump, i, n: allSessions[i].message_count })
         allSessions[i].message_count += 2
         allSessions.unshift(...allSessions.splice(i, 1))
       }
+      if (b.unbump) for (const u of bumped.splice(0).reverse()) {
+        const [row] = allSessions.splice(allSessions.findIndex(x => x.id === u.id), 1)
+        row.message_count = u.n
+        allSessions.splice(u.i, 0, row)
+      }
+      if (b.dropChats) for (const id of b.dropChats) {
+        const i = allSessions.findIndex(x => x.id === id)
+        if (i >= 0) allSessions.splice(i, 1)
+      }
+      if (b.prefsOrder !== undefined) prefsOrder = b.prefsOrder
       // A brand-new chat made elsewhere (started now; session.list only has started_at, no separate last-active field).
       if (b.newChat) allSessions.unshift({ id: b.newChat, title: 'Brand new chat', preview: 'x', message_count: 0, started_at: Math.floor(Date.now() / 1000) + 5, source: 'mobile' })
+      // `complete`: tell the page that connected last that a reply finished in that chat, so it lists the chats again.
+      if (b.complete) for (const c of [...wss.clients].slice(-1)) c.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'message.complete', session_id: b.complete, payload: { text: '', status: 'complete' } } }))
       // newRuntime: the next resumes mint a new runtime id (Hermes reaped the parked one); gen 0 = the usual rt-<id>.
       if (b.newRuntime) runtimeGen++
       if (b.gen !== undefined) runtimeGen = b.gen

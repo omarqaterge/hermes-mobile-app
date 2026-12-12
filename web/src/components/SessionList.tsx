@@ -10,21 +10,10 @@ import { haptic } from '../bridge'
 import { Title, keepBranch, plainTitle } from './Title'
 import { confirmDialog } from '../dialog'
 import { ago, lastActive } from '../unread'
-import { orderChats, recentIds } from '../chatorder'
+import { dayLabel, frozenActivity, orderChats, recentIds } from '../chatorder'
+import { chatListChanged, holdChatSnapshot, useChatSnapshot } from '../chatsnapshot'
 import { Chevron } from './ui'
-import { t as tr, useLang } from '../i18n'
-
-function dayLabel(ms?: number): string {
-  if (!ms) return tr('drawer.older')
-  const d = new Date(ms)
-  const now = new Date()
-  const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000)
-  if (days <= 0) return tr('drawer.today')
-  if (days === 1) return tr('drawer.yesterday')
-  if (days < 7) return tr('drawer.thisWeek')
-  if (days < 31) return tr('drawer.thisMonth')
-  return tr('drawer.older')
-}
+import { useLang } from '../i18n'
 
 // ── one swipeable row ────────────────────────────────────────
 type RightAction = 'archive' | 'unarchive'
@@ -307,6 +296,7 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
       window.removeEventListener('touchmove', onTouch)
       window.removeEventListener('touchend', finish)
       active.current = null
+      holdChatSnapshot(false)
     }
     function finish() {
       if (done) return
@@ -327,6 +317,7 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
     window.addEventListener('touchmove', onTouch, { passive: false })
     window.addEventListener('touchend', finish)
     active.current = cleanup
+    holdChatSnapshot(true) // the list's order is not read again until the row is dropped (chatsnapshot.ts)
     setView({ list, id, from, to: from, dy: 0, h: 0 }) // held: show it lifted right away
     // Measure after the layout settles.
     requestAnimationFrame(() =>
@@ -439,6 +430,10 @@ export function SessionList({ query }: { query: string }) {
   const profile = useStore(s => s.profile)
   const activeId = useStore(s => s.active?.storedId)
   const [order, setOrder] = useOrder(profile)
+  // Last activity as of the latest snapshot (chatsnapshot.ts): a reply that lands elsewhere does not move a row; a chat
+  // listed after the snapshot uses its time now. The date headings are worked out as of the snapshot too.
+  const snap = useChatSnapshot()
+  const activity = useMemo(() => frozenActivity<SessionListRow>(snap.profile === profile ? snap.times : new Map(), lastActive), [snap, profile])
   const [archivedOpen, setArchivedOpen] = useState(false)
   const [archived, setArchivedRows] = useState<SessionListRow[] | null>(null)
   const [menu, setMenu] = useState<{ s: SessionListRow; archived: boolean } | null>(null)
@@ -478,9 +473,9 @@ export function SessionList({ query }: { query: string }) {
 
   const chats = useMemo(() => {
     const others = sessions.filter(s => !order.pinned.includes(s.id) && match(s))
-    // Creation order (or the saved custom one): a message sent or received never moves a chat.
-    return orderChats(others, order.manual)
-  }, [sessions, order.pinned, order.manual, needle]) // eslint-disable-line react-hooks/exhaustive-deps
+    // Last activity from the snapshot (or the saved custom order).
+    return orderChats(others, order.manual, activity)
+  }, [sessions, order.pinned, order.manual, needle, activity]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const drag = useDrag((list, ids) => {
     if (list === 'pinned') setOrder(o => ({ ...o, pinned: [...ids, ...o.pinned.filter(x => !ids.includes(x))] }))
@@ -512,6 +507,7 @@ export function SessionList({ query }: { query: string }) {
     setArchived(id, on)
       .then(() => {
         if (on) setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== id) }))
+        chatListChanged(!on)
         toast(on ? 'Archived' : 'Restored')
         if (archivedOpen || !on) refreshArchived()
       })
@@ -528,6 +524,7 @@ export function SessionList({ query }: { query: string }) {
       .then(() => {
         setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id), manual: o.manual && o.manual.filter(x => x !== s.id) }))
         setArchivedRows(a => a && a.filter(x => x.id !== s.id))
+        chatListChanged()
         toast('Deleted')
       })
       .catch(e => toast(errText(e), 'error'))
@@ -625,15 +622,28 @@ export function SessionList({ query }: { query: string }) {
 
   // Date headings in the normal view; one flat "Chats" list while rearranging or in custom order.
   // Headings are siblings of the rows (same parent, stable keys) so rows never remount mid-gesture.
+  const translateDay = (lbl: string) =>
+    lbl === 'Today'
+      ? t('drawer.today')
+      : lbl === 'Yesterday'
+        ? t('drawer.yesterday')
+        : lbl === 'This week'
+          ? t('drawer.thisWeek')
+          : lbl === 'This month'
+            ? t('drawer.thisMonth')
+            : lbl === 'Older'
+              ? t('drawer.older')
+              : lbl
   const grouped = !order.manual
   const chatChildren: React.ReactNode[] = []
   let lastLabel = ''
+  const asOf = snap.at || Date.now()
   chats.forEach((s, i) => {
     if (grouped) {
-      const label = dayLabel((s.started_at || 0) * 1000) // creation day: activity must not move a chat between groups
+      const label = translateDay(dayLabel(activity(s), asOf)) // the day of the snapshot's last activity
       if (label !== lastLabel) {
         chatChildren.push(
-          <div key={`h:${label}`} className="group-title">
+          <div key={`h:${label}`} className="group-title" role="heading" aria-level={2}>
             {label}
           </div>
         )

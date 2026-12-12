@@ -3,6 +3,7 @@ import type { CommandsCatalogResult, GoalSnapshot, ModelOptionsResult } from '@h
 import { canRestoreFile, checkpointDiff, folderLabel, hunksOnly, listCheckpoints, reasonLabel, restoreCheckpoint, restoreLines, restoreSummary, type CheckpointFolder, type DiffFile, type Snapshot } from '../checkpoints'
 import { REASONING_EFFORT_VALUES } from '@hermes/shared/reasoning-effort'
 import { deleteSession, compressChat, errText, goalAction, reconnectNow, renameSession, renameStored, resumeSession, rpc, setModel, setReasoning, undoLast } from '../gateway'
+import { chatListChanged } from '../chatsnapshot'
 import { openCanvas, useCanvas } from '../canvas'
 import { confirmDialog } from '../dialog'
 import { Title, keepBranch, plainTitle } from './Title'
@@ -430,7 +431,10 @@ export function ChatMenuSheet() {
                 void confirmDialog({ title: `Delete “${plainTitle(active.title) || 'this chat'}”?`, message: 'The whole conversation is removed. This cannot be undone.', danger: true }).then(ok => {
                   if (ok)
                     deleteSession(id)
-                      .then(() => toast('Deleted'))
+                      .then(() => {
+                        chatListChanged()
+                        toast('Deleted')
+                      })
                       .catch(err => toast(errText(err), 'error'))
                 })
               })}
