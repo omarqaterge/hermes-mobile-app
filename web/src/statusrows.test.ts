@@ -10,6 +10,13 @@ describe('shizukuRow', () => {
     expect(shizukuRow(run, 'denied')).toMatchObject({ value: 'Termux not allowed', state: 'err' })
     expect(shizukuRow(run, 'blocked')).toMatchObject({ value: 'Not answering', state: 'err' })
     expect(shizukuRow(run, 'missing')).toMatchObject({ value: 'Not set up for Hermux', state: 'err' })
+    expect(shizukuRow(run, 'error')).toMatchObject({
+      value: 'Can’t run rish',
+      state: 'err',
+      note: 'Re-export rish in Shizuku or run the installer again.',
+      fix: 'setup'
+    })
+    expect(shizukuRow(null, 'error')).toMatchObject({ value: 'Can’t run rish', state: 'err', fix: 'setup' })
     expect(shizukuRow({ shizuku: true }, 'off')).toMatchObject({ value: 'Not running', state: 'err' })
   })
   it('the app sees Shizuku running but Termux can not reach it: Termux not allowed, not "Not running"', () =>

@@ -558,7 +558,54 @@ pa._state.clear()
 
 pa._rish = rish
 pa.RISH_BIN = tmp / "missing"
+pa.RISH_USR_BIN = tmp / "missing_usr"
+pa._preferred_rish = None
 check("unavailable without rish", pa.availability() == (False, "Needs Shizuku (rish isn't set up)"))
+
+# $PREFIX/bin/rish fallback, stdin=DEVNULL and RISH_APPLICATION_ID in real _rish
+import subprocess  # noqa: E402
+
+pa_real_spec = importlib.util.spec_from_file_location("hm_phone_app_rish", os.path.join(HERE, "..", "hermes-plugin", "hermes-mobile", "phone_app.py"))
+pa2 = importlib.util.module_from_spec(pa_real_spec)
+pa_real_spec.loader.exec_module(pa2)
+usr_rish = tmp / "usr_rish"
+usr_rish.write_text("#!/bin/sh\n")
+pa2.RISH_BIN = tmp / "missing"
+pa2.RISH_USR_BIN = usr_rish
+pa2._preferred_rish = None
+pa2.android_sdk = lambda: 35
+check("available when only $PREFIX/bin/rish exists", pa2.availability() == (True, ""))
+seen_pa = []
+real_sub_run = subprocess.run
+
+
+def fake_sub_run(cmd, **kw):
+    seen_pa.append((cmd, kw))
+    if cmd[0] == str(fake_rish):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Writable dex file is not allowed\n")
+    return subprocess.CompletedProcess(cmd, 0, stdout="package:/data/app/x/base.apk\n", stderr="")
+
+
+old_app_id = os.environ.pop("RISH_APPLICATION_ID", None)
+subprocess.run = fake_sub_run
+try:
+    pa2.RISH_BIN = fake_rish
+    pa2.RISH_USR_BIN = usr_rish
+    pa2._preferred_rish = None
+    out = pa2._rish("pm path com.omarqaterge.hermesmobile")
+    check("phone_app._rish falls back from failing ~/bin/rish to $PREFIX/bin/rish",
+          "package:/data/app/x/base.apk" in out and [c[0] for c, _ in seen_pa] == [str(fake_rish), str(usr_rish)], (out, seen_pa))
+    check("phone_app._rish passes stdin=DEVNULL when stdin is empty and sets RISH_APPLICATION_ID",
+          seen_pa[0][1].get("stdin") is subprocess.DEVNULL and "input" not in seen_pa[0][1]
+          and (seen_pa[0][1].get("env") or {}).get("RISH_APPLICATION_ID") == "com.termux", seen_pa[0][1])
+    seen_pa.clear()
+    pa2._rish("cat", stdin="tok\nmac\n")
+    check("phone_app._rish passes input= when stdin is non-empty and reuses preferred candidate",
+          seen_pa[0][0][0] == str(usr_rish) and seen_pa[0][1].get("input") == "tok\nmac\n" and "stdin" not in seen_pa[0][1], seen_pa)
+finally:
+    subprocess.run = real_sub_run
+    if old_app_id is not None:
+        os.environ["RISH_APPLICATION_ID"] = old_app_id
 
 srv.close()
 print("ALL PASSED" if not fails else f"{fails} FAILED")

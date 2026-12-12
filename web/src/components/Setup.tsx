@@ -429,6 +429,8 @@ function describe(id: StepId, { n, conn, r, enable, autostartDone, t }: Ctx): Pi
           t('setup.row.shizuku.helpBlocked')
         ) : sh === 'missing' ? (
           t('setup.row.shizuku.helpMissingShell')
+        ) : sh === 'error' ? (
+          t('setup.row.shizuku.helpError')
         ) : n?.shizukuRunning ? (
           // the app holds Shizuku's binder, but Termux's rish got no answer yet (often: Shizuku's prompt is still open)
           t('setup.row.shizuku.helpRunningPending')
@@ -443,12 +445,12 @@ function describe(id: StepId, { n, conn, r, enable, autostartDone, t }: Ctx): Pi
         ),
         fix: missing
           ? { label: t('setup.btn.getShizuku'), run: () => setupFix('get-shizuku') }
-          : sh === 'missing'
+          : sh === 'missing' || sh === 'error'
             ? { label: t('setup.btn.copyInstaller'), run: copyInstall }
             : sh === 'blocked'
               ? { label: t('setup.btn.openTermuxSettings'), run: () => setupFix('battery-termux') }
               : { label: t('setup.btn.openShizuku'), run: () => setupFix('open-shizuku') },
-        alt: sh === 'blocked' ? { label: t('setup.btn.openShizuku'), run: () => setupFix('open-shizuku') } : undefined
+        alt: sh === 'blocked' || sh === 'error' ? { label: t('setup.btn.openShizuku'), run: () => setupFix('open-shizuku') } : undefined
       }
     }
     case 'shizuku-auto': {
