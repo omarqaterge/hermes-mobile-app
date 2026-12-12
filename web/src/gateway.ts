@@ -775,11 +775,12 @@ export async function searchMessages(q: string): Promise<MessageHit[]> {
 }
 
 /** Record activity right after the user sends a prompt or steer in the open chat, so its last-active time and
- *  date group update immediately without waiting for sessions.changed. */
+ *  date group update immediately without waiting for sessions.changed. Only asks for session.list when the chat
+ *  is not in the current list yet (e.g. an older chat opened from search). */
 function noteSentActivity(storedId: string): void {
   touchSession(storedId)
   onChatSent(storedId)
-  loadSessionsSoon()
+  if (!getState().sessions.some(r => r.id === storedId)) loadSessionsSoon()
 }
 
 /** Send a message (or run a slash command, or steer the running turn). Resolves `false` only when `prompt.submit` failed (the
@@ -1782,7 +1783,7 @@ client.onEvent((ev: GatewayEvent) => {
       if (watching && document.visibilityState === 'visible' && !isAway()) markVisit(watching) // they watched the turn end
       if (watching && !p.error && !p.failure_reason) {
         touchSession(watching)
-        loadSessionsSoon()
+        if (!getState().sessions.some(r => r.id === watching)) loadSessionsSoon()
       }
       endTurn(getState().active?.runtimeId ?? '', p.error || p.failure_reason ? 'failed' : 'done', { usage: p.usage ?? getState().active?.usage ?? null })
       void finishTurnStats(lastId, p.usage, turnSecs)
