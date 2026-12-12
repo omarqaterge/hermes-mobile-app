@@ -3,16 +3,18 @@
 import { useState } from 'react'
 import { confirmDialog } from '../dialog'
 import { clearDiagnostics, diagnosticsEnabled, setDiagnosticsEnabled } from '../diagnostics'
+import { useLang } from '../i18n'
 import { toast } from '../store'
 import { Row, ToggleRow } from './ui'
 
 export function DiagRows() {
+  const { t } = useLang()
   const [on, setOn] = useState(diagnosticsEnabled)
   return (
     <>
       <ToggleRow
-        title="Keep a diagnostic log"
-        sub="On this phone only: errors, crashes and restarts from the last 7 days, never your chats. It's sent only if you include it in a report"
+        title={t('settings.about.diagLog')}
+        sub={t('settings.about.diagLogSub')}
         on={on}
         onChange={v => {
           setOn(v)
@@ -24,10 +26,10 @@ export function DiagRows() {
         <Row
           icon="🧹"
           tone="red"
-          title="Delete the diagnostic log"
-          sub="Also empties the agent's service logs on this phone"
+          title={t('settings.about.diagDelete')}
+          sub={t('settings.about.diagDeleteSub')}
           onClick={() => {
-            void confirmDialog({ title: 'Delete the diagnostic log?', message: "It can't be brought back. New events are kept from now on.", confirmLabel: 'Delete', danger: true }).then(ok => {
+            void confirmDialog({ title: 'Delete the diagnostic log?', message: "It can't be brought back. New events are kept from now on.", confirmLabel: t('common.delete'), danger: true }).then(ok => {
               if (!ok) return
               clearDiagnostics()
               toast('Diagnostic log deleted')

@@ -368,7 +368,7 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
       <div className="dim">{profile === 'default' ? t('empty.tagline') : t('empty.profile', { profile })}</div>
       <div className="suggestions">
         {picks.map(s => (
-          <button key={s.text} className="suggestion" onClick={() => onPick(s.text)}>
+          <button key={s.text} className="suggestion" dir="auto" onClick={() => onPick(s.text)}>
             {s.label}
           </button>
         ))}

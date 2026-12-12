@@ -56,12 +56,13 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
     setSaving(true)
     setErr('')
     try {
-      await exportBackup(includeKeys)
-      toast(t('backup.savedToast'))
+      const res = await exportBackup(includeKeys)
+      if (res.cancelled) return
+      toast(res.location ? t('backup.savedToToast', { location: res.location }) : t('backup.savedToast'))
     } catch (e) {
       const msg = errText(e)
       setErr(msg)
-      toast(`Couldn’t save backup: ${msg}`, 'error', 6000)
+      toast(t('backup.saveError', { msg }), 'error', 6000)
     } finally {
       setSaving(false)
     }
@@ -81,7 +82,7 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
       const msg = errText(e)
       setFile(null)
       setErr(msg)
-      toast(`Invalid backup: ${msg}`, 'error', 6000)
+      toast(t('backup.invalidBackup', { msg }), 'error', 6000)
     } finally {
       setInspecting(false)
       if (fileRef.current) fileRef.current.value = ''
@@ -109,7 +110,7 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
     } catch (e) {
       const msg = errText(e)
       setErr(msg)
-      toast(`Couldn’t restore backup: ${msg}`, 'error', 6000)
+      toast(t('backup.restoreError', { msg }), 'error', 6000)
     } finally {
       setRestoring(false)
     }
@@ -118,7 +119,7 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
   const summary = preview ? summarizePreview(preview) : []
 
   return (
-    <Sheet title={t('backup.title')} onClose={onClose}>
+    <Sheet title={t('backup.title')} onClose={onClose} tall={false}>
       <div className="sheet-scroll backup-sheet">
         <Section title={t('backup.saveSection')}>
           <ToggleRow
@@ -160,7 +161,10 @@ export function BackupSheet({ onClose }: { onClose: () => void }) {
                 <span className="backup-preview-size">{formatBackupSize(preview.size_bytes)}</span>
               </div>
               <div className="backup-preview-meta">
-                {preview.files} {preview.files === 1 ? 'file' : 'files'} ready to restore
+                {preview.files === 1 ? t('backup.previewFilesOne') : t('backup.previewFilesMany', { count: preview.files })}
+                {preview.unpacked_bytes != null && preview.unpacked_bytes > 0
+                  ? ` · ${t('backup.previewUnpackedSize', { size: formatBackupSize(preview.unpacked_bytes) })}`
+                  : ''}
               </div>
               <ul className="backup-preview-list">
                 {summary.map(line => (

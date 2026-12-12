@@ -984,7 +984,7 @@ textarea {
   max-width: 420px;
 }
 .suggestion {
-  text-align: left;
+  text-align: start;
   padding: 11px 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1225,9 +1225,17 @@ textarea {
 }
 .profile-name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   font-weight: 600;
+}
+.profile-name-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .profile-list {
   display: grid;
@@ -4194,6 +4202,10 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
 [dir='rtl'] .theme-card,
 [dir='rtl'] .title-btn,
 [dir='rtl'] .profile-switch,
+[dir='rtl'] .profile-name,
+[dir='rtl'] .session-row,
+[dir='rtl'] .model-pick,
+[dir='rtl'] .model-more-btn,
 [dir='rtl'] .menu-item,
 [dir='rtl'] .menu-item .mi-text,
 [dir='rtl'] .dialog-list,

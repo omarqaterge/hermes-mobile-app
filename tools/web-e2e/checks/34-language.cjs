@@ -61,14 +61,32 @@ module.exports = async t => {
   const mirrored = await mirroredRes.json()
   check(mirrored?.settings?.['hm.lang'] === 'ar', `PUT /app-settings mirrors hm.lang=ar (${mirrored?.settings?.['hm.lang']})`)
 
-  // Navigate back to chat and verify composer translates and has zero RTL horizontal overflow
+  // Navigate back to Settings hub and verify newly translated rows (About, Permissions, Report a problem)
   await page.locator('.screen .back-btn').click()
   await page.locator('.screen .topbar .title', { hasText: 'الإعدادات' }).waitFor({ state: 'visible', timeout: 5000 })
+  const hubText = await page.locator('.screen-body').innerText()
+  check(hubText.includes('الإبلاغ عن مشكلة'), 'Settings About translates "Report a problem" to Arabic')
+  check(hubText.includes('الوضع التلقائي لكل المحادثات'), 'Settings Permissions translates "Auto for all chats" to Arabic')
   await page.locator('.screen .back-btn').click()
   const arPlaceholder = await page.locator('.composer textarea').getAttribute('placeholder')
   check(arPlaceholder === 'راسل Hermux', `chat composer placeholder translates to Arabic (${arPlaceholder})`)
   const chatRtlOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
   check(!chatRtlOverflow, 'chat screen has zero horizontal overflow in RTL')
+
+  // Verify RTL & bidi polish: starter prompt chips dir="auto", drawer profile name dir="auto", model picker alignment
+  const suggestionDir = await page.locator('.suggestion').first().getAttribute('dir')
+  check(suggestionDir === 'auto', `starter prompt chips use dir="auto" in RTL (${suggestionDir})`)
+
+  await page.locator('.topbar .menu-btn').click()
+  const profileNameDir = await page.locator('.profile-name-text').getAttribute('dir')
+  check(profileNameDir === 'auto', `drawer profile name uses dir="auto" (${profileNameDir})`)
+  await page.locator('.drawer-backdrop').click()
+
+  await page.locator('.model-chip').first().click()
+  await page.locator('.sheet .model-pick').first().waitFor({ state: 'visible', timeout: 5000 })
+  const modelAlign = await page.locator('.sheet .model-pick').first().evaluate(el => getComputedStyle(el).textAlign)
+  check(modelAlign === 'right', `model picker rows align right in RTL (${modelAlign})`)
+  await page.locator('.sheet-backdrop').click({ position: { x: 10, y: 10 } })
 
   // 3. Reload page and verify Arabic + RTL persist
   await page.reload({ waitUntil: 'domcontentloaded' })

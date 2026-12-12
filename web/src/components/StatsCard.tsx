@@ -7,6 +7,7 @@ import { useStore } from '../store'
 import { useBackHandler } from '../backstack'
 import { useSheetDrag } from './useSheetDrag'
 import { welcomeDone } from './Connect'
+import { useLang } from '../i18n'
 import { ToggleRow } from './ui'
 
 function StatsSheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
@@ -99,6 +100,7 @@ export function StatsCard() {
 
 /** Settings → About. Off stops sending and forgets the install ID. */
 export function StatsRow() {
+  const { t } = useLang()
   const [on, setOn] = useState(statsOn)
   const [asking, setAsking] = useState(false)
   if (!statsAvailable()) return null
@@ -107,8 +109,8 @@ export function StatsRow() {
       <ToggleRow
         icon="📊"
         tone="blue"
-        title="Share anonymous usage stats"
-        sub="A random ID, the app and Android versions, app starts and screen opens. Never chats or files"
+        title={t('settings.about.statsTitle')}
+        sub={t('settings.about.statsSub')}
         on={on}
         onChange={v => {
           setStatsChoice(v)

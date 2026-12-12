@@ -44,6 +44,7 @@ interface RowProps {
 }
 
 function SwipeRow({ s, active, pinned, archived, onOpen, onRight, onDelete, onLongPress, onMenu }: RowProps) {
+  const { t } = useLang()
   // Working right now: the open chat's own turn, or any chat in the plugin's activity feed (a background
   // memory/skills review after a reply doesn't count: the answer is already in).
   const working = useStore(
@@ -127,7 +128,7 @@ function SwipeRow({ s, active, pinned, archived, onOpen, onRight, onDelete, onLo
   const r = dx > 0 ? rightAction(dx) : null
   const del = dx < -width() * DELETE_AT
   const bg = dx > 0 ? 'blue' : dx < 0 ? 'red' : ''
-  const label = dx > 0 ? (archived ? 'Unarchive' : 'Archive') : 'Delete'
+  const label = dx > 0 ? (archived ? t('drawer.unarchive') : t('drawer.archive')) : t('common.delete')
   const icon = dx > 0 ? '🗄' : '🗑'
   const armed = dx > 0 ? Boolean(r) : del
 
@@ -159,17 +160,17 @@ function SwipeRow({ s, active, pinned, archived, onOpen, onRight, onDelete, onLo
           <span className={`session-title${working ? ' working' : ''}`}>
             {unread && <span className="unread-dot" aria-label="Finished, not opened yet" />}
             {pinned && <span className="pin-dot">📌 </span>}
-            {s.title ? <Title text={s.title} /> : s.preview || 'Untitled'}
+            {s.title ? <Title text={s.title} /> : s.preview || t('drawer.untitled')}
           </span>
           <span className="dim small">
-            {[ago(lastActive(s)), sent !== undefined && `${sent} msgs`, s.source !== 'mobile' && s.source]
+            {[ago(lastActive(s)), sent !== undefined && t('drawer.msgsCount', { count: sent }), s.source !== 'mobile' && s.source]
               .filter(Boolean)
               .join(' · ')}
           </span>
         </span>
         <button
             className="row-menu-btn"
-            aria-label="Chat options"
+            aria-label={t('header.chatOptions')}
             onPointerDown={e => e.stopPropagation()}
             onClick={e => {
               e.stopPropagation()
@@ -375,6 +376,7 @@ function SessionMenu({
   onDelete: () => void
   onRename: (title: string) => void
 }) {
+  const { t } = useLang()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(plainTitle(s.title))
   const act = (fn: () => void) => () => {
@@ -387,7 +389,7 @@ function SessionMenu({
     <div className="sheet-backdrop" onClick={close}>
       <div className="sheet session-menu" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
-        <div className="sheet-title session-menu-title">{s.title ? <Title text={s.title} /> : s.preview || 'Untitled'}</div>
+        <div className="sheet-title session-menu-title">{s.title ? <Title text={s.title} /> : s.preview || t('drawer.untitled')}</div>
         {editing ? (
           <form
             className="rename-row"
@@ -397,30 +399,30 @@ function SessionMenu({
               onRename(draft.trim())
             }}
           >
-            <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder="Chat title" />
+            <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder={t('chatMenu.chatTitle')} />
             <button className="btn" type="submit">
-              Save
+              {t('common.save')}
             </button>
           </form>
         ) : (
         <div className="menu-list">
           <button className="menu-item" onClick={() => setEditing(true)}>
             <span className="mi-icon">✏️</span>
-            Rename
+            {t('chatMenu.rename')}
           </button>
           {!archived && (
             <button className="menu-item" onClick={act(() => onPin(!pinned))}>
               <span className="mi-icon gold">📌</span>
-              {pinned ? 'Unpin' : 'Pin to top'}
+              {pinned ? t('drawer.unpin') : t('drawer.pinToTop')}
             </button>
           )}
           <button className="menu-item" onClick={act(() => onArchive(!archived))}>
             <span className="mi-icon blue">🗄</span>
-            {archived ? 'Unarchive' : 'Archive'}
+            {archived ? t('drawer.unarchive') : t('drawer.archive')}
           </button>
           <button className="menu-item danger" onClick={act(onDelete)}>
             <span className="mi-icon red">🗑</span>
-            Delete
+            {t('common.delete')}
           </button>
         </div>
         )}
@@ -648,11 +650,11 @@ export function SessionList({ query }: { query: string }) {
       {(pinnedRows.length > 0 || pinZone) && (
         <>
           <div className="group-title">
-            📌 {t('drawer.pinned')}{hover === 'unpin' && <span className="pin-hint"> · release to unpin</span>}
+            📌 {t('drawer.pinned')}{hover === 'unpin' && <span className="pin-hint">{t('drawer.releaseToUnpin')}</span>}
           </div>
           <div ref={pinnedRef} className={hover === 'pin' ? 'pin-list drop-hot' : 'pin-list'}>
             {pinnedRows.map((s, i) => row(s, 'pinned', i))}
-            {pinnedRows.length === 0 && <div className="pin-empty">Drop here to pin</div>}
+            {pinnedRows.length === 0 && <div className="pin-empty">{t('drawer.dropToPin')}</div>}
           </div>
         </>
       )}
@@ -732,8 +734,8 @@ export function SessionList({ query }: { query: string }) {
         )}
       {archivedOpen && (
         <div className="archived-list">
-          {archived == null && <div className="dim pad">Loading…</div>}
-          {archived?.length === 0 && <div className="dim pad">Nothing archived. Swipe a chat right to archive it.</div>}
+          {archived == null && <div className="dim pad">{t('common.loading')}</div>}
+          {archived?.length === 0 && <div className="dim pad">{t('drawer.nothingArchived')}</div>}
           {archived?.filter(match).map((s, i) => row(s, null, i))}
         </div>
       )}

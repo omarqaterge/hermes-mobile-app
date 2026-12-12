@@ -485,11 +485,12 @@ export function DraftMenuSheet() {
 
 /** Chat details (from the ⋮ menu): read-only facts. Rename / undo / delete live in the ⋮ menu itself. */
 export function SessionActionsSheet() {
+  const { t } = useLang()
   const active = useStore(s => s.active)
   if (!active) return null
   const u = active.usage
   return (
-    <Shell title="Chat details">
+    <Shell title={t('chatMenu.chatDetails')}>
       <div className="sheet-scroll">
         <div className="kv">
           <div>Title</div>
@@ -511,7 +512,7 @@ export function SessionActionsSheet() {
               {u.context_percent != null && (
                 <>
                   <div>Context</div>
-                  <div>{Math.round(u.context_percent)}% used</div>
+                  <div>{t('context.usedPct', { pct: Math.round(u.context_percent) })}</div>
                 </>
               )}
               {u.cost_usd != null && (
