@@ -94,9 +94,48 @@ module.exports = async t => {
   const mirrored = await mirroredRes.json()
   check(mirrored?.settings?.['hm.lang'] === 'ar', `PUT /app-settings mirrors hm.lang=ar (${mirrored?.settings?.['hm.lang']})`)
 
-  // Navigate back to Settings hub and verify About & help translates Report a problem to Arabic
+  // Navigate back to Settings hub and verify Settings -> Models (النماذج) translates its body in Arabic with zero overflow
   await page.locator('.screen .back-btn').click()
   await page.locator('.screen .topbar .title', { hasText: 'الإعدادات' }).waitFor({ state: 'visible', timeout: 5000 })
+  await page.locator('.set-row', { hasText: 'النماذج' }).first().click()
+  await page.locator('.screen .topbar .title', { hasText: 'النماذج' }).waitFor({ state: 'visible', timeout: 5000 })
+  await page.locator('.models-keys .set-row', { hasText: 'كل المفاتيح' }).waitFor({ state: 'visible', timeout: 5000 })
+  const modelsArText = await page.locator('.screen-body').innerText()
+  check(
+    modelsArText.includes('المحادثات الجديدة تستخدم') &&
+      modelsArText.includes('إضافة مزوّد') &&
+      modelsArText.includes('عند تعثّر النموذج') &&
+      modelsArText.includes('النماذج البديلة') &&
+      modelsArText.includes('كل المفاتيح') &&
+      !modelsArText.includes('New chats use') &&
+      !modelsArText.includes('Add a provider') &&
+      !modelsArText.includes('If the model fails') &&
+      !modelsArText.includes('Fallback models') &&
+      !modelsArText.includes('All keys'),
+    'Settings -> Models translates its body (New chats use, Add a provider, If the model fails, Fallback models, All keys) to Arabic'
+  )
+  // Expand Fallback models in Arabic and check zero horizontal overflow
+  await page.locator('.fold-row', { hasText: 'النماذج البديلة' }).click()
+  await page.locator('.screen-body', { hasText: 'إضافة نموذج بديل' }).waitFor({ state: 'visible', timeout: 5000 })
+  const modelsArOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  check(!modelsArOverflow, 'Settings -> Models screen has zero horizontal overflow in Arabic RTL')
+
+  // Open Add a provider from Models and verify its footer is translated with zero overflow
+  await page.locator('.models-add button', { hasText: 'إضافة مزوّد' }).click()
+  await page.locator('.screen .topbar .title', { hasText: 'إضافة مزوّد' }).waitFor({ state: 'visible', timeout: 5000 })
+  const addProvArText = await page.locator('.screen-body').innerText()
+  check(
+    addProvArText.includes('النماذج → كل المفاتيح') && !addProvArText.includes('Providers are shared with all bots'),
+    'Settings -> Models -> Add a provider translates its footer to Arabic'
+  )
+  const addProvOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  check(!addProvOverflow, 'Settings -> Models -> Add a provider has zero horizontal overflow in Arabic RTL')
+  await page.locator('.screen .back-btn').click()
+  await page.locator('.screen .topbar .title', { hasText: 'النماذج' }).waitFor({ state: 'visible', timeout: 5000 })
+  await page.locator('.screen .back-btn').click()
+  await page.locator('.screen .topbar .title', { hasText: 'الإعدادات' }).waitFor({ state: 'visible', timeout: 5000 })
+
+  // Verify About & help translates Report a problem to Arabic
   await page.locator('.set-row', { hasText: 'حول ومساعدة' }).first().click()
   await page.locator('.screen .topbar .title', { hasText: 'حول ومساعدة' }).waitFor({ state: 'visible', timeout: 5000 })
   const aboutArText = await page.locator('.screen-body').innerText()
@@ -109,9 +148,16 @@ module.exports = async t => {
   const chatLightRtlOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
   check(!chatLightRtlOverflow, 'chat screen has zero horizontal overflow in RTL (Light theme)')
 
-  // Verify RTL & bidi polish: starter prompt chips dir="auto", side panel bot name dir="auto", model picker alignment
+  // Verify RTL & bidi polish: starter prompt chips dir="auto", translated to Arabic (not hardcoded English), side panel bot name dir="auto", model picker alignment
   const suggestionDir = await page.locator('.suggestion').first().getAttribute('dir')
   check(suggestionDir === 'auto', `starter prompt chips use dir="auto" in RTL (${suggestionDir})`)
+  const suggestionTexts = await page.locator('.suggestion').allInnerTexts()
+  check(
+    suggestionTexts.length > 0 &&
+      suggestionTexts.some(s => s.includes('ما الموجود في تقويمي اليوم؟') || s.includes('لخّص رسائل بريدي غير المقروءة')) &&
+      !suggestionTexts.some(s => s.includes("What's on my calendar today?")),
+    `new chat default starter prompt chips translate to Arabic (${JSON.stringify(suggestionTexts)})`
+  )
 
   await page.locator('.topbar .menu-btn').click()
   await page.locator('.drawer.open .bot-btn-name').waitFor({ state: 'visible', timeout: 5000 })

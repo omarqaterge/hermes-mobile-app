@@ -209,7 +209,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
       )}
       {allBots && (
         <div className="picker-all">
-          <ToggleRow title="Set one model for all bots" sub={allBots.on ? 'The model you pick goes to every bot' : undefined} on={allBots.on} onChange={allBots.onChange} />
+          <ToggleRow title={t('settings.models.setAllBots')} sub={allBots.on ? t('settings.models.setAllBotsSub') : undefined} on={allBots.on} onChange={allBots.onChange} />
         </div>
       )}
       <div className="model-search-row">
@@ -1078,6 +1078,7 @@ function AttentionCard({ tone, icon, title, line, action, primary, onAction }: {
  *  again when the connection opens; the update check is the one the update row always made when Settings opened (at most
  *  once a minute). Connect a model opens Add a provider directly (Back from there goes to Models). */
 function AttentionCards({ go }: { go: (p: Page) => void }) {
+  const { t } = useLang()
   const conn = useStore(s => s.conn)
   const u = useUpdate()
   const hasModel = useModelReady({ fresh: true })
@@ -1090,7 +1091,7 @@ function AttentionCards({ go }: { go: (p: Page) => void }) {
   return (
     <div className="attn-list">
       {online && hasModel === false && (
-        <AttentionCard tone="gold" icon="sparkles" title="Connect a model" line="Hermux needs a model to think with." action="Add a provider" primary onAction={() => go('add')} />
+        <AttentionCard tone="gold" icon="sparkles" title={t('setup.connectModel')} line={t('settings.attention.connectModelLine')} action={t('settings.page.add')} primary onAction={() => go('add')} />
       )}
       {!online && (
         <AttentionCard
@@ -1177,6 +1178,7 @@ function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => 
  *  opening its sheet), the gold "Add a provider", "If the model fails" (the fallback list, folded) and a dim "All keys".
  *  With nothing connected and no working model, one sentence stands where the model and the providers would be. */
 function ModelsPage({ go, scope, setScope, rotation, bump }: { go: (p: Page) => void; scope: string; setScope: (v: string) => void; rotation: number; bump: () => void }) {
+  const { t } = useLang()
   const profiles = useStore(s => s.profiles)
   const prof = profiles.find(p => p.name === scope)
   const ready = useModelReady({ fresh: true })
@@ -1186,30 +1188,30 @@ function ModelsPage({ go, scope, setScope, rotation, bump }: { go: (p: Page) => 
   const several = profiles.length > 1
   const none = cat.data != null && !cat.data.some(e => e.connected) && ready === false
   const target = all ? '*' : scope
-  const label = all ? 'all bots' : prof ? profileLabel(prof) : scope
+  const label = all ? t('settings.models.allBots') : prof ? profileLabel(prof) : scope
   const provider = (prof?.provider || '').replace(/^custom:/, '')
   return (
     <div className="models-page">
       {several && <ProfileChips value={scope} onChange={setScope} />}
       {none ? (
-        <div className="models-empty">Hermux needs a model to think with. Sign in with a subscription you already have, or paste an API key.</div>
+        <div className="models-empty">{t('settings.models.empty')}</div>
       ) : (
         <>
-          <Section title="New chats use" footer="Change the model of a single chat from the model chip above its text box.">
-            <Row icon="sparkles" tone="blue" title={prof?.model || 'No model set'} sub={provider || undefined} chevron onClick={() => setPick(true)} />
+          <Section title={t('settings.models.newChatsUse')} footer={t('settings.models.newChatsUseFooter')}>
+            <Row icon="sparkles" tone="blue" title={prof?.model || t('settings.models.noModelSet')} sub={provider || undefined} chevron onClick={() => setPick(true)} />
           </Section>
           <ProviderListView cat={cat} profile={scope} part="connected" onChange={() => { bump(); recheckModel() }} onPicked={() => void loadProfiles()} />
         </>
       )}
       <div className="models-add">
         <button className="btn primary block" onClick={() => { haptic(); go('add') }}>
-          <Icon n="plus" /> Add a provider
+          <Icon n="plus" /> {t('settings.page.add')}
         </button>
       </div>
       <FallbackSection key={scope} profile={scope} version={rotation} />
       <div className="models-keys">
         <Section>
-          <Row icon="key" tone="gray" title="All keys" sub="Every key of providers and tools" chevron onClick={() => go('keys')} />
+          <Row icon="key" tone="gray" title={t('settings.models.allKeys')} sub={t('settings.models.allKeysSub')} chevron onClick={() => go('keys')} />
         </Section>
       </div>
       {pick && (
@@ -1221,7 +1223,7 @@ function ModelsPage({ go, scope, setScope, rotation, bump }: { go: (p: Page) => 
           onPick={async (p, model, effort) => {
             const ok = await forProfiles(target, n => setProfileModel(n, p, model, effort))
             await loadProfiles()
-            if (ok) toastNewChats(all ? `New chats of every bot use ${model}` : `New chats use ${model}`)
+            if (ok) toastNewChats(all ? t('settings.models.newChatsAllBotsUse', { model }) : t('welcome.newChatsUse', { model }))
           }}
         />
       )}
@@ -1233,6 +1235,7 @@ function ModelsPage({ go, scope, setScope, rotation, bump }: { go: (p: Page) => 
  *  server). A provider opens its sheet; with no model yet, a successful connect opens the model picker for that provider at
  *  once, and choosing a model ends on Models. */
 function AddProviderPage({ scope, setScope, go, bump }: { scope: string; setScope: (v: string) => void; go: (p: Page) => void; bump: () => void }) {
+  const { t } = useLang()
   const several = useStore(s => s.profiles.length > 1)
   const ready = useModelReady()
   const prof = useStore(s => s.profiles.find(p => p.name === scope))
@@ -1250,7 +1253,7 @@ function AddProviderPage({ scope, setScope, go, bump }: { scope: string; setScop
           go('models')
         }}
       />
-      <div className="set-foot pad">Providers are shared with all bots. ChatGPT, Claude, Grok, Nous and MiniMax sign in right here; tool keys are under Models → All keys.</div>
+      <div className="set-foot pad">{t('settings.addProvider.footer')}</div>
     </>
   )
 }

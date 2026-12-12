@@ -23,6 +23,7 @@ import { Chevron, Collapse, Row, Section, SelectRow } from './ui'
 import { Icon } from './icons'
 import { clearProviderUsageCache, findAccountUsage, type ProviderUsageEntry } from '../provider-usage'
 import { AccountUsageBars, AccountUsageList } from './ProviderUsage'
+import { useLang } from '../i18n'
 
 /** Hermes's SUPPORTED_POOL_STRATEGIES (agent/credential_pool.py); a missing or unknown value means fill_first. */
 export const STRATEGIES = [
@@ -144,6 +145,7 @@ const saveConfig = (profile: string, config: Record<string, unknown>) => api('PU
  * `version` changes when something on the page was connected or removed, so the cooling-down notes are re-read.
  */
 export function FallbackSection({ profile, version = 0 }: { profile: string; version?: number }) {
+  const { t } = useLang()
   // The chain needs only the config; the pool (for "Keys cooling down") loads on its own, so a slow pool never holds it.
   const { data, error, loading, reload, setData } = useLoader(() => api<RotationConfig>('GET', `/api/config?${qs({ profile })}`, undefined, { profile: false }), [profile, version])
   const pool = useLoader(() => loadPool(profile), [profile, version]).data
@@ -168,7 +170,7 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
       })
       .catch(e => {
         setData(before)
-        toast(`Couldn’t save: ${errText(e)}`, 'error', 6000)
+        toast(t('settings.fallback.saveError', { msg: errText(e) }), 'error', 6000)
         return false
       })
       .finally(() => setBusy(false))
@@ -184,29 +186,37 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
     haptic()
     void write(
       chain.filter((_, j) => j !== i),
-      `${chain[i].model} is no longer a fallback`
+      t('settings.fallback.removedToast', { model: chain[i].model })
     )
   }
 
-  const status = (provider: string) => (cooling(pool ?? undefined, provider) ? <span className="pool-badge cooling">Keys cooling down</span> : null)
+  const status = (provider: string) => (cooling(pool ?? undefined, provider) ? <span className="pool-badge cooling">{t('settings.fallback.keysCoolingDown')}</span> : null)
   const mainProvider = (prof?.provider || '').trim()
   const mainModel = (prof?.model || (typeof data?.model === 'string' ? data.model : '') || '').trim()
   const count = chain.length
-  const summary = error ? 'Couldn’t load' : !data ? '' : count ? `${count} fallback model${count === 1 ? '' : 's'}` : 'None'
+  const summary = error
+    ? t('hub.loadError')
+    : !data
+      ? ''
+      : count
+        ? count === 1
+          ? t('settings.fallback.countOne', { count })
+          : t('settings.fallback.countMany', { count })
+        : t('settings.fallback.none')
   return (
     <Section
-      title="If the model fails"
-      footer="When the main model is rate-limited, out of credit, refuses its key or is gone, Hermux switches to the next model in this list and goes back to the main one once it works again."
+      title={t('settings.fallback.title')}
+      footer={t('settings.fallback.footer')}
     >
       <button className="set-row fold-row" aria-expanded={open} onClick={() => { haptic(); setOpen(!open) }}>
         <span className="set-text">
-          <span className="set-title">Fallback models</span>
+          <span className="set-title">{t('settings.fallback.rowTitle')}</span>
         </span>
         <span className="set-value">{summary}</span>
         <span className="set-chev"><Chevron open={open} /></span>
       </button>
       <Collapse open={open}>
-      <div role="group" aria-label="Fallback models">
+      <div role="group" aria-label={t('settings.fallback.rowTitle')}>
       {error ? (
         <LoadError error={error} onRetry={reload} /> // first, so a list from before a failed re-read can't be edited and saved
       ) : !data ? (
@@ -217,12 +227,12 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             title={
               <span className="chain-title">
                 <span className="chain-n">1</span>
-                {mainModel || 'No model set'}
+                {mainModel || t('settings.models.noModelSet')}
               </span>
             }
             sub={
               <span className="key-line">
-                Main model{mainProvider ? ` · ${mainProvider.replace(/^custom:/, '')}` : ''}
+                {t('settings.fallback.mainModel')}{mainProvider ? ` · ${mainProvider.replace(/^custom:/, '')}` : ''}
                 {mainProvider ? status(mainProvider) : null}
               </span>
             }
@@ -231,7 +241,7 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             <div key={`${c.provider}/${c.model}/${i}`} className="set-row static">
               <button
                 className="set-text chain-pick"
-                aria-label={`Change ${c.model}`}
+                aria-label={t('settings.fallback.changeAria', { model: c.model })}
                 disabled={busy}
                 onClick={() => {
                   haptic()
@@ -252,20 +262,20 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
                 </span>
               </button>
               <span className="chain-ctl">
-                <button className="icon-btn" aria-label={`Move ${c.model} up`} disabled={busy || i === 0} onClick={() => move(i, -1)}>
+                <button className="icon-btn" aria-label={t('settings.fallback.moveUpAria', { model: c.model })} disabled={busy || i === 0} onClick={() => move(i, -1)}>
                   <Icon n="arrowUp" />
                 </button>
-                <button className="icon-btn" aria-label={`Move ${c.model} down`} disabled={busy || i === chain.length - 1} onClick={() => move(i, 1)}>
+                <button className="icon-btn" aria-label={t('settings.fallback.moveDownAria', { model: c.model })} disabled={busy || i === chain.length - 1} onClick={() => move(i, 1)}>
                   <Icon n="arrowDown" />
                 </button>
-                <button className="icon-btn" aria-label={`Remove ${c.model}`} disabled={busy} onClick={() => remove(i)}>
+                <button className="icon-btn" aria-label={t('settings.fallback.removeAria', { model: c.model })} disabled={busy} onClick={() => remove(i)}>
                   <Icon n="close" />
                 </button>
               </span>
             </div>
           ))}
-          {!chain.length && <div className="dim pad">No fallback models yet</div>}
-          <Row icon="plus" tone="gold" title="Add a fallback model" sub={chain.length ? 'Tried after the ones above' : 'Any model of a connected provider'} chevron disabled={busy} onClick={() => setPicking('add')} />
+          {!chain.length && <div className="dim pad">{t('settings.fallback.empty')}</div>}
+          <Row icon="plus" tone="gold" title={t('settings.fallback.add')} sub={chain.length ? t('settings.fallback.addSubAfter') : t('settings.fallback.addSubAny')} chevron disabled={busy} onClick={() => setPicking('add')} />
         </>
       )}
       </div>
@@ -273,7 +283,7 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
       {picking !== null && (
         <ModelPicker
           profile={profile}
-          target="fallback"
+          target={t('settings.fallback.pickerTarget')}
           noEffort
           onClose={() => setPicking(null)}
           onPick={async (provider, model) => {
@@ -282,18 +292,18 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             if (typeof picking === 'number') {
               if (same(chain[picking], e)) return
               if (chain.some((c, j) => j !== picking && same(c, e)) || isMain) {
-                toast(`${model} is already in the list`)
+                toast(t('settings.fallback.alreadyInList', { model }))
                 return
               }
               const next = chain.map((c, j) => (j === picking ? e : c))
-              if (!(await write(next, `Fallback changed to ${model}`))) throw new Error('Cancelled')
+              if (!(await write(next, t('settings.fallback.changedToast', { model })))) throw new Error('Cancelled')
               return
             }
             if (chain.some(c => same(c, e)) || isMain) {
-              toast(`${model} is already in the list`)
+              toast(t('settings.fallback.alreadyInList', { model }))
               return
             }
-            if (!(await write([...chain, e], `${model} added as a fallback`))) throw new Error('Cancelled')
+            if (!(await write([...chain, e], t('settings.fallback.addedToast', { model })))) throw new Error('Cancelled')
           }}
         />
       )}

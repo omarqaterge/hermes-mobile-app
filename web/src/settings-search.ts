@@ -78,10 +78,10 @@ function staticEntries(): SettingsEntry[] {
   e('notifications', sNotifications, `${sSettings} → ${sThisApp}`, 'When a task finishes, when Hermux needs me', 'notifications notify alerts sound vibration lock screen silent quiet', null),
   e('about', sAbout, `${sSettings} → ${sThisApp}`, 'Updates, help, versions', 'about help version info', null),
   // Models
-  e('models', 'New chats use', `${sSettings} → ${sModels}`, 'Which model each bot starts with', 'default models model bot profile'),
-  e('models', 'Connected', `${sSettings} → ${sModels}`, 'The providers this bot can use', 'model providers sign-ins accounts quota usage limits remaining credits'),
-  e('add', t('settings.page.add'), `${sSettings} → ${sModels}`, 'Sign in, paste an API key or use your own server', 'model providers connect login account chatgpt claude openai nous grok minimax', null),
-  e('keys', 'All keys', `${sSettings} → ${sModels}`, 'Every key of providers and tools', 'api keys token secret env openai tavily', null),
+  e('models', t('settings.models.newChatsUse'), `${sSettings} → ${sModels}`, t('settings.hermux.modelsSub'), 'new chats use default models model bot profile'),
+  e('models', t('providers.connected'), `${sSettings} → ${sModels}`, 'The providers this bot can use', 'connected model providers sign-ins accounts quota usage limits remaining credits'),
+  e('add', t('settings.page.add'), `${sSettings} → ${sModels}`, 'Sign in, paste an API key or use your own server', 'add a provider model providers connect login account chatgpt claude openai nous grok minimax', null),
+  e('keys', t('settings.models.allKeys'), `${sSettings} → ${sModels}`, t('settings.models.allKeysSub'), 'all keys api keys token secret env openai tavily', null),
   // Behaviour
   e('hermes', t('settings.replies.dynamicUi'), `${sBehaviour} → ${t('settings.section.replies')}`, t('settings.replies.dynamicUiSub'), 'dynamic ui openui cards plugin'),
   e('memory', t('settings.page.memory'), `${sBehaviour} → ${t('settings.page.memory')}`, 'See what Hermux remembers', 'remember notes profile of you', null),
@@ -132,10 +132,10 @@ function staticEntries(): SettingsEntry[] {
   e('stt', 'Add from Hugging Face', sStt, 'Paste the model’s link', 'model download onnx'),
   e('stt', 'Add files from this phone', sStt, 'The model’s .onnx files and tokens.txt, or a .zip', 'model import'),
   // Models: the model new chats use, the fallback list, keys
-  e('models', 'Set one model for all bots', `${sModels} → New chats use`, undefined, undefined, 'New chats use'),
-  e('models', 'Fallback models', `${sModels} → If the model fails`, 'Tried when a model fails', 'rotation backup failover'),
-  e('keys', 'Only keys that are set', `${sModels} → All keys`, 'Turn off to see every key Hermux supports'),
-  e('keys', 'Add a custom key', `${sModels} → All keys`, undefined, 'env variable secret'),
+  e('models', t('settings.models.setAllBots'), `${sModels} → ${t('settings.models.newChatsUse')}`, undefined, 'set one model for all bots', t('settings.models.newChatsUse')),
+  e('models', t('settings.fallback.rowTitle'), `${sModels} → ${t('settings.fallback.title')}`, 'Tried when a model fails', 'fallback models if the model fails rotation backup failover'),
+  e('keys', 'Only keys that are set', `${sModels} → ${t('settings.models.allKeys')}`, 'Turn off to see every key Hermux supports'),
+  e('keys', 'Add a custom key', `${sModels} → ${t('settings.models.allKeys')}`, undefined, 'env variable secret'),
   // Connectors
   e('connectors', 'Apps and services (MCP)', sConnectors, 'Notion, Linear, GitHub, your own server…', 'mcp server notion github linear'),
   e('connectors', 'Add from the catalog', sConnectors, 'Services Hermux knows how to connect', 'mcp'),

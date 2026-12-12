@@ -307,6 +307,7 @@ function ProviderSheet({
   onTermux: () => void
   onPicked: () => void
 }) {
+  const { t } = useLang()
   const quotaHeadingId = useId()
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
@@ -528,13 +529,13 @@ function ProviderSheet({
       {picking && (
         <ModelPicker
           profile={profile}
-          target="new chats"
+          target={t('welcome.newChats')}
           refresh
           only={e.slugs}
           onClose={() => setPicking(false)}
           onPick={async (provider, model, effort) => {
             await setProfileModel(profile, provider, model, effort)
-            toastNewChats(`New chats use ${model}`)
+            toastNewChats(t('welcome.newChatsUse', { model }))
             onPicked()
           }}
         />
