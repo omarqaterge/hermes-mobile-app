@@ -199,6 +199,7 @@ function ProviderSheet({
   onTermux: () => void
   onPicked: () => void
 }) {
+  const { t } = useLang()
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
   const [device, setDevice] = useState<OAuthProvider | null>(null)
@@ -228,14 +229,14 @@ function ProviderSheet({
   const saveKey = () => {
     if (!e.key) return
     haptic()
-    void run(putEnv(e.key.env, key.trim()), `${e.name} connected`).then(ok => ok && setKey(''))
+    void run(putEnv(e.key.env, key.trim()), t('providers.toast.connected', { name: e.name })).then(ok => ok && setKey(''))
   }
   const removeField = (f: Field) =>
-    void confirmDialog({ title: `Remove ${f.env}?`, message: 'The saved value is deleted from all bots’ .env.', confirmLabel: 'Remove', danger: true }).then(ok => ok && run(delEnv(f.env), `${f.env} removed`))
+    void confirmDialog({ title: t('providers.confirm.removeFieldTitle', { env: f.env }), message: t('providers.confirm.removeFieldMsg'), confirmLabel: t('common.remove'), danger: true }).then(ok => ok && run(delEnv(f.env), t('providers.toast.removed', { name: f.env })))
   const editField = (f: Field) =>
-    void promptDialog({ title: f.env, message: f.description || undefined, value: f.secret ? '' : f.preview, placeholder: f.secret ? 'Paste here' : 'Value', confirmLabel: 'Save' }).then(v => {
+    void promptDialog({ title: f.env, message: f.description || undefined, value: f.secret ? '' : f.preview, placeholder: f.secret ? t('providers.placeholder.pasteHere') : t('providers.placeholder.value'), confirmLabel: t('common.save') }).then(v => {
       if (v == null) return
-      void run(v ? putEnv(f.env, v) : delEnv(f.env), v ? `${f.env} saved` : `${f.env} removed`)
+      void run(v ? putEnv(f.env, v) : delEnv(f.env), v ? t('providers.toast.saved', { name: f.env }) : t('providers.toast.removed', { name: f.env }))
     })
 
   const signIn = (s: SignIn) => {
@@ -250,14 +251,14 @@ function ProviderSheet({
     // Sign-ins are shared across all profiles via the default home's auth store.
     if (s.kind === 'termux' && signInTermux(a.id, 'default')) {
       onTermux()
-      toast('Follow the steps in Termux, then come back here')
+      toast(t('providers.toast.termuxSteps'))
       return
     }
     void copyText(cliFor(a as OAuthProvider, 'default'))
     toast(
       s.kind === 'termux'
-        ? 'Couldn’t open Termux. The command is copied: paste it in Termux inside Debian (~/bin/hermes-debian opens it)'
-        : 'Command copied: run it in Termux inside Debian (~/bin/hermes-debian opens it). It needs that provider’s own CLI.',
+        ? t('providers.toast.termuxFailed')
+        : t('providers.toast.commandCopied'),
       s.kind === 'termux' ? 'error' : 'info',
       8000
     )
@@ -274,11 +275,11 @@ function ProviderSheet({
             })
           )
         : api('DELETE', `/api/providers/oauth/${id}?${p}`, undefined, { profile: false })
-    void run(call, `Signed out of ${s.label}`)
+    void run(call, t('providers.toast.signedOut', { label: s.label }))
   }
   const removeEndpoint = () =>
-    void confirmDialog({ title: `Remove ${e.name}?`, message: 'Hermux forgets this endpoint and its key for all bots.', confirmLabel: 'Remove', danger: true }).then(
-      ok => ok && e.endpoint && run(api('DELETE', `/api/providers/custom-endpoints/${encodeURIComponent(e.endpoint.id)}?${p}`, undefined, { profile: false }), `${e.name} removed`).then(done => done && onClose())
+    void confirmDialog({ title: t('providers.confirm.removeEndpointTitle', { name: e.name }), message: t('providers.confirm.removeEndpointMsg'), confirmLabel: t('common.remove'), danger: true }).then(
+      ok => ok && e.endpoint && run(api('DELETE', `/api/providers/custom-endpoints/${encodeURIComponent(e.endpoint.id)}?${p}`, undefined, { profile: false }), t('providers.toast.removed', { name: e.name })).then(done => done && onClose())
     )
 
   const extra = e.fields.length > 0
@@ -288,7 +289,7 @@ function ProviderSheet({
       <div className="sheet-scroll">
         <div className="dim small pad">{e.connected ? connectedText(e) : e.blurb}</div>
         {e.connected && (usage || (usageLoading && e.slugs.some(s => ['openai-codex', 'anthropic', 'openrouter', 'nous'].includes(s)))) && (
-          <Section title="Account quota">
+          <Section title={t('context.accountQuota')}>
             <div className="usage-sheet-pad">
               <ProviderUsageCard
                 entry={usage}
@@ -300,30 +301,30 @@ function ProviderSheet({
           </Section>
         )}
         {e.endpoint && (
-          <Section title="Endpoint">
-            <Row title="Address" sub={<span className="mono small">{e.endpoint.base_url}</span>} />
-            {e.endpoint.model && <Row title="Model" sub={e.endpoint.model} />}
-            <Row title="API key" sub={e.endpoint.has_api_key ? 'Saved in Hermux’s .env' : 'None'} />
-            <Row title="Remove this endpoint" danger onClick={removeEndpoint} />
+          <Section title={t('providers.sheet.endpoint')}>
+            <Row title={t('providers.sheet.address')} sub={<span className="mono small">{e.endpoint.base_url}</span>} />
+            {e.endpoint.model && <Row title={t('modelPicker.title')} sub={e.endpoint.model} />}
+            <Row title={t('providers.method.apiKey')} sub={e.endpoint.has_api_key ? t('providers.sheet.savedInEnv') : t('providers.sheet.none')} />
+            <Row title={t('providers.sheet.removeEndpoint')} danger onClick={removeEndpoint} />
           </Section>
         )}
         {e.signIns.length > 0 && (
-          <Section title="Sign in" footer={e.signIns.some(s => s.kind === 'command' && !s.on) ? 'Some sign-ins need that provider’s own program in Debian: the app copies the command for Termux.' : undefined}>
+          <Section title={t('providers.method.signIn')} footer={e.signIns.some(s => s.kind === 'command' && !s.on) ? t('providers.sheet.signInFooter') : undefined}>
             {e.signIns.map(s => (
               <Row
                 key={s.account.id}
                 title={s.label}
-                sub={s.on ? `Signed in${s.account.status?.source_label ? ` · ${s.account.status.source_label}` : ''}` : s.kind === 'command' ? <span className="mono small">{s.account.cli_command}</span> : s.kind === 'termux' ? (s.account.id === 'anthropic' ? 'Sign in right here (or in Termux)' : 'Opens Termux for this sign-in') : 'Sign in with a code, right here'}
+                sub={s.on ? (s.account.status?.source_label ? t('providers.status.signedInSource', { source: s.account.status.source_label }) : t('providers.status.signedIn')) : s.kind === 'command' ? <span className="mono small">{s.account.cli_command}</span> : s.kind === 'termux' ? (s.account.id === 'anthropic' ? t('providers.sheet.signInHereOrTermux') : t('providers.sheet.signInOpensTermux')) : t('providers.sheet.signInCode')}
                 trailing={
                   s.on ? (
                     s.account.disconnectable ? (
                       <button className="btn" disabled={busy} onClick={() => signOut(s)}>
-                        Sign out
+                        {t('providers.sheet.signOut')}
                       </button>
                     ) : undefined
                   ) : (
                     <button className={s.kind === 'command' ? 'btn' : 'btn primary'} onClick={() => signIn(s)}>
-                      {s.kind === 'command' ? 'Copy command' : 'Sign in'}
+                      {s.kind === 'command' ? t('providers.sheet.copyCommand') : t('providers.method.signIn')}
                     </button>
                   )
                 }
@@ -332,41 +333,41 @@ function ProviderSheet({
           </Section>
         )}
         {e.key && (
-          <Section title="API key" footer={`Saved in Hermux’s .env on this phone (${e.key.env}) and shared with all bots. It never leaves the phone except to call ${e.name}.`}>
+          <Section title={t('providers.method.apiKey')} footer={t('providers.sheet.apiKeyFooter', { env: e.key.env, name: e.name })}>
             {e.key.set && (
               <Row
-                title="Saved key"
-                sub={<span className="mono small">{e.key.preview || 'set'}</span>}
+                title={t('providers.sheet.savedKey')}
+                sub={<span className="mono small">{e.key.preview || t('providers.status.set')}</span>}
                 trailing={
                   <button className="btn" disabled={busy} onClick={() => e.key && removeField(e.key)}>
-                    Remove
+                    {t('common.remove')}
                   </button>
                 }
               />
             )}
             <div className="provider-key">
-              <input className="mono" type="password" autoComplete="off" value={key} onChange={ev => setKey(ev.target.value)} placeholder={e.key.set ? 'Paste a new key to replace it' : 'Paste API key'} aria-label={`${e.name} API key`} />
+              <input className="mono" type="password" autoComplete="off" value={key} onChange={ev => setKey(ev.target.value)} placeholder={e.key.set ? t('providers.sheet.replaceKeyPlaceholder') : t('providers.sheet.pasteKeyPlaceholder')} aria-label={t('providers.sheet.apiKeyAria', { name: e.name })} />
               <button className="btn primary" disabled={busy || !key.trim()} onClick={saveKey}>
-                Save
+                {t('common.save')}
               </button>
             </div>
-            {e.url && <Row title="Get a key ↗" sub={hostOf(e.url)} onClick={() => openExternal(e.url)} />}
+            {e.url && <Row title={t('providers.sheet.getKey')} sub={hostOf(e.url)} onClick={() => openExternal(e.url)} />}
           </Section>
         )}
         <KeyPoolSection entry={e} profile={profile} onChanged={onChanged} providerUsage={usage} />
-        {extra && !more && <Row title="More settings" sub="Base URL and other options" chevron onClick={() => setMore(true)} />}
+        {extra && !more && <Row title={t('providers.sheet.moreSettings')} sub={t('providers.sheet.moreSettingsSub')} chevron onClick={() => setMore(true)} />}
         {extra && more && (
-          <Section title="Settings">
+          <Section title={t('settings.title')}>
             {e.fields.map(f => (
               <Row
                 key={f.env}
                 title={<span className="mono small">{f.env}</span>}
-                sub={f.set ? f.preview || 'set' : f.description || 'Not set'}
+                sub={f.set ? f.preview || t('providers.status.set') : f.description || t('providers.sheet.notSet')}
                 chevron={!f.secret}
                 trailing={
                   f.secret ? (
                     <button className="btn" disabled={busy} onClick={() => removeField(f)}>
-                      Remove
+                      {t('common.remove')}
                     </button>
                   ) : undefined
                 }
@@ -375,11 +376,11 @@ function ProviderSheet({
             ))}
           </Section>
         )}
-        {!e.key && !e.signIns.length && !e.endpoint && e.url && <Row title="Sign-up / docs ↗" sub={hostOf(e.url)} onClick={() => openExternal(e.url)} />}
+        {!e.key && !e.signIns.length && !e.endpoint && e.url && <Row title={t('providers.sheet.docsLink')} sub={hostOf(e.url)} onClick={() => openExternal(e.url)} />}
       </div>
       <div className="sheet-actions">
         <button className="btn primary block" disabled={!e.connected} onClick={() => { haptic(); setPicking(true) }}>
-          {e.connected ? 'Choose a model' : 'Connect it first, then choose a model'}
+          {e.connected ? t('composer.chooseModel') : t('providers.sheet.connectFirst')}
         </button>
       </div>
     </Sheet>
@@ -413,13 +414,13 @@ function ProviderSheet({
       {picking && (
         <ModelPicker
           profile={profile}
-          target="new chats"
+          target={t('welcome.newChats')}
           refresh
           only={e.slugs}
           onClose={() => setPicking(false)}
           onPick={async (provider, model, effort) => {
             await setProfileModel(profile, provider, model, effort)
-            toast(`New chats use ${model}`)
+            toast(t('welcome.newChatsUse', { model }))
             onPicked()
           }}
         />
@@ -437,6 +438,7 @@ interface Validate {
 
 /** An OpenAI-compatible server (Mistral, Groq, Ollama presets, or your own): address + key, ask it for its models, save. */
 function EndpointSheet({ preset, profile, onClose, onSaved }: { preset: Preset; profile: string; onClose: () => void; onSaved: () => void }) {
+  const { t } = useLang()
   const [name, setName] = useState(preset.name)
   const [url, setUrl] = useState(preset.base_url)
   const [key, setKey] = useState('')
@@ -456,7 +458,7 @@ function EndpointSheet({ preset, profile, onClose, onSaved }: { preset: Preset; 
         setModels(ids)
         if (r.resolved_base_url) setUrl(r.resolved_base_url)
         if (ids.length && !ids.includes(model)) setModel(ids[0])
-        setNote(r.message || (ids.length ? `Found ${ids.length} model${ids.length === 1 ? '' : 's'}.` : 'It answered but listed no models: type the model name.'))
+        setNote(r.message || (ids.length === 1 ? t('providers.endpoint.foundOne') : ids.length > 1 ? t('providers.endpoint.foundMany', { count: ids.length }) : t('providers.endpoint.noModels')))
       })
       .catch(err => setNote(errText(err)))
       .finally(() => setBusy(false))
@@ -466,7 +468,7 @@ function EndpointSheet({ preset, profile, onClose, onSaved }: { preset: Preset; 
     setBusy(true)
     api('POST', `/api/providers/custom-endpoints?${qs({ profile })}`, { ...body(), discover_models: true, ...(models?.length ? { models } : {}) }, { profile: false })
       .then(() => {
-        toast(`${name.trim()} connected`)
+        toast(t('providers.toast.connected', { name: name.trim() }))
         onSaved()
       })
       .catch(err => toast(errText(err), 'error', 6000))
@@ -475,45 +477,45 @@ function EndpointSheet({ preset, profile, onClose, onSaved }: { preset: Preset; 
   const ready = name.trim() && /^https?:\/\/\S+$/.test(url.trim()) && model.trim() && (!preset.needs_key || key.trim())
 
   return (
-    <Sheet title={preset.name ? `Connect ${preset.name}` : 'Your own endpoint'} onClose={onClose}>
+    <Sheet title={preset.name ? t('providers.endpoint.connectTitle', { name: preset.name }) : t('providers.endpoint.ownTitle')} onClose={onClose}>
       <div className="sheet-scroll">
-        {!preset.base_url && <div className="dim small pad">Any server that speaks the OpenAI API. Hermux runs on this phone, so 127.0.0.1 is the phone itself.</div>}
+        {!preset.base_url && <div className="dim small pad">{t('providers.endpoint.intro')}</div>}
         <label className="field">
-          <span>Name</span>
-          <input value={name} onChange={ev => setName(ev.target.value)} placeholder="My server" />
+          <span>{t('providers.endpoint.name')}</span>
+          <input value={name} onChange={ev => setName(ev.target.value)} placeholder={t('providers.endpoint.namePlaceholder')} />
         </label>
         <label className="field">
-          <span>Address (base URL)</span>
+          <span>{t('providers.endpoint.address')}</span>
           <input className="mono" inputMode="url" autoCapitalize="off" autoCorrect="off" value={url} onChange={ev => setUrl(ev.target.value)} placeholder="http://192.168.1.20:8000/v1" />
         </label>
         <label className="field">
-          <span>API key{preset.needs_key ? '' : ' (if it needs one)'}</span>
-          <input className="mono" type="password" autoComplete="off" value={key} onChange={ev => setKey(ev.target.value)} placeholder="Paste here" />
+          <span>{preset.needs_key ? t('providers.method.apiKey') : t('providers.endpoint.apiKeyOptional')}</span>
+          <input className="mono" type="password" autoComplete="off" value={key} onChange={ev => setKey(ev.target.value)} placeholder={t('providers.placeholder.pasteHere')} />
         </label>
         {preset.key_url && (
           <button className="btn" onClick={() => openExternal(preset.key_url!)}>
-            Get a key ↗
+            {t('providers.sheet.getKey')}
           </button>
         )}
         <button className="btn block" disabled={busy || !/^https?:\/\/\S+$/.test(url.trim())} onClick={find}>
-          Find its models
+          {t('providers.endpoint.findModels')}
         </button>
         {note && <div className="dim small pad">{note}</div>}
         {models && models.length > 0 ? (
           <Section>
-            <SelectRow title="Default model" options={models.map(m => ({ value: m, label: m }))} value={model} onChange={setModel} />
+            <SelectRow title={t('providers.endpoint.defaultModel')} options={models.map(m => ({ value: m, label: m }))} value={model} onChange={setModel} />
           </Section>
         ) : (
           <label className="field">
-            <span>Model</span>
+            <span>{t('modelPicker.title')}</span>
             <input className="mono" autoCapitalize="off" autoCorrect="off" value={model} onChange={ev => setModel(ev.target.value)} placeholder="e.g. mistral-large-latest" />
           </label>
         )}
-        <div className="dim small">The key is saved in Hermux’s .env on this phone, not in its config file, and shared with all bots.</div>
+        <div className="dim small">{t('providers.endpoint.footer')}</div>
       </div>
       <div className="sheet-actions">
         <button className="btn primary" disabled={busy || !ready} onClick={save}>
-          Save
+          {t('common.save')}
         </button>
       </div>
     </Sheet>

@@ -111,7 +111,7 @@ Outside the Android app (no `listSttModels`) the page shows "On-device speech re
 The single built-in default model is Cohere Transcribe 2.0 Nano (int4, 14 languages, ~481 MB, Recommended). The first model that passes its check is used when none was chosen. The list follows the shell's `stt-models` events, so a download moves on without polling.
 
 #### Default models
-**Opens from:** Settings main page, row Default models. **Closes with:** Back. **Source:** `Settings.tsx` `ModelsTab`, `ModelPicker` (`noEffort` hides the reasoning pills), `setProfileModel`.
+**Opens from:** Settings main page, row Default models. **Closes with:** Back. **Source:** `Settings.tsx` `ModelsTab`, `ModelPicker` (`noEffort` hides the reasoning pills), `setProfileModel`. All labels, footers, empty-state text, and confirmation prompts on Default models and Model providers are localized across all six locales (`web/src/locales/*.ts`).
 
 **Layout, top to bottom:** a section (footer "The model each bot starts new chats with. Change the model of a single chat from the chip in its header.") with the row "Set one model for all bots" (✨); then the section Bots with one row per bot: avatar letter, name, sub "<model> · <provider>" or "no model set". Tapping a row opens the model picker for that bot (or for every bot).
 

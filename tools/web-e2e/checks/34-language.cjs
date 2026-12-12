@@ -69,15 +69,63 @@ module.exports = async t => {
   const hubText = await page.locator('.screen-body').innerText()
   check(hubText.includes('الإبلاغ عن مشكلة'), 'Settings About translates "Report a problem" to Arabic')
   check(hubText.includes('الوضع التلقائي لكل المحادثات'), 'Settings Permissions translates "Auto for all chats" to Arabic')
+
+  // Verify Settings -> Default models translates cleanly to Arabic with zero horizontal overflow
+  await page.locator('.set-row', { hasText: 'النماذج الافتراضية' }).first().click()
+  await page.locator('.screen .topbar .title', { hasText: 'النماذج الافتراضية' }).waitFor({ state: 'visible', timeout: 5000 })
+  const arModels = await page.evaluate(() => ({
+    text: document.querySelector('.screen-body')?.innerText || '',
+    overflow: document.documentElement.scrollWidth > window.innerWidth
+  }))
+  check(arModels.text.includes('تعيين نموذج واحد لكل البوتات') && arModels.text.includes('البوتات'), 'Settings -> Default models translates to Arabic')
+  check(!arModels.text.includes('Set one model for all bots'), 'Settings -> Default models has no hardcoded English row title in Arabic')
+  check(!arModels.overflow, 'Settings -> Default models has zero horizontal overflow in RTL')
+  await page.locator('.screen .back-btn').click()
+
+  // Verify Settings -> Model providers & Fallback models translate cleanly to Arabic with zero horizontal overflow
+  await page.locator('.set-row', { hasText: 'مزوّدو النماذج' }).first().click()
+  await page.locator('.screen .topbar .title', { hasText: 'مزوّدو النماذج' }).waitFor({ state: 'visible', timeout: 5000 })
+  await page.locator('.set-section', { hasText: 'النماذج الاحتياطية' }).locator('.set-row', { hasText: 'إضافة نموذج احتياطي' }).waitFor({ state: 'visible', timeout: 5000 })
+  const arAccounts = await page.evaluate(() => ({
+    text: document.querySelector('.screen-body')?.innerText || '',
+    overflow: document.documentElement.scrollWidth > window.innerWidth
+  }))
+  check(
+    arAccounts.text.includes('النماذج لـ') &&
+      arAccounts.text.includes('النماذج الاحتياطية') &&
+      arAccounts.text.includes('النموذج الرئيسي') &&
+      arAccounts.text.includes('إضافة نموذج احتياطي') &&
+      arAccounts.text.includes('لا توجد نماذج احتياطية بعد'),
+    'Settings -> Model providers & Fallback models translate to Arabic'
+  )
+  check(
+    !arAccounts.text.includes('Fallback models') &&
+      !arAccounts.text.includes('Main model') &&
+      !arAccounts.text.includes('Add a fallback model') &&
+      !arAccounts.text.includes('Models for'),
+    'Settings -> Model providers & Fallback models have no hardcoded English labels in Arabic'
+  )
+  check(!arAccounts.overflow, 'Settings -> Model providers has zero horizontal overflow in RTL')
+  await page.locator('.screen .back-btn').click()
+
   await page.locator('.screen .back-btn').click()
   const arPlaceholder = await page.locator('.composer textarea').getAttribute('placeholder')
   check(arPlaceholder === 'راسل Hermux', `chat composer placeholder translates to Arabic (${arPlaceholder})`)
   const chatRtlOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
   check(!chatRtlOverflow, 'chat screen has zero horizontal overflow in RTL')
 
-  // Verify RTL & bidi polish: starter prompt chips dir="auto", drawer profile name dir="auto", model picker alignment
+  // Verify RTL & bidi polish: starter prompt chips translate to Arabic (no hardcoded English) and keep dir="auto"
   const suggestionDir = await page.locator('.suggestion').first().getAttribute('dir')
   check(suggestionDir === 'auto', `starter prompt chips use dir="auto" in RTL (${suggestionDir})`)
+  const arSuggestions = await page.locator('.suggestion').allInnerTexts()
+  check(
+    arSuggestions.some(s => s.includes('ما المواعيد في تقويمي اليوم؟') || s.includes('لخّص رسائل البريد غير المقروءة') || s.includes('ما الملفات الموجودة في مجلد التنزيلات؟')),
+    `default starter prompt chips translate to Arabic (${JSON.stringify(arSuggestions)})`
+  )
+  check(
+    !arSuggestions.some(s => s.includes("What's on my calendar today?") || s.includes('Summarise my unread email') || s.includes('What files are in my Downloads?')),
+    `default starter prompt chips have no hardcoded English in Arabic (${JSON.stringify(arSuggestions)})`
+  )
 
   await page.locator('.topbar .menu-btn').click()
   const profileNameDir = await page.locator('.profile-name-text').getAttribute('dir')
@@ -134,6 +182,11 @@ module.exports = async t => {
   await page.locator('.screen .back-btn').click()
   const enPlaceholder = await page.locator('.composer textarea').getAttribute('placeholder')
   check(enPlaceholder === 'Message Hermux', `composer placeholder restores to "Message Hermux" (${enPlaceholder})`)
+  const enSuggestions = await page.locator('.suggestion').allInnerTexts()
+  check(
+    enSuggestions.some(s => s.includes("What's on my calendar today?") || s.includes('Summarise my unread email') || s.includes('What files are in my Downloads?')),
+    `default starter prompt chips restore to English (${JSON.stringify(enSuggestions)})`
+  )
   check(pageErrors.length === 0, `no page errors during language switching (${pageErrors.join('; ')})`)
 
   await ctx.close()

@@ -2,7 +2,7 @@
 // twin of Desktop's Models / Keys / Config pages. All writes go through the dashboard REST API,
 // scoped with ?profile=, so Hermes validates and stores them exactly as Desktop would.
 import { savedTheme, setTheme, type Theme } from '../theme'
-import { LANG_OPTIONS, langNativeName, resolveLang, setLang, useLang, type LangChoice } from '../i18n'
+import { LANG_OPTIONS, langNativeName, resolveLang, setLang, t as tr, useLang, type LangChoice } from '../i18n'
 import { scheduleSettingsMirror } from '../settings-sync'
 import { autoReadOn, loadVoices, saveTtsConfig, setAutoRead, testVoice, ttsAvailable, ttsConfig, useVoice, type TtsConfig } from '../voice'
 import { confirmDialog } from '../dialog'
@@ -88,7 +88,7 @@ export async function setProfileModel(profile: string, provider: string, model: 
   const body = { scope: 'main', provider, model, profile }
   let r = await api<{ ok?: boolean; confirm_required?: boolean; confirm_message?: string }>('POST', '/api/model/set', body, { profile: false })
   if (r?.confirm_required) {
-    if (!(await confirmDialog({ title: `Use ${model}?`, message: r.confirm_message || 'This model may cost more than your usual one.', confirmLabel: 'Use it' }))) throw new Error('Cancelled')
+    if (!(await confirmDialog({ title: tr('models.expensiveTitle', { model }), message: r.confirm_message || tr('models.expensiveMsg'), confirmLabel: tr('models.expensiveConfirm') }))) throw new Error('Cancelled')
     r = await api('POST', '/api/model/set', { ...body, confirm_expensive_model: true }, { profile: false })
   }
   // The reasoning level new chats start with; a per-model override would beat it, so set that too.
@@ -254,7 +254,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
           <div className="picker-block typed-group">
             <div className="picker-group">{t('modelPicker.useTyped', { typed })}</div>
             {connected.map(p => (
-              <button key={p.slug} className="picker-opt" disabled={busy} aria-label={`Use ${typed} with ${p.name}`} onClick={() => pick(p.slug, typed, true)}>
+              <button key={p.slug} className="picker-opt" disabled={busy} aria-label={t('modelPicker.useTypedWith', { typed, provider: p.name })} onClick={() => pick(p.slug, typed, true)}>
                 <span className="set-text">
                   <span className="set-title">{typed}</span>
                   <span className="set-sub">{p.name}</span>
@@ -274,15 +274,16 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
 }
 
 /** Horizontal profile chips; `all` adds an "All bots" chip (value "*"). */
-export function ProfileChips({ value, onChange, all, label = 'Bot' }: { value: string; onChange: (v: string) => void; all?: boolean; label?: string }) {
+export function ProfileChips({ value, onChange, all, label }: { value: string; onChange: (v: string) => void; all?: boolean; label?: string }) {
+  const { t } = useLang()
   const profiles = useStore(s => s.profiles)
   return (
     <div className="scope-bar">
-      <h3 className="set-heading">{label}</h3>
+      <h3 className="set-heading">{label ?? t('settings.profileChips.bot')}</h3>
     <div className="chips-row">
       {all && (
         <button className={`pill${value === '*' ? ' on' : ''}`} onClick={() => onChange('*')}>
-          All bots
+          {t('settings.profileChips.allBots')}
         </button>
       )}
       {profiles.map(p => (
@@ -313,22 +314,23 @@ export async function forProfiles(target: string, fn: (profile: string) => Promi
 // ── Models ───────────────────────────────────────────────────
 
 function ModelsTab() {
+  const { t } = useLang()
   const profiles = useStore(s => s.profiles)
   const [pick, setPick] = useState<string | null>(null) // profile name or "*"
-  const target = pick === '*' ? 'all bots' : profileLabel(profiles.find(p => p.name === pick) || { name: pick || '' })
+  const target = pick === '*' ? t('models.allBotsTarget') : profileLabel(profiles.find(p => p.name === pick) || { name: pick || '' })
   return (
     <>
-      <Section footer="The model each bot starts new chats with. Change the model of a single chat from the chip in its header.">
-        <Row icon="✨" tone="gold" title="Set one model for all bots" chevron onClick={() => setPick('*')} />
+      <Section footer={t('models.footer')}>
+        <Row icon="✨" tone="gold" title={t('models.setAllBots')} chevron onClick={() => setPick('*')} />
       </Section>
-      <Section title="Bots">
+      <Section title={t('models.botsSection')}>
         {profiles.map(p => (
           <Row
             key={p.name}
             icon={profileLabel(p).slice(0, 1).toUpperCase()}
             tone="gold"
             title={profileLabel(p)}
-            sub={`${p.model || 'no model set'}${p.provider ? ` · ${p.provider.replace(/^custom:/, '')}` : ''}`}
+            sub={`${p.model || t('models.noModelSetLower')}${p.provider ? ` · ${p.provider.replace(/^custom:/, '')}` : ''}`}
             chevron
             onClick={() => setPick(p.name)}
           />
@@ -1107,7 +1109,7 @@ function OpenUISection() {
     setOn(v)
     api('PUT', OPENUI, { enabled: v }, { profile: false }).catch(e => {
       setOn(!v)
-      toast(`Couldn’t save: ${errText(e)}`, 'error')
+      toast(t('common.couldNotSave', { msg: errText(e) }), 'error')
     })
   }
   return (
@@ -1251,7 +1253,7 @@ function BgAppsSection() {
     setCfg({ ...cfg, allow_sensitive: v })
     api('PUT', BGAPPS, { allow_sensitive: v }, { profile: false }).catch(e => {
       setCfg(prev)
-      toast(`Couldn’t save: ${errText(e)}`, 'error')
+      toast(t('common.couldNotSave', { msg: errText(e) }), 'error')
     })
   }
   return (
@@ -1418,10 +1420,10 @@ export function SettingsScreen() {
       {page === 'models' && <ModelsTab />}
       {page === 'accounts' && (
         <>
-          <ProfileChips value={scope} onChange={setScope} label="Models for" />
+          <ProfileChips value={scope} onChange={setScope} label={t('accounts.modelsFor')} />
           <FallbackSection key={scope} profile={scope} version={rotation} />
           <ProviderList profile={scope} onChange={() => setRotation(v => v + 1)} onPicked={() => void loadProfiles()} />
-          <div className="dim small pad">Every provider this agent version supports — shared with all bots. ChatGPT, Claude, Grok, Nous and MiniMax sign in right here (Claude can also sign in from Termux). Tool keys are under Settings → API keys.</div>
+          <div className="dim small pad">{t('accounts.footer')}</div>
         </>
       )}
       {page === 'keys' && <KeysTab scope={scope} setScope={setScope} />}

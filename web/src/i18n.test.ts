@@ -19,6 +19,8 @@ import { ago } from './unread'
 import { accountStatusText, formatPercent, formatResetTime, localizeQuotaPlan, localizeUsageDetail, localizeWindowLabel } from './provider-usage'
 import { pluginRow } from './plugin-sync'
 import { remoteDebugRow } from './remotedebug'
+import { sourceText } from './components/Rotation'
+import { connectedText, methods, type ProviderEntry } from './providers'
 
 const NON_EN_LOCALES: LocaleCode[] = ['ar', 'es', 'fr', 'de', 'zh']
 
@@ -207,5 +209,49 @@ describe('i18n', () => {
     expect(accountStatusText('ok')).toBe('نشط')
     expect(pluginRow({ state: 'current', detail: '', installed: '1793648698', apk: '1793648698', running: '', tries: 0, maxTries: 3 }).sub).toBe('محدّثة ومتوافقة مع هذا التطبيق')
     expect(remoteDebugRow({ available: true, on: false, minutesLeft: 0, secondsLeft: 0 })?.sub).toBe('متوقف')
+  })
+
+  it('localizes default starter prompt chips, Default models, Model providers, and Fallback models across locales', () => {
+    const sampleProvider: ProviderEntry = {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      blurb: 'DeepSeek API key',
+      slugs: ['deepseek'],
+      key: { env: 'DEEPSEEK_API_KEY', description: '', set: true, preview: 'sk-d…1234', secret: true },
+      fields: [],
+      signIns: [],
+      url: '',
+      connected: true,
+      rank: 5
+    }
+
+    applyLang('en')
+    expect(t('empty.suggestion1')).toBe("What's on my calendar today?")
+    expect(t('empty.suggestion2')).toBe('Summarise my unread email')
+    expect(t('empty.suggestion3')).toBe('Quiz me on Knowledge-based AI')
+    expect(t('empty.suggestion4')).toBe('What files are in my Downloads?')
+    expect(t('fallback.title')).toBe('Fallback models')
+    expect(t('fallback.mainModel')).toBe('Main model')
+    expect(t('fallback.addTitle')).toBe('Add a fallback model')
+    expect(t('models.setAllBots')).toBe('Set one model for all bots')
+    expect(t('accounts.modelsFor')).toBe('Models for')
+    expect(sourceText({ source: 'env:OPENAI_API_KEY' })).toBe('Saved key (OPENAI_API_KEY)')
+    expect(methods(sampleProvider)).toBe('API key')
+    expect(connectedText(sampleProvider)).toBe('Connected · key sk-d…1234')
+
+    applyLang('ar')
+    expect(t('empty.suggestion1')).toBe('ما المواعيد في تقويمي اليوم؟')
+    expect(t('empty.suggestion2')).toBe('لخّص رسائل البريد غير المقروءة')
+    expect(t('empty.suggestion3')).toBe('اختبرني في الذكاء الاصطناعي القائم على المعرفة')
+    expect(t('empty.suggestion4')).toBe('ما الملفات الموجودة في مجلد التنزيلات؟')
+    expect(t('fallback.title')).toBe('النماذج الاحتياطية')
+    expect(t('fallback.mainModel')).toBe('النموذج الرئيسي')
+    expect(t('fallback.addTitle')).toBe('إضافة نموذج احتياطي')
+    expect(t('fallback.keysCoolingDown')).toBe('المفاتيح في فترة تهدئة')
+    expect(t('models.setAllBots')).toBe('تعيين نموذج واحد لكل البوتات')
+    expect(t('accounts.modelsFor')).toBe('النماذج لـ')
+    expect(sourceText({ source: 'env:OPENAI_API_KEY' })).toBe('مفتاح محفوظ (OPENAI_API_KEY)')
+    expect(methods(sampleProvider)).toBe('مفتاح API')
+    expect(connectedText(sampleProvider)).toBe('متصل · مفتاح sk-d…1234')
   })
 })
