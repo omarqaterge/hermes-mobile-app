@@ -48,16 +48,17 @@ import { LOGIN_LIMIT_MS, cachedModels, liveOnce, modelsChanged, refreshDue, refr
 
 /** Permissions → "Confirm approvals with fingerprint" (approval-lock.ts); only inside the Android shell. */
 function ApprovalLockRow() {
+  const { t } = useLang()
   const [st, setSt] = useState(approvalLockState)
   if (!approvalLockAvailable()) return null
   const sub = !st.secure
-    ? 'This phone has no screen lock: approvals go through without it'
-    : 'The first Allow in each chat asks for your fingerprint or screen lock, until the app restarts or the chat closes'
+    ? t('settings.permissions.approvalLockNoLock')
+    : t('settings.permissions.approvalLockSub')
   return (
     <ToggleRow
       icon="🔐"
       tone="green"
-      title="Confirm approvals with fingerprint"
+      title={t('settings.permissions.approvalLock')}
       sub={sub}
       on={st.on}
       onChange={v => void setApprovalLock(v).then(done => done && setSt(approvalLockState()))}
@@ -1071,13 +1072,14 @@ function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => 
 /** Developer option (Android Developer options on): remote debugging for 60 minutes. Tapping when off only asks the
  *  shell to show its own confirmation and the screen-lock prompt; the page can't turn it on. */
 function RemoteDebugRow() {
+  const { t } = useLang()
   const state = useRemoteDebug()
   const row = remoteDebugRow(state)
   if (!row) return null
   // The switch shows the shell's real state; flipping it only asks (on) or turns off (off). It stays off until the shell confirms.
   return (
     <ToggleRow
-      title="Remote debugging"
+      title={t('settings.about.remoteDebug')}
       sub={row.sub}
       on={state.on}
       onChange={v => { if (v) openRemoteDebugging(); else turnOffRemoteDebugging() }}
@@ -1089,6 +1091,7 @@ function RemoteDebugRow() {
  *  Hermes freezes its system prompt per chat. Cards already in chats keep showing either way. */
 const OPENUI = '/api/plugins/hermes-mobile/openui'
 function OpenUISection() {
+  const { t } = useLang()
   const [on, setOn] = useState<boolean | null>(null)
   useEffect(() => {
     let live = true
@@ -1108,8 +1111,8 @@ function OpenUISection() {
     })
   }
   return (
-    <Section title="Replies">
-      <ToggleRow icon="🧩" tone="green" title="Dynamic UI" sub="Tables, charts and forms you can tap. Applies to new chats" on={on} onChange={set} />
+    <Section title={t('settings.section.replies')}>
+      <ToggleRow icon="🧩" tone="green" title={t('settings.replies.dynamicUi')} sub={t('settings.replies.dynamicUiSub')} on={on} onChange={set} />
     </Section>
   )
 }
@@ -1126,6 +1129,7 @@ const PHONE_KINDS: { kind: string; icon: string; tone: 'blue' | 'green' | 'gold'
   { kind: 'photos', icon: '🖼️', tone: 'gray', title: 'Latest photos', sub: 'Date, size and dimensions only. Never the pictures' }
 ]
 function PhoneDataSection() {
+  const { t } = useLang()
   const [st, setSt] = useState<PhoneDataState | null>(phoneDataState)
   const [busy, setBusy] = useState(false)
   const [blocked, setBlocked] = useState<string | null>(null)
@@ -1159,10 +1163,10 @@ function PhoneDataSection() {
   const master = st.switches.master === true
   return (
     <Section
-      title="Phone data for the agent"
+      title={t('settings.section.phoneData')}
       footer="Results go to your chosen model provider. Hermux only reads: it can’t change or send anything. Each read asks you first, except in Full access, where reads happen without asking. Messages and events can contain text from strangers. Applies to new chats."
     >
-      <ToggleRow icon="🔒" tone="purple" title="Let the agent read phone data" sub="Off: the agent can’t see any of it" on={master} onChange={v => void set('master', v)} />
+      <ToggleRow icon="🔒" tone="purple" title={t('settings.phoneData.master')} sub={t('settings.phoneData.masterSub')} on={master} onChange={v => void set('master', v)} />
       <Collapse open={master}>
         {PHONE_KINDS.map(k => {
           const stored = st.switches[k.kind] === true
@@ -1228,6 +1232,7 @@ interface BgApps {
   reason?: string
 }
 function BgAppsSection() {
+  const { t } = useLang()
   const [cfg, setCfg] = useState<BgApps | null>(null)
   useEffect(() => {
     let live = true
@@ -1250,11 +1255,11 @@ function BgAppsSection() {
     })
   }
   return (
-    <Section title="Background apps">
+    <Section title={t('settings.section.bgApps')}>
       {cfg.available ? (
-        <ToggleRow icon="📱" tone="teal" title="Allow banking, payment, password and 2FA apps" sub="Off: Hermux won't open them in the background" on={cfg.allow_sensitive} onChange={v => void set(v)} />
+        <ToggleRow icon="📱" tone="teal" title={t('settings.bgApps.allowSensitive')} sub={t('settings.bgApps.allowSensitiveSub')} on={cfg.allow_sensitive} onChange={v => void set(v)} />
       ) : (
-        <Row icon="📱" tone="gray" title="Allow banking, payment, password and 2FA apps" sub={cfg.reason || 'Hermux can’t use apps in the background on this phone'} />
+        <Row icon="📱" tone="gray" title={t('settings.bgApps.allowSensitive')} sub={cfg.reason || t('settings.bgApps.unavailable')} />
       )}
     </Section>
   )
@@ -1262,21 +1267,22 @@ function BgAppsSection() {
 
 /** "Check for updates" / "Update to x.y.z": one tap downloads the newest release and opens the system installer. */
 function UpdateRow() {
+  const { t } = useLang()
   const u = useUpdate()
   useEffect(() => {
     void checkForUpdate()
   }, [])
   const busy = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'installing'
-  const title = u.phase === 'available' || u.phase === 'permission' ? `Update to ${u.latest}` : 'Check for updates'
+  const title = u.phase === 'available' || u.phase === 'permission' ? t('settings.about.updateTo', { version: u.latest }) : t('settings.about.checkUpdates')
   const sub =
-    u.phase === 'checking' ? 'Checking…'
+    u.phase === 'checking' ? t('settings.about.checking')
     : u.phase === 'uptodate'
       ? isNewer(appVersion(), u.latest)
-        ? `You have ${appVersion()}, newer than the latest release (${u.latest})`
-        : `You're on the latest version (${u.latest})`
-    : u.phase === 'available' ? 'A newer version is ready. Tap to download and install'
-    : u.phase === 'downloading' ? `Downloading… ${u.pct}%`
-    : u.phase === 'installing' ? 'Confirm in the Android installer'
+        ? t('settings.about.newerThanLatest', { current: appVersion(), latest: u.latest })
+        : t('settings.about.upToDate', { version: u.latest })
+    : u.phase === 'available' ? t('settings.about.updateReady')
+    : u.phase === 'downloading' ? t('settings.about.downloading', { pct: u.pct })
+    : u.phase === 'installing' ? t('settings.about.confirmInstaller')
     : u.phase === 'permission' || u.phase === 'error' ? u.msg
     : undefined
   return (
@@ -1297,6 +1303,7 @@ function UpdateRow() {
 
 /** The Hermux plugin inside Hermes, against this app's copy (plugin-sync.ts). Nothing outside the app. */
 function PluginRow() {
+  const { t } = useLang()
   const st = usePluginState()
   if (!st) return null
   const row = pluginRow(st)
@@ -1304,7 +1311,7 @@ function PluginRow() {
     <Row
       icon="🧩"
       tone={row.tone}
-      title="Hermux plugin"
+      title={t('settings.about.hermuxPlugin')}
       value={row.value}
       sub={row.sub}
       disabled={!row.action}
@@ -1319,6 +1326,7 @@ function PluginRow() {
 
 /** "What's new" under the update row while a newer release is offered: opens the changelog of every version since this one. */
 function WhatsNewRow() {
+  const { t } = useLang()
   const u = useUpdate()
   const [open, setOpen] = useState(false)
   if (!u.notes.length || !isNewer(u.latest, appVersion())) return null
@@ -1326,16 +1334,23 @@ function WhatsNewRow() {
   const canUpdate = u.phase === 'available' || u.phase === 'permission'
   return (
     <>
-      <Row icon="📝" tone="purple" title="What's new" sub={n === 1 ? `In ${u.latest}` : `${n} versions since yours (${appVersion()})`} chevron onClick={() => setOpen(true)} />
+      <Row
+        icon="📝"
+        tone="purple"
+        title={t('settings.about.whatsNew')}
+        sub={n === 1 ? t('settings.about.whatsNewOne', { version: u.latest }) : t('settings.about.whatsNewMany', { count: n, version: appVersion() })}
+        chevron
+        onClick={() => setOpen(true)}
+      />
       {open && (
-        <Sheet title="What's new" onClose={() => setOpen(false)}>
+        <Sheet title={t('settings.about.whatsNew')} onClose={() => setOpen(false)}>
           <div className="sheet-scroll whats-new">
             <WhatsNewSections notes={u.notes} />
           </div>
           {canUpdate && (
             <div className="sheet-actions">
               <button className="btn primary" onClick={() => { haptic(); setOpen(false); startUpdate() }}>
-                Update to {u.latest}
+                {t('settings.about.updateTo', { version: u.latest })}
               </button>
             </div>
           )}
@@ -1347,6 +1362,7 @@ function WhatsNewRow() {
 
 /** The phone's Hermes: its version, and a warning when it is a different build than the one this app was made for. */
 function HermesRow({ version }: { version: string }) {
+  const { t } = useLang()
   const h = useHermesBuild()
   const app = useUpdate()
   useEffect(() => {
@@ -1354,7 +1370,7 @@ function HermesRow({ version }: { version: string }) {
   }, [])
   const mismatch = ['newer', 'older'].includes(compat(h.current))
   const sub = !mismatch ? undefined : app.phase === 'available' ? `Different from what this app was made for. Update the app (${app.latest}).` : 'Different from what this app was made for. If something breaks, update the app.'
-  return <Row icon="⚕️" tone={mismatch ? 'gold' : 'teal'} title="Hermux agent" value={version} sub={sub} />
+  return <Row icon="⚕️" tone={mismatch ? 'gold' : 'teal'} title={t('settings.about.hermuxAgent')} value={version} sub={sub} />
 }
 
 export function SettingsScreen() {

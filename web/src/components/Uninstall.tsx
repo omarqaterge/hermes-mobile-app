@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { confirmDialog, promptDialog } from '../dialog'
 import { haptic, isNative, onSetupEvent, setupFix, setupState, startHermes, type NativeSetup } from '../bridge'
 import { reconnectNow } from '../gateway'
+import { useLang } from '../i18n'
 import { toast } from '../store'
 import { Sheet } from './Screens'
 import { Row, Section, ToggleRow } from './ui'
@@ -14,12 +15,13 @@ import {
 } from '../uninstall'
 
 export function UninstallSection() {
+  const { t } = useLang()
   const [open, setOpen] = useState(false)
   if (!isNative || !canUninstall()) return null // a browser, or an older app build without the uninstall bridge
   return (
     <>
-      <Section title="Danger zone" footer="Removes Hermux, all chats and every helper app from this phone. You can save a backup first.">
-        <Row icon="🗑" danger title="Uninstall Hermux" sub="Hermux, Debian, chats, Termux and the helper apps" chevron onClick={() => setOpen(true)} />
+      <Section title={t('settings.section.dangerZone')} footer={t('settings.danger.uninstallFooter')}>
+        <Row icon="🗑" danger title={t('settings.danger.uninstall')} sub={t('settings.danger.uninstallSub')} chevron onClick={() => setOpen(true)} />
       </Section>
       {open && <UninstallSheet onClose={() => setOpen(false)} />}
     </>

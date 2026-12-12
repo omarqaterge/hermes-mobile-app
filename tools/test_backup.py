@@ -125,13 +125,16 @@ with tempfile.TemporaryDirectory() as td:
     (src_home / "cert.pem").write_text("placeholder", encoding="utf-8")
     (src_home / "profiles" / "work" / ".env").write_text("WORK_VAR=1\n", encoding="utf-8")
 
-    # Excluded bulk/temp files
+    # Excluded bulk/temp files and extra non-allowlisted files inside ~/.hermes
     (src_home / "hermes-agent" / "main.py").write_text("print(1)\n", encoding="utf-8")
     (src_home / "cache" / "blob.bin").write_bytes(b"0" * 64)
     (src_home / "logs" / "app.log").write_text("log\n", encoding="utf-8")
     (src_home / "plugins" / "hermes-mobile" / "init.py").write_text("# plugin\n", encoding="utf-8")
     (src_home / "state.db.bak").write_bytes(b"bak")
     (src_home / "run.pid").write_text("123", encoding="utf-8")
+    (src_home / ".hermes-version").write_text("0.9.0\n", encoding="utf-8")
+    (src_home / "mobile" / "app-settings.json").write_text('{"at":1,"settings":{"hm.theme":"oled"}}', encoding="utf-8")
+    (src_home / "profiles" / "work" / ".extra-meta").write_text("meta\n", encoding="utf-8")
 
     # External symlink inside memories/ that must NEVER be exported
     (src_home / "memories" / "escape.md").symlink_to(outside)
@@ -168,6 +171,20 @@ with tempfile.TemporaryDirectory() as td:
         for n in names_no_keys
     ))
     check("export skips external symlinks", "memories/escape.md" not in names_no_keys)
+    check("export excludes non-allowlisted files like mobile/app-settings.json and .hermes-version", (
+        "mobile/app-settings.json" not in names_no_keys
+        and ".hermes-version" not in names_no_keys
+        and "profiles/work/.extra-meta" not in names_no_keys
+    ))
+    r_insp_clean = client.post(f"{BASE}/inspect", content=r.content, headers={"Content-Type": "application/gzip"})
+    insp_clean = r_insp_clean.json()
+    check("inspect on Hermux export (no keys) yields skipped == 0 and unpacked_bytes > 0", (
+        r_insp_clean.status_code == 200
+        and insp_clean.get("valid") is True
+        and insp_clean.get("skipped") == 0
+        and isinstance(insp_clean.get("unpacked_bytes"), int)
+        and insp_clean.get("unpacked_bytes", 0) > 0
+    ), str(insp_clean))
 
     exported_settings = json.loads(tar_read(r.content, "hermes-mobile-settings.json").decode("utf-8"))
     check("exported settings sanitized and hm.yolo.v1 stripped", (
@@ -204,7 +221,9 @@ with tempfile.TemporaryDirectory() as td:
         and insp.get("profiles") == ["work"]
         and insp.get("has_keys") is True
         and insp.get("has_app_settings") is True
+        and insp.get("skipped") == 0
         and insp.get("size_bytes") == len(archive_with_keys)
+        and insp.get("unpacked_bytes", 0) > 0
     ), str(insp))
 
     # 3b. Inspect via JSON base64 payload (Android bridge path)

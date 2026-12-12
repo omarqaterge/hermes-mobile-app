@@ -14,6 +14,10 @@ import {
   type LocaleCode
 } from './i18n'
 import { registerSettingsMirror } from './settings-dirty'
+import { ago } from './unread'
+import { accountStatusText, formatPercent, formatResetTime, localizeQuotaPlan, localizeUsageDetail, localizeWindowLabel } from './provider-usage'
+import { pluginRow } from './plugin-sync'
+import { remoteDebugRow } from './remotedebug'
 
 const NON_EN_LOCALES: LocaleCode[] = ['ar', 'es', 'fr', 'de', 'zh']
 
@@ -146,5 +150,37 @@ describe('i18n', () => {
     expect(t('settings.title')).toBe('Settings')
     expect(t('composer.placeholder')).toBe('Message Hermux')
     expect(t('modelPicker.showAll', { count: 33 })).toBe('Show all 33 models')
+  })
+
+  it('localizes relative time, quota labels, plugin status, and remote debugging cleanly in Arabic and English', () => {
+    const now = Date.parse('2026-12-12T12:00:00Z')
+    applyLang('en')
+    expect(ago(now - 20_000, now)).toBe('now')
+    expect(ago(now - 5 * 60_000, now)).toBe('5 min')
+    expect(ago(now - 3 * 3600_000, now)).toBe('3 h')
+    expect(ago(now - 2 * 86400_000, now)).toBe('2 d')
+    expect(ago(now - 28 * 86400_000, now)).toBe('4 wk')
+    expect(formatPercent(20)).toBe('20% used')
+    expect(localizeQuotaPlan('Free')).toBe('Free')
+    expect(localizeWindowLabel('Session')).toBe('Session')
+    expect(localizeUsageDetail('Balance exhausted')).toBe('Balance exhausted')
+
+    applyLang('ar')
+    expect(ago(now - 20_000, now)).toBe('الآن')
+    expect(ago(now - 5 * 60_000, now)).toBe('5 د')
+    expect(ago(now - 3 * 3600_000, now)).toBe('3 س')
+    expect(ago(now - 2 * 86400_000, now)).toBe('2 ي')
+    expect(ago(now - 28 * 86400_000, now)).toBe('4 أس')
+    expect(ago(now - 28 * 86400_000, now)).not.toMatch(/[a-zA-Z]/)
+    expect(formatPercent(20)).toBe('20% مستخدم')
+    expect(formatPercent(20)).not.toMatch(/[a-zA-Z]/)
+    expect(formatResetTime('2026-12-12T12:00:30Z', now)).toBe('تُجدَّد قريباً')
+    expect(formatResetTime('2026-12-12T14:15:00Z', now)).toBe('تُجدَّد خلال 2 س 15 د')
+    expect(localizeQuotaPlan('Free')).toBe('مجاني')
+    expect(localizeWindowLabel('Session')).toBe('الجلسة')
+    expect(localizeUsageDetail('Balance exhausted')).toBe('نفد الرصيد')
+    expect(accountStatusText('ok')).toBe('نشط')
+    expect(pluginRow({ state: 'current', detail: '', installed: '1793648698', apk: '1793648698', running: '', tries: 0, maxTries: 3 }).sub).toBe('محدّثة ومتوافقة مع هذا التطبيق')
+    expect(remoteDebugRow({ available: true, on: false, minutesLeft: 0, secondsLeft: 0 })?.sub).toBe('متوقف')
   })
 })

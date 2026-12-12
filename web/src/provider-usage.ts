@@ -1,6 +1,7 @@
 // On-demand provider quota and account usage client (GET /api/plugins/hermes-mobile/provider-usage).
 // In-memory TTL cache with request deduplication; zero polling timers (fetched only when a view opens or on Refresh).
 import { api, qs } from './api'
+import { resolveLang, t } from './i18n'
 
 export interface UsageWindow {
   label: string
@@ -164,8 +165,8 @@ export function usageLevel(value: number | null | undefined): UsageLevel {
 /** Human-readable percentage label (e.g. "42% used"). */
 export function formatPercent(value: number | null | undefined): string {
   const pct = clampPercent(value)
-  if (pct == null) return 'Unavailable'
-  return `${Math.round(pct)}% used`
+  if (pct == null) return t('usage.unavailableShort')
+  return t('context.usedPct', { pct: Math.round(pct) })
 }
 
 /** Human-readable reset countdown (e.g. "Resets in 2h 14m", "Resets soon", or "Resets Dec 13" when >= 24h). */
@@ -174,14 +175,38 @@ export function formatResetTime(iso: string | null | undefined, nowMs = Date.now
   const target = Date.parse(iso)
   if (!Number.isFinite(target)) return null
   const diffMs = target - nowMs
-  if (diffMs <= 60_000) return 'Resets soon'
+  if (diffMs <= 60_000) return t('usage.resetsSoon')
   const totalMins = Math.floor(diffMs / 60_000)
-  if (totalMins < 60) return `Resets in ${totalMins}m`
+  if (totalMins < 60) return t('usage.resetsInMin', { m: totalMins })
   const hours = Math.floor(totalMins / 60)
   const mins = totalMins % 60
-  if (hours < 24) return mins > 0 ? `Resets in ${hours}h ${mins}m` : `Resets in ${hours}h`
-  const dateStr = new Date(target).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  return `Resets ${dateStr}`
+  if (hours < 24) return mins > 0 ? t('usage.resetsInHourMin', { h: hours, m: mins }) : t('usage.resetsInHour', { h: hours })
+  const dateStr = new Date(target).toLocaleDateString(resolveLang(), { month: 'short', day: 'numeric' })
+  return t('usage.resetsDate', { date: dateStr })
+}
+
+/** Translate well-known backend plan badges (e.g. "Free") while keeping unknown/custom labels verbatim. */
+export function localizeQuotaPlan(plan: string | null | undefined): string | null {
+  if (!plan) return null
+  if (plan.trim().toLowerCase() === 'free') return t('usage.planFree')
+  return plan
+}
+
+/** Translate well-known backend quota window labels ("Session", "5h session", "Weekly", "Account balance"). */
+export function localizeWindowLabel(label: string): string {
+  const low = label.trim().toLowerCase()
+  if (low === 'session') return t('usage.windowSession')
+  if (low === '5h session' || low === '5-hour session') return t('usage.window5hSession')
+  if (low === 'weekly') return t('usage.windowWeekly')
+  if (low === 'account balance') return t('usage.windowAccountBalance')
+  return label
+}
+
+/** Translate well-known backend quota detail messages (e.g. "Balance exhausted"). */
+export function localizeUsageDetail(detail: string | null | undefined): string | null {
+  if (!detail) return null
+  if (detail.trim().toLowerCase() === 'balance exhausted') return t('usage.balanceExhausted')
+  return detail
 }
 
 /** Find the matching provider usage entry for one or more Hermes provider slugs. */
@@ -216,7 +241,7 @@ export function findAccountUsage(
 
 /** Readable status label for a pooled account entry. */
 export function accountStatusText(status: string | null | undefined): string {
-  if (status === 'exhausted') return 'Cooling down'
-  if (status === 'dead') return 'Stopped working'
-  return 'Active'
+  if (status === 'exhausted') return t('usage.statusCooling')
+  if (status === 'dead') return t('usage.statusDead')
+  return t('usage.statusActive')
 }

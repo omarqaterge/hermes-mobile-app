@@ -4,6 +4,7 @@
 // is on screen.
 import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
 import { appInBackground, setUnseen } from './bridge'
+import { resolveLang, t } from './i18n'
 import { getState, setState } from './store'
 
 interface Seen {
@@ -104,13 +105,13 @@ export function lastActive(row: SessionListRow): number {
 export function ago(ms: number, now = Date.now()): string {
   if (!ms) return ''
   const s = Math.max(0, Math.round((now - ms) / 1000))
-  if (s < 60) return 'now'
+  if (s < 60) return t('time.now')
   const m = Math.round(s / 60)
-  if (m < 60) return `${m} min`
+  if (m < 60) return t('time.min', { n: m })
   const h = Math.round(m / 60)
-  if (h < 24) return `${h} h`
+  if (h < 24) return t('time.hour', { n: h })
   const d = Math.round(h / 24)
-  if (d < 7) return `${d} d`
-  if (d < 60) return `${Math.round(d / 7)} wk`
-  return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  if (d < 7) return t('time.day', { n: d })
+  if (d < 60) return t('time.week', { n: Math.round(d / 7) })
+  return new Date(ms).toLocaleDateString(resolveLang(), { day: 'numeric', month: 'short' })
 }

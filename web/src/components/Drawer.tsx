@@ -32,7 +32,7 @@ export function Drawer() {
             <button className="profile-switch" onClick={() => setShowProfiles(v => !v)}>
               <span className="avatar">{(current?.display_name || profile).slice(0, 1).toUpperCase()}</span>
               <span className="profile-name">
-                {current?.display_name || profile}
+                <span className="profile-name-text" dir="auto">{current?.display_name || profile}</span>
                 <span className="dim small">{current?.description || (profile === 'default' ? t('drawer.mainProfile') : '')}</span>
               </span>
               <span className="chev">{showProfiles ? '▴' : '▾'}</span>
