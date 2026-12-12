@@ -6,6 +6,8 @@
 //     changes;
 //   - when a chat is created (a chat made since the last snapshot appears in the list), or deleted, archived or restored
 //     from the list (`chatListChanged`, called by SessionList);
+//   - when the user sends a message in the open chat (`onChatSent`: right away while docked on a wide screen, or once
+//     an off-page chat arrives in the list; on a phone the panel takes its snapshot when it opens);
 //   - while the list is docked on a wide screen: when another chat is opened and when the app returns (`onAppResume`).
 // Never while a finger is down on the panel or a row is being dragged: a snapshot asked for then waits until the finger
 // lifts. Nothing else re-sorts the rows: a reply that lands, or an old chat that a new message brings into the page of 80,
@@ -37,6 +39,7 @@ let dragging = false // a row is lifted (SessionList's drag)
 let wanted = false // a snapshot was asked for while held
 let openGesture = false // a swipe that pulls the panel in took the snapshot already
 let restoring = false // a chat was restored: the list that brings it back takes a snapshot
+let pendingSent = '' // an off-page chat the user just sent a message to: snapshot once it arrives in the list
 let firstList = true // no list has come from Hermes yet in this run
 const docked = () => window.matchMedia('(min-width: 840px)').matches && !sideHidden()
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()
@@ -55,6 +58,7 @@ export function takeChatSnapshot(): void {
   const { sessions, profile } = getState()
   const now = Date.now()
   const times = activityTimes(sessions, lastActive)
+  if (pendingSent && (profile !== snap.profile || times.has(pendingSent))) pendingSent = ''
   if (profile === snap.profile && sameDay(now, snap.at) && sameTimes(times, snap.times)) return
   publish({ profile, times, at: now })
 }
@@ -63,6 +67,15 @@ export function takeChatSnapshot(): void {
 export function chatListChanged(restored = false): void {
   if (restored) restoring = true
   takeChatSnapshot()
+}
+
+/** The user sent a message in the open chat: on a docked list take a snapshot now (or once the chat arrives in the
+ *  list if it was off the page); on a phone the list takes its snapshot when the panel opens. */
+export function onChatSent(storedId?: string): void {
+  if (!storedId) return
+  const listedNow = getState().sessions.some(r => r.id === storedId)
+  if (!listedNow) pendingSent = storedId
+  if (docked() && listedNow) takeChatSnapshot()
 }
 
 /** While a row is lifted (drag to reorder or pin), no snapshot is applied; one asked for meanwhile follows the drop. */
@@ -112,9 +125,12 @@ export function useChatSnapshot(): ChatSnapshot {
   )
 }
 
-/** A new list: a chat made since the last snapshot takes a new one; any other change keeps the rows where they are. */
+/** A new list: a chat made since the last snapshot (or an off-page chat the user just sent to) takes a new one; any
+ *  other change keeps the rows where they are. */
 function listed(rows: SessionListRow[]): void {
-  if (getState().profile !== snap.profile || !snap.times.size || restoring) {
+  const sentArrived = Boolean(pendingSent && rows.some(r => r.id === pendingSent))
+  if (sentArrived) pendingSent = ''
+  if (getState().profile !== snap.profile || !snap.times.size || restoring || sentArrived) {
     restoring = false
     return takeChatSnapshot()
   }

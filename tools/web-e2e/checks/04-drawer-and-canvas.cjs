@@ -516,5 +516,89 @@ module.exports = async t => {
         await dp.close()
       }
     }
+
+    // ── Resuming an older chat and sending moves it to Today right away (phone + docked wide screen) ──
+    {
+      const openOrderPage = async (viewport = { width: 375, height: 812 }) => {
+        const p = await t.browser.newPage({ viewport })
+        await p.addInitScript(() => {
+          if (!sessionStorage.getItem('__hm_resume_order_seeded')) {
+            localStorage.clear()
+            localStorage.setItem('hm.glass', '0')
+            localStorage.setItem('hm.motion', 'off')
+            sessionStorage.setItem('__hm_resume_order_seeded', '1')
+          }
+        })
+        await p.goto(WEB + '/')
+        await p.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+        return p
+      }
+      const orderTools = p => {
+        const panel = p.getByRole('complementary', { name: 'Chats' })
+        const shown = () => panel.evaluate(el => el.getBoundingClientRect().left >= 0)
+        const until = async (fn, ms = 5000) => {
+          for (let end = Date.now() + ms; Date.now() < end; ) {
+            if (await fn()) return true
+            await p.waitForTimeout(80)
+          }
+          return fn()
+        }
+        const title = name => panel.getByText(name, { exact: true })
+        const y = async name => (await title(name).boundingBox())?.y ?? NaN
+        const group = async name => {
+          const ry = await y(name)
+          let label = ''
+          for (const h of await panel.getByRole('heading').all()) {
+            const b = await h.boundingBox()
+            if (b && b.y < ry) label = (await h.textContent()).trim()
+          }
+          return label
+        }
+        return {
+          panel, title, y, group, until,
+          open: async () => { await p.getByRole('button', { name: /^Sessions/ }).click(); await until(shown) }
+        }
+      }
+
+      const rp = await openOrderPage()
+      try {
+        const rt = orderTools(rp)
+        await rt.open()
+        check((await rt.group('Chat 68')) === 'This week', `resume send: Chat 68 starts under This week (${await rt.group('Chat 68')})`)
+        await rt.title('Chat 68').scrollIntoViewIfNeeded()
+        await rt.title('Chat 68').click()
+        await rp.locator('.msg.assistant', { hasText: 'answer s-68' }).waitFor({ timeout: 5000 })
+        await rp.getByPlaceholder('Message Hermux').fill('resuming an old chat')
+        await rp.locator('.composer').getByRole('button', { name: 'Send' }).click()
+        await rp.locator('.msg.user', { hasText: 'resuming an old chat' }).waitFor({ timeout: 5000 })
+        await rt.open()
+        const topY = Math.min(...(await Promise.all(['Chat 0', 'Running chat', 'Card chat', 'Stale edit chat'].map(rt.y))))
+        check((await rt.y('Chat 68')) < topY && (await rt.group('Chat 68')) === 'Today', `resume send: Chat 68 moves to the top under Today right away (${await rt.group('Chat 68')})`)
+        await rp.reload()
+        await rp.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+        await rt.open()
+        const topAfterReload = Math.min(...(await Promise.all(['Chat 0', 'Running chat', 'Card chat', 'Stale edit chat'].map(rt.y))))
+        check((await rt.y('Chat 68')) < topAfterReload && (await rt.group('Chat 68')) === 'Today', `resume send: Chat 68 stays under Today after reload (${await rt.group('Chat 68')})`)
+      } finally {
+        await rp.close()
+      }
+
+      const wp = await openOrderPage({ width: 1024, height: 768 })
+      try {
+        const wt = orderTools(wp)
+        await wt.title('Chat 67').waitFor({ timeout: 5000 })
+        check((await wt.group('Chat 67')) === 'This week', `resume send (docked): Chat 67 starts under This week (${await wt.group('Chat 67')})`)
+        await wt.title('Chat 67').scrollIntoViewIfNeeded()
+        await wt.title('Chat 67').click()
+        await wp.locator('.msg.assistant', { hasText: 'answer s-67' }).waitFor({ timeout: 5000 })
+        await wp.getByPlaceholder('Message Hermux').fill('docked resume ping')
+        await wp.locator('.composer').getByRole('button', { name: 'Send' }).click()
+        const moved = await wt.until(async () => (await wt.group('Chat 67')) === 'Today', 5000)
+        const topDocked = Math.min(...(await Promise.all(['Chat 0', 'Running chat', 'Card chat', 'Stale edit chat'].map(wt.y))))
+        check(moved && (await wt.y('Chat 67')) < topDocked, `resume send (docked): sending moves Chat 67 to the top under Today (${await wt.group('Chat 67')})`)
+      } finally {
+        await wp.close()
+      }
+    }
   }
 }
