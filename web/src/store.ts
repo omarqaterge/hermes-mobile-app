@@ -131,8 +131,8 @@ export interface ActiveSession {
   autoAccess?: boolean
   /** True when Hermes holds older pages before `items` (GET /api/sessions/{id}/messages pagination). */
   historyHasMore?: boolean
-  /** Opaque `before_cursor` token for fetching the previous page from Hermes, or null when exhausted. */
-  historyCursor?: string | null
+  /** Next reverse `offset` for fetching the previous `order=latest` page from Hermes, or null when exhausted. */
+  historyOffset?: number | null
   /** True while `loadEarlierMessages()` is fetching an older page from Hermes. */
   loadingEarlier?: boolean
   /** Inline error text shown beside the "Load earlier messages" button if the last fetch failed. */

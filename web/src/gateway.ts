@@ -619,26 +619,26 @@ function baseActive(
     turnStart: running ? (resumed.turn_started_at ? resumed.turn_started_at * 1000 : Date.now()) : null,
     goal: null,
     historyHasMore: page ? page.hasMore : false,
-    historyCursor: page ? page.cursor : null,
+    historyOffset: page ? page.nextOffset : null,
     loadingEarlier: false,
     earlierError: null
   }
 }
 
-async function fetchHistoryPage(storedId: string, profile: string, cursor?: string | null): Promise<ParsedHistoryPage> {
+async function fetchHistoryPage(storedId: string, profile: string, offset = 0): Promise<ParsedHistoryPage> {
   const res = await api<HistoryPageResponse>(
     'GET',
-    `${messagesEndpoint(storedId, cursor)}&profile=${encodeURIComponent(profile)}`,
+    `${messagesEndpoint(storedId, offset)}&profile=${encodeURIComponent(profile)}`,
     undefined,
     { profile: false }
   )
-  const parsed = parseHistoryPage(res)
+  const parsed = parseHistoryPage(res, offset)
   if (!parsed) throw new Error('Invalid history page response')
   return parsed
 }
 
 function fetchLatestPageSafe(storedId: string, profile: string): Promise<ParsedHistoryPage | null> {
-  return fetchHistoryPage(storedId, profile).catch(() => null)
+  return fetchHistoryPage(storedId, profile, 0).catch(() => null)
 }
 
 /** Resume a session using `omit_messages: true` + the latest REST `/messages` page, falling back seamlessly
@@ -799,14 +799,14 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
       next.items = prev.items
       // Keep streaming into the reply that was open before the reconnect.
       next.openAssistantId = next.running ? prev.openAssistantId : null
-      if (prev.historyCursor !== undefined) {
+      if (prev.historyOffset !== undefined) {
         next.historyHasMore = prev.historyHasMore
-        next.historyCursor = prev.historyCursor
+        next.historyOffset = prev.historyOffset
       }
     } else if (merged.keptEarlier) {
       next.items = merged.items
       next.historyHasMore = prev.historyHasMore
-      next.historyCursor = prev.historyCursor
+      next.historyOffset = prev.historyOffset
     }
   }
   const title = next.title || getState().sessions.find(s => s.id === storedId)?.title || ''
@@ -829,30 +829,44 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   runChatOpen({ chat: next, kind: 'resume' }) // goal, access mode, context fill… (each feature's own step)
 }
 
-/** Fetch the next older page of messages from Hermes (`before_cursor`) and prepend them to the active chat.
+/** Fetch the next older page of messages from Hermes (`order=latest&offset=...`) and prepend them to the active chat.
  *  Returns true when a page was loaded, false when skipped (already loading, exhausted, switched chat, or failed). */
 export async function loadEarlierMessages(): Promise<boolean> {
   const a = getState().active
-  if (!a || !a.historyHasMore || !a.historyCursor || a.loadingEarlier) return false
+  if (!a || !a.historyHasMore || typeof a.historyOffset !== 'number' || a.historyOffset <= 0 || a.loadingEarlier) return false
   const { storedId, runtimeId, profile } = a
-  const cursor = a.historyCursor
+  let offset = a.historyOffset
   updateActive(x =>
     x.storedId === storedId && x.runtimeId === runtimeId
       ? { loadingEarlier: true, earlierError: null }
       : null
   )
   try {
-    const page = await fetchHistoryPage(storedId, profile, cursor)
+    // If many new rows arrived since the chat opened, the first offset page may overlap already-shown items;
+    // step backward up to 5 pages until older items appear or history is exhausted.
+    let older: ChatItem[] = []
+    let nextOffset: number | null = null
+    let hasMore = false
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const page = await fetchHistoryPage(storedId, profile, offset)
+      const cur = getState().active
+      if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
+      const hydrated = applySavedStats(hydrate(page.messages), storedId)
+      older = older.length ? mergePrependedItems(hydrated, older) : hydrated
+      hasMore = Boolean(page.hasMore && typeof page.nextOffset === 'number' && page.nextOffset > offset)
+      nextOffset = hasMore ? page.nextOffset : null
+      const preview = mergePrependedItems(older, cur.items)
+      if (preview.length > cur.items.length || !hasMore || nextOffset == null) break
+      offset = nextOffset
+    }
     const cur = getState().active
     if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
-    const older = applySavedStats(hydrate(page.messages), storedId)
-    const nextCursor = page.hasMore && page.cursor && page.cursor !== cursor ? page.cursor : null
     updateActive(x => {
       if (x.storedId !== storedId || x.runtimeId !== runtimeId) return null
       return {
         items: mergePrependedItems(older, x.items),
-        historyHasMore: Boolean(nextCursor),
-        historyCursor: nextCursor,
+        historyHasMore: hasMore,
+        historyOffset: nextOffset,
         loadingEarlier: false,
         earlierError: null
       }
@@ -2068,7 +2082,7 @@ async function syncRunning(): Promise<void> {
     if (merged.keptEarlier) {
       next.items = merged.items
       next.historyHasMore = cur.historyHasMore
-      next.historyCursor = cur.historyCursor
+      next.historyOffset = cur.historyOffset
     }
     setState({ active: { ...next, title: next.title || cur.title, goal: cur.goal } })
     if (next.runtimeId !== cur.runtimeId) {

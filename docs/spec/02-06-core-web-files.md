@@ -85,23 +85,25 @@ These files carry the plumbing every screen uses. Screens are in 3.
 - `gateway.ts` — the WebSocket client (`JsonRpcGatewayClient`, 120 s request timeout, own heartbeat off) and
   everything about chats: connect/reconnect/liveness, `rpc`, sessions and profiles, open/new/delete/rename/
   archive/branch, paginated chat resume (`session.resume` with `omit_messages: true` paired with the latest 50
-  messages from `GET /api/sessions/{id}/messages?limit=50&order=latest`, falling back seamlessly to full
-  `session.resume` messages on older Hermes builds or when `/messages` fails), `loadEarlierMessages` (on-demand
-  older-page fetch with `before_cursor`, duplicate-load and chat-switch guards, and inline retry error),
+  messages from `GET /api/sessions/{id}/messages?limit=51&offset=0&order=latest&include_compacted=true`, falling
+  back seamlessly to full `session.resume` messages on older Hermes builds or when `/messages` fails),
+  `loadEarlierMessages` (on-demand older-page fetch using Hermes's reverse `offset`, stepping past any overlap from
+  newly arrived messages, duplicate-load and chat-switch guards, and inline retry error),
   send/steer/slash commands, attachments, model and reasoning, access modes, server requests,
   streaming events → chat items, edit/retry, turn stats, compress (2.2.1–2.2.5).
 - `history-paging.ts` — pure helpers for server-side paginated chat history: `HISTORY_PAGE_SIZE` (50 messages per
   page), `MAX_JUMP_PAGES` (8-page bound for message-search jumps), `HistoryPagination`, `HistoryPageResponse`,
-  `ParsedHistoryPage`, `messagesEndpoint` (builds `/api/sessions/{id}/messages?limit=50&order=latest` with optional
-  `before_cursor`), `normalizeRestMessages` (converts Hermes REST `as_wire_row` / display-projected rows and gateway
-  rows into `TranscriptMessage[]`, indexing assistant `tool_calls` for tool rows and filtering hidden scaffolds),
-  `parseHistoryPage` (validates response shape and cursor), `mergePrependedItems` (prepends older pages without
-  duplicates while keeping existing item references), and `mergeReconnectTail` (reconciles a fresh tail page on
-  same-chat reconnect without dropping already-loaded earlier pages). Tests in `history-paging.test.ts`.
+  `ParsedHistoryPage`, `messagesEndpoint` (builds `/api/sessions/{id}/messages?limit=51&offset=N&order=latest&include_compacted=true`
+  overfetching by 1 sentinel row), `normalizeRestMessages` (converts Hermes REST `as_wire_row` / display-projected
+  rows and gateway rows into `TranscriptMessage[]`, indexing assistant `tool_calls` for tool rows and filtering
+  hidden scaffolds), `parseHistoryPage` (validates response shape, enforces the `order === 'latest'` echo guard,
+  and derives `hasMore` and `nextOffset` from the sentinel row), `mergePrependedItems` (prepends older pages
+  without duplicates while keeping existing item references), and `mergeReconnectTail` (reconciles a fresh tail
+  page on same-chat reconnect without dropping already-loaded earlier pages). Tests in `history-paging.test.ts`.
 - `store.ts` — the app state (`AppState`) with `getState`, `setState`, `subscribe`, `useStore`, `updateActive`,
   `toast` (one copy per text, at most 3 on screen, 3.5 s), the `ChatItem` kinds (`user`, `assistant`, `tool`,
   `notice`, `subagent`, keeping durable `rowId` on `user`, `assistant` and `notice` items), `ActiveSession`
-  (including `historyHasMore`, `historyCursor`, `loadingEarlier` and `earlierError` for paginated history), the
+  (including `historyHasMore`, `historyOffset`, `loadingEarlier` and `earlierError` for paginated history), the
   `Screen` and `Sheet` types, `hydrate` (stored transcript → items, skipping hidden rows and rows a resume repeats),
   `splitAttachments` (`@file:` / `@image:` back into chips), `addsToScreen` and
   `closeScreen`. The initial state reads `hm.profile`, the text scale (`initialTextScale` from `textscale.ts`:

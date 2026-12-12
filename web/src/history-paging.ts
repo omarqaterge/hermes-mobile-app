@@ -1,10 +1,11 @@
-// Server-side paginated chat history (GET /api/sessions/{id}/messages?limit=50&order=latest&before_cursor=...).
-// Pure helpers for normalizing Hermes REST wire rows into TranscriptMessage[], parsing pagination metadata,
-// deduplicating prepended pages, and merging reconnect tails without wiping already-loaded older pages.
+// Server-side paginated chat history (GET /api/sessions/{id}/messages?limit=51&offset=0&order=latest&include_compacted=true).
+// Pure helpers for normalizing Hermes REST wire rows into TranscriptMessage[], parsing Hermes's real offset
+// pagination metadata (with overfetch-by-1 and order-echo guards), deduplicating prepended pages, and merging
+// reconnect tails without wiping already-loaded older pages.
 import type { TranscriptMessage } from '@hermes/shared/gateway-contract.generated'
 import { addsToScreen, type ChatItem } from './store'
 
-/** Messages fetched per REST page on chat open and on each "Load earlier messages" request. */
+/** Messages shown per REST page on chat open and on each "Load earlier messages" request. */
 export const HISTORY_PAGE_SIZE = 50
 
 /** Upper bound on older pages fetched automatically when jumping to a global message-search hit. */
@@ -15,8 +16,6 @@ export interface HistoryPagination {
   offset?: number
   order?: string
   returned?: number
-  has_more?: boolean
-  next_cursor?: string | null
 }
 
 export interface HistoryPageResponse {
@@ -29,13 +28,15 @@ export interface HistoryPageResponse {
 export interface ParsedHistoryPage {
   messages: TranscriptMessage[]
   hasMore: boolean
-  cursor: string | null
+  nextOffset: number | null
 }
 
-/** REST path for one latest-order transcript page (profile= is appended by caller or api()). */
-export function messagesEndpoint(storedId: string, cursor?: string | null, limit = HISTORY_PAGE_SIZE): string {
-  const base = `/api/sessions/${encodeURIComponent(storedId)}/messages?limit=${limit}&order=latest`
-  return cursor ? `${base}&before_cursor=${encodeURIComponent(cursor)}` : base
+/** REST path for one latest-order transcript page (profile= is appended by caller or api()).
+ *  Requests `limit + 1` rows (capped at Hermes's 500-row ceiling) so exact-multiple chats do not show a dead button. */
+export function messagesEndpoint(storedId: string, offset = 0, limit = HISTORY_PAGE_SIZE): string {
+  const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)) + 1)
+  const safeOffset = Math.max(0, Math.floor(offset))
+  return `/api/sessions/${encodeURIComponent(storedId)}/messages?limit=${safeLimit}&offset=${safeOffset}&order=latest&include_compacted=true`
 }
 
 const TEXT_PART_KINDS = new Set(['text', 'input_text', 'output_text'])
@@ -173,16 +174,43 @@ export function normalizeRestMessages(raw: unknown[]): TranscriptMessage[] {
   return out
 }
 
-/** Validate and parse a `GET /api/sessions/{id}/messages` JSON response; null when malformed. */
-export function parseHistoryPage(res: HistoryPageResponse | null | undefined): ParsedHistoryPage | null {
+/** Validate and parse a `GET /api/sessions/{id}/messages` JSON response; null when malformed or when an older
+ *  backend ignored `order=latest` and returned a full oldest-order page (caller falls back to full resume). */
+export function parseHistoryPage(
+  res: HistoryPageResponse | null | undefined,
+  requestedOffset = 0,
+  pageSize = HISTORY_PAGE_SIZE
+): ParsedHistoryPage | null {
   if (!res || typeof res !== 'object' || !Array.isArray(res.messages)) return null
   const pag = res.pagination
-  const rawCursor = pag && typeof pag.next_cursor === 'string' && pag.next_cursor.trim() ? pag.next_cursor : null
-  const hasMore = Boolean(pag?.has_more && rawCursor)
+  // Pre-paging Hermes omits `pagination` and returns the complete transcript one-shot.
+  if (!pag) {
+    return { messages: normalizeRestMessages(res.messages), hasMore: false, nextOffset: null }
+  }
+  const reqOffset = typeof pag.offset === 'number' && pag.offset >= 0 ? pag.offset : Math.max(0, Math.floor(requestedOffset))
+  // Order-echo guard: older Hermes backends silently drop `order=latest` and serve from the oldest end.
+  if (pag.order !== 'latest') {
+    if (reqOffset === 0 && typeof pag.limit === 'number' && res.messages.length < pag.limit) {
+      return { messages: normalizeRestMessages(res.messages), hasMore: false, nextOffset: null }
+    }
+    return null
+  }
+  // When the backend enforced a limit <= pageSize (no sentinel row), fall back to full-page check.
+  if (typeof pag.limit === 'number' && pag.limit > 0 && pag.limit <= pageSize) {
+    const hasMore = res.messages.length >= pag.limit
+    return {
+      messages: normalizeRestMessages(res.messages),
+      hasMore,
+      nextOffset: hasMore ? reqOffset + res.messages.length : null
+    }
+  }
+  // Normal overfetch-by-1 path: receiving > pageSize rows proves an older page exists; drop the oldest sentinel row.
+  const hasMore = res.messages.length > pageSize
+  const kept = hasMore ? res.messages.slice(res.messages.length - pageSize) : res.messages
   return {
-    messages: normalizeRestMessages(res.messages),
+    messages: normalizeRestMessages(kept),
     hasMore,
-    cursor: hasMore ? rawCursor : null
+    nextOffset: hasMore ? reqOffset + pageSize : null
   }
 }
 

@@ -21,7 +21,7 @@ module.exports = async t => {
   const resumeCall = openCalls.find(c => c.rpc === 'session.resume' && c.params?.session_id === 's-paged')
   const pageCall = openCalls.find(c => c.http === 'GET' && c.path === '/api/sessions/s-paged/messages')
   check(Boolean(resumeCall && resumeCall.params.omit_messages === true), 'history paging: session.resume requests omit_messages: true')
-  check(Boolean(pageCall && /limit=50/.test(pageCall.query) && /order=latest/.test(pageCall.query) && !/before_cursor=/.test(pageCall.query)), `history paging: fetches latest 50 messages over REST (${pageCall && pageCall.query})`)
+  check(Boolean(pageCall && /limit=51/.test(pageCall.query) && /offset=0/.test(pageCall.query) && /order=latest/.test(pageCall.query) && /include_compacted=true/.test(pageCall.query)), `history paging: fetches latest 50 messages (+1 sentinel) over REST (${pageCall && pageCall.query})`)
   check((await page.locator('.msg.user', { hasText: /^paged question 0$/ }).count()) === 0, 'history paging: oldest turn is not loaded on initial open')
 
   // Scroll to top so DOM windowing reveals the full first 50-message page and shows "Load earlier messages".
@@ -49,7 +49,7 @@ module.exports = async t => {
   await page.waitForFunction(() => document.querySelectorAll('.chat-earlier').length === 0, null, { timeout: 5000 })
 
   const loadCalls = calls().slice(beforeLoadMark).filter(c => c.http === 'GET' && c.path === '/api/sessions/s-paged/messages')
-  check(loadCalls.length === 1 && /before_cursor=idx%3A20/.test(loadCalls[0].query), `history paging: clicking Load earlier fetches next page with before_cursor (${loadCalls[0] && loadCalls[0].query})`)
+  check(loadCalls.length === 1 && /limit=51/.test(loadCalls[0].query) && /offset=50/.test(loadCalls[0].query) && /order=latest/.test(loadCalls[0].query), `history paging: clicking Load earlier fetches next page at offset=50 (${loadCalls[0] && loadCalls[0].query})`)
 
   const totalAfter = await page.locator('.chat .msg').count()
   check(totalAfter === 70, `history paging: all 70 messages are now loaded (${totalAfter})`)

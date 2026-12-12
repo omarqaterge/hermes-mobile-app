@@ -21,10 +21,15 @@ vi.mock('./api', async original => ({
 }))
 
 describe('history-paging pure helpers', () => {
-  test('messagesEndpoint builds latest-order URL with optional encoded before_cursor', () => {
-    expect(messagesEndpoint('s-1')).toBe(`/api/sessions/s-1/messages?limit=${HISTORY_PAGE_SIZE}&order=latest`)
-    expect(messagesEndpoint('chat/a b', 'cur+1/2=3', 25)).toBe(
-      '/api/sessions/chat%2Fa%20b/messages?limit=25&order=latest&before_cursor=cur%2B1%2F2%3D3'
+  test('messagesEndpoint builds latest-order offset URL with overfetch-by-1 and include_compacted', () => {
+    expect(messagesEndpoint('s-1')).toBe(
+      `/api/sessions/s-1/messages?limit=${HISTORY_PAGE_SIZE + 1}&offset=0&order=latest&include_compacted=true`
+    )
+    expect(messagesEndpoint('chat/a b', 50, 25)).toBe(
+      '/api/sessions/chat%2Fa%20b/messages?limit=26&offset=50&order=latest&include_compacted=true'
+    )
+    expect(messagesEndpoint('s-cap', -5, 500)).toBe(
+      '/api/sessions/s-cap/messages?limit=500&offset=0&order=latest&include_compacted=true'
     )
   })
 
@@ -50,25 +55,90 @@ describe('history-paging pure helpers', () => {
     expect(out[3]).toMatchObject({ role: 'assistant', text: 'Already gateway shaped', reasoning: 'Thought', row_id: 6 })
   })
 
-  test('parseHistoryPage enforces valid array and non-empty cursor when has_more is true', () => {
+  test('parseHistoryPage handles Hermes offset pagination, overfetch-by-1 sentinel, and order-echo guard', () => {
     expect(parseHistoryPage(null)).toBeNull()
     expect(parseHistoryPage({ messages: 'bad' })).toBeNull()
-    const withMore = parseHistoryPage({
-      messages: [{ role: 'user', text: 'hi', row_id: 1 }],
-      pagination: { has_more: true, next_cursor: 'idx:50' }
+
+    // Pre-paging legacy response without pagination object: adopted as complete transcript.
+    expect(parseHistoryPage({ messages: [{ role: 'user', text: 'all', row_id: 1 }] })).toEqual({
+      messages: [{ role: 'user', text: 'all', row_id: 1 }],
+      hasMore: false,
+      nextOffset: null
     })
+
+    // Exact pageSize (no sentinel row): hasMore is false so exact-50 chats never show a dead button.
+    const exact = parseHistoryPage(
+      {
+        messages: [
+          { role: 'user', text: 'q1', row_id: 1 },
+          { role: 'assistant', text: 'a1', row_id: 2 }
+        ],
+        pagination: { limit: 3, offset: 0, order: 'latest', returned: 2 }
+      },
+      0,
+      2
+    )
+    expect(exact).toEqual({
+      messages: [
+        { role: 'user', text: 'q1', row_id: 1 },
+        { role: 'assistant', text: 'a1', row_id: 2 }
+      ],
+      hasMore: false,
+      nextOffset: null
+    })
+
+    // Overfetch-by-1 (pageSize + 1 rows): drops oldest sentinel row 0, sets hasMore: true and nextOffset: offset + pageSize.
+    const withMore = parseHistoryPage(
+      {
+        messages: [
+          { role: 'user', text: 'sentinel', row_id: 1 },
+          { role: 'user', text: 'q2', row_id: 2 },
+          { role: 'assistant', text: 'a2', row_id: 3 }
+        ],
+        pagination: { limit: 3, offset: 0, order: 'latest', returned: 3 }
+      },
+      0,
+      2
+    )
     expect(withMore).toEqual({
-      messages: [{ role: 'user', text: 'hi', row_id: 1 }],
+      messages: [
+        { role: 'user', text: 'q2', row_id: 2 },
+        { role: 'assistant', text: 'a2', row_id: 3 }
+      ],
       hasMore: true,
-      cursor: 'idx:50'
+      nextOffset: 2
     })
-    // has_more without a cursor is treated as exhausted so the UI never shows a dead button.
-    const noCursor = parseHistoryPage({
-      messages: [{ role: 'user', text: 'hi', row_id: 1 }],
-      pagination: { has_more: true, next_cursor: null }
+
+    // Order-echo guard: full oldest-order page returns null so caller falls back to full resume.
+    expect(
+      parseHistoryPage(
+        {
+          messages: [
+            { role: 'user', text: 'old 1', row_id: 1 },
+            { role: 'assistant', text: 'old 2', row_id: 2 }
+          ],
+          pagination: { limit: 2, offset: 0, order: 'oldest', returned: 2 }
+        },
+        0,
+        2
+      )
+    ).toBeNull()
+
+    // Order-echo guard: short oldest-order page at offset 0 already holds every row.
+    expect(
+      parseHistoryPage(
+        {
+          messages: [{ role: 'user', text: 'only', row_id: 1 }],
+          pagination: { limit: 51, offset: 0, order: 'oldest', returned: 1 }
+        },
+        0,
+        50
+      )
+    ).toEqual({
+      messages: [{ role: 'user', text: 'only', row_id: 1 }],
+      hasMore: false,
+      nextOffset: null
     })
-    expect(noCursor?.hasMore).toBe(false)
-    expect(noCursor?.cursor).toBeNull()
   })
 
   test('mergePrependedItems deduplicates overlapping rows and preserves existing item references', () => {
@@ -140,14 +210,17 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
   })
 
   function makePage(from: number, count: number) {
-    return Array.from({ length: count }, (_, i) => ({
-      role: i % 2 === 0 ? 'user' : 'assistant',
-      text: `${i % 2 === 0 ? 'q' : 'a'} ${from + i}`,
-      row_id: from + i + 1
-    }))
+    return Array.from({ length: count }, (_, i) => {
+      const n = from + i
+      return {
+        role: n % 2 === 0 ? 'user' : 'assistant',
+        text: `${n % 2 === 0 ? 'q' : 'a'} ${n}`,
+        row_id: n + 1
+      }
+    })
   }
 
-  test('loads latest page on resume, prepends older pages, dedupes concurrent loads, and exhausts cursor', async () => {
+  test('loads latest page on resume, prepends older pages, dedupes concurrent loads, and exhausts offset', async () => {
     const gateway = await import('./gateway')
     const store = await import('./store')
 
@@ -160,7 +233,7 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
           stored_session_id: 's-long',
           messages: [],
           messages_omitted: true,
-          message_count: 8,
+          message_count: 70,
           info: { model: 'mock-model' }
         }
       }
@@ -170,18 +243,19 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
     let resolveOlder!: (v: unknown) => void
     let olderCalls = 0
     apiMock.api.mockImplementation(async (_method: string, path: string) => {
-      if (path.includes('before_cursor=cur-1')) {
+      if (path.includes('offset=50')) {
         olderCalls++
         return new Promise(resolve => {
           resolveOlder = resolve
         })
       }
       if (path.includes('/api/sessions/s-long/messages')) {
+        // 51 rows (1 sentinel + 50 newest) => drops sentinel row 19, keeps 20..69, nextOffset = 50.
         return {
           session_id: 's-long',
           profile: 'default',
-          messages: makePage(4, 4),
-          pagination: { limit: 50, offset: 0, order: 'latest', returned: 4, has_more: true, next_cursor: 'cur-1' }
+          messages: makePage(19, 51),
+          pagination: { limit: 51, offset: 0, order: 'latest', returned: 51 }
         }
       }
       return {}
@@ -189,10 +263,10 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
 
     await gateway.resumeSession('s-long')
     const afterOpen = store.getState().active!
-    expect(afterOpen.items).toHaveLength(4)
-    expect(afterOpen.items[0].kind === 'user' && afterOpen.items[0].text).toBe('q 4')
+    expect(afterOpen.items).toHaveLength(50)
+    expect(afterOpen.items[0].kind === 'user' && afterOpen.items[0].text).toBe('q 20')
     expect(afterOpen.historyHasMore).toBe(true)
-    expect(afterOpen.historyCursor).toBe('cur-1')
+    expect(afterOpen.historyOffset).toBe(50)
     expect(reqSpy).toHaveBeenCalledWith('session.resume', expect.objectContaining({ session_id: 's-long', omit_messages: true }), 60_000)
 
     // Duplicate concurrent calls: only one REST call is made.
@@ -205,17 +279,17 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
     resolveOlder({
       session_id: 's-long',
       profile: 'default',
-      messages: makePage(0, 4),
-      pagination: { limit: 50, offset: 0, order: 'latest', returned: 4, has_more: false, next_cursor: null }
+      messages: makePage(0, 20),
+      pagination: { limit: 51, offset: 50, order: 'latest', returned: 20 }
     })
     expect(await p1).toBe(true)
 
     const afterLoad = store.getState().active!
-    expect(afterLoad.items).toHaveLength(8)
+    expect(afterLoad.items).toHaveLength(70)
     expect(afterLoad.items[0].kind === 'user' && afterLoad.items[0].text).toBe('q 0')
-    expect(afterLoad.items[4].kind === 'user' && afterLoad.items[4].text).toBe('q 4')
+    expect(afterLoad.items[20].kind === 'user' && afterLoad.items[20].text).toBe('q 20')
     expect(afterLoad.historyHasMore).toBe(false)
-    expect(afterLoad.historyCursor).toBeNull()
+    expect(afterLoad.historyOffset).toBeNull()
     expect(afterLoad.loadingEarlier).toBe(false)
     expect(await gateway.loadEarlierMessages()).toBe(false)
   })
@@ -233,7 +307,7 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
           stored_session_id: sid,
           messages: [],
           messages_omitted: true,
-          message_count: 4,
+          message_count: 60,
           info: { model: 'mock-model' }
         }
       }
@@ -242,7 +316,7 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
 
     let resolveOlder!: (v: unknown) => void
     apiMock.api.mockImplementation(async (_method: string, path: string) => {
-      if (path.includes('s-a/messages') && path.includes('before_cursor=cur-a')) {
+      if (path.includes('s-a/messages') && path.includes('offset=50')) {
         return new Promise(resolve => {
           resolveOlder = resolve
         })
@@ -251,8 +325,8 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
         return {
           session_id: 's-a',
           profile: 'default',
-          messages: makePage(2, 2),
-          pagination: { limit: 50, offset: 0, order: 'latest', returned: 2, has_more: true, next_cursor: 'cur-a' }
+          messages: makePage(9, 51),
+          pagination: { limit: 51, offset: 0, order: 'latest', returned: 51 }
         }
       }
       if (path.includes('s-b/messages')) {
@@ -260,7 +334,7 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
           session_id: 's-b',
           profile: 'default',
           messages: [{ role: 'user', text: 'chat B only', row_id: 100 }],
-          pagination: { limit: 50, offset: 0, order: 'latest', returned: 1, has_more: false, next_cursor: null }
+          pagination: { limit: 51, offset: 0, order: 'latest', returned: 1 }
         }
       }
       return {}
@@ -272,8 +346,8 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
     resolveOlder({
       session_id: 's-a',
       profile: 'default',
-      messages: makePage(0, 2),
-      pagination: { limit: 50, offset: 0, order: 'latest', returned: 2, has_more: false, next_cursor: null }
+      messages: makePage(0, 10),
+      pagination: { limit: 51, offset: 50, order: 'latest', returned: 10 }
     })
     expect(await inflight).toBe(false)
     const active = store.getState().active!
@@ -325,7 +399,7 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
     expect(store.getState().active?.items).toHaveLength(1)
     expect(legacyFirst?.kind === 'user' && legacyFirst.text).toBe('legacy msg')
     expect(store.getState().active?.historyHasMore).toBe(false)
-    expect(store.getState().active?.historyCursor).toBeNull()
+    expect(store.getState().active?.historyOffset).toBeNull()
 
     // Case 2: messages_omitted === true but /messages fails -> retries plain session.resume without omit_messages.
     await gateway.resumeSession('s-failrest')
@@ -335,7 +409,7 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
     expect(store.getState().active?.historyHasMore).toBe(false)
   })
 
-  test('reconnect keepItemsIfSame preserves previously loaded earlier pages and cursor', async () => {
+  test('reconnect keepItemsIfSame preserves previously loaded earlier pages and offset', async () => {
     const gateway = await import('./gateway')
     const store = await import('./store')
 
@@ -354,20 +428,20 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
     })
 
     apiMock.api.mockImplementation(async (_method: string, path: string) => {
-      if (path.includes('before_cursor=cur-2')) {
+      if (path.includes('offset=50')) {
         return {
           session_id: 's-rec',
           profile: 'default',
-          messages: makePage(4, 4),
-          pagination: { limit: 50, offset: 0, order: 'latest', returned: 4, has_more: true, next_cursor: 'cur-1' }
+          messages: makePage(19, 51),
+          pagination: { limit: 51, offset: 50, order: 'latest', returned: 51 }
         }
       }
       if (path.includes('/api/sessions/s-rec/messages')) {
         return {
           session_id: 's-rec',
           profile: 'default',
-          messages: makePage(8, 4),
-          pagination: { limit: 50, offset: 0, order: 'latest', returned: 4, has_more: true, next_cursor: 'cur-2' }
+          messages: makePage(69, 51),
+          pagination: { limit: 51, offset: 0, order: 'latest', returned: 51 }
         }
       }
       return {}
@@ -375,17 +449,17 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
 
     await gateway.resumeSession('s-rec')
     expect(await gateway.loadEarlierMessages()).toBe(true)
-    expect(store.getState().active?.items).toHaveLength(8)
-    expect(store.getState().active?.historyCursor).toBe('cur-1')
+    expect(store.getState().active?.items).toHaveLength(100)
+    expect(store.getState().active?.historyOffset).toBe(100)
 
-    // Reconnect with keepItemsIfSame: nothing new missed -> keeps all 8 items and cur-1.
+    // Reconnect with keepItemsIfSame: nothing new missed -> keeps all 100 items and offset 100.
     await gateway.resumeSession('s-rec', { keepItemsIfSame: true })
-    expect(store.getState().active?.items).toHaveLength(8)
+    expect(store.getState().active?.items).toHaveLength(100)
     expect(store.getState().active?.historyHasMore).toBe(true)
-    expect(store.getState().active?.historyCursor).toBe('cur-1')
+    expect(store.getState().active?.historyOffset).toBe(100)
   })
 
-  test('sets earlierError and keeps cursor on loadEarlierMessages failure so user can retry', async () => {
+  test('sets earlierError and keeps offset on loadEarlierMessages failure so user can retry', async () => {
     const gateway = await import('./gateway')
     const store = await import('./store')
 
@@ -405,21 +479,21 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
 
     let shouldFail = true
     apiMock.api.mockImplementation(async (_method: string, path: string) => {
-      if (path.includes('before_cursor=cur-err')) {
+      if (path.includes('offset=50')) {
         if (shouldFail) throw new Error('Network error')
         return {
           session_id: 's-err',
           profile: 'default',
-          messages: makePage(0, 2),
-          pagination: { limit: 50, offset: 0, order: 'latest', returned: 2, has_more: false, next_cursor: null }
+          messages: makePage(0, 10),
+          pagination: { limit: 51, offset: 50, order: 'latest', returned: 10 }
         }
       }
       if (path.includes('/api/sessions/s-err/messages')) {
         return {
           session_id: 's-err',
           profile: 'default',
-          messages: makePage(2, 2),
-          pagination: { limit: 50, offset: 0, order: 'latest', returned: 2, has_more: true, next_cursor: 'cur-err' }
+          messages: makePage(9, 51),
+          pagination: { limit: 51, offset: 0, order: 'latest', returned: 51 }
         }
       }
       return {}
@@ -429,12 +503,12 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
     expect(await gateway.loadEarlierMessages()).toBe(false)
     expect(store.getState().active?.loadingEarlier).toBe(false)
     expect(store.getState().active?.earlierError).toBeTruthy()
-    expect(store.getState().active?.historyCursor).toBe('cur-err')
+    expect(store.getState().active?.historyOffset).toBe(50)
 
     // Retry succeeds and clears earlierError.
     shouldFail = false
     expect(await gateway.loadEarlierMessages()).toBe(true)
-    expect(store.getState().active?.items).toHaveLength(4)
+    expect(store.getState().active?.items).toHaveLength(60)
     expect(store.getState().active?.earlierError).toBeNull()
     expect(store.getState().active?.historyHasMore).toBe(false)
   })

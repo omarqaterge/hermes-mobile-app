@@ -625,43 +625,25 @@ const server = http.createServer((req, res) => {
         const limitParam = url.searchParams.get('limit')
         const order = url.searchParams.get('order')
         const offset = Math.max(0, Number(url.searchParams.get('offset') || 0) || 0)
-        const beforeCursor = url.searchParams.get('before_cursor')
         if (order && order !== 'oldest' && order !== 'latest') {
           return send({ detail: 'order must be one of: oldest, latest' }, 400)
         }
-        const defaultPage = limitParam === null && !beforeCursor
-        const latestPage = order === 'latest' || Boolean(beforeCursor) || (!order && defaultPage)
-        const limit = limitParam === null ? 500 : Math.min(Math.max(0, Number(limitParam) || 0), 500)
-        if (latestPage) {
-          let end = all.length
-          if (beforeCursor) {
-            const cm = /^idx:(\d+)$/.exec(beforeCursor)
-            if (!cm) return send({ detail: 'invalid before_cursor' }, 400)
-            end = Math.min(all.length, Number(cm[1]))
-          }
-          const start = Math.max(0, end - limit)
-          const page = all.slice(start, end)
-          const hasMore = start > 0
-          return send({
-            session_id: id,
-            profile,
-            messages: page,
-            pagination: {
-              limit,
-              offset,
-              order: order || 'latest',
-              returned: page.length,
-              has_more: hasMore,
-              next_cursor: hasMore ? `idx:${start}` : null
-            }
-          })
-        }
-        const page = all.slice(offset, offset + limit)
+        const defaultPage = limitParam === null
+        const latestPage = order === 'latest' || (!order && defaultPage)
+        const limit = defaultPage ? 500 : Math.min(Math.max(0, Number(limitParam) || 0), 500)
+        const page = latestPage
+          ? all.slice(Math.max(0, all.length - offset - limit), Math.max(0, all.length - offset))
+          : all.slice(offset, offset + limit)
         return send({
           session_id: id,
           profile,
           messages: page,
-          pagination: { limit, offset, order: 'oldest', returned: page.length }
+          pagination: {
+            limit,
+            offset,
+            order: order || (defaultPage ? 'latest' : 'oldest'),
+            returned: page.length
+          }
         })
       }
     }
