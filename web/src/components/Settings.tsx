@@ -62,16 +62,17 @@ import { toastNewChats } from '../newchats'
 
 /** Access & privacy → Approvals → "Confirm approvals with fingerprint" (approval-lock.ts); only inside the Android shell. */
 function ApprovalLockRow() {
+  const { t } = useLang()
   const [st, setSt] = useState(approvalLockState)
   if (!approvalLockAvailable()) return null
   const sub = !st.secure
-    ? 'This phone has no screen lock: approvals go through without it'
-    : 'The first Allow in each chat asks for your fingerprint or screen lock, until the app restarts or the chat closes. Turning on Auto or Full access asks every time'
+    ? t('settings.permissions.approvalLockNoLock')
+    : t('settings.permissions.approvalLockSub')
   return (
     <ToggleRow
       icon="lock"
       tone="green"
-      title="Confirm approvals with fingerprint"
+      title={t('settings.permissions.approvalLock')}
       sub={sub}
       on={st.on}
       onChange={v => void setApprovalLock(v).then(done => done && setSt(approvalLockState()))}
@@ -856,6 +857,7 @@ function VoiceSettings({ openStt }: { openStt: () => void }) {
 /** Hermes as the phone's digital assistant: the assist gesture (long-press power, corner swipe) opens Live mode.
  *  Android doesn't let an app take that role itself, so the row opens the system picker and re-checks on return. */
 function AssistantSection() {
+  const { t } = useLang()
   const bridge = window.HermesAndroid
   const check = () => Boolean(bridge?.isAssistant?.())
   const [on, setOn] = useState(check)
@@ -886,7 +888,7 @@ function AssistantSection() {
         tone="gold"
         title="Use Hermux as phone assistant"
         sub={on ? 'Long-press the power button for Live mode' : 'Choose Hermux under “Digital assistant app”'}
-        value={on ? 'On' : 'Off'}
+        value={on ? t('common.on') : t('common.off')}
         chevron
         onClick={() => bridge.openAssistantSettings?.()}
       />
@@ -914,21 +916,10 @@ const MOTION_OPTIONS: Array<{ value: MotionLevel; label: string }> = [
   { value: 'reduced', label: 'Reduced' },
   { value: 'off', label: 'Off' }
 ]
-const MOTION_SUB: Record<MotionLevel, string> = {
-  full: 'Things move with springs',
-  reduced: 'Short fades, nothing repeats',
-  off: 'Every change is instant'
-}
 const MODEL_BAR_OPTIONS: Array<{ value: ModelBarMode; label: string }> = [
   { value: 'tucked', label: 'Tucked away' },
   { value: 'open', label: 'Always open' }
 ]
-const MODEL_BAR_SUB: Record<ModelBarMode, string> = {
-  tucked: 'Tap or drag the handle above the text box to see it',
-  open: 'Always shown above the text box'
-}
-const MODEL_BAR_FOOT = 'The model, Auto, the context ring and the live status; tucked away, a new chat shows them until its first message.'
-const EFFECTS_FOOT = "Until you choose, Animations follows your phone: Off when it is set to remove animations, otherwise Full."
 
 type TextSize = number | 'phone'
 
@@ -973,6 +964,16 @@ function AppearancePage() {
     value: o.value,
     label: o.value === 'tucked' ? t('settings.appearance.modelBarTucked') : t('settings.appearance.modelBarOpen')
   }))
+  const motionSub =
+    motion === 'full'
+      ? t('settings.appearance.motionFullSub')
+      : motion === 'reduced'
+        ? t('settings.appearance.motionReducedSub')
+        : t('settings.appearance.motionOffSub')
+  const modelBarSub =
+    modelBar === 'tucked'
+      ? t('settings.appearance.modelBarTuckedSub')
+      : t('settings.appearance.modelBarOpenSub')
   return (
     <>
       <Section title={t('settings.appearance.theme')} footer={t('settings.appearance.themeFooter')}>
@@ -1001,7 +1002,7 @@ function AppearancePage() {
           ))}
         </div>
       </Section>
-      <Section title={t('settings.appearance.textSize')} footer={`Phone default follows your phone’s font size (${Math.round(phone * 100)}% here).`}>
+      <Section title={t('settings.appearance.textSize')} footer={t('settings.appearance.textSizeFooter', { pct: Math.round(phone * 100) })}>
         <div className="size-preview">{t('settings.appearance.textSizePreview')}</div>
         <Segmented<TextSize>
           className="seg-text"
@@ -1025,21 +1026,21 @@ function AppearancePage() {
           onChange={v => setLang(v as LangChoice)}
         />
       </Section>
-      <Section title={t('settings.section.effects')} footer={EFFECTS_FOOT}>
+      <Section title={t('settings.section.effects')} footer={t('settings.appearance.effectsFooter')}>
         <ToggleRow icon="sparkles" tone="purple" title={t('settings.appearance.glassEffects')} sub={t('settings.appearance.glassEffectsSub')} on={glass} onChange={setGlass} />
         <div className="set-row static">
           <span className="set-text">
             <span className="set-title">{t('settings.appearance.animations')}</span>
-            <span className="set-sub">{MOTION_SUB[motion]}</span>
+            <span className="set-sub">{motionSub}</span>
           </span>
         </div>
         <Segmented options={motionOptions} value={motion} onChange={setMotionLevel} />
       </Section>
-      <Section title={t('settings.section.chatScreen')} footer={MODEL_BAR_FOOT}>
+      <Section title={t('settings.section.chatScreen')} footer={t('settings.appearance.modelBarFooter')}>
         <div className="set-row static">
           <span className="set-text">
             <span className="set-title">{t('settings.appearance.modelBar')}</span>
-            <span className="set-sub">{MODEL_BAR_SUB[modelBar]}</span>
+            <span className="set-sub">{modelBarSub}</span>
           </span>
         </div>
         <Segmented options={modelBarOptions} value={modelBar} onChange={setModelBarMode} />
@@ -1257,11 +1258,12 @@ function AddProviderPage({ scope, setScope, go, bump }: { scope: string; setScop
 /** Access & privacy: what Hermux may do and read, and what the app keeps on this phone. Each row is the component it was
  *  on the main page, moved as it is, with its own lock, request and confirmation. */
 function AccessPage({ openApprovalsMode }: { openApprovalsMode: () => void }) {
+  const { t } = useLang()
   const hermesMode = useApprovalsMode({ fresh: true })
   const note = isLooseApprovals(hermesMode) ? approvalsModeNote(hermesMode) : null
   return (
     <>
-      <Section title="Approvals" footer="A chat you set with its own Auto button keeps that choice.">
+      <Section title={t('settings.section.approvals')} footer={t('settings.approvals.footer')}>
         <DefaultAccessRow hermesMode={hermesMode} openApprovalsMode={openApprovalsMode} />
         {note && (
           <Row
@@ -1278,7 +1280,7 @@ function AccessPage({ openApprovalsMode }: { openApprovalsMode: () => void }) {
       </Section>
       <PhoneDataSection />
       <BgAppsSection />
-      <Section title="Kept on this phone">
+      <Section title={t('settings.section.keptOnPhone')}>
         <DiagRows />
         <StatsRow />
       </Section>
@@ -1324,13 +1326,14 @@ function AboutPage() {
 /** Developer option (Android Developer options on): remote debugging for 60 minutes. Tapping when off only asks the
  *  shell to show its own confirmation and the screen-lock prompt; the page can't turn it on. */
 function RemoteDebugRow() {
+  const { t } = useLang()
   const state = useRemoteDebug()
   const row = remoteDebugRow(state)
   if (!row) return null
   // The switch shows the shell's real state; flipping it only asks (on) or turns off (off). It stays off until the shell confirms.
   return (
     <ToggleRow
-      title="Remote debugging"
+      title={t('settings.about.remoteDebug')}
       sub={row.sub}
       on={state.on}
       onChange={v => { if (v) openRemoteDebugging(); else turnOffRemoteDebugging() }}
@@ -1350,6 +1353,7 @@ const PHONE_KINDS: { kind: string; icon: string; tone: 'blue' | 'green' | 'gold'
   { kind: 'photos', icon: 'image', tone: 'gray', title: 'Latest photos', sub: 'Date, size and dimensions only. Never the pictures' }
 ]
 function PhoneDataSection() {
+  const { t } = useLang()
   const [st, setSt] = useState<PhoneDataState | null>(phoneDataState)
   const [busy, setBusy] = useState(false)
   const [blocked, setBlocked] = useState<string | null>(null)
@@ -1383,10 +1387,10 @@ function PhoneDataSection() {
   const master = st.switches.master === true
   return (
     <Section
-      title="Phone data for the agent"
+      title={t('settings.section.phoneData')}
       footer="Results go to your chosen model provider. Hermux only reads: it can’t change or send anything. Each read asks you first, except in Full access, where reads happen without asking. Messages and events can contain text from strangers. Applies to new chats."
     >
-      <ToggleRow icon="lock" tone="purple" title="Let the agent read phone data" sub="Off: the agent can’t see any of it" on={master} onChange={v => void set('master', v)} />
+      <ToggleRow icon="lock" tone="purple" title={t('settings.phoneData.master')} sub={t('settings.phoneData.masterSub')} on={master} onChange={v => void set('master', v)} />
       <Collapse open={master}>
         {PHONE_KINDS.map(k => {
           const stored = st.switches[k.kind] === true
@@ -1452,6 +1456,7 @@ interface BgApps {
   reason?: string
 }
 function BgAppsSection() {
+  const { t } = useLang()
   const [cfg, setCfg] = useState<BgApps | null>(null)
   useEffect(() => {
     let live = true
@@ -1474,11 +1479,11 @@ function BgAppsSection() {
     })
   }
   return (
-    <Section title="Background apps">
+    <Section title={t('settings.section.bgApps')}>
       {cfg.available ? (
-        <ToggleRow icon="phone" tone="teal" title="Allow banking, payment, password and 2FA apps" sub="Off: Hermux won't open them in the background" on={cfg.allow_sensitive} onChange={v => void set(v)} />
+        <ToggleRow icon="phone" tone="teal" title={t('settings.bgApps.allowSensitive')} sub={t('settings.bgApps.allowSensitiveSub')} on={cfg.allow_sensitive} onChange={v => void set(v)} />
       ) : (
-        <Row icon="phone" tone="gray" title="Allow banking, payment, password and 2FA apps" sub={cfg.reason || 'Hermux can’t use apps in the background on this phone'} />
+        <Row icon="phone" tone="gray" title={t('settings.bgApps.allowSensitive')} sub={cfg.reason || t('settings.bgApps.unavailable')} />
       )}
     </Section>
   )
@@ -1492,16 +1497,16 @@ function UpdateRow() {
     void checkForUpdate()
   }, [])
   const busy = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'installing'
-  const title = u.phase === 'available' || u.phase === 'permission' ? `Update to ${u.latest}` : t('settings.about.checkUpdates')
+  const title = u.phase === 'available' || u.phase === 'permission' ? t('settings.about.updateTo', { version: u.latest }) : t('settings.about.checkUpdates')
   const sub =
-    u.phase === 'checking' ? 'Checking…'
+    u.phase === 'checking' ? t('settings.about.checking')
     : u.phase === 'uptodate'
       ? isNewer(appVersion(), u.latest)
-        ? `You have ${appVersion()}, newer than the latest release (${u.latest})`
-        : `You're on the latest version (${u.latest})`
-    : u.phase === 'available' ? 'A newer version is ready. Tap to download and install'
-    : u.phase === 'downloading' ? `Downloading… ${u.pct}%`
-    : u.phase === 'installing' ? 'Confirm in the Android installer'
+        ? t('settings.about.newerThanLatest', { current: appVersion(), latest: u.latest })
+        : t('settings.about.upToDate', { version: u.latest })
+    : u.phase === 'available' ? t('settings.about.updateReady')
+    : u.phase === 'downloading' ? t('settings.about.downloading', { pct: u.pct })
+    : u.phase === 'installing' ? t('settings.about.confirmInstaller')
     : u.phase === 'permission' || u.phase === 'error' ? u.msg
     : undefined
   return (
@@ -1553,7 +1558,14 @@ function WhatsNewRow() {
   const canUpdate = u.phase === 'available' || u.phase === 'permission'
   return (
     <>
-      <Row icon="note" tone="purple" title={t('settings.about.whatsNew')} sub={n === 1 ? `In ${u.latest}` : `${n} versions since yours (${appVersion()})`} chevron onClick={() => setOpen(true)} />
+      <Row
+        icon="note"
+        tone="purple"
+        title={t('settings.about.whatsNew')}
+        sub={n === 1 ? t('settings.about.whatsNewOne', { version: u.latest }) : t('settings.about.whatsNewMany', { count: n, version: appVersion() })}
+        chevron
+        onClick={() => setOpen(true)}
+      />
       {open && (
         <Sheet title={t('settings.about.whatsNew')} onClose={() => setOpen(false)}>
           <div className="sheet-scroll whats-new">
@@ -1562,7 +1574,7 @@ function WhatsNewRow() {
           {canUpdate && (
             <div className="sheet-actions">
               <button className="btn primary" onClick={() => { haptic(); setOpen(false); startUpdate() }}>
-                Update to {u.latest}
+                {t('settings.about.updateTo', { version: u.latest })}
               </button>
             </div>
           )}

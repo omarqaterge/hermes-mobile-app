@@ -10,6 +10,9 @@ import {
   fetchProviderUsage,
   formatPercent,
   formatResetTime,
+  localizeQuotaPlan,
+  localizeUsageDetail,
+  localizeWindowLabel,
   usageLevel,
   type AccountUsageEntry,
   type ProviderUsageEntry,
@@ -106,16 +109,19 @@ export function UsageBar({
   compact?: boolean
   nowMs?: number
 }) {
+  useLang()
   const pct = clampPercent(w.used_percent)
   const level = usageLevel(pct)
+  const label = localizeWindowLabel(w.label)
   const pctText = formatPercent(pct)
   const resetText = formatResetTime(w.reset_at, nowMs)
-  const ariaLabel = `${w.label}: ${pctText}${resetText ? `, ${resetText}` : ''}`
+  const detailText = localizeUsageDetail(w.detail)
+  const ariaLabel = `${label}: ${pctText}${resetText ? `, ${resetText}` : ''}`
   const scale = (pct ?? 0) / 100
   return (
     <div className={`usage-window${compact ? ' compact' : ''}`}>
       <div className="usage-window-head">
-        <span className="usage-window-label">{w.label}</span>
+        <span className="usage-window-label">{label}</span>
         <span className={`usage-window-pct ${level}`}>{pctText}</span>
       </div>
       <div
@@ -128,10 +134,10 @@ export function UsageBar({
       >
         <div className={`usage-bar-fill ${level}`} style={{ transform: `scaleX(${scale})` }} />
       </div>
-      {(resetText || (!compact && w.detail)) && (
+      {(resetText || (!compact && detailText)) && (
         <div className="usage-window-meta">
           {resetText && <span>{resetText}</span>}
-          {!compact && w.detail && <span>{w.detail}</span>}
+          {!compact && detailText && <span>{detailText}</span>}
         </div>
       )}
     </div>
@@ -236,6 +242,7 @@ export function ProviderUsageCard({
 
   const windows = compact ? entry.windows.slice(0, 2) : entry.windows
   const details = compact ? (windows.length ? [] : entry.details.slice(0, 1)) : entry.details
+  const planText = localizeQuotaPlan(entry.plan)
 
   return (
     <div className={`usage-card${compact ? ' compact' : ''}`} data-provider-usage={entry.provider}>
@@ -243,7 +250,7 @@ export function ProviderUsageCard({
         <div className="usage-card-head">
           <div className="usage-card-title">
             <span className="usage-provider-name">{entry.label}</span>
-            {entry.plan && <span className="usage-plan">{entry.plan}</span>}
+            {planText && <span className="usage-plan">{planText}</span>}
           </div>
           {onRefresh && (
             <button
@@ -271,7 +278,7 @@ export function ProviderUsageCard({
             <div className="usage-details">
               {details.map((line, i) => (
                 <div key={i} className="dim small">
-                  {line}
+                  {localizeUsageDetail(line)}
                 </div>
               ))}
             </div>
@@ -288,18 +295,22 @@ export function ProviderUsageCard({
 
 /** Compact single-line quota bar preview for the top of ModelSheet (hidden when unavailable). */
 export function ModelQuotaPreview({ entry, nowMs }: { entry: ProviderUsageEntry; nowMs?: number }) {
+  useLang()
   if (!entry.available || (!entry.windows.length && !entry.details.length)) return null
   const primary = entry.windows[0] ?? null
   const pct = primary ? clampPercent(primary.used_percent) : null
   const level = usageLevel(pct)
   const pctText = primary ? formatPercent(pct) : ''
   const resetText = primary ? formatResetTime(primary.reset_at, nowMs) : null
-  const ariaLabel = primary ? `${entry.label} ${primary.label}: ${pctText}${resetText ? `, ${resetText}` : ''}` : entry.label
+  const primaryLabel = primary ? localizeWindowLabel(primary.label) : ''
+  const planText = localizeQuotaPlan(entry.plan)
+  const detailText = localizeUsageDetail(entry.details[0])
+  const ariaLabel = primary ? `${entry.label} ${primaryLabel}: ${pctText}${resetText ? `, ${resetText}` : ''}` : entry.label
   return (
     <div className="usage-preview" data-provider-usage={entry.provider} data-quota-preview="1">
       <div className="usage-preview-who">
         <span className="usage-provider-name">{entry.label}</span>
-        {entry.plan && <span className="usage-plan">{entry.plan}</span>}
+        {planText && <span className="usage-plan">{planText}</span>}
       </div>
       {primary ? (
         <>
@@ -316,7 +327,7 @@ export function ModelQuotaPreview({ entry, nowMs }: { entry: ProviderUsageEntry;
           <span className={`usage-window-pct ${level}`}>{pctText}</span>
         </>
       ) : (
-        <span className="usage-preview-detail dim small">{entry.details[0]}</span>
+        <span className="usage-preview-detail dim small">{detailText}</span>
       )}
     </div>
   )
@@ -324,11 +335,13 @@ export function ModelQuotaPreview({ entry, nowMs }: { entry: ProviderUsageEntry;
 
 /** Compact inline bars rendered under a connected provider row on Settings → Models. */
 export function InlineProviderUsage({ entry }: { entry: ProviderUsageEntry }) {
+  useLang()
   if (!entry.available || (!entry.windows.length && !entry.details.length)) return null
   const windows = entry.windows.slice(0, 2)
+  const planText = localizeQuotaPlan(entry.plan)
   return (
     <div className="usage-inline" data-provider-inline={entry.provider}>
-      {entry.plan && <span className="usage-plan">{entry.plan}</span>}
+      {planText && <span className="usage-plan">{planText}</span>}
       {windows.length > 0 ? (
         <div className="usage-inline-bars">
           {windows.map(w => (
@@ -336,7 +349,7 @@ export function InlineProviderUsage({ entry }: { entry: ProviderUsageEntry }) {
           ))}
         </div>
       ) : (
-        <div className="dim small">{entry.details[0]}</div>
+        <div className="dim small">{localizeUsageDetail(entry.details[0])}</div>
       )}
     </div>
   )
@@ -344,9 +357,11 @@ export function InlineProviderUsage({ entry }: { entry: ProviderUsageEntry }) {
 
 /** Per-account quota breakdown for credential pools inside ProviderSheet / KeyPoolSection. */
 export function AccountUsageBars({ account }: { account: AccountUsageEntry }) {
+  useLang()
+  const planText = localizeQuotaPlan(account.plan)
   return (
     <div className="usage-account" data-account-usage={account.id}>
-      {account.plan && <span className="usage-plan">{account.plan}</span>}
+      {planText && <span className="usage-plan">{planText}</span>}
       {account.available && account.windows.length > 0 ? (
         <div className="usage-windows">
           {account.windows.map(w => (
@@ -357,7 +372,7 @@ export function AccountUsageBars({ account }: { account: AccountUsageEntry }) {
         <div className="usage-details">
           {account.details.map((line, i) => (
             <div key={i} className="dim small">
-              {line}
+              {localizeUsageDetail(line)}
             </div>
           ))}
         </div>
@@ -368,7 +383,7 @@ export function AccountUsageBars({ account }: { account: AccountUsageEntry }) {
         <div className="usage-details">
           {account.details.map((line, i) => (
             <div key={i} className="dim small">
-              {line}
+              {localizeUsageDetail(line)}
             </div>
           ))}
         </div>
@@ -379,6 +394,7 @@ export function AccountUsageBars({ account }: { account: AccountUsageEntry }) {
 
 /** Standalone list of all pooled accounts when a provider has multi-account usage outside KeyPoolSection. */
 export function AccountUsageList({ accounts }: { accounts: AccountUsageEntry[] }) {
+  useLang()
   if (!accounts.length) return null
   return (
     <div className="usage-accounts-list">

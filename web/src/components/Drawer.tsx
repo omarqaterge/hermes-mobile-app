@@ -92,7 +92,7 @@ export function Drawer() {
         <div className="drawer-bar">
           <button className="bot-btn" aria-label={`Bot: ${name}`} onClick={openBotSheet}>
             <span className="avatar sm" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
-            <span className="bot-btn-name">{name}</span>
+            <span className="bot-btn-name" dir="auto">{name}</span>
           </button>
           <button className="icon-btn" aria-label={t('drawer.navSettings')} onClick={() => go('settings')}>
             <Icon n="settings" />

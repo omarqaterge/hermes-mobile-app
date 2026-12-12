@@ -344,6 +344,11 @@ def _walk_export_files(home: Path, include_keys: bool) -> list[tuple[Path, str]]
                     continue
                 _walk(Path(entry.path), rel_path, False)
             elif stat.S_ISREG(lst.st_mode):
+                kind, _ = _classify_path(rel_path)
+                if kind == "skip":
+                    continue
+                if kind == "key" and not include_keys:
+                    continue
                 collected.append((Path(entry.path), rel_path))
 
     _walk(home, "", True)
@@ -514,6 +519,7 @@ def inspect_backup(raw_bytes: bytes) -> dict[str, Any]:
         "has_app_settings": has_app_settings,
         "skipped": skipped,
         "size_bytes": len(raw_bytes),
+        "unpacked_bytes": unpacked_bytes,
     }
 
 

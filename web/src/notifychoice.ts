@@ -6,6 +6,8 @@
 // The state is read when the page opens, when the app comes back on screen and when Android answers the permission
 // dialog (window.hermesNotifyChanged); nothing polls.
 
+import { t } from './i18n'
+
 export type NotifyKind = 'finishes' | 'needsMe'
 export interface NotifyState {
   finishes: boolean
@@ -68,9 +70,9 @@ export function turnOnNotifications(): void {
 
 /** The main page's value for the Notifications row. */
 export function notifySummary(s: NotifyState): string {
-  if (!s.allowed) return 'Off in Android'
-  if (s.finishes && s.needsMe) return 'On'
-  if (s.needsMe) return 'Only when needed'
-  if (s.finishes) return 'Only finished tasks'
-  return 'Off'
+  if (!s.allowed) return t('settings.notifications.offInAndroid')
+  if (s.finishes && s.needsMe) return t('common.on')
+  if (s.needsMe) return t('settings.notifications.onlyWhenNeeded')
+  if (s.finishes) return t('settings.notifications.onlyFinished')
+  return t('common.off')
 }

@@ -329,6 +329,7 @@ export function CommandsSheet({ onPick }: { onPick: (cmd: string) => void }) {
 /** Chat details (from the chat menu): read-only facts, in groups and plain words. Rename, undo and delete live in the
  *  menu itself. */
 export function SessionActionsSheet() {
+  const { t } = useLang()
   const active = useStore(s => s.active)
   const profiles = useStore(s => s.profiles)
   if (!active) return null
@@ -337,7 +338,7 @@ export function SessionActionsSheet() {
   const tokens = u != null && (u.input != null || u.output != null)
   const usage = u != null && (tokens || u.context_percent != null || u.cost_usd != null)
   return (
-    <Shell title="Chat details">
+    <Shell title={t('chatMenu.chatDetails')}>
       <div className="sheet-scroll details">
         <Section title="Chat">
           <SetRow title="Title" value={plainTitle(active.title) || '—'} />
@@ -351,7 +352,7 @@ export function SessionActionsSheet() {
         {usage && u && (
           <Section title="Usage">
             {tokens && <SetRow title="Tokens" value={`${(u.input ?? 0).toLocaleString()} in · ${(u.output ?? 0).toLocaleString()} out`} />}
-            {u.context_percent != null && <SetRow title="Context" value={`${Math.round(u.context_percent)}% used`} />}
+            {u.context_percent != null && <SetRow title="Context" value={t('context.usedPct', { pct: Math.round(u.context_percent) })} />}
             {u.cost_usd != null && <SetRow title="Cost" value={`$${u.cost_usd.toFixed(4)}`} />}
           </Section>
         )}

@@ -20,19 +20,20 @@ import {
 } from '../approvals-mode'
 import { openSettingsOn } from '../settings-open'
 import { haptic } from '../bridge'
+import { t as tr, useLang } from '../i18n'
 import { IconChip, PickerSheet, SelectRow, type Option } from './ui'
 import { Icon } from './icons'
 
 const autoOptions = (hermesMode: ApprovalsMode | null): Option[] => [
-  { value: 'off', label: 'Off', sub: offOptionSub(hermesMode), icon: 'hand', tone: 'gray' },
+  { value: 'off', label: tr('common.off'), sub: offOptionSub(hermesMode), icon: 'hand', tone: 'gray' },
   {
     value: 'auto',
-    label: 'Auto access',
-    sub: 'Runs everything without asking, except the commands on Hermux’s dangerous list (recursive deletes, overwriting system or config files, force-killing processes, piping downloads into a shell…): those are blocked',
+    label: tr('settings.permissions.autoAccess'),
+    sub: tr('settings.permissions.autoAccessSub'),
     icon: 'shield',
     tone: 'teal'
   },
-  { value: 'full', label: 'Full access', sub: 'Runs every command without asking. Only Hermux’s catastrophic list (wipe the disk, shut down…) stays blocked', icon: 'zap', tone: 'red' }
+  { value: 'full', label: tr('settings.permissions.fullAccess'), sub: tr('settings.permissions.fullAccessSub'), icon: 'zap', tone: 'red' }
 ]
 
 const DONE: Record<Exclude<Access, 'off'>, string> = {
@@ -152,8 +153,9 @@ export function AutoButton({ hideWhenOff = false, compact = false }: { hideWhenO
 
 /** Settings → "Auto for all chats": the mode every chat starts in (a chat you set yourself keeps its own). */
 export function DefaultAccessRow({ hermesMode = null, openApprovalsMode }: { hermesMode?: ApprovalsMode | null; openApprovalsMode?: () => void } = {}) {
+  const { locale, t } = useLang()
   const [mode, setMode] = useState<Access>(defaultAccess())
-  const options = useMemo(() => autoOptions(hermesMode), [hermesMode])
+  const options = useMemo(() => autoOptions(hermesMode), [hermesMode, locale])
   const pick = async (v: string) => {
     const want = v as Access
     if (want === mode) return
@@ -165,7 +167,7 @@ export function DefaultAccessRow({ hermesMode = null, openApprovalsMode }: { her
     <SelectRow
       icon="zap"
       tone="teal"
-      title="Auto for all chats"
+      title={t('settings.permissions.autoAll')}
       sub={defaultAccessSub(mode, hermesMode)}
       options={options}
       value={mode}

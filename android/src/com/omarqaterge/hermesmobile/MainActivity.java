@@ -57,6 +57,24 @@ public class MainActivity extends Activity {
     static final int REQ_CAMERA = 42;
     static final int REQ_DEVTOOLS = 43;
     static final int REQ_STT_FILES = 44; // Settings → Voice → Speech recognition → files on the phone
+    static final int REQ_BACKUP_SAVE = 47; // API 26-28 SAF picker for Settings → Backup & restore
+    static final long MAX_BACKUP_BYTES = 50L * 1024 * 1024;
+    static final String BACKUP_EXPORT_PATH = "/api/plugins/hermes-mobile/backup/export";
+
+    private static final class PendingBackup {
+        final int id;
+        final java.io.File tempFile;
+        final String filename;
+        final long sizeBytes;
+        PendingBackup(int id, java.io.File tempFile, String filename, long sizeBytes) {
+            this.id = id;
+            this.tempFile = tempFile;
+            this.filename = filename;
+            this.sizeBytes = sizeBytes;
+        }
+    }
+    private final Object backupLock = new Object();
+    private PendingBackup pendingBackup = null;
 
     WebView web;
     ValueCallback<Uri[]> fileCallback;
@@ -1956,6 +1974,312 @@ public class MainActivity extends Activity {
         });
     }
 
+    // ── Settings → Backup & restore: stream .tar.gz straight from the local dashboard to Downloads/Hermux (API 29+)
+    // or a temp cache file + SAF ACTION_CREATE_DOCUMENT (API 26–28), with zero base64 IPC round-trip. ──
+
+    static String defaultBackupFilename() {
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date());
+        return "hermux-backup-" + stamp + ".tar.gz";
+    }
+
+    static String sanitizeBackupFilename(String disposition) {
+        if (disposition != null) {
+            Matcher m = Pattern.compile("filename=\"?([^;\r\n\"]+)\"?", Pattern.CASE_INSENSITIVE).matcher(disposition);
+            if (m.find()) {
+                String raw = m.group(1).trim();
+                int slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+                if (slash >= 0) raw = raw.substring(slash + 1);
+                raw = raw.replaceAll("[^A-Za-z0-9._-]", "_").replaceAll("^\\.+", "");
+                if (!raw.isEmpty() && raw.length() <= 120) {
+                    String low = raw.toLowerCase(java.util.Locale.ROOT);
+                    if (low.endsWith(".tar.gz") || low.endsWith(".tgz")) return raw;
+                }
+            }
+        }
+        return defaultBackupFilename();
+    }
+
+    private static long parseContentLength(String header) {
+        if (header == null || header.isEmpty() || header.length() > 12) return -1;
+        for (int i = 0; i < header.length(); i++) {
+            char c = header.charAt(i);
+            if (c < '0' || c > '9') return -1;
+        }
+        try {
+            return Long.parseLong(header);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static String readLineAscii(InputStream in) throws java.io.IOException {
+        ByteArrayOutputStream line = new ByteArrayOutputStream(32);
+        int prev = -1;
+        while (true) {
+            int b = in.read();
+            if (b < 0) return line.size() == 0 ? null : new String(line.toByteArray(), StandardCharsets.ISO_8859_1);
+            if (prev == '\r' && b == '\n') {
+                byte[] arr = line.toByteArray();
+                return new String(arr, 0, Math.max(0, arr.length - 1), StandardCharsets.ISO_8859_1);
+            }
+            if (line.size() > 1024) throw new java.io.IOException("Malformed chunk header");
+            line.write(b);
+            prev = b;
+        }
+    }
+
+    private static long copyBackupStream(LocalDashboard.Reply r, OutputStream out, long maxBytes) throws java.io.IOException {
+        byte[] buf = new byte[65536];
+        long total = 0;
+        if (r.chunked()) {
+            while (true) {
+                String sizeLine = readLineAscii(r.body);
+                if (sizeLine == null) break;
+                int semi = sizeLine.indexOf(';');
+                String hex = (semi >= 0 ? sizeLine.substring(0, semi) : sizeLine).trim();
+                int chunkSize;
+                try {
+                    chunkSize = Integer.parseInt(hex, 16);
+                } catch (NumberFormatException e) {
+                    throw new java.io.IOException("Malformed chunk size");
+                }
+                if (chunkSize < 0) throw new java.io.IOException("Malformed chunk size");
+                if (chunkSize == 0) break;
+                int left = chunkSize;
+                while (left > 0) {
+                    int n = r.body.read(buf, 0, Math.min(buf.length, left));
+                    if (n <= 0) throw new java.io.IOException("Incomplete backup download");
+                    total += n;
+                    if (total > maxBytes) throw new java.io.IOException("Backup exceeds 50 MB limit");
+                    out.write(buf, 0, n);
+                    left -= n;
+                }
+                int cr = r.body.read();
+                int lf = r.body.read();
+                if (cr != '\r' || lf != '\n') throw new java.io.IOException("Malformed chunk terminator");
+            }
+            return total;
+        }
+        long expected = parseContentLength(r.header("content-length"));
+        if (expected > maxBytes) throw new java.io.IOException("Backup exceeds 50 MB limit");
+        if (expected >= 0) {
+            long left = expected;
+            while (left > 0) {
+                int n = r.body.read(buf, 0, (int) Math.min(buf.length, left));
+                if (n <= 0) throw new java.io.IOException("Incomplete backup download");
+                out.write(buf, 0, n);
+                total += n;
+                left -= n;
+            }
+            return total;
+        }
+        int n;
+        while ((n = r.body.read(buf)) > 0) {
+            total += n;
+            if (total > maxBytes) throw new java.io.IOException("Backup exceeds 50 MB limit");
+            out.write(buf, 0, n);
+        }
+        return total;
+    }
+
+    private static String readBackupError(LocalDashboard.Reply r) {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int n;
+            while (out.size() < 4096 && (n = r.body.read(buf, 0, Math.min(buf.length, 4096 - out.size()))) > 0) {
+                out.write(buf, 0, n);
+            }
+            byte[] raw = r.chunked() ? LocalDashboard.dechunk(out.toByteArray()) : out.toByteArray();
+            String text = new String(raw, StandardCharsets.UTF_8).trim();
+            if (text.startsWith("{")) {
+                String detail = new JSONObject(text).optString("detail", "");
+                if (!detail.isEmpty()) return detail;
+            }
+            if (!text.isEmpty() && text.length() <= 200) return text;
+        } catch (Exception ignored) {
+        }
+        return "HTTP " + r.status;
+    }
+
+    private LocalDashboard.Reply openBackupExport(byte[] payload) throws java.io.IOException {
+        LocalDashboard.Reply r = openBackupExportOnce(payload, token(false));
+        if (r.status == 401 || r.status == 403) {
+            r.close();
+            r = openBackupExportOnce(payload, token(true));
+        }
+        return r;
+    }
+
+    private LocalDashboard.Reply openBackupExportOnce(byte[] payload, String tok) throws java.io.IOException {
+        try {
+            LocalDashboard.Reply r = LocalDashboard.open(
+                    LocalDashboard.PORT, HermesService.keys(this), "POST", BACKUP_EXPORT_PATH,
+                    tok, payload, "application/gzip, application/json", null, 120000);
+            HermesService.restVerified(this);
+            return r;
+        } catch (LocalDashboard.NotVerified e) {
+            unverifiedAnswer(this, e);
+            throw e;
+        }
+    }
+
+    private static JSONObject backupResult(boolean ok, String filename, String location, long sizeBytes, boolean cancelled, String error) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", ok);
+            if (filename != null) o.put("filename", filename);
+            if (location != null) o.put("location", location);
+            if (ok) o.put("sizeBytes", sizeBytes);
+            if (cancelled) o.put("cancelled", true);
+            if (error != null && !error.isEmpty()) o.put("error", error);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    private void answerBackup(int id, JSONObject result) {
+        final String js = "window.__hmBackup && window.__hmBackup(" + id + "," + JSONObject.quote(result.toString()) + ")";
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript(js, null);
+        });
+    }
+
+    void saveBackupAsync(final int id, final boolean includeKeys, final String appSettingsJson) {
+        HTTP_POOL.execute(() -> {
+            byte[] payload;
+            try {
+                JSONObject req = new JSONObject();
+                req.put("include_keys", includeKeys);
+                if (appSettingsJson != null && !appSettingsJson.trim().isEmpty()) {
+                    req.put("settings", new JSONObject(appSettingsJson));
+                }
+                payload = req.toString().getBytes(StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                answerBackup(id, backupResult(false, null, null, 0, false, "Invalid settings payload"));
+                return;
+            }
+
+            try (LocalDashboard.Reply r = openBackupExport(payload)) {
+                if (r.status < 200 || r.status >= 300) {
+                    answerBackup(id, backupResult(false, null, null, 0, false, readBackupError(r)));
+                    return;
+                }
+                final String filename = sanitizeBackupFilename(r.header("content-disposition"));
+                if (Build.VERSION.SDK_INT >= 29) {
+                    android.content.ContentResolver cr = getContentResolver();
+                    android.content.ContentValues v = new android.content.ContentValues();
+                    v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, filename);
+                    v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/gzip");
+                    v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Hermux");
+                    v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+                    Uri uri = null;
+                    try {
+                        uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                        if (uri == null) throw new java.io.IOException("Couldn't create file in Downloads/Hermux");
+                        long written;
+                        try (OutputStream out = cr.openOutputStream(uri)) {
+                            if (out == null) throw new java.io.IOException("Couldn't open output stream");
+                            written = copyBackupStream(r, out, MAX_BACKUP_BYTES);
+                            out.flush();
+                        }
+                        if (written <= 0) throw new java.io.IOException("Empty backup archive");
+                        v.clear();
+                        v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+                        cr.update(uri, v, null, null);
+                        answerBackup(id, backupResult(true, filename, "Downloads/Hermux/" + filename, written, false, null));
+                    } catch (Exception e) {
+                        if (uri != null) {
+                            try { cr.delete(uri, null, null); } catch (Exception ignored) { }
+                        }
+                        answerBackup(id, backupResult(false, filename, null, 0, false,
+                                e.getMessage() != null ? e.getMessage() : "Couldn't save backup"));
+                    }
+                } else {
+                    java.io.File temp = new java.io.File(getCacheDir(), "backup-" + id + "-" + System.currentTimeMillis() + ".tar.gz");
+                    long written;
+                    try (OutputStream out = new java.io.FileOutputStream(temp)) {
+                        written = copyBackupStream(r, out, MAX_BACKUP_BYTES);
+                        out.flush();
+                        if (written <= 0) throw new java.io.IOException("Empty backup archive");
+                    } catch (Exception e) {
+                        temp.delete();
+                        answerBackup(id, backupResult(false, filename, null, 0, false,
+                                e.getMessage() != null ? e.getMessage() : "Couldn't save backup"));
+                        return;
+                    }
+                    PendingBackup prev;
+                    final PendingBackup next = new PendingBackup(id, temp, filename, written);
+                    synchronized (backupLock) {
+                        prev = pendingBackup;
+                        pendingBackup = next;
+                    }
+                    if (prev != null) {
+                        prev.tempFile.delete();
+                        answerBackup(prev.id, backupResult(false, prev.filename, null, 0, true, null));
+                    }
+                    runOnUiThread(() -> {
+                        try {
+                            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                    .addCategory(Intent.CATEGORY_OPENABLE)
+                                    .setType("application/gzip")
+                                    .putExtra(Intent.EXTRA_TITLE, filename);
+                            startActivityForResult(i, REQ_BACKUP_SAVE);
+                        } catch (Exception e) {
+                            PendingBackup dropped = null;
+                            synchronized (backupLock) {
+                                if (pendingBackup == next) {
+                                    dropped = pendingBackup;
+                                    pendingBackup = null;
+                                }
+                            }
+                            if (dropped != null) dropped.tempFile.delete();
+                            answerBackup(id, backupResult(false, filename, null, 0, false, "Couldn't open file saver"));
+                        }
+                    });
+                }
+            } catch (Exception e) {
+                answerBackup(id, backupResult(false, null, null, 0, false,
+                        e.getMessage() != null ? e.getMessage() : "Couldn't export backup"));
+            }
+        });
+    }
+
+    private void finishBackupSaf(int result, Intent data) {
+        final PendingBackup p;
+        synchronized (backupLock) {
+            p = pendingBackup;
+            pendingBackup = null;
+        }
+        if (p == null) return;
+        final Uri target = result == RESULT_OK && data != null ? data.getData() : null;
+        if (target == null) {
+            p.tempFile.delete();
+            answerBackup(p.id, backupResult(false, p.filename, null, 0, true, null));
+            return;
+        }
+        HTTP_POOL.execute(() -> {
+            try (InputStream in = new java.io.FileInputStream(p.tempFile);
+                 OutputStream out = getContentResolver().openOutputStream(target)) {
+                if (out == null) throw new java.io.IOException("Couldn't open selected file");
+                byte[] buf = new byte[65536];
+                long written = 0;
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    written += n;
+                }
+                out.flush();
+                answerBackup(p.id, backupResult(true, p.filename, p.filename, written, false, null));
+            } catch (Exception e) {
+                answerBackup(p.id, backupResult(false, p.filename, null, 0, false,
+                        e.getMessage() != null ? e.getMessage() : "Couldn't save backup"));
+            } finally {
+                p.tempFile.delete();
+            }
+        });
+    }
+
     static WebResourceResponse plain(int code, String reason) {
         java.util.Map<String, String> h = new java.util.HashMap<>();
         h.put("Cache-Control", "no-store");
@@ -2262,6 +2586,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int req, int result, Intent data) {
+        if (req == REQ_BACKUP_SAVE) {
+            finishBackupSaf(result, data);
+            return;
+        }
         if (req == REQ_STT_FILES) {
             java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
             if (result == RESULT_OK && data != null) {
@@ -2339,6 +2667,12 @@ public class MainActivity extends Activity {
         }
         voice.destroy();
         stt.destroy();
+        synchronized (backupLock) {
+            if (pendingBackup != null) {
+                pendingBackup.tempFile.delete();
+                pendingBackup = null;
+            }
+        }
         super.onDestroy();
     }
 
@@ -3205,6 +3539,13 @@ public class MainActivity extends Activity {
         public void shareImage(String key, int id, String name, String path, String b64) {
             if (!ok(key)) return;
             imageJob(id, () -> shareImageNow(name, path, b64));
+        }
+
+        /** Stream a .tar.gz backup from the local dashboard to Downloads/Hermux (API 29+) or SAF picker (API 26–28); answers window.__hmBackup(id, json). */
+        @JavascriptInterface
+        public void saveBackup(String key, final int id, final boolean includeKeys, final String appSettingsJson) {
+            if (!ok(key)) return;
+            saveBackupAsync(id, includeKeys, appSettingsJson);
         }
 
         @JavascriptInterface

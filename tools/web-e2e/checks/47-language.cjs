@@ -70,6 +70,15 @@ module.exports = async t => {
   check(arState.title === 'المظهر', `Settings Appearance header translates to Arabic (${arState.title})`)
   check(!arState.overflow, 'Settings screen has zero horizontal overflow in RTL (Default theme)')
 
+  // Verify Appearance page translates animations, model bar, and text size footers to Arabic
+  const appearanceArText = await page.locator('.screen-body').innerText()
+  check(
+    !appearanceArText.includes('Phone default follows') &&
+      !appearanceArText.includes('Things move with springs') &&
+      !appearanceArText.includes('Tap or drag the handle'),
+    'Appearance page translates text size footer, animations, and model bar copy to Arabic'
+  )
+
   // Switch to Light theme while in Arabic RTL and verify zero horizontal overflow too
   await page.locator('.theme-card', { hasText: 'فاتح' }).click()
   const arLightOverflow = await page.evaluate(() => ({
@@ -83,7 +92,13 @@ module.exports = async t => {
   const mirrored = await mirroredRes.json()
   check(mirrored?.settings?.['hm.lang'] === 'ar', `PUT /app-settings mirrors hm.lang=ar (${mirrored?.settings?.['hm.lang']})`)
 
-  // Navigate back to chat and verify composer translates and has zero RTL horizontal overflow (Light theme)
+  // Navigate back to Settings hub and verify About & help translates Report a problem to Arabic
+  await page.locator('.screen .back-btn').click()
+  await page.locator('.screen .topbar .title', { hasText: 'الإعدادات' }).waitFor({ state: 'visible', timeout: 5000 })
+  await page.locator('.set-row', { hasText: 'حول ومساعدة' }).first().click()
+  await page.locator('.screen .topbar .title', { hasText: 'حول ومساعدة' }).waitFor({ state: 'visible', timeout: 5000 })
+  const aboutArText = await page.locator('.screen-body').innerText()
+  check(aboutArText.includes('الإبلاغ عن مشكلة'), 'Settings About & help translates "Report a problem" to Arabic')
   await page.locator('.screen .back-btn').click()
   await page.locator('.screen .topbar .title', { hasText: 'الإعدادات' }).waitFor({ state: 'visible', timeout: 5000 })
   await page.locator('.screen .back-btn').click()
@@ -91,6 +106,22 @@ module.exports = async t => {
   check(arPlaceholder === 'راسل Hermux', `chat composer placeholder translates to Arabic (${arPlaceholder})`)
   const chatLightRtlOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
   check(!chatLightRtlOverflow, 'chat screen has zero horizontal overflow in RTL (Light theme)')
+
+  // Verify RTL & bidi polish: starter prompt chips dir="auto", side panel bot name dir="auto", model picker alignment
+  const suggestionDir = await page.locator('.suggestion').first().getAttribute('dir')
+  check(suggestionDir === 'auto', `starter prompt chips use dir="auto" in RTL (${suggestionDir})`)
+
+  await page.locator('.topbar .menu-btn').click()
+  await page.locator('.drawer.open .bot-btn-name').waitFor({ state: 'visible', timeout: 5000 })
+  const botNameDir = await page.locator('.drawer .bot-btn-name').getAttribute('dir')
+  check(botNameDir === 'auto', `side panel bot name uses dir="auto" (${botNameDir})`)
+  await page.locator('.drawer-backdrop').click({ position: { x: 10, y: 400 } })
+
+  await page.locator('.model-chip').first().click()
+  await page.locator('.sheet .model-pick').first().waitFor({ state: 'visible', timeout: 5000 })
+  const modelAlign = await page.locator('.sheet .model-pick').first().evaluate(el => getComputedStyle(el).textAlign)
+  check(modelAlign === 'right', `model picker rows align right in RTL (${modelAlign})`)
+  await page.locator('.sheet-backdrop').click({ position: { x: 10, y: 10 } })
 
   // 3. Reload page and verify Arabic + RTL persist
   await page.reload({ waitUntil: 'domcontentloaded' })

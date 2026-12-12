@@ -1032,7 +1032,7 @@ textarea {
   max-width: 420px;
 }
 .suggestion {
-  text-align: left;
+  text-align: start;
   padding: 11px 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -4321,6 +4321,9 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
 [dir='rtl'] .theme-card,
 [dir='rtl'] .title-btn,
 [dir='rtl'] .profile-switch,
+[dir='rtl'] .session-row,
+[dir='rtl'] .model-pick,
+[dir='rtl'] .model-more-btn,
 [dir='rtl'] .menu-item,
 [dir='rtl'] .menu-item .mi-text,
 [dir='rtl'] .dialog-list,

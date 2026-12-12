@@ -575,7 +575,8 @@ const server = http.createServer((req, res) => {
         has_keys: true,
         has_app_settings: true,
         skipped: 1,
-        size_bytes: rawBody.length
+        size_bytes: rawBody.length,
+        unpacked_bytes: 12345
       })
     }
     if (p === '/api/plugins/hermes-mobile/backup/import' && req.method === 'POST') {

@@ -2,7 +2,7 @@
 // (zero nested backdrop-filter inside .sheet, glass-on and glass-off solid fallback),
 // off-by-default key toggle, cancel & confirm restore dialog, apply restored app_settings without hm.yolo.v1.
 const zlib = require('zlib')
-const { WEB, check, mock, calls, settingsPage } = require('../lib.cjs')
+const { WEB, MOCK, check, mock, calls, settingsPage, nativeShell } = require('../lib.cjs')
 
 module.exports = async t => {
   const { browser } = t
@@ -52,9 +52,12 @@ module.exports = async t => {
   await page.getByRole('button', { name: 'Clear search' }).click().catch(() => {})
   await settingsPage(page, 'About & help')
 
-  // 2. Open Backup & restore sheet
+  // 2. Open Backup & restore sheet (naturally sized, not tall)
   await page.locator('.set-row', { hasText: 'Backup & restore' }).first().click()
-  await page.locator('.sheet', { hasText: 'Backup & restore' }).waitFor({ state: 'visible', timeout: 5000 })
+  const backupSheet = page.locator('.sheet', { hasText: 'Backup & restore' })
+  await backupSheet.waitFor({ state: 'visible', timeout: 5000 })
+  const isTall = await backupSheet.evaluate(el => el.classList.contains('tall'))
+  check(!isTall, 'Backup & restore sheet uses natural height (no .tall empty gap)')
 
   // 3. Click Save backup with default include_keys=false
   const exportRes = page.waitForResponse(
@@ -96,6 +99,7 @@ module.exports = async t => {
   await previewCard.waitFor({ state: 'visible', timeout: 5000 })
   const previewText = await previewCard.innerText()
   check(previewText.includes('14 files ready to restore'), 'preview shows file count')
+  check(previewText.includes('Unpacked size: 12.1 KB'), 'preview clarifies unpacked size')
   check(previewText.includes('Chats database included'), 'preview shows chats database')
   check(previewText.includes('3 memory files'), 'preview shows memories count')
   check(previewText.includes('2 skill files'), 'preview shows skills count')
@@ -178,4 +182,64 @@ module.exports = async t => {
   check(pageErrors.length === 0, `zero page errors (${pageErrors.join('; ')})`)
 
   await ctx.close()
+
+  // 7. Native Android shell saveBackup bridge (success with Downloads/Hermux location, cancel quietly, failure error)
+  const nativeCtx = await browser.newContext({ viewport: { width: 375, height: 812 } })
+  const nativePage = await nativeCtx.newPage()
+  const nativeErrors = []
+  nativePage.on('pageerror', err => nativeErrors.push(String(err)))
+  await nativePage.addInitScript(base => {
+    window.__hmMockBase = base
+    localStorage.setItem('hm.connectedOnce', '1')
+    localStorage.setItem('hm.welcomeDone', '1')
+    localStorage.setItem('hm.setupFlowDone', '1')
+    localStorage.setItem('hm.theme', 'oled')
+  }, MOCK)
+  await nativePage.addInitScript(nativeShell)
+  await nativePage.goto(WEB, { waitUntil: 'domcontentloaded' })
+  await nativePage.waitForSelector('.composer textarea', { timeout: 10_000 })
+
+  await nativePage.getByRole('button', { name: /^Sessions/ }).click()
+  await nativePage.getByRole('button', { name: 'Settings', exact: true }).click()
+  await settingsPage(nativePage, 'About & help')
+  await nativePage.locator('.set-row', { hasText: 'Backup & restore' }).first().click()
+  await nativePage.locator('.sheet', { hasText: 'Backup & restore' }).waitFor({ state: 'visible', timeout: 5000 })
+
+  // 7a. Native save success -> toasts Downloads/Hermux location
+  await nativePage.getByRole('button', { name: 'Save backup' }).click()
+  const nativeSavedToast = await nativePage
+    .locator('.toast', { hasText: 'Backup saved to Downloads/Hermux/' })
+    .waitFor({ state: 'visible', timeout: 5000 })
+    .then(() => true)
+    .catch(() => false)
+  check(nativeSavedToast, 'native Android saveBackup shows "Backup saved to Downloads/Hermux/..." toast')
+
+  const nativeLog = await nativePage.evaluate(() => window.__backupLog || [])
+  check(nativeLog.length === 1 && nativeLog[0].includeKeys === false, 'native saveBackup invoked with includeKeys=false')
+
+  // 7b. Native save cancelled -> no success or error toast
+  await nativePage.evaluate(() => {
+    document.querySelectorAll('.toast').forEach(el => el.remove())
+    window.__backupResult = { ok: false, cancelled: true }
+  })
+  await nativePage.getByRole('button', { name: 'Save backup' }).click()
+  await nativePage.waitForFunction(() => (window.__backupLog || []).length === 2, null, { timeout: 5000 })
+  await nativePage.locator('.backup-action-row .btn.primary:not([disabled])', { hasText: 'Save backup' }).waitFor({ state: 'visible', timeout: 5000 })
+  const toastAfterCancel = await nativePage.locator('.toast').count()
+  check(toastAfterCancel === 0, 'cancelled native saveBackup stays quiet with no false toast')
+
+  // 7c. Native save error -> shows error toast
+  await nativePage.evaluate(() => {
+    window.__backupResult = { ok: false, error: 'Disk full' }
+  })
+  await nativePage.getByRole('button', { name: 'Save backup' }).click()
+  const nativeErrToast = await nativePage
+    .locator('.toast', { hasText: 'Disk full' })
+    .waitFor({ state: 'visible', timeout: 5000 })
+    .then(() => true)
+    .catch(() => false)
+  check(nativeErrToast, 'failed native saveBackup surfaces error toast')
+  check(nativeErrors.length === 0, `zero page errors in native backup check (${nativeErrors.join('; ')})`)
+
+  await nativeCtx.close()
 }

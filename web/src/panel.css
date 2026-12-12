@@ -187,12 +187,13 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: 8px;
   background: var(--p-group);
   border-top: 1px solid var(--p-edge);
 }
 .drawer-bar .icon-btn {
+  flex: none;
   width: 44px;
   height: 44px;
 }
@@ -202,7 +203,7 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
   min-height: 44px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 0 4px;
   border-radius: 14px;
   text-align: left;
@@ -212,6 +213,7 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
   background: var(--p-group);
 }
 .bot-btn-name {
+  display: block;
   min-width: 0;
   flex: 1;
   font-weight: 600;
@@ -332,7 +334,8 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
   transform: none;
 }
 [dir='rtl'] .panel-row,
-[dir='rtl'] .bot-btn {
+[dir='rtl'] .bot-btn,
+[dir='rtl'] .bot-btn-name {
   text-align: right;
 }
 [dir='rtl'] .panel-row-value {

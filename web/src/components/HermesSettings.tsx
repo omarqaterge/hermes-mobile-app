@@ -15,6 +15,7 @@ import { Row, Section, Toggle, ToggleRow } from './ui'
 import { Icon } from './icons'
 import { DynamicUIRow, useDynamicUI } from './DynamicUI'
 import { toastNewChats } from '../newchats'
+import { useLang } from '../i18n'
 
 let defaultsCache: Record<string, unknown> | null = null
 let zonesCache: string[] | null = null
@@ -108,10 +109,11 @@ export function HermesSettingsPage({ scope, setScope, openMemory, openAdvanced }
 /** Replies, with the Dynamic UI switch first. The switch's state lives here, so its answer redraws this section only,
  * not the whole page. The section shows once the switch or the bot's Replies options are known. */
 function RepliesSection({ footer, children }: { footer?: string; children?: ReactNode[] }) {
+  const { t } = useLang()
   const dynamic = useDynamicUI()
   if (!dynamic && !children?.length) return null
   return (
-    <Section title="Replies" footer={footer}>
+    <Section title={t('settings.section.replies')} footer={footer}>
       {dynamic && <DynamicUIRow state={dynamic} />}
       {children}
     </Section>
