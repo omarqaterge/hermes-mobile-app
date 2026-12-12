@@ -2115,6 +2115,26 @@ _LINKS_PROMPT = (
 
 
 RISH_BIN = Path("/data/data/com.termux/files/home/bin/rish")  # Shizuku's shell wrapper, if the user set it up
+RISH_USR_BIN = Path("/data/data/com.termux/files/usr/bin/rish")  # Shizuku's "export to Termux" ($PREFIX/bin/rish)
+
+
+def find_rish():
+    """First existing Termux rish wrapper (~/bin/rish first, $PREFIX/bin/rish second), or None."""
+    import sys
+
+    pa = sys.modules.get("hm_phone_app")
+    pref = getattr(pa, "_preferred_rish", None) if pa is not None else None
+    cands = [p for p in (RISH_BIN, RISH_USR_BIN) if p is not None]
+    if pref is not None and any(str(pref) == str(p) for p in cands):
+        cands = [pref] + [p for p in cands if str(p) != str(pref)]
+    for p in cands:
+        try:
+            if p.exists():
+                return p
+        except OSError:
+            continue
+    return None
+
 
 _PHONE_PROMPT = (
     "You run ON the user's phone (Termux, inside a Debian container), so questions about the phone itself (battery, "
@@ -2124,14 +2144,15 @@ _PHONE_PROMPT = (
     "is in your skill list, load it before you try anything else."
 )
 
-_PHONE_RISH = (
+_PHONE_RISH_TMPL = (
     " For system-level access (dumpsys, logcat, screencap, uiautomator, input, am, pm) run the command through "
-    f"`{RISH_BIN} -c \"<command>\"`; it runs as the shell user via Shizuku. If it says the server isn't running, say "
+    "`{rish} -c \"<command>\"`; it runs as the shell user via Shizuku. If it says the server isn't running, say "
     "so and ask the user to start Shizuku, rather than guessing another route. Lines from rish itself like 'getprop: "
     "inaccessible or not found' are harmless here (the container has no getprop): the command still ran. To DO "
     "something in an app (add a note, look something up, fill a form), use the phone_app tool: it works on a hidden screen so the user keeps their own; "
     "only start apps on the real screen (`am start`) when the user wants to see them."
 )
+_PHONE_RISH = _PHONE_RISH_TMPL.format(rish=RISH_BIN)
 
 
 def _phone_prompt(info) -> str:
@@ -2139,7 +2160,8 @@ def _phone_prompt(info) -> str:
     try:
         if str(info.get("platform", "")) not in ("mobile", "tui"):
             return ""
-        return _PHONE_PROMPT + (_PHONE_RISH if RISH_BIN.exists() else "")
+        rish = find_rish()
+        return _PHONE_PROMPT + (_PHONE_RISH_TMPL.format(rish=rish) if rish else "")
     except Exception:
         return ""
 

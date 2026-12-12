@@ -592,6 +592,7 @@ export const zh: Messages = {
   'setup.row.shizuku.helpDenied': 'Shizuku 尚未授权 Termux。请打开 Shizuku → 应用管理并开启 Termux。',
   'setup.row.shizuku.helpBlocked': 'Shizuku 未响应 Termux。请将 Shizuku 和 Termux 的电池都设为“无限制”（应用信息 → 电池）。',
   'setup.row.shizuku.helpMissingShell': '尚未为 Hermux 配置 Shizuku Shell。请在 Termux 中重新运行安装程序。',
+  'setup.row.shizuku.helpError': 'Hermux 无法运行 Shizuku Shell（rish）。请在 Shizuku 中重新导出 rish（并将 rish_shizuku.dex 设为只读），或在 Termux 中重新运行安装程序。',
   'setup.row.shizuku.helpRunningPending': 'Shizuku 正在运行，但 Termux 尚无法使用它。如果 Shizuku 弹出授权提示，请点击“始终允许”；若无提示，请打开 Shizuku → 应用管理并开启 Termux。',
   'setup.row.shizuku.helpNotRunning': 'Shizuku 未在运行。请打开并启动它。未 Root：{wireless}（配对一次）。已 Root：{start}。下方“Shizuku 自动启动”完成后，手机重启并在 Wi-Fi 下 Hermux 会自动重新启动它。',
   'setup.row.shizuku.helpOldAndroid': '在 Android 10 及更早版本上，每次重启后都需要通过电脑重新启动 Shizuku。',

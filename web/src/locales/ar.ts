@@ -592,6 +592,7 @@ export const ar: Messages = {
   'setup.row.shizuku.helpDenied': 'لم يسمح Shizuku لـ Termux بعد. افتح Shizuku → إدارة التطبيقات وفعّل Termux.',
   'setup.row.shizuku.helpBlocked': 'لا يستجيب Shizuku لتطبيق Termux. اضبط البطارية على «غير مقيّدة» لكل من Shizuku وTermux (معلومات التطبيق → البطارية).',
   'setup.row.shizuku.helpMissingShell': 'لم يُعدّ طرفية Shizuku لـ Hermux بعد. شغّل المثبّت في Termux مجدداً.',
+  'setup.row.shizuku.helpError': 'تعذّر على Hermux تشغيل طرفية Shizuku (rish). أعد تصدير rish من Shizuku (واجعل rish_shizuku.dex للقراءة فقط) أو شغّل المثبّت في Termux مجدداً.',
   'setup.row.shizuku.helpRunningPending': 'Shizuku قيد التشغيل، لكن Termux لا يستطيع استخدامه بعد. إذا سألك Shizuku إن كان يُسمح لـ Termux باستخدامه فاضغط السماح دائماً. وإذا لم يظهر سؤال، افتح Shizuku → إدارة التطبيقات وفعّل Termux.',
   'setup.row.shizuku.helpNotRunning': 'Shizuku ليس قيد التشغيل. افتحه وشغّله. بدون Root: {wireless} (إقران مرة واحدة). مع Root: {start}. بمجرد أن يصبح «يعمل Shizuku تلقائياً» أدناه مكتملاً، يعيد Hermux تشغيله بعد إعادة التشغيل على Wi-Fi.',
   'setup.row.shizuku.helpOldAndroid': 'في Android 10 والأقدم يجب تشغيل Shizuku من الحاسوب بعد كل إعادة تشغيل.',
