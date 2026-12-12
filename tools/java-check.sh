@@ -72,3 +72,6 @@ echo "java-check: phone data chats test $(tail -1 "$OUT/pdchats.txt")"
 # The update notification's scheduling and decision rules (UpdateNoticePlan.java) on a plain JDK.
 ../tools/test_update_notice.sh > "$OUT/updatenotice.txt" 2>&1 || { grep -v '^PASS' "$OUT/updatenotice.txt"; echo "java-check: update notice test FAILED"; exit 1; }
 echo "java-check: update notice test $(tail -1 "$OUT/updatenotice.txt")"
+# The confirmed live sessions of "Confirm approvals with fingerprint" (ApprovalLock.java), with the jar checked above.
+ANDROID_ALL_JAR="$JAR" ../tools/test_approval_lock.sh > "$OUT/approvallock.txt" 2>&1 || { grep -v '^PASS' "$OUT/approvallock.txt"; echo "java-check: approval lock test FAILED"; exit 1; }
+echo "java-check: approval lock test $(tail -1 "$OUT/approvallock.txt")"
