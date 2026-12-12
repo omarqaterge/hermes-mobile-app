@@ -3366,6 +3366,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   color: var(--dim);
   font-size: 0.86rem;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .setup-help code {
   font-family: var(--mono);
@@ -3759,6 +3760,24 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 .lib-viewer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
 /* ── First-run setup flow (Setup.tsx SetupFlow) ── */
+.setup-lang-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.setup-lang-btn svg { flex: none; color: var(--dim); }
+.setup-lang-btn:active { background: var(--press); }
 .setup-hero.wait { border-color: var(--border); }
 .setup-mark.info { color: var(--dim); border: 1.5px solid var(--border); font-style: italic; }
 .flow-wait { display: flex; align-items: center; gap: 8px; margin: 24px 16px; }
@@ -4357,6 +4376,32 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
 [dir='rtl'] .backup-preview-list {
   padding-left: 0;
   padding-right: 18px;
+}
+[dir='rtl'] .flow-done-mark {
+  margin-right: 0;
+  margin-left: 4px;
+}
+[dir='rtl'] .flow-steps {
+  padding-left: 0;
+  padding-right: 20px;
+}
+[dir='rtl'] .install-time {
+  margin-left: 0;
+  margin-right: auto;
+}
+[dir='rtl'] .install-total {
+  text-align: left;
+}
+[dir='rtl'] .install-todo {
+  padding-left: 0;
+  padding-right: 18px;
+}
+[dir='rtl'] .app-own-link {
+  text-align: right;
+}
+[dir='rtl'] .flow-nav-chev {
+  display: inline-block;
+  transform: scaleX(-1);
 }
 @media (min-width: 840px) {
   html[dir='rtl']:not([data-side='hidden']) .app {

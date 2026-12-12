@@ -25,6 +25,7 @@ import { modelsChanged } from '../modelcache'
 import { toastNewChats } from '../newchats'
 import { clearProviderUsageCache, findProviderUsage, type ProviderUsageEntry } from '../provider-usage'
 import { InlineProviderUsage, ProviderUsageCard, useProviderUsage } from './ProviderUsage'
+import { t as tr, useLang } from '../i18n'
 
 const loadCatalog = async (profile: string) => {
   const p = qs({ profile })
@@ -69,6 +70,7 @@ export function ProviderList(props: ListProps) {
 
 /** The list over a catalog the caller loaded (Settings → Models shares it with its empty state). */
 export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all', needsModel }: ListProps & { cat: Catalog }) {
+  const { t } = useLang()
   const { data, error, loading, reload } = cat
   const [q, setQ] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
@@ -102,10 +104,10 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
         .then(list => {
           const e = list.find(x => x.id === 'anthropic')
           if (e?.connected) {
-            toast('Signed in to Claude')
+            toast(tr('providers.claudeSignedIn'))
             afterSignIn()
             connectedNow(e.slugs)
-          } else toast('Claude is not signed in. If Termux showed an error, try again.', 'error', 6000)
+          } else toast(tr('providers.claudeNotSignedIn'), 'error', 6000)
         })
         .catch(() => {})
         .finally(changed)
@@ -165,12 +167,12 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
   const search = (
     <label className="set-search">
       <span aria-hidden="true"><Icon n="search" /></span>
-      <input placeholder="Search providers (e.g. deepseek, groq)" value={q} onChange={e => setQ(e.target.value)} />
+      <input placeholder={t('providers.searchPlaceholder')} value={q} onChange={e => setQ(e.target.value)} />
     </label>
   )
   const own = data && (
-    <Section title="Your own server" footer="Any OpenAI-compatible API: vLLM, llama.cpp, LocalAI, a company gateway…">
-      <Row icon="plus" tone="gold" title="Add an OpenAI-compatible endpoint" sub="Its address, and a key if it needs one" chevron onClick={ownServer} />
+    <Section title={t('providers.ownServer')} footer={t('providers.ownServerFooter')}>
+      <Row icon="plus" tone="gold" title={t('providers.addEndpoint')} sub={t('providers.addEndpointSub')} chevron onClick={ownServer} />
     </Section>
   )
 
@@ -191,42 +193,42 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
             <>
               {hasAnyQuota && (
                 <div className="usage-list-bar">
-                  <button className="usage-refresh-btn" aria-label="Refresh quota" onClick={usage.refresh} disabled={usage.refreshing}>
-                    {usage.refreshing ? 'Refreshing…' : 'Refresh quota'}
+                  <button className="usage-refresh-btn" aria-label={t('usage.refreshAria')} onClick={usage.refresh} disabled={usage.refreshing}>
+                    {usage.refreshing ? t('common.refreshing') : t('providers.refreshQuota')}
                   </button>
                 </div>
               )}
-              <Section title="Connected">{connected.map(e => row(e))}</Section>
+              <Section title={t('providers.connected')}>{connected.map(e => row(e))}</Section>
             </>
           )}
         </>
       ) : part === 'add' ? (
         <>
           {search}
-          <Status loading={loading} error={error} empty={!loading && !error && !popular.length && !rest.length} emptyText="No provider matches. Try your own server below." onRetry={reload} />
-          {addSignIn.length > 0 && <Section title="Sign in with an account you have" footer="Use a subscription you already pay for: no key needed.">{addSignIn.map(e => row(e, signInSub(e)))}</Section>}
-          {addPopular.length > 0 && <Section title="Use an API key">{addPopular.map(e => row(e))}</Section>}
-          {addRest.length > 0 && <Section title={q.trim() ? 'More' : `All providers · ${addRest.length}`}>{addRest.map(e => row(e))}</Section>}
+          <Status loading={loading} error={error} empty={!loading && !error && !popular.length && !rest.length} emptyText={t('providers.empty')} onRetry={reload} />
+          {addSignIn.length > 0 && <Section title={t('providers.signInSection')} footer={t('providers.signInFooter')}>{addSignIn.map(e => row(e, signInSub(e)))}</Section>}
+          {addPopular.length > 0 && <Section title={t('providers.useApiKey')}>{addPopular.map(e => row(e))}</Section>}
+          {addRest.length > 0 && <Section title={q.trim() ? t('providers.more') : t('providers.allCount', { count: addRest.length })}>{addRest.map(e => row(e))}</Section>}
           {own}
         </>
       ) : (
         <>
           {search}
-          <Status loading={loading} error={error} empty={!loading && !error && !shown.length} emptyText="No provider matches. Try your own server below." onRetry={reload} />
+          <Status loading={loading} error={error} empty={!loading && !error && !shown.length} emptyText={t('providers.empty')} onRetry={reload} />
           {connected.length > 0 && (
             <>
               {hasAnyQuota && (
                 <div className="usage-list-bar">
-                  <button className="usage-refresh-btn" aria-label="Refresh quota" onClick={usage.refresh} disabled={usage.refreshing}>
-                    {usage.refreshing ? 'Refreshing…' : 'Refresh quota'}
+                  <button className="usage-refresh-btn" aria-label={t('usage.refreshAria')} onClick={usage.refresh} disabled={usage.refreshing}>
+                    {usage.refreshing ? t('common.refreshing') : t('providers.refreshQuota')}
                   </button>
                 </div>
               )}
-              <Section title={`Connected · ${connected.length}`}>{connected.map(e => row(e))}</Section>
+              <Section title={t('providers.connectedCount', { count: connected.length })}>{connected.map(e => row(e))}</Section>
             </>
           )}
-          {popular.length > 0 && <Section title="Popular">{popular.map(e => row(e))}</Section>}
-          {rest.length > 0 && <Section title={q.trim() ? 'More' : `All providers · ${rest.length}`}>{rest.map(e => row(e))}</Section>}
+          {popular.length > 0 && <Section title={t('providers.popular')}>{popular.map(e => row(e))}</Section>}
+          {rest.length > 0 && <Section title={q.trim() ? t('providers.more') : t('providers.allCount', { count: rest.length })}>{rest.map(e => row(e))}</Section>}
           {own}
         </>
       )}
@@ -264,13 +266,13 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
       {auto && (
         <ModelPicker
           profile={profile}
-          target="new chats"
+          target={t('welcome.newChats')}
           refresh
           only={auto}
           onClose={() => setAuto(null)}
           onPick={async (provider, model, effort) => {
             await setProfileModel(profile, provider, model, effort)
-            toastNewChats(`New chats use ${model}`)
+            toastNewChats(t('welcome.newChatsUse', { model }))
             onPicked?.()
           }}
         />

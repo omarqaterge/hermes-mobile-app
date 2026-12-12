@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { api } from '../api'
 import {
   canProbeNow, copySetupCommand, copyText, haptic, installHelperApp, openExternal, isNative, onSetupEvent, probeTermux, setupFix, setupProgress, setupState,
@@ -13,12 +13,41 @@ import {
   type ProbeRaw, type Progress, type Remote, type StepId, type StepState
 } from '../setupflow'
 import { WelcomeBody, markWelcomeDone, welcomeDone } from './Connect'
-import { ScreenShell } from './Screens'
+import { ScreenShell, Sheet } from './Screens'
 import { Spinner } from './Spinner'
 import { formatDuration } from '../text'
 import { ReportLink } from './Report'
 import { runPluginUpdate } from '../plugin-sync'
 import { Icon } from './icons'
+import { LANG_OPTIONS, langNativeName, resolveLang, setLang, t as tr, useLang, type LangChoice, type MessageKey } from '../i18n'
+
+/** Interpolates React elements into `{name}` tokens of a translated string. */
+function renderRich(template: string, nodes: Record<string, ReactNode>): ReactNode {
+  const parts = template.split(/(\{\w+\})/g)
+  if (parts.length === 1) return template
+  return parts.map((part, i) => {
+    const m = /^\{(\w+)\}$/.exec(part)
+    if (m && m[1] in nodes) return <Fragment key={i}>{nodes[m[1]]}</Fragment>
+    return part
+  })
+}
+
+const HELPER_WHAT_KEY: Record<HelperApp, MessageKey> = {
+  termux: 'setup.helper.termux',
+  'termux-api': 'setup.helper.termuxApi',
+  'termux-boot': 'setup.helper.termuxBoot',
+  shizuku: 'setup.helper.shizuku'
+}
+
+const INSTALL_STEP_KEY: Record<string, MessageKey> = {
+  packages: 'setup.installStep.packages',
+  access: 'setup.installStep.access',
+  android: 'setup.installStep.android',
+  debian: 'setup.installStep.debian',
+  hermes: 'setup.installStep.hermes',
+  plugin: 'setup.installStep.plugin',
+  start: 'setup.installStep.start'
+}
 
 // Setup check (drawer → Settings, the status sheet, the offline banner) and the first-run SetupFlow. Both draw the same
 // rows from setupSteps() (setupflow.ts): the check lists every row with a ✓ or ✗ and a button that fixes it or opens
@@ -65,7 +94,7 @@ export async function modelConnected(): Promise<boolean | null> {
 
 const copyInstall = () => {
   void copyText(INSTALL)
-  toast('Installer command copied: paste it in Termux')
+  toast(tr('setup.toast.installerCopied'))
 }
 
 // ── App-first setup: the helper apps, installed one after another by the shell ──
@@ -124,7 +153,7 @@ function installNext() {
   if (!next) return
   // Retry while its prompt is still open: the shell shows that prompt again, no new download.
   setAppStatus(next, { state: inFlight === next ? 'installing' : 'downloading', pct: inFlight === next ? 100 : 0, msg: '' })
-  if (!installHelperApp(next)) setAppStatus(next, { state: 'error', pct: 0, msg: 'This app build can’t install apps.' })
+  if (!installHelperApp(next)) setAppStatus(next, { state: 'error', pct: 0, msg: tr('setup.install.cannotInstall') })
 }
 /** Install these apps (missing ones only, in the fixed order: Termux first). One system "Install" dialog each. Retry of one
  *  app puts it first and keeps the rest of the queue behind it. */
@@ -144,7 +173,7 @@ function syncInstalls() {
     if (a.state === 'idle' || a.state === 'done' || a.state === 'permission') continue
     if (h.has(n)) setAppStatus(h.id, IDLE) // installed: ticked
     else if (known && n.installing !== h.id && a.state !== 'error') {
-      setAppStatus(h.id, { state: 'error', pct: 0, msg: 'Not installed: tap Retry.' })
+      setAppStatus(h.id, { state: 'error', pct: 0, msg: tr('setup.install.notInstalled') })
       stopped = true
     }
   }
@@ -203,10 +232,9 @@ function resumeReplace(n: NativeSetup | null) {
 }
 async function replaceTermux() {
   const ok = await confirmDialog({
-    title: 'Replace Termux?',
-    message:
-      'Your Termux didn’t come from F-Droid, so Termux:API and Termux:Boot can’t work with it. Android will ask you to uninstall it: everything inside Termux is deleted, including Hermux if it is installed there. Then Hermux installs Termux and the other missing apps from their makers, one after another.',
-    confirmLabel: 'Uninstall Termux',
+    title: tr('setup.replaceTermux.title'),
+    message: tr('setup.replaceTermux.msg'),
+    confirmLabel: tr('setup.replaceTermux.confirm'),
     icon: 'warning',
     danger: true
   })
@@ -243,8 +271,8 @@ const autostartConfirmed = () => {
 }
 
 const copyBootstrap = () => {
-  if (copySetupCommand()) toast('Copied. In Termux: long-press, Paste, then Enter')
-  else toast('This app build can’t make the installer command. Use the command from the README.', 'error')
+  if (copySetupCommand()) toast(tr('setup.toast.bootstrapCopied'))
+  else toast(tr('setup.toast.bootstrapUnavailable'), 'error')
 }
 
 interface Ctx {
@@ -253,10 +281,11 @@ interface Ctx {
   r: Remote | null
   enable: () => void
   autostartDone: () => void
+  t: typeof tr
 }
 
 /** The words and buttons of one row. */
-function describe(id: StepId, { n, conn, r, enable, autostartDone }: Ctx): Pick<Check, 'title' | 'help' | 'fix' | 'alt' | 'done'> {
+function describe(id: StepId, { n, conn, r, enable, autostartDone, t }: Ctx): Pick<Check, 'title' | 'help' | 'fix' | 'alt' | 'done'> {
   const online = conn === 'open'
   const p = online ? r?.phone ?? null : null
   const sh = p?.shizuku
@@ -264,158 +293,156 @@ function describe(id: StepId, { n, conn, r, enable, autostartDone }: Ctx): Pick<
     case 'apps': {
       const missing = n ? HELPERS.filter(h => !h.has(n)) : []
       return {
-        title: 'Termux, Termux:API, Termux:Boot and Shizuku are installed',
-        help: `The Hermux agent needs ${missing.length ? missing.map(h => h.name).join(', ') : 'these apps'}. Hermux downloads and installs them for you: tap Install on each of Android’s prompts.`,
-        fix: n && appsPlan(n).action !== 'none' ? { label: 'Install all', run: () => installAll(n) } : undefined
+        title: t('setup.row.apps.title'),
+        help: t('setup.row.apps.help', { apps: missing.length ? missing.map(h => h.name).join(', ') : t('setup.row.apps.theseApps') }),
+        fix: n && appsPlan(n).action !== 'none' ? { label: t('setup.apps.installAll'), run: () => installAll(n) } : undefined
       }
     }
     case 'shizuku-start':
       return {
-        title: 'Start Shizuku',
-        help: 'Hermux needs Shizuku: it gives Hermux the screen, taps and apps without root, and stops Android from killing the installer (“signal 9”). Also set Shizuku’s Battery to Unrestricted (app info → Battery), or Android may stop it.',
-        fix: { label: 'Open Shizuku', run: () => setupFix('open-shizuku') }
+        title: t('setup.row.shizukuStart.title'),
+        help: t('setup.row.shizukuStart.help'),
+        fix: { label: t('setup.btn.openShizuku'), run: () => setupFix('open-shizuku') }
       }
     case 'installer':
       return {
-        title: 'Hermux is installed in Termux',
-        help: 'Copy the command, open Termux, long-press, Paste, then Enter. It installs Debian and Hermux (about 15 minutes); keep Termux open.',
-        fix: { label: 'Copy the command', run: copyBootstrap },
-        alt: { label: 'Open Termux', run: () => setupFix('open-termux') }
+        title: t('setup.row.installer.title'),
+        help: t('setup.row.installer.help'),
+        fix: { label: t('setup.btn.copyCommand'), run: copyBootstrap },
+        alt: { label: t('setup.btn.openTermux'), run: () => setupFix('open-termux') }
       }
     case 'termux-boot':
       return {
-        title: 'Termux:Boot was opened once',
-        help: 'Android only starts Termux:Boot after a restart (and with it Hermux) once it has been opened. Open it once, then come back.',
-        fix: { label: 'Open Termux:Boot', run: () => setupFix('open-termux-boot') }
+        title: t('setup.row.termuxBoot.title'),
+        help: t('setup.row.termuxBoot.help'),
+        fix: { label: t('setup.btn.openTermuxBoot'), run: () => setupFix('open-termux-boot') }
       }
     case 'termux':
       return {
-        title: 'Termux is installed',
-        help: 'The Hermux agent runs inside Termux. Install it from F-Droid (the Play Store version is outdated), then follow the README.',
-        fix: { label: 'Get Termux', run: () => setupFix('get-termux') }
+        title: t('setup.row.termux.title'),
+        help: t('setup.row.termux.help'),
+        fix: { label: t('setup.btn.getTermux'), run: () => setupFix('get-termux') }
       }
     case 'run':
       return {
-        title: 'Hermux may start the agent',
-        help: 'Android asks once: “Run commands in Termux environment”. Allow it. If you denied it before, turn it on in the app’s permissions.',
-        fix: { label: 'Allow', run: () => setupFix('permissions') },
-        alt: { label: 'App settings', run: () => setupFix('app-settings') }
+        title: t('setup.row.run.title'),
+        help: t('setup.row.run.help'),
+        fix: { label: t('setup.btn.allow'), run: () => setupFix('permissions') },
+        alt: { label: t('setup.btn.appSettings'), run: () => setupFix('app-settings') }
       }
     case 'hermes':
       return {
-        title: 'Hermux is running',
+        title: t('setup.row.hermes.title'),
         help: (
           <>
-            The app starts Hermux through Termux. If it stays offline, Termux may not allow it yet: run the installer in Termux again
-            (it turns on <code>allow-external-apps</code>), then come back.
+            {renderRich(t('setup.row.hermes.help'), { code: <code>allow-external-apps</code> })}
             {n?.startError ? <span className="dim"> ({n.startError})</span> : null}
           </>
         ),
         fix: {
-          label: 'Start Hermux',
+          label: t('setup.btn.startHermux'),
           run: () => {
             setupFix('start')
             reconnectNow()
-            toast('Starting Hermux… the first start can take a minute')
+            toast(t('setup.toast.startingHermux'))
           }
         },
-        alt: { label: 'Copy installer', run: copyInstall }
+        alt: { label: t('setup.btn.copyInstaller'), run: copyInstall }
       }
     case 'plugin':
       return {
-        title: 'The Hermux plugin is installed',
-        help: 'Needed for the status chip, approvals from the notification, the canvas and media. Run the installer in Termux, then restart Hermux.',
-        fix: { label: 'Copy installer', run: copyInstall },
-        alt: { label: 'Open Termux', run: () => setupFix('open-termux') }
+        title: t('setup.row.plugin.title'),
+        help: t('setup.row.plugin.help'),
+        fix: { label: t('setup.btn.copyInstaller'), run: copyInstall },
+        alt: { label: t('setup.btn.openTermux'), run: () => setupFix('open-termux') }
       }
     case 'enabled':
       return {
-        title: `Plugin enabled for “${getState().profile}”`,
-        help: 'This profile doesn’t load the plugin yet. Enabling it applies to new chats.',
-        fix: { label: 'Enable', run: enable }
+        title: t('setup.row.enabled.title', { profile: getState().profile }),
+        help: t('setup.row.enabled.help'),
+        fix: { label: t('setup.btn.enable'), run: enable }
       }
     case 'model':
-      return { title: 'A model is connected', help: 'Hermux thinks with a model in the cloud. Sign in with a subscription or paste an API key.' }
+      return { title: t('setup.row.model.title'), help: t('setup.row.model.help') }
     case 'notif':
       return {
-        title: 'Notifications allowed',
-        help: 'Replies, questions and approvals arrive as notifications, and the status chip lives there.',
-        fix: { label: 'Allow', run: () => setupFix('permissions') },
-        alt: { label: 'Settings', run: () => setupFix('notifications') }
+        title: t('setup.row.notif.title'),
+        help: t('setup.row.notif.help'),
+        fix: { label: t('setup.btn.allow'), run: () => setupFix('permissions') },
+        alt: { label: t('settings.title'), run: () => setupFix('notifications') }
       }
     case 'bat-app':
       return {
-        title: 'Hermux may run in the background',
-        help: 'Without this Android stops the app’s notification service after a while.',
-        fix: { label: 'Allow', run: () => setupFix('battery-app') }
+        title: t('setup.row.batApp.title'),
+        help: t('setup.row.batApp.help'),
+        fix: { label: t('setup.btn.allow'), run: () => setupFix('battery-app') }
       }
     case 'bat-termux':
       return {
-        title: 'Termux may run in the background',
-        help: 'Hermux lives in Termux. Open Termux’s app info → Battery → Unrestricted.',
-        fix: { label: 'Open Termux settings', run: () => setupFix('battery-termux') }
+        title: t('setup.row.batTermux.title'),
+        help: t('setup.row.batTermux.help'),
+        fix: { label: t('setup.btn.openTermuxSettings'), run: () => setupFix('battery-termux') }
       }
     case 'bat-shizuku':
       return {
-        title: 'Shizuku may run in the background',
-        help: 'Without this Android can stop Shizuku, and Hermux loses the screen until you start Shizuku again. Open Shizuku’s app info → Battery → Unrestricted.',
-        fix: { label: 'Open Shizuku settings', run: () => setupFix('battery-shizuku') }
+        title: t('setup.row.batShizuku.title'),
+        help: t('setup.row.batShizuku.help'),
+        fix: { label: t('setup.btn.openShizukuSettings'), run: () => setupFix('battery-shizuku') }
       }
     case 'files':
       return {
-        title: 'Hermux can use your files',
-        help: 'Termux needs Android’s files permission, and Hermux only sees it after a restart. Tap Allow, then Restart Hermux.',
-        fix: { label: 'Allow', run: () => setupFix('storage') },
+        title: t('setup.row.files.title'),
+        help: t('setup.row.files.help'),
+        fix: { label: t('setup.btn.allow'), run: () => setupFix('storage') },
         alt: {
-          label: 'Restart Hermux',
+          label: t('header.restartHermux'),
           run: () => {
             setupFix('restart-hermes')
-            toast('Restarting Hermux… back in about half a minute')
+            toast(t('setup.toast.restartingHermux'))
           }
         }
       }
     case 'termux-api': {
       const apiMissing = n?.termuxApi === false
       return {
-        title: 'Hermux can use the phone’s features (Termux:API)',
-        help: apiMissing
-          ? 'Battery, location, clipboard, notifications and more go through the Termux:API app. Install it from F-Droid, like Termux.'
-          : 'Termux:API is installed but Hermux can’t reach it yet. Run the installer in Termux again: it adds the termux-* commands.',
-        fix: apiMissing ? { label: 'Get Termux:API', run: () => setupFix('get-termux-api') } : { label: 'Copy installer', run: copyInstall },
-        alt: apiMissing ? undefined : { label: 'Open Termux', run: () => setupFix('open-termux') }
+        title: t('setup.row.termuxApi.title'),
+        help: apiMissing ? t('setup.row.termuxApi.helpMissing') : t('setup.row.termuxApi.helpUnreachable'),
+        fix: apiMissing ? { label: t('setup.btn.getTermuxApi'), run: () => setupFix('get-termux-api') } : { label: t('setup.btn.copyInstaller'), run: copyInstall },
+        alt: apiMissing ? undefined : { label: t('setup.btn.openTermux'), run: () => setupFix('open-termux') }
       }
     }
     case 'shizuku': {
       const missing = n?.shizuku === false
       return {
-        title: 'Hermux can see and use the screen (Shizuku)',
+        title: t('setup.row.shizuku.title'),
         help: missing ? (
-          'Shizuku gives Hermux the screen, taps, apps and logs, without root. Install it, then come back.'
+          t('setup.row.shizuku.helpMissing')
         ) : sh === 'denied' ? (
-          'Shizuku hasn’t allowed Termux yet. Open Shizuku → Application management and turn on Termux.'
+          t('setup.row.shizuku.helpDenied')
         ) : sh === 'blocked' ? (
-          'Shizuku doesn’t answer Termux. Set Battery to Unrestricted for both Shizuku and Termux (app info → Battery).'
+          t('setup.row.shizuku.helpBlocked')
         ) : sh === 'missing' ? (
-          'Shizuku’s shell isn’t set up for Hermux yet. Run the installer in Termux again.'
+          t('setup.row.shizuku.helpMissingShell')
         ) : n?.shizukuRunning ? (
           // the app holds Shizuku's binder, but Termux's rish got no answer yet (often: Shizuku's prompt is still open)
-          'Shizuku is running, but Termux can’t use it yet. If Shizuku asks whether Termux may use it, tap Allow all the time. If nothing asks, open Shizuku → Application management and turn on Termux.'
+          t('setup.row.shizuku.helpRunningPending')
         ) : (
           <>
-            Shizuku isn’t running. Open it and start it. No root: <i>Start via Wireless debugging</i> (pair once).
-            Rooted: <i>Start</i>. Once “Shizuku starts by itself” below is done, Hermux starts it again after a
-            restart, on Wi-Fi.
-            {(n?.shizukuAuto?.sdk === false || (n?.sdk != null && n.sdk < 30)) && ' On Android 10 and older Shizuku has to be started from a computer after each restart.'}
+            {renderRich(t('setup.row.shizuku.helpNotRunning'), {
+              wireless: <i>{t('setup.term.startViaWireless')}</i>,
+              start: <i>{t('setup.term.start')}</i>
+            })}
+            {(n?.shizukuAuto?.sdk === false || (n?.sdk != null && n.sdk < 30)) && ` ${t('setup.row.shizuku.helpOldAndroid')}`}
           </>
         ),
         fix: missing
-          ? { label: 'Get Shizuku', run: () => setupFix('get-shizuku') }
+          ? { label: t('setup.btn.getShizuku'), run: () => setupFix('get-shizuku') }
           : sh === 'missing'
-            ? { label: 'Copy installer', run: copyInstall }
+            ? { label: t('setup.btn.copyInstaller'), run: copyInstall }
             : sh === 'blocked'
-              ? { label: 'Open Termux settings', run: () => setupFix('battery-termux') }
-              : { label: 'Open Shizuku', run: () => setupFix('open-shizuku') },
-        alt: sh === 'blocked' ? { label: 'Open Shizuku', run: () => setupFix('open-shizuku') } : undefined
+              ? { label: t('setup.btn.openTermuxSettings'), run: () => setupFix('battery-termux') }
+              : { label: t('setup.btn.openShizuku'), run: () => setupFix('open-shizuku') },
+        alt: sh === 'blocked' ? { label: t('setup.btn.openShizuku'), run: () => setupFix('open-shizuku') } : undefined
       }
     }
     case 'shizuku-auto': {
@@ -423,27 +450,44 @@ function describe(id: StepId, { n, conn, r, enable, autostartDone }: Ctx): Pick<
       const kind = a ? shizukuAutoKind(a) : 'ok'
       const trust = a?.last === 'untrusted-network'
       return {
-        title: 'Shizuku starts by itself',
+        title: t('setup.row.shizukuAuto.title'),
         help:
           kind === 'ok'
-            ? 'Hermux restarts Shizuku after a restart or a crash, as long as the phone is on Wi-Fi.'
+            ? t('setup.row.shizukuAuto.helpOk')
             : kind === 'installer'
-              ? 'Hermux needs one more permission to do this, which the installer gives it. Run the installer again in Termux.'
+              ? t('setup.row.shizukuAuto.helpInstaller')
               : (
                 <>
-                  After a restart Android stops Shizuku. Pair Termux with Wireless debugging once and Hermux starts
-                  Shizuku again by itself (Android 11+, on Wi-Fi). You do the taps yourself, as when you paired Shizuku.
+                  {t('setup.row.shizukuAuto.helpPairIntro')}
                   <ol className="setup-help flow-steps">
-                    <li>Tap <b>Start pairing</b>. Settings opens at <i>Wireless debugging</i> (on some phones at Developer options: tap <i>Wireless debugging</i>), and Hermux shows a <i>Pairing</i> notification.</li>
-                    <li>Turn Wireless debugging on if it is off, then tap <i>Pair device with pairing code</i>.</li>
-                    <li>Pull down the notifications, tap <b>Enter code</b> on Hermux’s notification and type the 6-digit code.</li>
-                    <li>When it says <i>Termux is paired</i>, come back here.</li>
+                    <li>
+                      {renderRich(t('setup.row.shizukuAuto.step1'), {
+                        startPairing: <b>{t('setup.btn.startPairing')}</b>,
+                        wireless: <i>{t('setup.term.wirelessDebugging')}</i>,
+                        pairing: <i>{t('setup.term.pairing')}</i>
+                      })}
+                    </li>
+                    <li>
+                      {renderRich(t('setup.row.shizukuAuto.step2'), {
+                        pairCode: <i>{t('setup.term.pairCode')}</i>
+                      })}
+                    </li>
+                    <li>
+                      {renderRich(t('setup.row.shizukuAuto.step3'), {
+                        enterCode: <b>{t('setup.term.enterCode')}</b>
+                      })}
+                    </li>
+                    <li>
+                      {renderRich(t('setup.row.shizukuAuto.step4'), {
+                        paired: <i>{t('setup.term.termuxPaired')}</i>
+                      })}
+                    </li>
                   </ol>
-                  {trust && 'Android asks “Allow wireless debugging on this network?”: tap Allow (tick Always allow on this network).'}
+                  {trust && t('setup.row.shizukuAuto.trustHint')}
                 </>
               ),
-        fix: kind === 'installer' ? { label: 'Copy installer', run: copyInstall } : kind === 'pair' ? { label: 'Start pairing', run: () => setupFix('shizuku-pair') } : undefined,
-        alt: kind === 'installer' ? { label: 'Open Termux', run: () => setupFix('open-termux') } : undefined
+        fix: kind === 'installer' ? { label: t('setup.btn.copyInstaller'), run: copyInstall } : kind === 'pair' ? { label: t('setup.btn.startPairing'), run: () => setupFix('shizuku-pair') } : undefined,
+        alt: kind === 'installer' ? { label: t('setup.btn.openTermux'), run: () => setupFix('open-termux') } : undefined
       }
     }
     case 'scripts': {
@@ -453,40 +497,40 @@ function describe(id: StepId, { n, conn, r, enable, autostartDone }: Ctx): Pick<
       const run = (force: boolean) => () => void runPluginUpdate(force).then(why => { if (why) toast(why) })
       if (fixOf === 'none') {
         return {
-          title: 'Phone scripts are up to date',
-          help: 'Some of Hermux’s scripts in Termux are older than this app. The Hermux plugin is held for testing or newer than this app’s, so the app leaves it and its scripts alone: remove the hold or install the plugin again to bring them up to date.'
+          title: t('setup.row.scripts.title'),
+          help: t('setup.row.scripts.helpNone')
         }
       }
       const force = fixOf === 'force'
       return {
-        title: 'Phone scripts are up to date',
-        help: force
-          ? 'Some of Hermux’s scripts in Termux are older than this app, and the Hermux plugin was changed by hand. Replacing the plugin with this app’s copy brings them up to date; the changes made by hand go (Hermux restarts for a moment).'
-          : 'Some of Hermux’s scripts in Termux are older than this app. Updating the Hermux plugin brings them up to date (Hermux restarts for a moment).',
-        fix: { label: force ? 'Replace the plugin' : 'Update now', run: run(force) }
+        title: t('setup.row.scripts.title'),
+        help: force ? t('setup.row.scripts.helpForce') : t('setup.row.scripts.helpNormal'),
+        fix: { label: force ? t('setup.btn.replacePlugin') : t('setup.btn.updateNow'), run: run(force) }
       }
     }
     case 'autostart': {
       // Shown only on phones whose maker adds an Autostart switch; the shell picks the page (Autostart.java).
       const kind = n?.autostart || 'info'
-      const name = n?.autostartName || 'Autostart'
+      const name = n?.autostartName || t('setup.row.autostart.defaultName')
       const where = n?.autostartWhere || ''
-      const why = 'This phone stops apps that may not start by themselves, so Hermux and its notifications would stop after a while or a restart.'
-      const note = ' Android can’t tell us whether it is on: tap Done once both are on.'
+      const why = t('setup.row.autostart.why')
+      const note = ` ${t('setup.row.autostart.note')}`
       const perApp = kind === 'app' || kind === 'info'
       return {
-        title: `Turn on ${name} for Termux and Hermux`,
+        title: t('setup.row.autostart.title', { name }),
         help:
           `${why} ` +
           (kind === 'list'
-            ? `The button opens the list of apps that may start by themselves (${name}): switch on Termux and Hermux.`
+            ? t('setup.row.autostart.list', { name })
             : kind === 'settings'
-              ? `The button opens Settings. Go to ${where} and switch on Termux and Hermux.`
+              ? t('setup.row.autostart.settings', { where })
               : kind === 'app'
-                ? `Each button opens that app’s page: switch on ${name}.`
-                : `Each button opens that app’s App info. Look for ${name} there${where ? ` (or: ${where})` : ''} and switch it on.`) +
+                ? t('setup.row.autostart.app', { name })
+                : where
+                  ? t('setup.row.autostart.infoWhere', { name, where })
+                  : t('setup.row.autostart.info', { name })) +
           note,
-        fix: perApp ? { label: 'Hermux', run: () => setupFix('autostart') } : { label: `Open ${name}`, run: () => setupFix('autostart') },
+        fix: perApp ? { label: 'Hermux', run: () => setupFix('autostart') } : { label: t('setup.btn.openName', { name }), run: () => setupFix('autostart') },
         alt: perApp ? { label: 'Termux', run: () => setupFix('autostart-termux') } : undefined,
         done: autostartDone
       }
@@ -614,14 +658,15 @@ function useEnable(r: Remote | null, refresh: () => void) {
     const list = [...(r?.enabledList ?? []).filter(x => x !== 'hermes-mobile'), 'hermes-mobile']
     api('PUT', '/api/config', { config: { plugins: { enabled: list } } })
       .then(() => {
-        toast('Enabled. New chats use it.')
+        toast(tr('setup.toast.pluginEnabled'))
         refresh()
       })
-      .catch(() => toast('Couldn’t enable it. In Termux: ~/bin/hermes-debian bash -lc \'hermes plugins enable hermes-mobile\'', 'error'))
+      .catch(() => toast(tr('setup.toast.pluginEnableFailed'), 'error'))
   }
 }
 
 function CheckActions({ c }: { c: Check }) {
+  const { t } = useLang()
   return (
     <div className="setup-actions">
       {c.fix && (
@@ -636,7 +681,7 @@ function CheckActions({ c }: { c: Check }) {
       )}
       {c.done && (
         <button className="btn" onClick={() => { haptic(); c.done!() }}>
-          Done
+          {t('common.done')}
         </button>
       )}
     </div>
@@ -644,30 +689,34 @@ function CheckActions({ c }: { c: Check }) {
 }
 
 const MARK: Record<StepState, ReactNode> = { ok: <Icon n="check" />, bad: <Icon n="close" />, info: 'i', wait: '', skip: '' }
-const MARK_LABEL: Record<StepState, string> = { ok: 'Done', bad: 'Needs fixing', info: 'Tip', wait: 'Checking', skip: '' }
+const markLabel = (state: StepState, t: typeof tr): string =>
+  state === 'ok' ? t('common.done') : state === 'bad' ? t('setup.mark.bad') : state === 'info' ? t('setup.mark.info') : state === 'wait' ? t('setup.mark.wait') : ''
 
 export function SetupScreen() {
+  const { t } = useLang()
   const { steps, refresh, n, r, conn, autostartDone } = useSetupState({ poll: true })
   useAppStatus() // re-render on install progress
-  const checks = buildChecks(steps, { n, conn, r, enable: useEnable(r, refresh), autostartDone }, false)
+  const checks = buildChecks(steps, { n, conn, r, enable: useEnable(r, refresh), autostartDone, t }, false)
   const bad = checks.filter(c => c.state === 'bad').length
   const waiting = checks.some(c => c.state === 'wait')
   return (
-    <ScreenShell title="Setup check">
+    <ScreenShell title={t('settings.connection.setupCheck')}>
       <div className={`setup-hero ${bad ? 'bad' : waiting ? 'wait' : 'ok'}`}>
         <span className="setup-hero-mark" aria-hidden="true">{bad ? '!' : waiting ? '…' : <Icon n="check" size="1.1em" />}</span>
         <div>
-          <div className="setup-hero-title">{bad ? `${bad} thing${bad > 1 ? 's' : ''} to fix` : waiting ? 'Checking…' : 'All set'}</div>
+          <div className="setup-hero-title">
+            {bad ? (bad === 1 ? t('setup.check.oneToFix') : t('setup.check.manyToFix', { count: bad })) : waiting ? t('setup.checking') : t('setup.allSet')}
+          </div>
           <div className="dim small">
-            {bad ? 'Tap a button below; this page checks again by itself.' : waiting ? 'Waiting for Hermux to answer.' : 'Everything Hermux needs is in place.'}
+            {bad ? t('setup.check.badSub') : waiting ? t('setup.check.waitSub') : t('setup.allInPlace')}
           </div>
         </div>
       </div>
-      {!isNative && <div className="dim small setup-note">In a browser only the Hermux checks run; the Android ones show in the app.</div>}
+      {!isNative && <div className="dim small setup-note">{t('setup.check.browserNote')}</div>}
       <ul className="setup-list">
         {checks.map(c => (
           <li key={c.id} className={`setup-item ${c.state}`}>
-            <span className={`setup-mark ${c.state}`} aria-label={MARK_LABEL[c.state]}>
+            <span className={`setup-mark ${c.state}`} aria-label={markLabel(c.state, t)}>
               {c.state === 'wait' ? <Spinner small /> : MARK[c.state]}
             </span>
             <div className="setup-body">
@@ -683,6 +732,43 @@ export function SetupScreen() {
         ))}
       </ul>
     </ScreenShell>
+  )
+}
+
+function SetupLanguageSheet({ choice, onClose }: { choice: LangChoice; onClose: () => void }) {
+  const { t } = useLang()
+  const systemLangName = langNativeName(resolveLang('system'))
+  return (
+    <Sheet title={t('settings.appearance.language')} tall={false} onClose={onClose}>
+      <div className="picker-list">
+        <div className="picker-card">
+          {LANG_OPTIONS.map(o => {
+            const label = o.value === 'system' ? t('settings.lang.followPhoneValue', { lang: systemLangName }) : o.nativeLabel
+            const sub = o.value === 'system' || o.value === 'en' ? undefined : o.englishLabel
+            const selected = choice === o.value
+            return (
+              <button
+                key={o.value}
+                type="button"
+                className={`picker-opt${selected ? ' on' : ''}`}
+                aria-pressed={selected}
+                onClick={() => {
+                  haptic()
+                  setLang(o.value)
+                  onClose()
+                }}
+              >
+                <span className="set-text">
+                  <span className="set-title">{label}</span>
+                  {sub && <span className="set-sub">{sub}</span>}
+                </span>
+                <span className="picker-check" aria-hidden="true">{selected ? <Icon n="check" /> : null}</span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    </Sheet>
   )
 }
 
@@ -712,6 +798,9 @@ let flowShowedStep = false
 /** Resume at the first missing step: shows that step with its fix, moves on by itself when it turns ✓, then lists the
  *  recommended items that are still missing once, then "All set". Opens from checkSetupFlow() / watchFirstRun(). */
 export function SetupFlow() {
+  const { choice: langChoice, locale, t } = useLang()
+  const [langOpen, setLangOpen] = useState(false)
+  const activeLangName = langNativeName(locale)
   const { steps, loading, refresh, n, r, conn, progress, shizukuDone, autostartDone } = useSetupState({ model: true })
   const enable = useEnable(r, refresh)
   // The model step stays on screen until the user finishes it (connecting a provider turns it ✓ before they pick a model).
@@ -739,7 +828,7 @@ export function SetupFlow() {
       setView(nav.next)
     }
   }
-  useBackHandler(goPrev, !loading && nav.prev !== null)
+  useBackHandler(goPrev, !loading && nav.prev !== null && !langOpen)
   // The page promises to move on by itself, but nothing tells it when e.g. Shizuku was started or allowed Termux: re-check
   // every 4 s while such a step is current and visible (bounded: flowWatchActive).
   const watchId = !loading && nav.atCurrent && cur ? cur.id : null
@@ -768,7 +857,7 @@ export function SetupFlow() {
   const stateOf = (id: StepId) => steps.find(s => s.id === id)?.state
   // skip = the step went away (the installer made it unnecessary): counts as finished, no ✓.
   const finished = todo.current.filter(id => ((stateOf(id) === 'ok' || stateOf(id) === 'skip') && !(id === 'model' && !modelDone)) || (id === 'model' && modelDone)).length
-  const ctx: Ctx = { n, conn, r, enable, autostartDone }
+  const ctx: Ctx = { n, conn, r, enable, autostartDone, t }
   const checkOf = (s: FlowStep): Check => ({ id: s.id, state: s.state, ...describe(s.id, ctx) })
 
   const finish = () => {
@@ -794,7 +883,7 @@ export function SetupFlow() {
   if (loading) {
     body = (
       <div className="flow-wait dim">
-        <Spinner small /> Checking what is already set up…
+        <Spinner small /> {t('setup.checkingSetup')}
       </div>
     )
   } else if (nav.page !== 'end') {
@@ -803,7 +892,7 @@ export function SetupFlow() {
     const past = !nav.atCurrent && (s?.state === 'ok' || s?.state === 'skip')
     const doneMark = past && (
       <div className="flow-page-done">
-        <span aria-hidden="true"><Icon n="check" /></span> Done
+        <span aria-hidden="true"><Icon n="check" /></span> {t('common.done')}
       </div>
     )
     if (id === 'model') {
@@ -830,13 +919,13 @@ export function SetupFlow() {
           <div className="flow-card-title">{c.title}</div>
           {s.state === 'wait' && !past ? (
             <div className="dim flow-card-wait">
-              <Spinner small /> Checking…
+              <Spinner small /> {t('setup.checking')}
             </div>
           ) : (
             <>
               {c.help && <div className="setup-help">{c.help}</div>}
               <CheckActions c={c} />
-              {nav.atCurrent && <div className="dim small flow-card-note">This page moves on by itself once it is fixed.</div>}
+              {nav.atCurrent && <div className="dim small flow-card-note">{t('setup.movesOnFixed')}</div>}
             </>
           )}
         </div>
@@ -848,9 +937,9 @@ export function SetupFlow() {
         <div className={`setup-hero ${gaps.length ? 'wait' : 'ok'}`}>
           <span className="setup-hero-mark" aria-hidden="true">{gaps.length ? '…' : <Icon n="check" size="1.1em" />}</span>
           <div>
-            <div className="setup-hero-title">{gaps.length ? 'Almost done' : 'All set'}</div>
+            <div className="setup-hero-title">{gaps.length ? t('setup.almostDone') : t('setup.allSet')}</div>
             <div className="dim small">
-              {gaps.length ? 'These are recommended. Hermux works without them, but they keep it running in the background.' : 'Everything Hermux needs is in place.'}
+              {gaps.length ? t('setup.recommendedIntro') : t('setup.allInPlace')}
             </div>
           </div>
         </div>
@@ -860,14 +949,14 @@ export function SetupFlow() {
               const c = checkOf(s)
               return (
                 <li key={s.id} className={`setup-item ${s.state}`}>
-                  <span className={`setup-mark ${s.state}`} aria-label={MARK_LABEL[s.state]}>{MARK[s.state]}</span>
+                  <span className={`setup-mark ${s.state}`} aria-label={markLabel(s.state, t)}>{MARK[s.state]}</span>
                   <div className="setup-body">
                     <div className="setup-title">{c.title}</div>
                     {c.help && <div className="setup-help">{c.help}</div>}
                     {s.id === 'model' ? (
                       <div className="setup-actions">
                         <button className="btn primary" onClick={() => { haptic(); setModelDone(false) }}>
-                          Connect a model
+                          {t('setup.connectModel')}
                         </button>
                       </div>
                     ) : (
@@ -881,7 +970,7 @@ export function SetupFlow() {
         )}
         <div className="welcome-actions">
           <button className="btn primary block" onClick={() => { haptic(); finish() }}>
-            Done
+            {t('common.done')}
           </button>
         </div>
       </>
@@ -889,11 +978,30 @@ export function SetupFlow() {
   }
 
   return (
-    <ScreenShell title="Set up Hermux" onBack={back} className="takeover">
+    <ScreenShell
+      title={t('setup.flow.title')}
+      onBack={back}
+      className="takeover"
+      actions={
+        <button
+          type="button"
+          className="setup-lang-btn"
+          aria-label={t('setup.languageAria', { lang: activeLangName })}
+          aria-expanded={langOpen}
+          onClick={() => {
+            haptic()
+            setLangOpen(true)
+          }}
+        >
+          <Icon n="globe" size={15} />
+          <span>{activeLangName}</span>
+        </button>
+      }
+    >
       {!loading && nav.page !== 'end' && nav.steps > 0 && (
-        <div className="flow-progress" aria-label={`Step ${nav.index + 1} of ${nav.steps}`}>
+        <div className="flow-progress" aria-label={t('setup.stepOf', { n: nav.index + 1, total: nav.steps })}>
           <span className="flow-progress-label">
-            Step {nav.index + 1} of {nav.steps}
+            {t('setup.stepOf', { n: nav.index + 1, total: nav.steps })}
           </span>
           <span className="flow-progress-bar">
             <span style={{ width: `${(finished / Math.max(1, nav.steps)) * 100}%` }} />
@@ -902,8 +1010,12 @@ export function SetupFlow() {
       )}
       {!loading && (nav.prev || nav.next) && (
         <div className="flow-nav">
-          <button className="btn" aria-label="Previous step" disabled={!nav.prev} onClick={goPrev}><Icon n="left" /> Back</button>
-          <button className="btn" aria-label="Next step" disabled={!nav.next} onClick={goNext}>Next <Icon n="right" /></button>
+          <button className="btn" aria-label={t('setup.nav.prevStep')} disabled={!nav.prev} onClick={goPrev}>
+            <Icon n="left" className="flow-nav-chev" /> {t('common.back')}
+          </button>
+          <button className="btn" aria-label={t('setup.nav.nextStep')} disabled={!nav.next} onClick={goNext}>
+            {t('setup.nav.next')} <Icon n="right" className="flow-nav-chev" />
+          </button>
         </div>
       )}
       {!loading && doneRows.length > 0 && (
@@ -916,21 +1028,22 @@ export function SetupFlow() {
         </ul>
       )}
       {body}
+      {langOpen && <SetupLanguageSheet choice={langChoice} onClose={() => setLangOpen(false)} />}
     </ScreenShell>
   )
 }
 
-const STATUS_TEXT = (a: AppStatus) =>
-  a.state === 'downloading' ? `Downloading${a.pct ? ` ${a.pct} %` : '…'}`
-    : a.state === 'installing' ? 'Tap Install on Android’s prompt'
-      : a.state === 'prompt' ? 'Android’s Install prompt was closed: tap Retry'
-        : a.state === 'error' ? a.msg || 'Install failed'
+const STATUS_TEXT = (a: AppStatus, t: typeof tr) =>
+  a.state === 'downloading' ? (a.pct ? t('setup.install.downloadingPct', { pct: a.pct }) : t('setup.install.downloading'))
+    : a.state === 'installing' ? t('setup.install.tapInstall')
+      : a.state === 'prompt' ? t('setup.install.promptClosed')
+        : a.state === 'error' ? a.msg || t('setup.install.failed')
           : ''
 
 /** Step 1: the four helper apps, each ✓ or Install, plus Install all. */
 function AppsStep({ n }: { n: NativeSetup }) {
+  const { t } = useLang()
   const { apps: status, queue } = useInstalls()
-  const missing = HELPERS.filter(h => !h.has(n))
   const otherTermux = n.termuxSigner === 'other'
   const oldTermux = Boolean(n.termux && n.termuxVersion && /^0\.(\d+)/.test(n.termuxVersion) && Number(n.termuxVersion.split('.')[1]) < 118)
   const canFix = (h: (typeof HELPERS)[number]) => !(otherTermux && (h.id === 'termux-api' || h.id === 'termux-boot'))
@@ -940,33 +1053,33 @@ function AppsStep({ n }: { n: NativeSetup }) {
   const queueNext = queue.find(id => !helper(id).has(n) && status[id].state !== 'downloading' && status[id].state !== 'installing')
   return (
     <div className="flow-card">
-      <div className="flow-card-title">Get the helper apps</div>
+      <div className="flow-card-title">{t('setup.apps.title')}</div>
       <div className="setup-help">
-        The Hermux agent runs inside Termux and uses these apps to reach your phone. Hermux downloads them (Termux from F-Droid,
-        Shizuku from GitHub) and Android asks you to tap <b>Install</b> for each one.
-        {n.canInstall === false && <> First Android asks you to allow Hermux to install apps: turn the switch on, then come back.</>}
+        {renderRich(t('setup.apps.intro'), { install: <b>{t('setup.apps.install')}</b> })}
+        {n.canInstall === false && <> {t('setup.apps.needInstallPerm')}</>}
       </div>
       <ul className="setup-list app-list">
         {HELPERS.map(h => {
           const has = h.has(n)
           const a = status[h.id]
+          const what = t(HELPER_WHAT_KEY[h.id])
           return (
             <li key={h.id} className={`setup-item ${has ? 'ok' : 'bad'}`}>
-              <span className={`setup-mark ${has ? 'ok' : 'bad'}`} aria-label={has ? 'Done' : 'Missing'}>
+              <span className={`setup-mark ${has ? 'ok' : 'bad'}`} aria-label={has ? t('common.done') : t('setup.apps.missing')}>
                 {has ? <Icon n="check" /> : a.state === 'downloading' || a.state === 'installing' ? <Spinner small /> : <Icon n="close" />}
               </span>
               <div className="setup-body">
                 <div className="setup-title">{h.name}</div>
-                <div className="dim small">{has ? h.what : !canFix(h) ? 'Can’t join your Termux (it isn’t from F-Droid). Install all replaces Termux first.' : STATUS_TEXT(a) || h.what}</div>
+                <div className="dim small">{has ? what : !canFix(h) ? t('setup.apps.cantJoin') : STATUS_TEXT(a, t) || what}</div>
                 {!has && (
                   <button className="app-own-link" onClick={() => { haptic(); openExternal(h.url) }}>
-                    Or install it yourself: {h.id === 'shizuku' ? 'GitHub page' : 'F-Droid page'}
+                    {h.id === 'shizuku' ? t('setup.apps.ownGithub') : t('setup.apps.ownFdroid')}
                   </button>
                 )}
               </div>
               {!has && canFix(h) && a.state !== 'downloading' && a.state !== 'installing' && (
                 <button className="btn" onClick={() => { haptic(); installApps([h.id]) }}>
-                  {a.state === 'error' || a.state === 'prompt' ? 'Retry' : 'Install'}
+                  {a.state === 'error' || a.state === 'prompt' ? t('common.retry') : t('setup.apps.install')}
                 </button>
               )}
             </li>
@@ -975,41 +1088,38 @@ function AppsStep({ n }: { n: NativeSetup }) {
       </ul>
       {queueNext && (
         <div className="dim small app-next">
-          Next: {helper(queueNext).name}
+          {t('setup.apps.next', { name: helper(queueNext).name })}
         </div>
       )}
       <div className="setup-help">
-        Prefer to install them yourself? Use the page link under each app, then come back: this list ticks an app by itself once it is
-        installed. Termux, Termux:API and Termux:Boot must all come from the same source (F-Droid): apps from different sources are
-        signed differently and won’t work together.
+        {t('setup.apps.selfInstallNote')}
       </div>
       {otherTermux && (
         <div className="setup-help">
-          Your Termux doesn’t come from F-Droid, so F-Droid’s Termux:API and Termux:Boot can’t be added to it. Install all replaces it
-          with F-Droid’s Termux first (Android asks you to uninstall it; everything inside Termux is deleted). Or install Termux:API and
-          Termux:Boot yourself from the place you got Termux, then come back.
+          {t('setup.apps.otherTermuxNote')}
         </div>
       )}
-      {oldTermux && <div className="setup-help">Your Termux is older than 0.118 and can’t run the installer: update it first.</div>}
+      {oldTermux && <div className="setup-help">{t('setup.apps.oldTermuxNote')}</div>}
       {plan.action !== 'none' && (
         <div className="setup-actions">
           <button className="btn primary" disabled={working} onClick={() => { haptic(); installAll(n) }}>
-            {working ? `Installing ${Math.min(plan.installed + 1, 4)} of 4…` : 'Install all'}
+            {working ? t('setup.apps.installingOf', { n: Math.min(plan.installed + 1, 4), total: 4 }) : t('setup.apps.installAll')}
           </button>
           {n.canInstall === false && (
             <button className="btn" onClick={() => { haptic(); setupFix('install-permission') }}>
-              Allow installing apps
+              {t('setup.apps.allowInstalling')}
             </button>
           )}
         </div>
       )}
-      <div className="dim small flow-card-note">This page moves on by itself once all four are installed.</div>
+      <div className="dim small flow-card-note">{t('setup.apps.movesOn')}</div>
     </div>
   )
 }
 
 /** Step 2 (required, no skip): start Shizuku before the installer, all on the phone. */
 function ShizukuStep({ n, onDone, onCheck }: { n: NativeSetup; onDone: () => void; onCheck: () => void }) {
+  const { t } = useLang()
   const running = n.shizukuRunning === true
   // Wireless debugging (how Shizuku starts itself on the phone) exists from Android 11; before that Shizuku needs a computer or root.
   const needsComputer = n.sdk !== undefined && n.sdk < 30
@@ -1017,8 +1127,8 @@ function ShizukuStep({ n, onDone, onCheck }: { n: NativeSetup; onDone: () => voi
   // coming back to the app re-checks through the visibilitychange handler of useSetupState). Once running: show ✓, then move on.
   useEffect(() => {
     if (running) {
-      const t = setTimeout(onDone, 1500)
-      return () => clearTimeout(t)
+      const timer = setTimeout(onDone, 1500)
+      return () => clearTimeout(timer)
     }
     const startedAt = Date.now()
     let timer = 0
@@ -1044,46 +1154,97 @@ function ShizukuStep({ n, onDone, onCheck }: { n: NativeSetup; onDone: () => voi
   }, [running])
   const sub = (ok: boolean | undefined, text: ReactNode) => (
     <li className={`setup-item ${ok ? 'ok' : 'bad'}`}>
-      <span className={`setup-mark ${ok ? 'ok' : 'bad'}`} aria-label={ok ? 'Done' : 'Not yet'}>{ok ? <Icon n="check" /> : '·'}</span>
+      <span className={`setup-mark ${ok ? 'ok' : 'bad'}`} aria-label={ok ? t('common.done') : t('setup.shizuku.notYet')}>{ok ? <Icon n="check" /> : '·'}</span>
       <div className="setup-body">{text}</div>
     </li>
   )
   return (
     <div className="flow-card">
-      <div className="flow-card-title">Start Shizuku</div>
+      <div className="flow-card-title">{t('setup.row.shizukuStart.title')}</div>
       <div className="setup-help">
-        Hermux needs Shizuku: it gives Hermux the screen, taps and apps without root, and stops Android from killing the installer
-        (“signal 9”). Also set Shizuku’s Battery to Unrestricted (app info → Battery), or Android may stop it.
+        {t('setup.row.shizukuStart.help')}
       </div>
       <ul className="setup-list">
-        {needsComputer ? sub(running, running ? <div className="setup-title">Shizuku is running</div> : <><div className="setup-title">Start Shizuku from a computer</div><div className="dim small">On this Android version Shizuku is started from a computer (or with root). On a computer, run the Hermux setup script, or follow Shizuku’s guide.</div></>) : <>
-        {sub(n.devOptions, <><div className="setup-title">Turn on Developer options</div><div className="dim small">About phone → tap <i>Build number</i> 7 times (on some phones it is under <i>Software information</i>, or called <i>OS version</i>).</div></>)}
-        {sub(n.wirelessDebugging, <><div className="setup-title">Turn on Wireless debugging</div><div className="dim small">Connect to Wi-Fi, then Developer options → <i>Wireless debugging</i> → Allow. Why: Shizuku uses Android’s own wireless debugging to start itself on the phone, with no computer and no root. That gives Hermux the screen, taps and apps, and lets the installer stop Android killing it. It only works locally on your phone (over your own Wi-Fi); nothing goes to the internet.</div></>)}
-        {sub(running, running ? <div className="setup-title">Shizuku is running</div> : <><div className="setup-title">Pair and start Shizuku</div><div className="dim small">In Shizuku: <i>Pairing</i>, then <i>Pair device with pairing code</i> in Wireless debugging and type the code into Shizuku’s notification. Then <i>Start</i>.</div></>)}
-        </>}
+        {needsComputer ? (
+          sub(
+            running,
+            running ? (
+              <div className="setup-title">{t('setup.shizuku.running')}</div>
+            ) : (
+              <>
+                <div className="setup-title">{t('setup.shizuku.fromComputerTitle')}</div>
+                <div className="dim small">{t('setup.shizuku.fromComputerSub')}</div>
+              </>
+            )
+          )
+        ) : (
+          <>
+            {sub(
+              n.devOptions,
+              <>
+                <div className="setup-title">{t('setup.shizuku.devOptionsTitle')}</div>
+                <div className="dim small">
+                  {renderRich(t('setup.shizuku.devOptionsSub'), {
+                    buildNumber: <i>{t('setup.term.buildNumber')}</i>,
+                    softwareInfo: <i>{t('setup.term.softwareInfo')}</i>,
+                    osVersion: <i>{t('setup.term.osVersion')}</i>
+                  })}
+                </div>
+              </>
+            )}
+            {sub(
+              n.wirelessDebugging,
+              <>
+                <div className="setup-title">{t('setup.shizuku.wirelessTitle')}</div>
+                <div className="dim small">
+                  {renderRich(t('setup.shizuku.wirelessSub'), {
+                    wireless: <i>{t('setup.term.wirelessDebugging')}</i>
+                  })}
+                </div>
+              </>
+            )}
+            {sub(
+              running,
+              running ? (
+                <div className="setup-title">{t('setup.shizuku.running')}</div>
+              ) : (
+                <>
+                  <div className="setup-title">{t('setup.shizuku.pairTitle')}</div>
+                  <div className="dim small">
+                    {renderRich(t('setup.shizuku.pairSub'), {
+                      pairing: <i>{t('setup.term.pairing')}</i>,
+                      pairCode: <i>{t('setup.term.pairCode')}</i>,
+                      start: <i>{t('setup.term.start')}</i>
+                    })}
+                  </div>
+                </>
+              )
+            )}
+          </>
+        )}
       </ul>
-      <div className="dim small">Rooted phone: open Shizuku and tap Start.</div>
+      <div className="dim small">{t('setup.shizuku.rootedNote')}</div>
       <div className="setup-actions">
         {needsComputer ? (
           <>
-            <button className="btn primary" onClick={() => { haptic(); openExternal(SHIZUKU_GUIDE) }}>Shizuku’s guide</button>
-            <button className="btn" onClick={() => { haptic(); setupFix('open-shizuku') }}>Open Shizuku</button>
+            <button className="btn primary" onClick={() => { haptic(); openExternal(SHIZUKU_GUIDE) }}>{t('setup.shizuku.guideBtn')}</button>
+            <button className="btn" onClick={() => { haptic(); setupFix('open-shizuku') }}>{t('setup.btn.openShizuku')}</button>
           </>
         ) : (
           <>
             {!n.devOptions ? (
-              <button className="btn primary" onClick={() => { haptic(); setupFix('about-phone') }}>About phone</button>
+              <button className="btn primary" onClick={() => { haptic(); setupFix('about-phone') }}>{t('setup.shizuku.aboutPhoneBtn')}</button>
             ) : (
-              <button className="btn" onClick={() => { haptic(); setupFix('dev-options') }}>Developer options</button>
+              <button className="btn" onClick={() => { haptic(); setupFix('dev-options') }}>{t('setup.shizuku.devOptionsBtn')}</button>
             )}
-            <button className={`btn${n.devOptions ? ' primary' : ''}`} onClick={() => { haptic(); setupFix('open-shizuku') }}>Open Shizuku</button>
+            <button className={`btn${n.devOptions ? ' primary' : ''}`} onClick={() => { haptic(); setupFix('open-shizuku') }}>{t('setup.btn.openShizuku')}</button>
           </>
         )}
       </div>
       {/* Not a skip: a Shizuku started before this app's first launch isn't seen until the app restarts. The required
           Shizuku row (the plugin runs rish) still has to turn ✓ after the installer. */}
       <div className="setup-actions">
-        <button className="btn" onClick={() => { haptic(); onDone() }}>Shizuku is running: continue</button>
+        <button className="btn" onClick={() => { haptic(); onDone() }}>{t('setup.shizuku.continueBtn')}</button>
       </div>
     </div>
   )
@@ -1116,6 +1277,7 @@ const MARK_STEP = { ok: <Icon n="check" />, bad: <Icon n="close" />, run: '', to
 
 /** Step 3: copy the installer command, run it in Termux, then its progress line by line. */
 function InstallerStep({ progress, onCopied }: { progress: Progress | null; onCopied: () => void }) {
+  const { t } = useLang()
   const lines = progress?.lines ?? []
   const now = useInstallClock(Boolean(progress?.times) && !progress?.done && !progress?.fail && !progress?.lost && lines.some(l => l.startsWith('STEP ')))
   const v = progressView(lines, progress?.times, now, Boolean(progress?.lost), progress?.heardAt)
@@ -1134,8 +1296,8 @@ function InstallerStep({ progress, onCopied }: { progress: Progress | null; onCo
         } catch {
           /* ignore */
         }
-        if (raw.result !== 'ran') toast('Termux doesn’t take commands from the app yet, so Hermux isn’t set up. Run the installer: it skips what is already there.', 'info', 7000)
-        else if (!raw.installed && !raw.services) toast('Hermux isn’t installed in Termux yet. Run the installer.', 'info', 5000)
+        if (raw.result !== 'ran') toast(tr('setup.installer.probeNotAllowed'), 'info', 7000)
+        else if (!raw.installed && !raw.services) toast(tr('setup.installer.probeNotInstalled'), 'info', 5000)
       }),
     []
   )
@@ -1146,64 +1308,82 @@ function InstallerStep({ progress, onCopied }: { progress: Progress | null; onCo
   }
   const actions = (
     <div className="setup-actions">
-      <button className="btn primary" onClick={() => { haptic(); copyBootstrap(); onCopied() }}>Copy the command</button>
-      <button className="btn" onClick={() => { haptic(); setupFix('open-termux') }}>Open Termux</button>
+      <button className="btn primary" onClick={() => { haptic(); copyBootstrap(); onCopied() }}>{t('setup.btn.copyCommand')}</button>
+      <button className="btn" onClick={() => { haptic(); setupFix('open-termux') }}>{t('setup.btn.openTermux')}</button>
     </div>
   )
+  const stepLabel = (id: string, fallback: string) => (id in INSTALL_STEP_KEY ? t(INSTALL_STEP_KEY[id]) : fallback)
   if (!started)
     return (
       <div className="flow-card">
-        <div className="flow-card-title">Run the installer</div>
+        <div className="flow-card-title">{t('setup.installer.runTitle')}</div>
         <ol className="setup-help flow-steps">
-          <li>Tap <b>Copy the command</b>, then <b>Open Termux</b>.</li>
-          <li>In Termux, long-press, tap <b>Paste</b>, then press Enter.</li>
-          <li>Stay in Termux and tap <b>Allow</b> on what it asks (notifications, battery, files; Shizuku: <i>Allow all the time</i>).</li>
+          <li>
+            {renderRich(t('setup.installer.step1'), {
+              copy: <b>{t('setup.btn.copyCommand')}</b>,
+              openTermux: <b>{t('setup.btn.openTermux')}</b>
+            })}
+          </li>
+          <li>
+            {renderRich(t('setup.installer.step2'), {
+              paste: <b>{t('setup.term.paste')}</b>
+            })}
+          </li>
+          <li>
+            {renderRich(t('setup.installer.step3'), {
+              allow: <b>{t('setup.btn.allow')}</b>,
+              allowAllTime: <i>{t('setup.term.allowAllTime')}</i>
+            })}
+          </li>
         </ol>
         {actions}
         <div className="dim small flow-card-note">
           {progress?.lost
-            ? 'The installer stopped before its first step (Termux was closed, or the phone restarted). Paste the command again.'
-            : progress?.active ? 'Waiting for the installer to start… its progress shows here.' : 'It takes about 15 minutes, mostly waiting. Its progress shows here.'}
+            ? t('setup.installer.lostBeforeStart')
+            : progress?.active ? t('setup.installer.waitingStart') : t('setup.installer.takes15Min')}
         </div>
         {!progress?.active && canProbeNow() && (
-          <button className="btn flow-check" onClick={check}>Hermux already installed? Check</button>
+          <button className="btn flow-check" onClick={check}>{t('setup.installer.alreadyInstalledBtn')}</button>
         )}
       </div>
     )
+  const failStep = v.steps.find(s => s.id === v.fail)
+  const failLabel = failStep ? stepLabel(failStep.id, failStep.label) : v.fail
   return (
     <div className="flow-card">
-      <div className="flow-card-title">{v.fail ? 'The installer stopped' : 'Installing Hermux'}</div>
+      <div className="flow-card-title">{v.fail ? t('setup.installer.stoppedTitle') : t('setup.installer.installingTitle')}</div>
       {v.hint && !v.fail && <div className="setup-help install-hint"><b>{v.hint}</b></div>}
       <ul className="install-steps">
         {v.steps.map(s => (
           <li key={s.id} className={`install-step ${s.state}`}>
-            <span className="install-mark" aria-hidden="true">{s.state === 'run' ? <Spinner small /> : MARK_STEP[s.state]}</span> {s.label}
+            <span className="install-mark" aria-hidden="true">{s.state === 'run' ? <Spinner small /> : MARK_STEP[s.state]}</span> {stepLabel(s.id, s.label)}
             {s.secs != null && s.state !== 'todo' && <span className="install-time">{formatDuration(s.secs)}</span>}
           </li>
         ))}
       </ul>
-      {v.total != null && <div className="dim small install-total">{v.done ? 'Total' : 'So far'} {formatDuration(v.total)}</div>}
+      {v.total != null && <div className="dim small install-total">{v.done ? t('setup.installer.total') : t('setup.installer.soFar')} {formatDuration(v.total)}</div>}
       {v.android && <div className="dim small">{v.android}</div>}
       {v.todo.length > 0 && (
         <div className="setup-help">
-          Still to do after the install:
-          <ul className="install-todo">{v.todo.map((t, i) => <li key={i}>{t}</li>)}</ul>
+          {t('setup.installer.stillTodo')}
+          <ul className="install-todo">{v.todo.map((item, i) => <li key={i}>{item}</li>)}</ul>
         </div>
       )}
       {v.fail ? (
         <>
           <div className="setup-help">
-            The installer stopped at <b>{v.steps.find(s => s.id === v.fail)?.label ?? v.fail}</b>.{' '}
-            {v.lost ? 'It stopped without saying why: Termux was closed, Android stopped it, or the phone restarted. Paste the same' : 'Open Termux to see why, then paste the same'}{' '}
-            command again: finished steps are skipped. Still stuck? <ReportLink />
+            {renderRich(v.lost ? t('setup.installer.failLost') : t('setup.installer.failDetail'), {
+              step: <b>{failLabel}</b>,
+              report: <ReportLink />
+            })}
           </div>
           {actions}
         </>
       ) : (
         <>
-          <div className="dim small flow-card-note">Keep Termux open and the screen on. This page moves on by itself when it is done.</div>
+          <div className="dim small flow-card-note">{t('setup.installer.keepOpen')}</div>
           <div className="setup-actions">
-            <button className="btn" onClick={() => { haptic(); setupFix('open-termux') }}>Open Termux</button>
+            <button className="btn" onClick={() => { haptic(); setupFix('open-termux') }}>{t('setup.btn.openTermux')}</button>
           </div>
         </>
       )}

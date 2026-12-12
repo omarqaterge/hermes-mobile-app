@@ -64,6 +64,7 @@
 /* Buttons whose box stays as it is: a transparent layer around them takes the tap. */
 .screen .icon-btn,
 .screen .back-btn,
+.screen .setup-lang-btn,
 .screen .switch,
 .sheet .switch,
 .set-search-clear,
@@ -93,6 +94,11 @@
 }
 .screen .back-btn::after {
   inset: -3px; /* its 1 px border: the layer is placed from inside it */
+}
+.screen .setup-lang-btn::after {
+  content: '';
+  position: absolute;
+  inset: -5px 0;
 }
 .screen .switch::after,
 .sheet .switch::after {

@@ -34,7 +34,7 @@ export const LANG_OPTIONS: readonly LangOption[] = [
   { value: 'es', nativeLabel: 'Español', englishLabel: 'Spanish', rtl: false },
   { value: 'fr', nativeLabel: 'Français', englishLabel: 'French', rtl: false },
   { value: 'de', nativeLabel: 'Deutsch', englishLabel: 'German', rtl: false },
-  { value: 'zh', nativeLabel: '中文', englishLabel: 'Chinese (Simplified)', rtl: false }
+  { value: 'zh', nativeLabel: '简体中文', englishLabel: 'Chinese (Simplified)', rtl: false }
 ] as const
 
 const VALID_CHOICES = new Set<string>(LANG_OPTIONS.map(o => o.value))
