@@ -36,11 +36,30 @@ export interface SttModel {
 
 export interface SttList {
   chosen: string // '' = the phone's own speech recognition
+  language?: string // Cohere Transcribe language code (e.g. 'en')
   sample?: string
   importing?: string
   importError?: string
   models: SttModel[]
 }
+
+/** Languages Cohere Transcribe 2.0 supports (matches SttModels.COHERE_LANGS). */
+export const COHERE_LANGUAGES: Array<{ value: string; label: string }> = [
+  { value: 'en', label: 'English' },
+  { value: 'ar', label: 'Arabic' },
+  { value: 'zh', label: 'Chinese' },
+  { value: 'nl', label: 'Dutch' },
+  { value: 'fr', label: 'French' },
+  { value: 'de', label: 'German' },
+  { value: 'el', label: 'Greek' },
+  { value: 'it', label: 'Italian' },
+  { value: 'ja', label: 'Japanese' },
+  { value: 'ko', label: 'Korean' },
+  { value: 'pl', label: 'Polish' },
+  { value: 'pt', label: 'Portuguese' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'vi', label: 'Vietnamese' }
+]
 
 interface SttBridge {
   listSttModels?(): string
@@ -48,6 +67,7 @@ interface SttBridge {
   cancelSttDownload?(id: string): void
   deleteSttModel?(id: string): void
   setSttModel?(id: string): void
+  setSttLanguage?(lang: string): void
   testSttModel?(id: string): void
   addSttModelUrl?(url: string): void
   pickSttModelFiles?(): void
@@ -88,6 +108,7 @@ export const downloadSttModel = (id: string): void => native()?.downloadSttModel
 export const cancelSttDownload = (id: string): void => native()?.cancelSttDownload?.(id)
 export const deleteSttModel = (id: string): void => native()?.deleteSttModel?.(id)
 export const chooseSttModel = (id: string): void => native()?.setSttModel?.(id)
+export const setSttLanguage = (lang: string): void => native()?.setSttLanguage?.(lang)
 export const testSttModel = (id: string): void => native()?.testSttModel?.(id)
 export const addSttModelUrl = (url: string): void => native()?.addSttModelUrl?.(url)
 export const pickSttModelFiles = (): void => native()?.pickSttModelFiles?.()

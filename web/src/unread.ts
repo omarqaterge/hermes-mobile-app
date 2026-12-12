@@ -4,6 +4,7 @@
 // is on screen.
 import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
 import { appInBackground, setUnseen } from './bridge'
+import { resolveLang, t } from './i18n'
 import { getState, setState } from './store'
 
 interface Seen {
@@ -68,9 +69,17 @@ export function noteSessions(rows: SessionListRow[]): void {
       map[r.id] = { n: started > since && (r.id !== open || appInBackground()) ? 0 : c, c, t: started || now }
       continue
     }
+    if (e.c < 0) {
+      // Touched when the user sent a message before this chat was in the listed page: adopt its real count
+      // without resetting t back to started_at.
+      e.c = c
+      e.n = r.id === open && !appInBackground() ? c : 0
+      e.t = Math.max(e.t, (r.started_at || 0) * 1000)
+      continue
+    }
     if (e.c !== c) {
       e.c = c
-      e.t = now
+      e.t = Math.max(e.t, now)
     }
     // Off screen the open chat is not being read: a reply that lands then keeps it unread, and keeps the service's
     // sticky Done chip, until the app is back (below) or the chat is opened.
@@ -85,10 +94,31 @@ export function markSeen(id: string | undefined | null): void {
   if (!id) return
   const map = load()
   const e = map[id]
-  if (!e || e.n === e.c) return
+  if (!e || e.c < 0 || e.n === e.c) return
   e.n = e.c
   save(map)
   publish(map)
+}
+
+/** Record activity on a chat right now (e.g. a message sent or a reply finishing in the open chat), so its
+ *  last-active time and date group update at once without waiting for the next session.list. */
+export function touchSession(id: string | undefined | null, at = Date.now()): void {
+  if (!id) return
+  const map = load()
+  const e = map[id]
+  if (e) {
+    if (at <= e.t) return
+    e.t = at
+  } else {
+    const row = getState().sessions.find(s => s.id === id)
+    if (row) {
+      const c = row.message_count ?? 0
+      map[id] = { n: c, c, t: at }
+    } else {
+      map[id] = { n: -1, c: -1, t: at }
+    }
+  }
+  save(map)
 }
 
 // Back on screen with a chat open: that chat is read now.
@@ -104,13 +134,13 @@ export function lastActive(row: SessionListRow): number {
 export function ago(ms: number, now = Date.now()): string {
   if (!ms) return ''
   const s = Math.max(0, Math.round((now - ms) / 1000))
-  if (s < 60) return 'now'
+  if (s < 60) return t('time.now')
   const m = Math.round(s / 60)
-  if (m < 60) return `${m} min`
+  if (m < 60) return t('time.min', { n: m })
   const h = Math.round(m / 60)
-  if (h < 24) return `${h} h`
+  if (h < 24) return t('time.hour', { n: h })
   const d = Math.round(h / 24)
-  if (d < 7) return `${d} d`
-  if (d < 60) return `${Math.round(d / 7)} wk`
-  return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  if (d < 7) return t('time.day', { n: d })
+  if (d < 60) return t('time.week', { n: Math.round(d / 7) })
+  return new Date(ms).toLocaleDateString(resolveLang(), { day: 'numeric', month: 'short' })
 }

@@ -60,6 +60,15 @@ scanning with push protection is on, and a release is built only from a commit o
 
 - **Your model provider,** over HTTPS (unless you add a plain-`http` custom endpoint yourself, such as a model on your
   own network). Hermes inside Termux makes these calls, and they carry your messages and what the agent reads in that chat.
+  When you open the Context window sheet, Model picker, or Settings → Model providers (or tap Refresh), the plugin also
+  queries your configured provider's own account-usage or balance endpoint on demand — including DeepSeek
+  (`https://api.deepseek.com/user/balance`) and Moonshot / Kimi (`https://api.moonshot.ai/v1/users/me/balance`,
+  `https://api.moonshot.cn/v1/users/me/balance`, or a configured HTTPS base URL) only when you have configured a key for
+  that provider, sending only that provider's `Authorization: Bearer` header (never in a background loop, zero requests
+  for unconfigured providers) — and strips raw payloads, tokens, emails, and portal URLs before returning quota or
+  balance data to the app. When refreshing your model list, Hermes also queries your configured providers' model catalog
+  endpoints (including Google Gemini's native `https://generativelanguage.googleapis.com/v1beta/models` using the
+  `x-goog-api-key` header).
 - **Tools you switch on:** web search, MCP servers and other connectors talk to their own services. The agent's
   terminal and web tools can reach any host if you let them.
 - **GitHub:** a check for a new release, and the update download if you tap install. Like any web request, it shows your
@@ -126,6 +135,12 @@ scanning with push protection is on, and a release is built only from a commit o
   is checked against a SHA-256 inside the signed APK before anything is unpacked.
 - **Its own logs stay clean.** The diagnostic log is checked against a fixed shape when written, so messages, tool data,
   paths and chat IDs can't get in; it leaves the phone only in a report you submit.
+- **Backups stay data-only and keys stay off by default.** Saving a backup from Settings leaves out API keys and sign-ins
+  unless you turn them on, skips symlinks outside `~/.hermes`, and strips security settings such as `hm.yolo.v1`.
+  Inspecting and restoring a backup enforce 50 MiB upload, 200 MiB unpacked and 10,000-entry limits, refuse path
+  traversal, absolute paths, symlinks, hardlinks, devices and FIFOs, restore only an explicit allowlist of Hermes data
+  files (never `plugins/`, `hermes-agent/`, `bin/`, or shell dotfiles), write restored credential files with `0o600`
+  permissions only when you explicitly opt in, and ask for confirmation before replacing existing data.
 - **Few permissions, all explained.** The app declares no accessibility service, no device admin, no "draw over other
   apps" permission, and no permission to send SMS, write contacts, use the camera or use precise location:
 

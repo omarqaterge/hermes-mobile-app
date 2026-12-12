@@ -7,7 +7,7 @@ vi.mock('./bridge', () => ({
   setUnseen: (_profile: string, rows: { id: string; title: string }[]) => bridge.unseen.push(rows)
 }))
 
-import { markSeen, noteSessions } from './unread'
+import { lastActive, markSeen, noteSessions, touchSession } from './unread'
 import { getState, setState, type ActiveSession } from './store'
 import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
 
@@ -65,5 +65,46 @@ describe('unread chats and the Done chip', () => {
     bridge.background = true
     noteSessions([row('a', 2), row('b', 2), row('c', 2, later)])
     expect(getState().unread).toEqual(['c'])
+  })
+
+  it('touchSession updates lastActive immediately without falsely marking the chat unread', () => {
+    const oldRow = row('a', 2, 100)
+    const now = Date.now()
+    touchSession('a', now)
+    expect(lastActive(oldRow)).toBe(now)
+    expect(getState().unread).toEqual([])
+    // A later session.list with the same count keeps the touched time.
+    noteSessions([oldRow, row('b', 2)])
+    expect(lastActive(oldRow)).toBe(now)
+  })
+
+  it('touchSession on an old chat not yet in the listed page preserves its time when session.list later includes it', () => {
+    const oldStarted = Math.floor(Date.now() / 1000) - 20 * 86_400
+    const offPage = row('old-120', 6, oldStarted)
+    const now = Date.now()
+    open('old-120')
+    touchSession('old-120', now)
+    expect(lastActive(offPage)).toBe(now)
+    // Calling markSeen before session.list arrives is a safe no-op.
+    markSeen('old-120')
+    expect(getState().unread).toEqual([])
+    // When session.list later brings old-120 into the top page, its lastActive stays at `now`, not started_at.
+    setState({ sessions: [offPage, row('a', 2), row('b', 2)] })
+    noteSessions([offPage, row('a', 2), row('b', 2)])
+    expect(lastActive(offPage)).toBe(now)
+    expect(getState().unread).toEqual([])
+  })
+
+  it('touchSession on an off-page chat marks it unread if the user switched away before session.list arrived', () => {
+    const oldStarted = Math.floor(Date.now() / 1000) - 20 * 86_400
+    const offPage = row('old-121', 6, oldStarted)
+    const now = Date.now()
+    open('old-121')
+    touchSession('old-121', now)
+    open('a') // switched away while the reply was running
+    setState({ sessions: [offPage, row('a', 2), row('b', 2)] })
+    noteSessions([offPage, row('a', 2), row('b', 2)])
+    expect(lastActive(offPage)).toBe(now)
+    expect(getState().unread).toEqual(['old-121'])
   })
 })

@@ -2,8 +2,9 @@
 
 These files carry the plumbing every screen uses. Screens are in 3.
 
-- `main.tsx` — entry point; imports `secure-bridge.ts` first, then applies the theme, opens the first-run flow on a
+- `main.tsx` — entry point; imports `secure-bridge.ts` first, then applies the theme (`applyTheme`) and language/direction (`applyLang`), opens the first-run flow on a
   fresh install and renders `App` (3.1).
+- `i18n.ts` — zero-dependency app translations (`web/src/locales/{en,ar,es,fr,de,zh}.ts`) and instant LTR/RTL switching (`LANG_KEY` `hm.lang`, `LANG_OPTIONS`, `savedLang`, `resolveLang`, `isRtl`, `applyLang`, `setLang`, `useLang`, `t`). `setLang` updates `<html lang dir>`, notifies `useLang` subscribers without reloading, and calls `markSettingsDirty()` so `settings-sync.ts` mirrors the chosen language.
 - `videoembed.ts` — which addresses play inside the chat and each one's player address; `VideoEmbed.tsx` (in `components/`) draws the card and the player (3.3, Video player).
 - `stats.ts` — opt-in usage stats (spec 2.3): `startStats` runs once from `main.tsx`, after the first render; with no app key it does nothing.
 - `report.ts` — Report a problem (spec 3.21): what a report holds (`reportDetails`), the log scrubber (`scrubLog`), the filled-in GitHub new-issue link (`fallbackUrl`) and sending through the relay (`sendReport`).
@@ -27,7 +28,7 @@ These files carry the plumbing every screen uses. Screens are in 3.
   (`httpAsync` → `window.__hmHttp(id, status, body)`); in a browser through the dev server's `/__api` proxy. It adds
   `profile=` unless `profile: false` or the path has one, parses JSON, throws `ApiError` ("Hermux unreachable: …"
   for status 0, the server's `detail` or "HTTP n" for ≥ 400). Also `qs` and `refreshLogins`
-  (`POST /refresh-logins`, never throws).
+  (`refreshLogins(profile?)`, `POST /refresh-logins` with optional `?profile=`, never throws).
 - `gateway.ts` — the WebSocket client (`JsonRpcGatewayClient`, 120 s request timeout, own heartbeat off) and
   everything about chats: connect/reconnect/liveness, `rpc`, sessions and profiles, open/new/delete/rename/
   archive/branch, send/steer/slash commands, attachments, model and reasoning, access modes, server requests,

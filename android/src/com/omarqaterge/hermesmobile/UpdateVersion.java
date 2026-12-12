@@ -31,7 +31,17 @@ final class UpdateVersion {
 
     private static long[] parts(String v) {
         if (v == null) return new long[0];
-        String s = v.trim().replaceFirst("^[vV]", "").replaceFirst("[-+].*$", "");
+        String s = v.trim();
+        if (!s.isEmpty() && (s.charAt(0) == 'v' || s.charAt(0) == 'V')) s = s.substring(1);
+        int cut = s.length();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '-' || c == '+') {
+                cut = i;
+                break;
+            }
+        }
+        s = s.substring(0, cut);
         String[] p = s.split("\\.");
         long[] out = new long[p.length];
         for (int i = 0; i < p.length; i++) {

@@ -150,6 +150,34 @@ check("a long module path keeps the class's name", diag.traceback_shapes(f'Trace
 user_folder = diag.traceback_shapes('Traceback (most recent call last):\n  File "/storage/emulated/0/hermes-agent/omar_notes.py", line 3, in x\n    y()\n  File "/root/hermes-mobile/notes.py", line 3, in x\n    y()\nValueError: z\n')
 check("a user's folder named like the code isn't code", user_folder[0]["at"] == [], user_folder)
 
+# Python 3.11+ ExceptionGroup (Starlette/AnyIO/FastAPI) and WebSocketDisconnect + bitwise `|` code line
+group_log = """
+  + Exception Group Traceback (most recent call last):
+  |   File "/root/.hermes/installs/x/venv/lib/python3.14/site-packages/starlette/middleware/base.py", line 10, in call
+  |     await call_next("call my doctor about the results")
+  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/root/.hermes/hermes-agent/hermes_cli/web_routers/chat_ws.py", line 597, in gateway_ws
+    |     await handle_ws(ws)
+    | starlette.websockets.WebSocketDisconnect: 1006 canary@example.org
+    +------------------------------------
+Traceback (most recent call last):
+  File "/root/.hermes/hermes-agent/x.py", line 10, in f
+    a = (
+      x
+      | y
+    )
+ValueError: boom
+"""
+gshapes = diag.traceback_shapes(group_log)
+check("no canary in ExceptionGroup shapes", not leaks(gshapes), gshapes)
+check("ExceptionGroup outer and nested WebSocketDisconnect parsed",
+      any(s["type"] == "ExceptionGroup" and s["at"] == ["starlette/middleware/base.py:10"] for s in gshapes)
+      and any(s["type"] == "WebSocketDisconnect" and s["at"] == ["hermes_cli/web_routers/chat_ws.py:597"] for s in gshapes), gshapes)
+check("bitwise | code line inside a normal traceback is not mistaken for a group border",
+      any(s["type"] == "ValueError" and s["at"] == ["x.py:10"] for s in gshapes), gshapes)
+
 print("what the app is given")
 (termux / "logs" / "dashboard.log").write_text(LOG)
 (termux / "logs" / "dashboard.pid").write_text(str(os.getpid()))
@@ -165,6 +193,16 @@ check("a service without a pid file isn't listed", not any(s["name"] == "memory-
 check("a loop's exit is in the events", any("loop_exit name=dashboard code=137" in l for l in snap["events"]))
 check("a malformed loop line isn't", not any("doctor" in l for l in snap["events"]))
 check("crashes name their service", snap["crashes"] and snap["crashes"][0]["service"] == "dashboard")
+# Later loops with many distinct tracebacks must not evict dashboard crashes from MAX_TRACES.
+many_cron = "\n".join(
+    f'Traceback (most recent call last):\n  File "/root/.hermes/plugins/hermes-mobile/cron_ticker.py", line {i}, in run\n    fail()\nValueError: e{i}\n'
+    for i in range(1, 15)
+)
+(termux / "logs" / "cron-ticker.log").write_text(many_cron)
+fair = diag.crashes()
+check("crashes stays capped at MAX_TRACES and keeps dashboard crashes despite noisy later loops",
+      len(fair) == diag.MAX_TRACES and any(c["service"] == "dashboard" for c in fair) and any(c["service"] == "cron-ticker" for c in fair), fair)
+(termux / "logs" / "cron-ticker.log").write_text("")
 check("the facts", snap["facts"]["debian"] == "chroot" and snap["facts"]["plugin_stamp"] == 1234 and "python" in snap["facts"], snap["facts"])
 (termux / ".hermes-mobile" / "distro").write_text("something-else\n")
 check("only a known install kind", diag.facts()["debian"] == "proot")
@@ -173,19 +211,27 @@ check("never raises", diag.event("a", "b", x=object()) is None)
 print("old lines leave the disk, not only the read")
 old = now - 8 * 86400
 diag.log_path().write_text(f"{old} old line\n{now} new line\nnot ours at all\n")
-(termux / "logs" / "loop-events.log").write_text(f"{old} service loop_exit name=dashboard code=1\n")
+os.chmod(diag.log_path(), 0o600)
+loop_ev = termux / "logs" / "loop-events.log"
+loop_ev.write_text(f"{old} service loop_exit name=dashboard code=1\n")
+loop_ino = loop_ev.stat().st_ino
 diag.prune()
 check("prune keeps only young checked lines", diag.log_path().read_text() == f"{now} new line\n", diag.log_path().read_text())
-check("prune covers the supervisor's file", (termux / "logs" / "loop-events.log").read_text() == "")
+check("prune keeps diag.log owner-only (0600)", (diag.log_path().stat().st_mode & 0o077) == 0, oct(diag.log_path().stat().st_mode))
+check("prune covers the supervisor's file in place (same inode, preserves ownership under chroot)",
+      loop_ev.read_text() == "" and loop_ev.stat().st_ino == loop_ino)
 diag._pruned_at[0] = 0
 diag.log_path().write_text(f"{old} old line\n")
 diag.event("a", "b")
 check("an event prunes once a day", "old line" not in diag.log_path().read_text())
 
 print("delete and off")
+loop_ev.write_text(f"{now} service loop_exit name=dashboard code=1\n")
+loop_ino = loop_ev.stat().st_ino
 diag.clear()
 check("delete empties the log and the crash source", diag.snapshot()["events"] == [] and diag.snapshot()["crashes"] == [], diag.snapshot())
 check("a service log is emptied, not removed (a program may be appending)", (termux / "logs" / "dashboard.log").exists() and (termux / "logs" / "dashboard.log").stat().st_size == 0)
+check("loop-events.log is emptied in place (same inode, so cron_ticker can keep appending)", loop_ev.exists() and loop_ev.stat().st_size == 0 and loop_ev.stat().st_ino == loop_ino)
 diag.event("a", "b")
 (termux / "logs" / "dashboard.log").write_text(LOG)
 diag.set_enabled(False)
@@ -198,6 +244,10 @@ check("off answers nothing", off == {"enabled": False, "facts": {}, "events": []
 diag.set_enabled(True)
 diag.event("back", "on")
 check("on again", diag.enabled() and any("back on" in l for l in diag.snapshot()["events"]))
+diag._rate.update(minute=int(time.time()) // 60, count=diag.RATE_MAX, dropped=5)
+diag.clear()
+diag.event("fresh", "after_clear")
+check("clear resets the rate limit so a fresh log records right away", any("fresh after_clear" in l for l in diag.snapshot()["events"]))
 diag.clear()
 
 print("local authentication's events: a closed list")
@@ -254,6 +304,26 @@ check("... read back the same way", diag.local_line_ok("local enforced why=cap s
 check("legacy_paused fits with its side only", diag.local_line_ok("local legacy_paused side=app") and not diag.local_line_ok("local legacy_paused why=x")
       and diag.local_fields("legacy_paused", {"side": "app", "kid": "a1b2c3d4"}) == {"side": "app"})
 diag.clear()
+
+print("facts")
+f0 = diag.facts(42)
+check("facts include ws_lib from closed set", f0.get("ws_lib") in ("websockets", "wsproto", "none"), f0)
+check("facts hermes is unknown without repo", f0.get("hermes") == "unknown", f0)
+git_dir = home / ".hermes" / "hermes-agent" / ".git"
+(git_dir / "refs" / "heads").mkdir(parents=True)
+(git_dir / "HEAD").write_text("ref: refs/heads/private-CANARY_WORDS-branch\n")
+(git_dir / "refs" / "heads" / "private-CANARY_WORDS-branch").write_text("B8A8BE185A1B2C3D4E5F60718293A4B5C6D7E8F9\n")
+f1 = diag.facts(42)
+check("facts hermes reads 12-char lowercase hex commit via ref without leaking branch name",
+      f1.get("hermes") == "b8a8be185a1b" and not leaks(f1), f1)
+(git_dir / "refs" / "heads" / "private-CANARY_WORDS-branch").unlink()
+(git_dir / "packed-refs").write_text("# pack-refs\n1234567890abcdef1234567890abcdef12345678 refs/heads/private-CANARY_WORDS-branch\n")
+check("facts hermes falls back to packed-refs", diag.facts(42).get("hermes") == "1234567890ab", diag.facts(42))
+(git_dir / "HEAD").write_text("deadbeef1234567890\n")
+check("facts hermes reads detached HEAD SHA", diag.facts(42).get("hermes") == "deadbeef1234", diag.facts(42))
+(git_dir / "HEAD").write_text("CANARY_WORDS not-a-sha\n")
+f_bad = diag.facts(42)
+check("facts hermes rejects non-SHA content as unknown and leaks no canary", f_bad.get("hermes") == "unknown" and not leaks(f_bad), f_bad)
 
 print("wiring")
 init = (PLUGIN / "__init__.py").read_text()

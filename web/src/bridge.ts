@@ -60,6 +60,7 @@ interface AndroidBridge {
   signInTermux?(provider: string, profile: string): boolean
   saveImage?(id: number, name: string, path: string, b64: string): void // into Pictures/Hermux; answers window.__hmImage(id, ok)
   shareImage?(id: number, name: string, path: string, b64: string): void // share sheet; answers window.__hmImage(id, ok)
+  saveBackup?(id: number, includeKeys: boolean, appSettingsJson: string): void // streams .tar.gz to Downloads/Hermux (API 29+) or SAF picker (API 26–28); answers window.__hmBackup(id, json)
   confirmApproval?(id: number, runtime: string, what: string): void // fingerprint / screen lock for an Allow in this live session (runtime id); answers window.hermesApprovalConfirm(id, result)
   confirmIdentity?(id: number, what: string): void // the same prompt, every time, whatever the approvals setting
   approvalLockState?(): string // {on, secure}: Confirm approvals with fingerprint
@@ -112,7 +113,10 @@ export function fetchToken(): string {
 // The token is scraped from the dashboard page on a native thread; while Hermes boots that can take seconds,
 // so it is answered asynchronously (window.__hmToken) instead of freezing the page on a blocking bridge call.
 let tokenSeq = 0
+let tokenTimeout = false
 const tokenWaits = new Map<number, (t: string) => void>()
+/** True when the last nativeToken() call gave up waiting for window.__hmToken after 15 s. */
+export const lastTokenTimedOut = (): boolean => tokenTimeout
 ;(window as unknown as { __hmToken?: (id: number, t: string) => void }).__hmToken = (id, t) => {
   bootMark('token')
   tokenWaits.get(id)?.(t || '')
@@ -120,11 +124,13 @@ const tokenWaits = new Map<number, (t: string) => void>()
 }
 
 function nativeToken(): Promise<string> {
+  tokenTimeout = false
   if (!native?.getTokenAsync) return Promise.resolve(fetchToken())
   const id = ++tokenSeq
   return new Promise(resolve => {
     const timer = setTimeout(() => {
       tokenWaits.delete(id)
+      tokenTimeout = true
       resolve('')
     }, 15_000)
     tokenWaits.set(id, t => {
@@ -202,6 +208,59 @@ export function nativeImage(kind: 'save' | 'share', name: string, path: string, 
   return new Promise(resolve => {
     imageWaits.set(id, resolve)
     fn.call(native, id, name, path, b64)
+  })
+}
+
+export interface NativeBackupResult {
+  ok: boolean
+  filename?: string
+  location?: string
+  sizeBytes?: number
+  cancelled?: boolean
+  error?: string
+}
+
+let backupSeq = 0
+const backupWaits = new Map<number, (res: NativeBackupResult) => void>()
+
+/** True when this Android shell supports native streaming backup saving (`saveBackup`). */
+export function hasNativeSaveBackup(): boolean {
+  return Boolean(typeof window !== 'undefined' && typeof window.HermesAndroid?.saveBackup === 'function')
+}
+
+/** Stream a backup archive from the local dashboard directly to disk via the Android shell. */
+export function saveBackupNative(opts: { includeKeys: boolean; appSettings: Record<string, string> }): Promise<NativeBackupResult> {
+  const b = typeof window !== 'undefined' ? window.HermesAndroid : undefined
+  if (!b?.saveBackup) return Promise.resolve({ ok: false, error: 'Native backup saving is not available' })
+  const w = window as unknown as { __hmBackup?: (id: number, json: string) => void }
+  w.__hmBackup ??= (id, json) => {
+    const done = backupWaits.get(id)
+    backupWaits.delete(id)
+    if (!done) return
+    try {
+      const parsed = JSON.parse(json) as Partial<NativeBackupResult>
+      done({
+        ok: parsed.ok === true,
+        filename: typeof parsed.filename === 'string' ? parsed.filename : undefined,
+        location: typeof parsed.location === 'string' ? parsed.location : undefined,
+        sizeBytes: typeof parsed.sizeBytes === 'number' ? parsed.sizeBytes : undefined,
+        cancelled: parsed.cancelled === true,
+        error: typeof parsed.error === 'string' ? parsed.error : undefined
+      })
+    } catch {
+      done({ ok: false, error: 'Invalid response from Android shell' })
+    }
+  }
+  const id = ++backupSeq
+  const appSettingsJson = JSON.stringify(opts.appSettings ?? {})
+  return new Promise(resolve => {
+    backupWaits.set(id, resolve)
+    try {
+      b.saveBackup!(id, Boolean(opts.includeKeys), appSettingsJson)
+    } catch (e) {
+      backupWaits.delete(id)
+      resolve({ ok: false, error: e instanceof Error ? e.message : String(e) })
+    }
   })
 }
 

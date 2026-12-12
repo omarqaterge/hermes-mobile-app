@@ -17,7 +17,7 @@ the plugin's files (names and contents, `BUILD_STAMP` and `__pycache__` left out
 
 | Event | What happens |
 |---|---|
-| The service starts (also right after an app update: `MY_PACKAGE_REPLACED` → `BootReceiver`) | After 30 s, `check` runs once per app version, then at most every 6 h (`CHECK_EVERY_MS`). |
+| The service starts (also right after an app update: `MY_PACKAGE_REPLACED` → `BootReceiver`) | After 30 s, `check` runs once per app version or bundled plugin hash (`plugin_checked_version`, `plugin_checked_hash`), then at most every 6 h (`CHECK_EVERY_MS`). |
 | A check finds the plugin `older` | The update runs at once if everything is quiet (below), else it waits for one of the next events. |
 | A turn ends (a `status` event goes from working to not working) | 15 s later: the update, if one is waiting and everything is quiet. |
 | The app leaves the screen (`MainActivity.onStop`) | The update, if one is waiting and everything is quiet. |

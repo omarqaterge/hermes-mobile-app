@@ -140,6 +140,12 @@ const nativeShell = () => {
         window.__stt = { ...window.__stt, chosen: id }
         setTimeout(() => window.__hmVoice('stt-models', JSON.stringify(window.__stt)), 20)
       },
+      setSttLanguage: (key, lang) => {
+        k(key, 'setSttLanguage')
+        ;(window.__sttCalls ||= []).push(['lang', lang])
+        window.__stt = { ...window.__stt, language: lang }
+        setTimeout(() => window.__hmVoice('stt-models', JSON.stringify(window.__stt)), 20)
+      },
       testSttModel: (key, id) => (k(key, 'testSttModel'), (window.__sttCalls ||= []).push(['test', id])),
       pickSttModelFiles: key => (k(key, 'pickSttModelFiles'), (window.__sttCalls ||= []).push(['pick'])),
       addSttModelUrl: (key, url) => {
@@ -208,6 +214,18 @@ const nativeShell = () => {
         k(key, 'uninstallApp')
         ;(window.__unLog ||= []).push({ app: which })
         return true
+      },
+      // Settings → Backup & restore: native streaming saveBackup bridge.
+      saveBackup: (key, id, includeKeys, appSettingsJson) => {
+        k(key, 'saveBackup')
+        ;(window.__backupLog ||= []).push({ id, includeKeys: Boolean(includeKeys), appSettingsJson })
+        const res = window.__backupResult || {
+          ok: true,
+          filename: 'hermux-backup-20261212-120000.tar.gz',
+          location: 'Downloads/Hermux/hermux-backup-20261212-120000.tar.gz',
+          sizeBytes: 1024
+        }
+        setTimeout(() => window.__hmBackup && window.__hmBackup(id, JSON.stringify(res)), 30)
       }
     }
 }

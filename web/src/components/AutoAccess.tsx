@@ -4,19 +4,22 @@ import { getState, toast, useStore } from '../store'
 import { viewSettled } from '../chatview'
 import { confirmDialog } from '../dialog'
 import { confirmFullAccess } from '../access-confirm'
+import { t as tr, useLang } from '../i18n'
 import { PickerSheet, SelectRow, type Option } from './ui'
 
-const OPTIONS: Option[] = [
-  { value: 'off', label: 'Off', sub: 'Hermux asks before risky commands', icon: '✋', tone: 'gray' },
-  {
-    value: 'auto',
-    label: 'Auto access',
-    sub: 'Runs everything without asking, except the commands on Hermux’s dangerous list (recursive deletes, overwriting system or config files, force-killing processes, piping downloads into a shell…): those are blocked',
-    icon: '🛡',
-    tone: 'teal'
-  },
-  { value: 'full', label: 'Full access', sub: 'Runs every command without asking. Only Hermux’s catastrophic list (wipe the disk, shut down…) stays blocked', icon: '⚡', tone: 'red' }
-]
+function accessOptions(): Option[] {
+  return [
+    { value: 'off', label: tr('common.off'), sub: tr('settings.permissions.autoOffSub'), icon: '✋', tone: 'gray' },
+    {
+      value: 'auto',
+      label: tr('settings.permissions.autoAccess'),
+      sub: tr('settings.permissions.autoAccessSub'),
+      icon: '🛡',
+      tone: 'teal'
+    },
+    { value: 'full', label: tr('settings.permissions.fullAccess'), sub: tr('settings.permissions.fullAccessSub'), icon: '⚡', tone: 'red' }
+  ]
+}
 
 const DONE: Record<Access, string> = {
   off: 'Auto off: Hermux asks before risky commands again',
@@ -59,21 +62,22 @@ export function AutoButton({ hideWhenOff = false, compact = false }: { hideWhenO
       <button className={`auto-btn ${mode}`} aria-label={`${label}. Change how much Hermux may do without asking`} disabled={offline || !settled} onClick={() => setOpen(true)}>
         {compact ? (mode === 'full' ? '⚡' : '🛡') : mode === 'full' ? '⚡ Full access' : 'Auto'}
       </button>
-      {open && <PickerSheet title="Auto: run without asking" options={OPTIONS} value={mode} onPick={v => void pick(v)} onClose={() => setOpen(false)} />}
+      {open && <PickerSheet title="Auto: run without asking" options={accessOptions()} value={mode} onPick={v => void pick(v)} onClose={() => setOpen(false)} />}
     </>
   )
 }
 
 /** Settings → "Auto for all chats": the mode every chat starts in (a chat you set yourself keeps its own). */
 export function DefaultAccessRow() {
+  const { t } = useLang()
   const [mode, setMode] = useState<Access>(defaultAccess())
   const pick = async (v: string) => {
     const want = v as Access
     if (want === 'full') {
       const ok = await confirmDialog({
-        title: 'Full access in every chat?',
-        message: 'Hermux will run every command in every chat without asking you first: deleting or overwriting files, killing apps, installing software, sending data over the network. Nothing is checked before it runs. Only Hermux’s short catastrophic list (wiping the disk, shutting down the phone) stays blocked. You can still turn it off for a single chat from its Auto button.',
-        confirmLabel: 'Allow in all chats',
+        title: t('settings.permissions.fullConfirmTitle'),
+        message: t('settings.permissions.fullConfirmMsg'),
+        confirmLabel: t('settings.permissions.fullConfirmBtn'),
         icon: '⚠️',
         danger: true
       })
@@ -82,5 +86,5 @@ export function DefaultAccessRow() {
     setDefaultAccess(want)
     setMode(want)
   }
-  return <SelectRow icon="⚡" tone="teal" title="Auto for all chats" options={OPTIONS} value={mode} onChange={v => void pick(v)} />
+  return <SelectRow icon="⚡" tone="teal" title={t('settings.permissions.autoAll')} options={accessOptions()} value={mode} onChange={v => void pick(v)} />
 }

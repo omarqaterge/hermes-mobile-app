@@ -10,20 +10,10 @@ import { haptic } from '../bridge'
 import { Title, keepBranch, plainTitle } from './Title'
 import { confirmDialog } from '../dialog'
 import { ago, lastActive } from '../unread'
-import { orderChats, recentIds } from '../chatorder'
+import { dayLabel, frozenActivity, orderChats, recentIds } from '../chatorder'
+import { chatListChanged, holdChatSnapshot, useChatSnapshot } from '../chatsnapshot'
 import { Chevron } from './ui'
-
-function dayLabel(ms?: number): string {
-  if (!ms) return 'Older'
-  const d = new Date(ms)
-  const now = new Date()
-  const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000)
-  if (days <= 0) return 'Today'
-  if (days === 1) return 'Yesterday'
-  if (days < 7) return 'This week'
-  if (days < 31) return 'This month'
-  return 'Older'
-}
+import { useLang } from '../i18n'
 
 // ── one swipeable row ────────────────────────────────────────
 type RightAction = 'archive' | 'unarchive'
@@ -43,6 +33,7 @@ interface RowProps {
 }
 
 function SwipeRow({ s, active, pinned, archived, onOpen, onRight, onDelete, onLongPress, onMenu }: RowProps) {
+  const { t } = useLang()
   // Working right now: the open chat's own turn, or any chat in the plugin's activity feed (a background
   // memory/skills review after a reply doesn't count: the answer is already in).
   const working = useStore(
@@ -126,7 +117,7 @@ function SwipeRow({ s, active, pinned, archived, onOpen, onRight, onDelete, onLo
   const r = dx > 0 ? rightAction(dx) : null
   const del = dx < -width() * DELETE_AT
   const bg = dx > 0 ? 'blue' : dx < 0 ? 'red' : ''
-  const label = dx > 0 ? (archived ? 'Unarchive' : 'Archive') : 'Delete'
+  const label = dx > 0 ? (archived ? t('drawer.unarchive') : t('drawer.archive')) : t('common.delete')
   const icon = dx > 0 ? '🗄' : '🗑'
   const armed = dx > 0 ? Boolean(r) : del
 
@@ -158,17 +149,17 @@ function SwipeRow({ s, active, pinned, archived, onOpen, onRight, onDelete, onLo
           <span className={`session-title${working ? ' working' : ''}`}>
             {unread && <span className="unread-dot" aria-label="Finished, not opened yet" />}
             {pinned && <span className="pin-dot">📌 </span>}
-            {s.title ? <Title text={s.title} /> : s.preview || 'Untitled'}
+            {s.title ? <Title text={s.title} /> : s.preview || t('drawer.untitled')}
           </span>
           <span className="dim small">
-            {[ago(lastActive(s)), sent !== undefined && `${sent} msgs`, s.source !== 'mobile' && s.source]
+            {[ago(lastActive(s)), sent !== undefined && t('drawer.msgsCount', { count: sent }), s.source !== 'mobile' && s.source]
               .filter(Boolean)
               .join(' · ')}
           </span>
         </span>
         <button
             className="row-menu-btn"
-            aria-label="Chat options"
+            aria-label={t('header.chatOptions')}
             onPointerDown={e => e.stopPropagation()}
             onClick={e => {
               e.stopPropagation()
@@ -305,6 +296,7 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
       window.removeEventListener('touchmove', onTouch)
       window.removeEventListener('touchend', finish)
       active.current = null
+      holdChatSnapshot(false)
     }
     function finish() {
       if (done) return
@@ -325,6 +317,7 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
     window.addEventListener('touchmove', onTouch, { passive: false })
     window.addEventListener('touchend', finish)
     active.current = cleanup
+    holdChatSnapshot(true) // the list's order is not read again until the row is dropped (chatsnapshot.ts)
     setView({ list, id, from, to: from, dy: 0, h: 0 }) // held: show it lifted right away
     // Measure after the layout settles.
     requestAnimationFrame(() =>
@@ -374,6 +367,7 @@ function SessionMenu({
   onDelete: () => void
   onRename: (title: string) => void
 }) {
+  const { t } = useLang()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(plainTitle(s.title))
   const act = (fn: () => void) => () => {
@@ -386,7 +380,7 @@ function SessionMenu({
     <div className="sheet-backdrop" onClick={close}>
       <div className="sheet session-menu" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
-        <div className="sheet-title session-menu-title">{s.title ? <Title text={s.title} /> : s.preview || 'Untitled'}</div>
+        <div className="sheet-title session-menu-title">{s.title ? <Title text={s.title} /> : s.preview || t('drawer.untitled')}</div>
         {editing ? (
           <form
             className="rename-row"
@@ -396,30 +390,30 @@ function SessionMenu({
               onRename(draft.trim())
             }}
           >
-            <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder="Chat title" />
+            <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder={t('chatMenu.chatTitle')} />
             <button className="btn" type="submit">
-              Save
+              {t('common.save')}
             </button>
           </form>
         ) : (
         <div className="menu-list">
           <button className="menu-item" onClick={() => setEditing(true)}>
             <span className="mi-icon">✏️</span>
-            Rename
+            {t('chatMenu.rename')}
           </button>
           {!archived && (
             <button className="menu-item" onClick={act(() => onPin(!pinned))}>
               <span className="mi-icon gold">📌</span>
-              {pinned ? 'Unpin' : 'Pin to top'}
+              {pinned ? t('drawer.unpin') : t('drawer.pinToTop')}
             </button>
           )}
           <button className="menu-item" onClick={act(() => onArchive(!archived))}>
             <span className="mi-icon blue">🗄</span>
-            {archived ? 'Unarchive' : 'Archive'}
+            {archived ? t('drawer.unarchive') : t('drawer.archive')}
           </button>
           <button className="menu-item danger" onClick={act(onDelete)}>
             <span className="mi-icon red">🗑</span>
-            Delete
+            {t('common.delete')}
           </button>
         </div>
         )}
@@ -430,11 +424,16 @@ function SessionMenu({
 
 // ── the list ─────────────────────────────────────────────────
 export function SessionList({ query }: { query: string }) {
+  const { t } = useLang()
   const sessions = useStore(s => s.sessions)
   const loading = useStore(s => s.sessionsLoading)
   const profile = useStore(s => s.profile)
   const activeId = useStore(s => s.active?.storedId)
   const [order, setOrder] = useOrder(profile)
+  // Last activity as of the latest snapshot (chatsnapshot.ts): a reply that lands elsewhere does not move a row; a chat
+  // listed after the snapshot uses its time now. The date headings are worked out as of the snapshot too.
+  const snap = useChatSnapshot()
+  const activity = useMemo(() => frozenActivity<SessionListRow>(snap.profile === profile ? snap.times : new Map(), lastActive), [snap, profile])
   const [archivedOpen, setArchivedOpen] = useState(false)
   const [archived, setArchivedRows] = useState<SessionListRow[] | null>(null)
   const [menu, setMenu] = useState<{ s: SessionListRow; archived: boolean } | null>(null)
@@ -474,9 +473,9 @@ export function SessionList({ query }: { query: string }) {
 
   const chats = useMemo(() => {
     const others = sessions.filter(s => !order.pinned.includes(s.id) && match(s))
-    // Creation order (or the saved custom one): a message sent or received never moves a chat.
-    return orderChats(others, order.manual)
-  }, [sessions, order.pinned, order.manual, needle]) // eslint-disable-line react-hooks/exhaustive-deps
+    // Last activity from the snapshot (or the saved custom order).
+    return orderChats(others, order.manual, activity)
+  }, [sessions, order.pinned, order.manual, needle, activity]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const drag = useDrag((list, ids) => {
     if (list === 'pinned') setOrder(o => ({ ...o, pinned: [...ids, ...o.pinned.filter(x => !ids.includes(x))] }))
@@ -508,6 +507,7 @@ export function SessionList({ query }: { query: string }) {
     setArchived(id, on)
       .then(() => {
         if (on) setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== id) }))
+        chatListChanged(!on)
         toast(on ? 'Archived' : 'Restored')
         if (archivedOpen || !on) refreshArchived()
       })
@@ -524,6 +524,7 @@ export function SessionList({ query }: { query: string }) {
       .then(() => {
         setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id), manual: o.manual && o.manual.filter(x => x !== s.id) }))
         setArchivedRows(a => a && a.filter(x => x.id !== s.id))
+        chatListChanged()
         toast('Deleted')
       })
       .catch(e => toast(errText(e), 'error'))
@@ -621,15 +622,28 @@ export function SessionList({ query }: { query: string }) {
 
   // Date headings in the normal view; one flat "Chats" list while rearranging or in custom order.
   // Headings are siblings of the rows (same parent, stable keys) so rows never remount mid-gesture.
+  const translateDay = (lbl: string) =>
+    lbl === 'Today'
+      ? t('drawer.today')
+      : lbl === 'Yesterday'
+        ? t('drawer.yesterday')
+        : lbl === 'This week'
+          ? t('drawer.thisWeek')
+          : lbl === 'This month'
+            ? t('drawer.thisMonth')
+            : lbl === 'Older'
+              ? t('drawer.older')
+              : lbl
   const grouped = !order.manual
   const chatChildren: React.ReactNode[] = []
   let lastLabel = ''
+  const asOf = snap.at || Date.now()
   chats.forEach((s, i) => {
     if (grouped) {
-      const label = dayLabel((s.started_at || 0) * 1000) // creation day: activity must not move a chat between groups
+      const label = translateDay(dayLabel(activity(s), asOf)) // the day of the snapshot's last activity
       if (label !== lastLabel) {
         chatChildren.push(
-          <div key={`h:${label}`} className="group-title">
+          <div key={`h:${label}`} className="group-title" role="heading" aria-level={2}>
             {label}
           </div>
         )
@@ -641,25 +655,25 @@ export function SessionList({ query }: { query: string }) {
 
   return (
     <>
-      {loading && sessions.length === 0 && <div className="dim pad">Loading sessions…</div>}
-      {!loading && sessions.length === 0 && <div className="dim pad">No sessions yet</div>}
+      {loading && sessions.length === 0 && <div className="dim pad">{t('drawer.loadingSessions')}</div>}
+      {!loading && sessions.length === 0 && <div className="dim pad">{t('drawer.noSessions')}</div>}
       {(pinnedRows.length > 0 || pinZone) && (
         <>
           <div className="group-title">
-            📌 Pinned{hover === 'unpin' && <span className="pin-hint"> · release to unpin</span>}
+            📌 {t('drawer.pinned')}{hover === 'unpin' && <span className="pin-hint">{t('drawer.releaseToUnpin')}</span>}
           </div>
           <div ref={pinnedRef} className={hover === 'pin' ? 'pin-list drop-hot' : 'pin-list'}>
             {pinnedRows.map((s, i) => row(s, 'pinned', i))}
-            {pinnedRows.length === 0 && <div className="pin-empty">Drop here to pin</div>}
+            {pinnedRows.length === 0 && <div className="pin-empty">{t('drawer.dropToPin')}</div>}
           </div>
         </>
       )}
       {!grouped && chats.length > 0 && (
         <div className="group-title">
-          Chats
+          {t('drawer.chats')}
           {order.manual && (
             <button className="mini" onClick={() => setOrder(o => ({ ...o, manual: recentIds(sessions.filter(x => !o.pinned.includes(x.id)), lastActive) }))}>
-              Sort by recent
+              {t('drawer.sortByRecent')}
             </button>
           )}
         </div>
@@ -667,7 +681,7 @@ export function SessionList({ query }: { query: string }) {
       <div ref={chatsRef}>{chatChildren}</div>
       {hits && hits.length > 0 && (
         <>
-          <div className="group-title">In messages</div>
+          <div className="group-title">{t('drawer.inMessages')}</div>
           {hits.map(h => (
             <button
               key={h.id}
@@ -704,11 +718,11 @@ export function SessionList({ query }: { query: string }) {
             loadMoreSessions().catch(e => toast(errText(e), 'error'))
           }}
         >
-          {loading ? 'Loading…' : 'Show older chats'}
+          {loading ? t('common.loading') : t('drawer.showOlderChats')}
         </button>
       )}
       <button className="archived-toggle" onClick={() => setArchivedOpen(v => !v)}>
-        🗄 Archived {archived ? `(${archived.length})` : ''} <span className="chev"><Chevron open={archivedOpen} /></span>
+        🗄 {t('drawer.archived')} {archived ? `(${archived.length})` : ''} <span className="chev"><Chevron open={archivedOpen} /></span>
       </button>
       {menu &&
         createPortal(
@@ -730,8 +744,8 @@ export function SessionList({ query }: { query: string }) {
         )}
       {archivedOpen && (
         <div className="archived-list">
-          {archived == null && <div className="dim pad">Loading…</div>}
-          {archived?.length === 0 && <div className="dim pad">Nothing archived. Swipe a chat right to archive it.</div>}
+          {archived == null && <div className="dim pad">{t('common.loading')}</div>}
+          {archived?.length === 0 && <div className="dim pad">{t('drawer.nothingArchived')}</div>}
           {archived?.filter(match).map((s, i) => row(s, null, i))}
         </div>
       )}

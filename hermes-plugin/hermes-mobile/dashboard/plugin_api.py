@@ -11,6 +11,8 @@ import logging
 import os
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -171,12 +173,16 @@ def _hello_nonce(la, query: bytes):
 
 class _TokenGuard:
     """ASGI middleware: takes the session token out of HTML pages unless the request carries the event key (and the
-    raw key is not switched off yet), and answers local authentication's hello and token routes itself."""
+    raw key is not switched off yet), answers local authentication's hello and token routes itself, and records failed
+    /api/ws handshakes in the diagnostic log without reading headers, tokens, or message data."""
+
+    _WS_NOTE_EVERY = 60.0  # seconds: one diagnostic event per distinct /api/ws failure shape per minute
 
     def __init__(self, app):
         self.app = app
         la = _local_auth()
         self._pending = la.PendingHellos() if la is not None else None
+        self._ws_noted: dict = {}
 
     def _allowed(self, scope) -> bool:
         """The page may keep its token: off a phone, or for the raw key before the switch. The raw key after it is
@@ -309,11 +315,65 @@ class _TokenGuard:
         proof = la.answer_proof(key, "dashboard", where, nc, ns, "token", token.encode())
         return await _answer(send, 200, {"hermux": 1, "token": token, "proof": proof})
 
+    def _note_ws(self, name: str, **fields) -> None:
+        key = (name, tuple(sorted(fields.items())))
+        now = time.monotonic()
+        if now - self._ws_noted.get(key, -self._WS_NOTE_EVERY) < self._WS_NOTE_EVERY:
+            return
+        if len(self._ws_noted) >= 64:
+            self._ws_noted.clear()
+        self._ws_noted[key] = now
+        try:
+            _diag_mod().event("ws", name, **fields)
+        except Exception:
+            pass
+
+    async def _observe_ws(self, scope, receive, send):
+        """Record /api/ws handshake failures and abnormal server closes using only ASGI lifecycle types and numeric codes."""
+        accepted = False
+        closed_code = None
+        denial_status = None
+        raised = None
+
+        async def observing(message):
+            nonlocal accepted, closed_code, denial_status
+            mtype = message.get("type")
+            if mtype == "websocket.accept":
+                accepted = True
+            elif mtype == "websocket.close":
+                code = message.get("code")
+                closed_code = code if isinstance(code, int) and 0 <= code <= 9999 else 1000
+            elif mtype == "websocket.http.response.start":
+                status = message.get("status")
+                if isinstance(status, int) and 100 <= status <= 599:
+                    denial_status = status
+            await send(message)
+
+        try:
+            await self.app(scope, receive, observing)
+        except Exception as e:
+            raised = type(e).__name__
+            raise
+        finally:
+            if not accepted:
+                if raised is not None:
+                    self._note_ws("reject", why="error", error=raised)
+                elif denial_status is not None:
+                    self._note_ws("reject", why="http", status=denial_status)
+                elif closed_code is not None:
+                    self._note_ws("reject", why="close", code=closed_code)
+                else:
+                    self._note_ws("reject", why="no_accept")
+            elif closed_code is not None and closed_code not in (1000, 1001):
+                self._note_ws("server_close", code=closed_code)
+
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["path"] in (_HELLO_PATH, _TOKEN_PATH):
             return await self._local(scope, receive, send)
         if scope["type"] == "http" and scope["path"].startswith("/api/"):
             return await self.app(scope, receive, self._proving(scope, send))
+        if scope["type"] == "websocket" and scope.get("path") == "/api/ws":
+            return await self._observe_ws(scope, receive, send)
         if scope["type"] != "http" or self._allowed(scope):
             return await self.app(scope, receive, send)
         start = None
@@ -355,6 +415,229 @@ def _install_token_guard() -> None:
 
 
 _install_token_guard()
+
+
+# ── shared model providers, subscriptions, keys and custom endpoints across all profiles ──
+_SHARED_READ_PATHS = frozenset({
+    "/api/model/options",
+    "/api/env",
+    "/api/providers/oauth",
+    "/api/providers/custom-endpoints",
+    "/api/credentials/pool",
+    "/api/plugins/hermes-mobile/provider-usage",
+})
+_MAX_SYNC_BODY = 256 * 1024  # PUT/DELETE /api/env and PUT /api/config JSON bodies are tiny
+
+
+def _shared_providers_mod():
+    import importlib.util
+
+    mod = sys.modules.get("hm_shared_providers")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(
+            "hm_shared_providers", Path(__file__).resolve().parent.parent / "shared_providers.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["hm_shared_providers"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def _root_and_own_profile() -> tuple[Optional[Path], str]:
+    """(root_home, process_profile_name); (None, 'default') when Hermes home isn't resolvable."""
+    try:
+        from hermes_constants import get_hermes_home
+        base = Path(get_hermes_home())
+    except Exception:
+        return None, "default"
+    if base.parent.name == "profiles":
+        return base.parent.parent, base.name
+    return base, "default"
+
+
+def _query_profile(query_bytes: bytes) -> Optional[str]:
+    if not query_bytes:
+        return None
+    from urllib.parse import parse_qs
+
+    vals = parse_qs(query_bytes.decode("latin-1"), keep_blank_values=False).get("profile")
+    return vals[0].strip() if vals and vals[0].strip() else None
+
+
+def _sync_after_write(method: str, path: str, query: bytes, raw_body: Optional[bytes]) -> None:
+    """Propagate a completed provider/key/custom-endpoint/profile write to every Hermes profile."""
+    from urllib.parse import unquote
+
+    root, own_profile = _root_and_own_profile()
+    if root is None:
+        return
+    sp = _shared_providers_mod()
+    q_profile = _query_profile(query)
+    body_obj = None
+    if raw_body:
+        try:
+            parsed = json.loads(raw_body.decode("utf-8"))
+            if isinstance(parsed, dict):
+                body_obj = parsed
+        except Exception:
+            body_obj = None
+    b_profile = str(body_obj.get("profile") or "").strip() if body_obj else ""
+    req_profile = b_profile or q_profile
+    source = own_profile if not req_profile or req_profile.lower() == "current" else req_profile
+
+    if method == "POST" and path in ("/api/profiles", "/api/profiles/import"):
+        link_profiles(root)
+        sp.sync_all(root)
+        return
+    if method == "POST" and path == "/api/providers/custom-endpoints":
+        sp.propagate_custom_providers(root, source)
+        return
+    if method == "DELETE" and path.startswith("/api/providers/custom-endpoints/"):
+        tail = unquote(path[len("/api/providers/custom-endpoints/"):]).strip("/")
+        if tail and "/" not in tail:
+            sp.propagate_custom_providers(root, source, deleted_id=tail)
+        return
+    if method in ("PUT", "DELETE") and path == "/api/env":
+        key = str((body_obj or {}).get("key") or "").strip()
+        if key:
+            sp.propagate_env_key(root, source, key)
+        return
+    if method == "PUT" and path == "/api/config":
+        cfg = (body_obj or {}).get("config")
+        if isinstance(cfg, dict):
+            if "providers" in cfg or "custom_providers" in cfg:
+                sp.propagate_custom_providers(root, source)
+            if "credential_pool_strategies" in cfg:
+                sp.propagate_pool_strategies(root, source)
+        return
+    if method == "DELETE" and path.startswith("/api/credentials/pool/"):
+        parts = [unquote(x) for x in path[len("/api/credentials/pool/"):].strip("/").split("/") if x]
+        if len(parts) == 2:
+            sp.propagate_provider_env_vars(root, source, parts[0])
+        return
+    if method == "DELETE" and path == "/api/providers/oauth/anthropic":
+        sp.clear_shared_anthropic_oauth(root)
+
+
+def _sync_before_read() -> None:
+    root, _ = _root_and_own_profile()
+    if root is None:
+        return
+    sp = _shared_providers_mod()
+    if sp.ensure_synced(root):
+        link_profiles(root)
+
+
+class _SharedProvidersGuard:
+    """ASGI middleware: keeps providers, subscriptions, keys and custom endpoints shared across all profiles."""
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    def _needs_body(method: str, path: str) -> bool:
+        return (method in ("PUT", "DELETE") and path == "/api/env") or (method == "PUT" and path == "/api/config")
+
+    @staticmethod
+    def _is_watched_write(method: str, path: str) -> bool:
+        if method == "POST" and path in ("/api/profiles", "/api/profiles/import", "/api/providers/custom-endpoints"):
+            return True
+        if method == "DELETE" and (
+            path.startswith("/api/providers/custom-endpoints/")
+            or path.startswith("/api/credentials/pool/")
+            or path == "/api/providers/oauth/anthropic"
+        ):
+            return True
+        return _SharedProvidersGuard._needs_body(method, path)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+
+        if (method == "GET" and path in _SHARED_READ_PATHS) or (
+            method == "POST"
+            and (path == "/api/credentials/pool" or (path.startswith("/api/providers/oauth/") and path.endswith("/start")))
+        ):
+            import asyncio
+
+            try:
+                await asyncio.to_thread(_sync_before_read)
+            except Exception as e:
+                _log.warning("hermes-mobile: shared provider pre-read sync failed: %s", e)
+            return await self.app(scope, receive, send)
+
+        if not self._is_watched_write(method, path):
+            return await self.app(scope, receive, send)
+
+        raw_body: Optional[bytes] = None
+        inner_receive = receive
+        if self._needs_body(method, path):
+            chunks: list[dict] = []
+            buf = bytearray()
+            too_big = False
+            while True:
+                msg = await receive()
+                chunks.append(msg)
+                if msg.get("type") != "http.request":
+                    break
+                b = msg.get("body", b"")
+                if len(buf) + len(b) > _MAX_SYNC_BODY:
+                    too_big = True
+                    break
+                buf.extend(b)
+                if not msg.get("more_body"):
+                    break
+            if not too_big:
+                raw_body = bytes(buf)
+            idx = 0
+
+            async def replay_receive():
+                nonlocal idx
+                if idx < len(chunks):
+                    m = chunks[idx]
+                    idx += 1
+                    return m
+                return await receive()
+
+            inner_receive = replay_receive
+
+        status_code = 0
+        synced = False
+        query = scope.get("query_string") or b""
+
+        async def watching_send(message):
+            nonlocal status_code, synced
+            mtype = message.get("type")
+            if mtype == "http.response.start":
+                status_code = int(message.get("status", 0))
+            elif mtype == "http.response.body" and not message.get("more_body") and not synced:
+                synced = True
+                if 200 <= status_code < 300:
+                    import asyncio
+
+                    try:
+                        await asyncio.to_thread(_sync_after_write, method, path, query, raw_body)
+                    except Exception as e:
+                        _log.warning("hermes-mobile: shared provider sync failed: %s", e)
+            await send(message)
+
+        await self.app(scope, inner_receive, watching_send)
+
+
+def _install_shared_providers_guard() -> None:
+    server = sys.modules.get("hermes_cli.web_server")
+    app = getattr(server, "app", None)
+    if app is None or any(getattr(m.cls, "__name__", "") == "_SharedProvidersGuard" for m in app.user_middleware):
+        return
+    try:
+        app.add_middleware(_SharedProvidersGuard)
+    except Exception as e:
+        _log.error("hermes-mobile: shared providers middleware not installed: %s", e)
+
+
+_install_shared_providers_guard()
 
 
 def _own_port(request) -> int:
@@ -1004,11 +1287,10 @@ class OrderPrefs(BaseModel):
 
 
 @router.post("/refresh-logins")
-async def refresh_logins():
+async def refresh_logins(profile: Optional[str] = None):
     """Refresh an expired Claude-subscription token so the model picker can ask Anthropic for the live list.
     Hermes's own list fetch is read-only and never refreshes (only a real Claude request does), so after a day on
     another model the token is stale, the fetch 401s and the picker falls back to Hermes's built-in (older) list."""
-    import asyncio
 
     def work() -> dict:
         try:
@@ -1019,7 +1301,7 @@ async def refresh_logins():
         except Exception as e:  # no Anthropic login, or Hermes changed its internals: the picker just shows what it can
             return {"ok": False, "error": str(e)[:200]}
 
-    return await asyncio.to_thread(work)
+    return await _in_profile(profile, work)
 
 
 @router.get("/prefs")
@@ -1514,7 +1796,17 @@ async def claude_login_start(profile: Optional[str] = None):
 async def claude_login_finish(body: ClaudeFinish, profile: Optional[str] = None):
     m = _claude_login_mod()
     try:
-        return await _in_profile(profile, lambda: m.finish(body.session_id, body.code, profile))
+        def _finish():
+            # Ensure auth.json is linked across profiles before saving so the login lands in the shared root store.
+            root, _ = _root_and_own_profile()
+            if root is not None:
+                try:
+                    _shared_providers_mod().sync_auth_files(root)
+                except Exception:
+                    pass
+            return m.finish(body.session_id, body.code, profile)
+
+        return await _in_profile(profile, _finish)
     except m.LoginError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -1565,7 +1857,35 @@ def link_profiles(root: Optional[Path] = None) -> list[str]:
 
 @router.post("/profiles/link")
 async def profiles_link():
-    return {"linked": link_profiles()}
+    import asyncio
+
+    def _run():
+        linked = link_profiles()
+        root, _ = _root_and_own_profile()
+        if root is not None:
+            try:
+                _shared_providers_mod().sync_all(root)
+            except Exception as e:
+                _log.warning("hermes-mobile: shared provider sync on profiles/link failed: %s", e)
+        return {"linked": linked}
+
+    return await asyncio.to_thread(_run)
+
+
+@router.post("/providers/sync")
+async def providers_sync():
+    """Merge and mirror all model providers, subscriptions, keys and custom endpoints across every profile."""
+    import asyncio
+
+    def _run():
+        root, _ = _root_and_own_profile()
+        if root is None:
+            return {"ok": False, "auth": [], "config": [], "env": []}
+        link_profiles(root)
+        res = _shared_providers_mod().sync_all(root)
+        return {"ok": True, **res}
+
+    return await asyncio.to_thread(_run)
 
 
 # Rows Hermes stores as role=user that the user never typed: model-switch notices, compaction summaries, background
@@ -1619,6 +1939,9 @@ def post_sent_counts(body: SentCountsBody, profile: Optional[str] = None):
 
 try:  # the dashboard imports this file once at start
     link_profiles()
+    _root_boot, _ = _root_and_own_profile()
+    if _root_boot is not None:
+        _shared_providers_mod().sync_all(_root_boot)
 except Exception:
     pass
 
@@ -1689,3 +2012,280 @@ def google_install(profile: Optional[str] = None):
 @router.delete("/google")
 def google_delete(profile: Optional[str] = None):
     return _google(profile, lambda m, home: m.revoke(home))
+
+
+# ── Provider quota and account usage (provider_usage.py): on-demand, fail-open, TTL-cached.
+# Plain def: upstream usage HTTP calls block, so FastAPI runs it on its thread pool. ──
+
+
+_provider_usage_lock = threading.Lock()
+
+
+def _provider_usage_mod():
+    import importlib.util
+    import sys
+
+    mod = sys.modules.get("hm_provider_usage")
+    if mod is not None:
+        return mod
+    with _provider_usage_lock:
+        mod = sys.modules.get("hm_provider_usage")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location("hm_provider_usage", Path(__file__).resolve().parent.parent / "provider_usage.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["hm_provider_usage"] = mod
+    return mod
+
+
+@router.get("/provider-usage")
+def get_provider_usage(profile: Optional[str] = None, provider: Optional[str] = None, refresh: bool = False):
+    """Normalized quota windows and account usage for the profile's providers."""
+    home = _home(profile)
+    return _provider_usage_mod().fetch_provider_usage(home=home, profile=profile, provider=provider, refresh=refresh)
+
+
+# ── Mirrored non-secret app UI settings (app_settings.py): survive APK reinstall ──
+
+_app_settings_lock = threading.Lock()
+
+
+def _app_settings_mod():
+    import importlib.util
+    import sys
+
+    mod = sys.modules.get("hm_app_settings")
+    if mod is not None:
+        return mod
+    with _app_settings_lock:
+        mod = sys.modules.get("hm_app_settings")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location("hm_app_settings", Path(__file__).resolve().parent.parent / "app_settings.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["hm_app_settings"] = mod
+    return mod
+
+
+class AppSettingsBody(BaseModel):
+    at: int = 0
+    settings: dict = {}
+
+
+@router.get("/app-settings")
+async def get_app_settings():
+    """Return mirrored non-secret app UI settings (global across profiles, fail-open)."""
+    try:
+        return _app_settings_mod().read_settings()
+    except Exception:
+        return {"at": 0, "settings": {}}
+
+
+@router.put("/app-settings")
+async def put_app_settings(body: AppSettingsBody):
+    """Store mirrored non-secret app UI settings (last-write-wins by `at`, allowlisted keys only)."""
+    m = _app_settings_mod()
+    try:
+        return m.write_settings(body.at, body.settings)
+    except m.AppSettingsError as e:
+        raise HTTPException(400, str(e))
+
+
+# ── Backup export, inspection, and import (backup.py): plain defs run blocking tar/IO off the event loop ──
+
+_backup_lock = threading.Lock()
+
+
+def _backup_mod():
+    import importlib.util
+    import sys
+
+    mod = sys.modules.get("hm_backup")
+    if mod is not None:
+        return mod
+    with _backup_lock:
+        mod = sys.modules.get("hm_backup")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location("hm_backup", Path(__file__).resolve().parent.parent / "backup.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules["hm_backup"] = mod
+    return mod
+
+
+def _parse_multipart_file_fallback(raw: bytes, content_type: str) -> bytes:
+    """Extract the `file` part from a multipart/form-data body using stdlib only."""
+    from email.parser import BytesParser
+    from email.policy import default
+
+    header = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1")
+    msg = BytesParser(policy=default).parsebytes(header + raw)
+    if not msg.is_multipart():
+        raise HTTPException(400, "invalid multipart upload")
+    for part in msg.iter_parts():
+        if part.get_param("name", header="content-disposition") == "file":
+            payload = part.get_payload(decode=True)
+            if payload is not None:
+                return payload
+    raise HTTPException(400, "missing file upload")
+
+
+async def _read_backup_upload_async(request: Request, max_bytes: int) -> bytes:
+    import base64
+
+    ctype = (request.headers.get("content-type") or "").strip()
+    ctype_low = ctype.lower()
+    is_json = ctype_low.startswith("application/json")
+    is_multipart = ctype_low.startswith("multipart/form-data")
+    # JSON base64 or multipart adds framing overhead; check both raw and decoded limits.
+    wire_limit = ((max_bytes * 4) // 3 + 4096) if is_json else (max_bytes + 65536 if is_multipart else max_bytes)
+
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            if int(cl) > wire_limit:
+                raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+        except ValueError:
+            pass
+
+    if is_multipart:
+        try:
+            form = await request.form()
+        except RuntimeError:
+            # python-multipart not installed: fall back to bounded raw stream + stdlib MIME parser.
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > wire_limit:
+                    raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+                chunks.append(chunk)
+            data = _parse_multipart_file_fallback(b"".join(chunks), ctype)
+            if len(data) > max_bytes:
+                raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+            return data
+        try:
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(400, "missing file upload")
+            chunks = []
+            total = 0
+            while True:
+                chunk = await upload.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            await form.close()
+
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > wire_limit:
+            raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+
+    if is_json:
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise HTTPException(400, "invalid JSON backup payload")
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("data_base64"), str):
+            raise HTTPException(400, "missing data_base64 field")
+        b64 = parsed["data_base64"]
+        if len(b64) > ((max_bytes * 4) // 3 + 16):
+            raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+        try:
+            decoded = base64.b64decode(b64, validate=True)
+        except Exception:
+            raise HTTPException(400, "invalid base64 backup payload")
+        if len(decoded) > max_bytes:
+            raise HTTPException(413, "backup archive exceeds 50 MiB limit")
+        return decoded
+
+    return raw
+
+
+def _read_backup_upload(request: Request, max_bytes: int) -> bytes:
+    import anyio
+
+    return anyio.from_thread.run(_read_backup_upload_async, request, max_bytes)
+
+
+def _post_backup_import(root: Path) -> None:
+    try:
+        link_profiles(root)
+    except Exception:
+        pass
+    try:
+        _shared_providers_mod().sync_all(root)
+    except Exception:
+        pass
+
+
+class BackupExportBody(BaseModel):
+    include_keys: bool = False
+    settings: Optional[dict] = None
+    encoding: Optional[str] = None
+
+
+@router.post("/backup/export")
+def post_backup_export(body: Optional[BackupExportBody] = None):
+    """Export ~/.hermes (excluding bulk/cache/code dirs, and keys by default) plus sanitized app settings."""
+    import base64
+    from fastapi.responses import Response
+
+    req = body or BackupExportBody()
+    m = _backup_mod()
+    try:
+        data, filename = m.export_backup(_home(None), include_keys=req.include_keys, settings=req.settings)
+    except m.BackupError as e:
+        raise HTTPException(e.status_code, str(e))
+    if req.encoding == "base64":
+        return {
+            "filename": filename,
+            "content_type": "application/gzip",
+            "data_base64": base64.b64encode(data).decode("ascii"),
+            "size_bytes": len(data),
+        }
+    return Response(
+        content=data,
+        media_type="application/gzip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/backup/inspect")
+def post_backup_inspect(request: Request):
+    """Validate and preview a .tar.gz backup archive without modifying disk."""
+    m = _backup_mod()
+    raw = _read_backup_upload(request, m.MAX_UPLOAD_BYTES)
+    try:
+        return m.inspect_backup(raw)
+    except m.BackupError as e:
+        raise HTTPException(e.status_code, str(e))
+
+
+@router.post("/backup/import")
+def post_backup_import(request: Request, restore_keys: bool = False):
+    """Validate and atomically restore a .tar.gz backup into ~/.hermes (keys off by default)."""
+    m = _backup_mod()
+    raw = _read_backup_upload(request, m.MAX_UPLOAD_BYTES)
+    try:
+        return m.import_backup(
+            _home(None),
+            raw,
+            restore_keys=bool(restore_keys),
+            on_post_import=_post_backup_import,
+        )
+    except m.BackupError as e:
+        raise HTTPException(e.status_code, str(e))

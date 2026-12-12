@@ -1,6 +1,7 @@
 // Starred models (localStorage hm.favModels.v1: [{ p: provider slug, m: model }], in the order starred). Shared by all
 // profiles: a favourite whose provider isn't signed in on this profile just doesn't show.
 import { useSyncExternalStore } from 'react'
+import { markSettingsDirty } from './settings-dirty'
 
 export type FavModel = { p: string; m: string }
 
@@ -27,6 +28,12 @@ export function toggleFav(p: string, m: string): void {
   } catch {
     /* ignore */
   }
+  subs.forEach(cb => cb())
+  markSettingsDirty()
+}
+
+export function reloadFavs(): void {
+  favs = read()
   subs.forEach(cb => cb())
 }
 

@@ -16,6 +16,7 @@ final class SttModels {
     private SttModels() {}
 
     // what kind of recogniser the files are for (LocalStt/SttEngine build the matching sherpa-onnx config)
+    static final String COHERE_TRANSCRIBE = "cohere-transcribe"; // encoder + decoder (Cohere Transcribe 2.0)
     static final String MOONSHINE = "moonshine";          // encoder + merged decoder (Moonshine v2) or the four v1 parts
     static final String ONLINE = "online-transducer";     // streaming Zipformer / NeMo transducer: words while you speak
     static final String OFFLINE = "offline-transducer";   // non-streaming transducer (Parakeet, Zipformer): per phrase
@@ -81,48 +82,41 @@ final class SttModels {
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
             "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6", 643854);
 
-    private static final String MB = "csukuangfj2/sherpa-onnx-moonshine-base-en-quantized-2026-02-27";
-    private static final String MT = "csukuangfj2/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27";
-    private static final String ZF = "csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26";
-    private static final String NM = "csukuangfj/sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-480ms-int8";
-    private static final String ZF_STEM = "-epoch-99-avg-1-chunk-16-left-128.int8.onnx";
+    /** Languages Cohere Transcribe 2.0 supports (code, English display name). */
+    static final String[][] COHERE_LANGS = {
+        {"en", "English"}, {"ar", "Arabic"}, {"zh", "Chinese"}, {"nl", "Dutch"}, {"fr", "French"},
+        {"de", "German"}, {"el", "Greek"}, {"it", "Italian"}, {"ja", "Japanese"}, {"ko", "Korean"},
+        {"pl", "Polish"}, {"pt", "Portuguese"}, {"es", "Spanish"}, {"vi", "Vietnamese"},
+    };
 
-    /** English first. The first one is the one the app suggests. Accuracy notes come from docs/improvements.md (STT). */
+    static boolean validCohereLang(String code) {
+        if (code == null) return false;
+        for (String[] l : COHERE_LANGS) if (l[0].equals(code)) return true;
+        return false;
+    }
+
+    /** Chosen Cohere Transcribe language, falling back to the phone's language if supported, else English. */
+    static String cohereLang(String pref, String localeLang) {
+        if (validCohereLang(pref)) return pref;
+        String loc = localeLang == null ? "" : localeLang.toLowerCase(Locale.ROOT);
+        if (validCohereLang(loc)) return loc;
+        return "en";
+    }
+
+    private static final String CT = "Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int4";
+
+    /** The default on-device model the app suggests: Cohere Transcribe 2.0 Nano (int4, 14 languages). */
     static final Spec[] CATALOG = {
-        new Spec("moonshine-base-en", "Moonshine Base (English)", MOONSHINE, false, true, true,
-                "Most accurate here, with punctuation and capitals. Works only on what you say, so it saves battery.",
-                "Words appear after each short pause, not while you speak. Largest download.",
-                "MIT",
-                roles("encoder", "encoder_model.ort", "mergedDecoder", "decoder_model_merged.ort", "tokens", "tokens.txt"),
-                hf(MB, "encoder_model.ort", "7c66495948d0d08ec1af454cd4b5514862ae6511e94712a60e6d83eaec8dc8cf", 31326816),
-                hf(MB, "decoder_model_merged.ort", "d9d7b333af34bc552580576ddcf248a1c6c839e0d3b43b09afb9376ed009899d", 109424400),
-                hf(MB, "tokens.txt", "2870d843e14c1e187bf1913a521562a63b53933814bd7f2145120468f494a049", 549350)),
-        new Spec("moonshine-tiny-en", "Moonshine Tiny (English)", MOONSHINE, false, true, false,
-                "Small and the lightest on battery, with punctuation. Nearly as accurate as Base on clear speech.",
-                "More mistakes with noise, accents and fast speech. Words appear after each pause.",
-                "MIT",
-                roles("encoder", "encoder_model.ort", "mergedDecoder", "decoder_model_merged.ort", "tokens", "tokens.txt"),
-                hf(MT, "encoder_model.ort", "94e90a4654fc45cdfedb77c4c08e1739f48862998e58fada384b25118134f221", 13281600),
-                hf(MT, "decoder_model_merged.ort", "cf524c4862d36e9e5ab032eddc73637efd822d70e868ac575cf1a46e1e4708a0", 30412256),
-                hf(MT, "tokens.txt", "2870d843e14c1e187bf1913a521562a63b53933814bd7f2145120468f494a049", 549350)),
-        new Spec("nemo-streaming-en", "NeMo FastConformer streaming (English)", ONLINE, true, false, false,
-                "Words appear while you speak; trained on a wide mix of speech, so it copes with everyday talk.",
-                "No punctuation or capitals. Keeps the processor busy the whole time the microphone is on.",
-                "CC-BY-4.0",
-                roles("encoder", "encoder.int8.onnx", "decoder", "decoder.int8.onnx", "joiner", "joiner.int8.onnx", "tokens", "tokens.txt"),
-                hf(NM, "encoder.int8.onnx", "100c5616929a131b5b3c8c8ab0d83aaba2cdcae163acd8d190b4e5ffa5f7d051", 131507603),
-                hf(NM, "decoder.int8.onnx", "4f04431988472f8c7b815f942aa6901976929c9e22353029681fcdb262da0164", 3955864),
-                hf(NM, "joiner.int8.onnx", "d2d8e7290a6a8245a83ed211aa0dd8cdf8effb8a7c64fe392399561111b52f30", 1408182),
-                hf(NM, "tokens.txt", "618dc110fc2213886b52e063ff42329bbdf37a266ca7705184090fa5f39f3131", 11896)),
-        new Spec("zipformer-en", "Zipformer streaming (English)", ONLINE, true, false, false,
-                "Words appear while you speak, from the smallest download. Fine for clear, read-out speech.",
-                "Trained on audiobooks only: often wrong on casual speech, names and tech words. No punctuation.",
+        new Spec("cohere-transcribe-2-nano", "Cohere Transcribe 2.0 Nano", COHERE_TRANSCRIBE, false, true, true,
+                "Accurate across 14 languages, with punctuation and capitals. Works only on what you say, so it saves battery.",
+                "Words appear after each short pause, not while you speak. Large download (~480 MB).",
                 "Apache-2.0",
-                roles("encoder", "encoder" + ZF_STEM, "decoder", "decoder" + ZF_STEM, "joiner", "joiner" + ZF_STEM, "tokens", "tokens.txt"),
-                hf(ZF, "encoder" + ZF_STEM, "563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1", 71083163),
-                hf(ZF, "decoder" + ZF_STEM, "98da299f471e38bb4e1a8df579b8cc9122d6039576a77e357b3c60f17dd83b02", 1307236),
-                hf(ZF, "joiner" + ZF_STEM, "d944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297", 259335),
-                hf(ZF, "tokens.txt", "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb", 5048)),
+                roles("encoder", "encoder.onnx", "decoder", "decoder.onnx", "tokens", "tokens.txt"),
+                hf(CT, "encoder.onnx", "fe9533c8ca1751a387f953dee23630b93af3a4200753e8c9adc024fb8d13f8c2", 378953),
+                hf(CT, "encoder.onnx.data", "11578f6b291907a062353bdd0fdfb96d68bf12283b007d9638e5fbd0ae24d984", 375134208),
+                hf(CT, "decoder.onnx", "f0db3d94f839be3df57a68ae9141d5581b9ce3925abc3af9a5ff1d7cdffaa8ba", 329228),
+                hf(CT, "decoder.onnx.data", "d920308c540eda9bbd5b704ceb0abfc4bc89c8621c86903418baf24c3a786369", 103862272),
+                hf(CT, "tokens.txt", "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899", 207432)),
     };
 
     static Spec find(String id) {
@@ -174,15 +168,15 @@ final class SttModels {
             d.roles.put("encoder", encoder);
             d.roles.put("decoder", sibling(files, encoder, "encoder", "decoder", decoder));
             d.roles.put("joiner", sibling(files, encoder, "encoder", "joiner", joiner));
-        } else if (encoder != null && decoder != null) { // no joiner: Whisper (base.en-encoder.onnx, base.en-decoder.onnx)
-            d.kind = WHISPER;
+        } else if (encoder != null && decoder != null) { // no joiner: Cohere Transcribe or Whisper
+            d.kind = all.contains("cohere") ? COHERE_TRANSCRIBE : WHISPER;
             d.roles.put("encoder", encoder);
             d.roles.put("decoder", sibling(files, encoder, "encoder", "decoder", decoder));
         } else if (model != null && (all.contains("sense") || all.contains("sensevoice"))) {
             d.kind = SENSE_VOICE;
             d.roles.put("model", model);
         } else {
-            d.error = "These files aren't a model the app can run. It runs sherpa-onnx models: Moonshine, Whisper, SenseVoice, "
+            d.error = "These files aren't a model the app can run. It runs sherpa-onnx models: Cohere Transcribe, Moonshine, Whisper, SenseVoice, "
                     + "and Zipformer, NeMo or Parakeet transducers (encoder, decoder, joiner).";
         }
         return d;
@@ -271,8 +265,8 @@ final class SttModels {
         return (double) d[h.length] / r.length;
     }
 
-    /** Whether a kind's own output has punctuation (Moonshine, Whisper and SenseVoice do). */
+    /** Whether a kind's own output has punctuation (Cohere Transcribe, Moonshine, Whisper and SenseVoice do). */
     static boolean punctuates(String kind) {
-        return MOONSHINE.equals(kind) || WHISPER.equals(kind) || SENSE_VOICE.equals(kind);
+        return COHERE_TRANSCRIBE.equals(kind) || MOONSHINE.equals(kind) || WHISPER.equals(kind) || SENSE_VOICE.equals(kind);
     }
 }

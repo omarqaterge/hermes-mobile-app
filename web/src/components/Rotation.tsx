@@ -20,13 +20,16 @@ import { ModelPicker } from './Settings'
 import { loadPool, type PoolEntry } from './SignIn'
 import { LoadError, Status, useLoader } from './Screens'
 import { Row, Section, SelectRow } from './ui'
+import { findAccountUsage, type ProviderUsageEntry } from '../provider-usage'
+import { AccountUsageBars, AccountUsageList } from './ProviderUsage'
+import { t as tr, useLang, type MessageKey } from '../i18n'
 
 /** Hermes's SUPPORTED_POOL_STRATEGIES (agent/credential_pool.py); a missing or unknown value means fill_first. */
-export const STRATEGIES = [
-  { value: 'fill_first', label: 'In order', sub: 'Uses the first key until it is rate-limited or out of credit, then the next' },
-  { value: 'round_robin', label: 'Take turns', sub: 'Moves on to the next key after each use' },
-  { value: 'least_used', label: 'Least used', sub: 'Picks the key used least so far' },
-  { value: 'random', label: 'Random', sub: 'Picks a key at random each time' }
+export const STRATEGIES: { value: string; label: string; sub: string; labelKey: MessageKey; subKey: MessageKey }[] = [
+  { value: 'fill_first', label: 'In order', sub: 'Uses the first key until it is rate-limited or out of credit, then the next', labelKey: 'keyPool.strategy.fillFirst', subKey: 'keyPool.strategy.fillFirstSub' },
+  { value: 'round_robin', label: 'Take turns', sub: 'Moves on to the next key after each use', labelKey: 'keyPool.strategy.roundRobin', subKey: 'keyPool.strategy.roundRobinSub' },
+  { value: 'least_used', label: 'Least used', sub: 'Picks the key used least so far', labelKey: 'keyPool.strategy.leastUsed', subKey: 'keyPool.strategy.leastUsedSub' },
+  { value: 'random', label: 'Random', sub: 'Picks a key at random each time', labelKey: 'keyPool.strategy.random', subKey: 'keyPool.strategy.randomSub' }
 ]
 
 export interface FallbackEntry {
@@ -36,6 +39,7 @@ export interface FallbackEntry {
 }
 
 interface RotationConfig {
+  model?: unknown
   fallback_providers?: unknown
   fallback_model?: unknown
   credential_pool_strategies?: Record<string, string> | null
@@ -56,6 +60,24 @@ export function chainOf(raw: unknown): FallbackEntry[] {
   return out
 }
 
+/** Effective fallback chain as Hermes reads it: `fallback_providers` first, then any deduplicated legacy `fallback_model` entries. */
+export function effectiveChain(cfg: RotationConfig | null | undefined): FallbackEntry[] {
+  const out = chainOf(cfg?.fallback_providers)
+  for (const entry of chainOf(cfg?.fallback_model)) {
+    if (!out.some(c => same(c, entry))) out.push(entry)
+  }
+  return out
+}
+
+/** True when the legacy `fallback_model` key still holds a value that needs clearing (`fallback_model: []`) on save. */
+export function hasLegacyFallback(cfg: RotationConfig | null | undefined): boolean {
+  const raw = cfg?.fallback_model
+  if (raw == null || raw === '') return false
+  if (Array.isArray(raw)) return raw.length > 0
+  if (typeof raw === 'object') return Object.keys(raw as Record<string, unknown>).length > 0
+  return true
+}
+
 export const strategyOf = (cfg: RotationConfig | null | undefined, provider: string) => {
   const s = String(cfg?.credential_pool_strategies?.[provider] || '').trim().toLowerCase()
   return STRATEGIES.some(x => x.value === s) ? s : 'fill_first'
@@ -74,19 +96,20 @@ export function nextUp(entries: PoolEntry[], strategy: string): PoolEntry | unde
 /** Where an entry came from, in words. */
 export function sourceText(e: PoolEntry): string {
   const s = e.source || ''
-  if (s.startsWith('env:')) return `Saved key (${s.slice(4)})`
-  if (s === 'manual') return 'Added here'
-  if (s === 'claude_code') return 'Claude Code’s login'
-  if (s.startsWith('manual:') || e.auth_type === 'oauth') return 'Sign-in'
-  if (s.startsWith('config:') || s.startsWith('custom')) return 'From the config file'
-  return s || 'Key'
+  if (s.startsWith('env:')) return tr('keyPool.sourceEnv', { env: s.slice(4) })
+  if (s === 'manual') return tr('keyPool.sourceManual')
+  if (s === 'claude_code') return tr('keyPool.sourceClaudeCode')
+  if (s.startsWith('manual:') || e.auth_type === 'oauth') return tr('keyPool.sourceSignIn')
+  if (s.startsWith('config:') || s.startsWith('custom')) return tr('keyPool.sourceConfig')
+  return s || tr('keyPool.sourceKey')
 }
 
 /** Badge for one entry: its last status, or In use / Next. */
 function Badge({ e, next, strategy }: { e: PoolEntry; next?: PoolEntry; strategy: string }) {
-  if (e.last_status === 'dead') return <span className="pool-badge dead">Stopped working</span>
-  if (e.last_status === 'exhausted') return <span className="pool-badge cooling">Cooling down</span>
-  if (next && e.id === next.id) return <span className="pool-badge on">{strategy === 'fill_first' ? 'In use' : 'Next'}</span>
+  const { t } = useLang()
+  if (e.last_status === 'dead') return <span className="pool-badge dead">{t('usage.statusDead')}</span>
+  if (e.last_status === 'exhausted') return <span className="pool-badge cooling">{t('usage.statusCooling')}</span>
+  if (next && e.id === next.id) return <span className="pool-badge on">{strategy === 'fill_first' ? t('keyPool.inUse') : t('keyPool.next')}</span>
   return null
 }
 
@@ -107,41 +130,44 @@ const cooling = (pool: Record<string, PoolEntry[]> | undefined, provider: string
 async function removeById(profile: string, e: PoolEntry & { provider: string }) {
   const now = (await loadPool(profile))[e.provider] || []
   const cur = e.id ? now.find(x => x.id === e.id) : now.find(x => x.index === e.index)
-  if (!cur?.index) throw new Error('That key is already gone. The list is up to date now.')
+  if (!cur?.index) throw new Error(tr('keyPool.alreadyGone'))
   return api<{ hints?: string[] }>('DELETE', `/api/credentials/pool/${encodeURIComponent(e.provider)}/${cur.index}?${qs({ profile })}`, undefined, { profile: false })
 }
 
-const saveConfig = (profile: string, config: Record<string, unknown>) => api('PUT', `/api/config?${qs({ profile })}`, { config }, { profile: false })
+const saveConfig = (profile: string, config: Record<string, unknown>) => api('PUT', `/api/config?${qs({ profile })}`, { config, profile }, { profile: false })
 
 /**
  * Settings → Model providers: the fallback chain. The bot's main model first (not movable here: it is the default model),
- * then each fallback with ↑ ↓ and ✕, and "Add a fallback model" (the model picker of every connected provider).
+ * then each fallback (tap to change in place, plus ↑ ↓ and ✕), and "Add a fallback model" (the model picker of every
+ * connected provider). Legacy `fallback_model` entries are included in the chain and cleared (`fallback_model: []`) on save.
  * `version` changes when something on the page was connected or removed, so the cooling-down notes are re-read.
  */
 export function FallbackSection({ profile, version = 0 }: { profile: string; version?: number }) {
+  const { t } = useLang()
   // The chain needs only the config; the pool (for "Keys cooling down") loads on its own, so a slow pool never holds it.
   const { data, error, loading, reload, setData } = useLoader(() => api<RotationConfig>('GET', `/api/config?${qs({ profile })}`, undefined, { profile: false }), [profile, version])
   const pool = useLoader(() => loadPool(profile), [profile, version]).data
   const prof = useStore(s => s.profiles.find(p => p.name === profile))
-  const [adding, setAdding] = useState(false)
+  const [picking, setPicking] = useState<'add' | number | null>(null)
   const [busy, setBusy] = useState(false)
-  const chain = useMemo(() => chainOf(data?.fallback_providers), [data])
-  // Hermes also tries the older single `fallback_model` after the list; this page can't delete it (PUT /api/config merges).
-  const legacy = useMemo(() => chainOf(data?.fallback_model).filter(l => !chain.some(c => same(c, l))), [data, chain])
+  const chain = useMemo(() => effectiveChain(data), [data])
 
   const write = (next: FallbackEntry[], ok?: string) => {
     if (!data) return Promise.resolve(false)
     const before = data
-    setData({ ...data, fallback_providers: next }) // at once; put back if Hermes refuses
+    // Hermes's PUT /api/config deep-merges dicts and ignores null over a dict, while a list replaces either a dict or a
+    // list: writing `fallback_model: []` clears the legacy key cleanly so `fallback_providers` is the single source of truth.
+    const patch: Record<string, unknown> = hasLegacyFallback(data) ? { fallback_providers: next, fallback_model: [] } : { fallback_providers: next }
+    setData({ ...data, ...patch }) // at once; put back if Hermes refuses
     setBusy(true)
-    return saveConfig(profile, { fallback_providers: next })
+    return saveConfig(profile, patch)
       .then(() => {
         if (ok) toast(ok)
         return true
       })
       .catch(e => {
         setData(before)
-        toast(`Couldn’t save: ${errText(e)}`, 'error', 6000)
+        toast(t('common.couldNotSave', { msg: errText(e) }), 'error', 6000)
         return false
       })
       .finally(() => setBusy(false))
@@ -157,16 +183,17 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
     haptic()
     void write(
       chain.filter((_, j) => j !== i),
-      `${chain[i].model} is no longer a fallback`
+      t('fallback.removedToast', { model: chain[i].model })
     )
   }
 
-  const status = (provider: string) => (cooling(pool ?? undefined, provider) ? <span className="pool-badge cooling">Keys cooling down</span> : null)
+  const status = (provider: string) => (cooling(pool ?? undefined, provider) ? <span className="pool-badge cooling">{t('fallback.keysCoolingDown')}</span> : null)
   const mainProvider = (prof?.provider || '').trim()
+  const mainModel = (prof?.model || (typeof data?.model === 'string' ? data.model : '') || '').trim()
   return (
     <Section
-      title="Fallback models"
-      footer="When the main model is rate-limited, out of credit, refuses its key or is gone, Hermux switches to the next model in this list and goes back to the main one once it works again."
+      title={t('fallback.title')}
+      footer={t('fallback.footer')}
     >
       {error ? (
         <LoadError error={error} onRetry={reload} /> // first, so a list from before a failed re-read can't be edited and saved
@@ -178,66 +205,81 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             title={
               <span className="chain-title">
                 <span className="chain-n">1</span>
-                {prof?.model || 'No model set'}
+                {mainModel || t('fallback.noModelSet')}
               </span>
             }
             sub={
               <span className="key-line">
-                Main model{mainProvider ? ` · ${mainProvider.replace(/^custom:/, '')}` : ''}
+                {t('fallback.mainModel')}{mainProvider ? ` · ${mainProvider.replace(/^custom:/, '')}` : ''}
                 {mainProvider ? status(mainProvider) : null}
               </span>
             }
           />
           {chain.map((c, i) => (
-            <Row
-              key={`${c.provider}/${c.model}/${i}`}
-              title={
-                <span className="chain-title">
-                  <span className="chain-n">{i + 2}</span>
-                  {c.model}
+            <div key={`${c.provider}/${c.model}/${i}`} className="set-row static">
+              <button
+                className="set-text chain-pick"
+                aria-label={t('fallback.changeAria', { model: c.model })}
+                disabled={busy}
+                onClick={() => {
+                  haptic()
+                  setPicking(i)
+                }}
+              >
+                <span className="set-title">
+                  <span className="chain-title">
+                    <span className="chain-n">{i + 2}</span>
+                    {c.model}
+                  </span>
                 </span>
-              }
-              sub={
-                <span className="key-line">
-                  {c.provider.replace(/^custom:/, '')}
-                  {status(c.provider)}
+                <span className="set-sub">
+                  <span className="key-line">
+                    {c.provider.replace(/^custom:/, '')}
+                    {status(c.provider)}
+                  </span>
                 </span>
-              }
-              trailing={
-                <span className="chain-ctl">
-                  <button className="icon-btn" aria-label={`Move ${c.model} up`} disabled={busy || i === 0} onClick={() => move(i, -1)}>
-                    ↑
-                  </button>
-                  <button className="icon-btn" aria-label={`Move ${c.model} down`} disabled={busy || i === chain.length - 1} onClick={() => move(i, 1)}>
-                    ↓
-                  </button>
-                  <button className="icon-btn" aria-label={`Remove ${c.model}`} disabled={busy} onClick={() => remove(i)}>
-                    ✕
-                  </button>
-                </span>
-              }
-            />
+              </button>
+              <span className="chain-ctl">
+                <button className="icon-btn" aria-label={t('fallback.moveUpAria', { model: c.model })} disabled={busy || i === 0} onClick={() => move(i, -1)}>
+                  ↑
+                </button>
+                <button className="icon-btn" aria-label={t('fallback.moveDownAria', { model: c.model })} disabled={busy || i === chain.length - 1} onClick={() => move(i, 1)}>
+                  ↓
+                </button>
+                <button className="icon-btn" aria-label={t('fallback.removeAria', { model: c.model })} disabled={busy} onClick={() => remove(i)}>
+                  ✕
+                </button>
+              </span>
+            </div>
           ))}
-          {!chain.length && !legacy.length && <div className="dim pad">No fallback models yet</div>}
-          {legacy.map(c => (
-            <Row key={`legacy-${c.provider}/${c.model}`} title={c.model} sub={`${c.provider} · tried last, from the older fallback_model setting (Advanced settings)`} />
-          ))}
-          <Row icon="＋" tone="gold" title="Add a fallback model" sub={chain.length ? 'Tried after the ones above' : 'Any model of a connected provider'} chevron disabled={busy} onClick={() => setAdding(true)} />
+          {!chain.length && <div className="dim pad">{t('fallback.empty')}</div>}
+          <Row icon="＋" tone="gold" title={t('fallback.addTitle')} sub={chain.length ? t('fallback.addSubAfter') : t('fallback.addSubAny')} chevron disabled={busy} onClick={() => setPicking('add')} />
         </>
       )}
-      {adding && (
+      {picking !== null && (
         <ModelPicker
           profile={profile}
-          target="fallback"
+          target={t('fallback.pickerTarget')}
           noEffort
-          onClose={() => setAdding(false)}
+          onClose={() => setPicking(null)}
           onPick={async (provider, model) => {
             const e = { provider, model }
-            if (chain.some(c => same(c, e)) || (provider === mainProvider && model === prof?.model)) {
-              toast(`${model} is already in the list`)
+            const isMain = Boolean(mainModel && mainProvider) && normProvider(provider) === normProvider(mainProvider) && model.trim().toLowerCase() === mainModel.toLowerCase()
+            if (typeof picking === 'number') {
+              if (same(chain[picking], e)) return
+              if (chain.some((c, j) => j !== picking && same(c, e)) || isMain) {
+                toast(t('fallback.alreadyInList', { model }))
+                return
+              }
+              const next = chain.map((c, j) => (j === picking ? e : c))
+              if (!(await write(next, t('fallback.changedToast', { model })))) throw new Error('Cancelled')
               return
             }
-            if (!(await write([...chain, e], `${model} added as a fallback`))) throw new Error('Cancelled')
+            if (chain.some(c => same(c, e)) || isMain) {
+              toast(t('fallback.alreadyInList', { model }))
+              return
+            }
+            if (!(await write([...chain, e], t('fallback.addedToast', { model })))) throw new Error('Cancelled')
           }}
         />
       )}
@@ -245,14 +287,26 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
   )
 }
 
-const same = (a: FallbackEntry, b: FallbackEntry) => a.provider.toLowerCase() === b.provider.toLowerCase() && a.model.toLowerCase() === b.model.toLowerCase() && String(a.base_url || '').replace(/\/+$/, '') === String(b.base_url || '').replace(/\/+$/, '')
+const normProvider = (p: string) => p.trim().toLowerCase().replace(/^custom:/, '')
+const same = (a: FallbackEntry, b: FallbackEntry) => normProvider(a.provider) === normProvider(b.provider) && a.model.trim().toLowerCase() === b.model.trim().toLowerCase() && String(a.base_url || '').trim().replace(/\/+$/, '') === String(b.base_url || '').trim().replace(/\/+$/, '')
 
 /**
  * Inside a provider's sheet: every key and login in its credential pool, with status and how often each was used, the
  * rotation strategy (with two or more), Remove per entry and "Add another key". Only for providers with an API key or
  * pool entries; own endpoints keep their one key.
  */
-export function KeyPoolSection({ entry: p, profile, onChanged }: { entry: ProviderEntry; profile: string; onChanged: () => void }) {
+export function KeyPoolSection({
+  entry: p,
+  profile,
+  onChanged,
+  providerUsage
+}: {
+  entry: ProviderEntry
+  profile: string
+  onChanged: () => void
+  providerUsage?: ProviderUsageEntry | null
+}) {
+  const { t } = useLang()
   const { data, error, reload, setData } = useLoader(
     async () => {
       const [pool, cfg] = await Promise.all([loadPool(profile), api<RotationConfig>('GET', `/api/config?${qs({ profile })}`, undefined, { profile: false }).catch(() => null)])
@@ -270,7 +324,8 @@ export function KeyPoolSection({ entry: p, profile, onChanged }: { entry: Provid
   const next = nextUp(own, strategy)
   // Hermes deliberately keeps a raw Copilot token out of the pool (it gets 400s): no extra keys there.
   const canAdd = Boolean(p.key) && p.id !== 'copilot'
-  if (p.endpoint || (!p.key && !list.length)) return null
+  const fallbackAccounts = data && list.length <= 1 && providerUsage?.accounts && providerUsage.accounts.length > 1 ? providerUsage.accounts : null
+  if (p.endpoint || (!p.key && !list.length && !fallbackAccounts)) return null
 
   const done = (what: Promise<unknown>, ok: string | ((r: unknown) => string)) => {
     setBusy(true)
@@ -289,20 +344,21 @@ export function KeyPoolSection({ entry: p, profile, onChanged }: { entry: Provid
   }
   const add = () => {
     haptic()
-    void done(api('POST', `/api/credentials/pool?${qs({ profile })}`, { provider: p.id, api_key: key.trim() }, { profile: false }), `Key added to ${p.name}`).then(ok => ok && setKey(''))
+    void done(api('POST', `/api/credentials/pool?${qs({ profile })}`, { provider: p.id, api_key: key.trim() }, { profile: false }), t('keyPool.keyAdded', { name: p.name })).then(ok => ok && setKey(''))
   }
   const remove = (e: PoolEntry & { provider: string }) =>
     void confirmDialog({
-      title: `Remove ${e.label || 'this key'}?`,
-      message: e.source?.startsWith('env:') ? `Hermux deletes ${e.source.slice(4)} from this bot’s .env and stops using it.` : 'Hermux forgets it and stops using it.',
-      confirmLabel: 'Remove',
+      title: t('keyPool.removeTitle', { label: e.label || t('keyPool.thisKey') }),
+      message: e.source?.startsWith('env:') ? t('keyPool.removeEnvMsg', { env: e.source.slice(4) }) : t('keyPool.removeMsg'),
+      confirmLabel: t('common.remove'),
       danger: true
     }).then(
       ok =>
         ok &&
         done(removeById(profile, e), r => {
           const hint = (r as { hints?: string[] } | null)?.hints?.[0]
-          return `${e.label || 'Key'} removed${hint ? `. ${hint}` : ''}`
+          const base = t('keyPool.keyRemoved', { label: e.label || t('keyPool.sourceKey') })
+          return hint ? `${base}. ${hint}` : base
         })
     )
   const pickStrategy = (s: string) => {
@@ -312,53 +368,58 @@ export function KeyPoolSection({ entry: p, profile, onChanged }: { entry: Provid
     setData({ ...data, cfg: { ...(data.cfg || {}), credential_pool_strategies: { ...(data.cfg?.credential_pool_strategies || {}), [p.id]: s } } })
     saveConfig(profile, { credential_pool_strategies: { [p.id]: s } }).catch(e => {
       setData(before)
-      toast(`Couldn’t save: ${errText(e)}`, 'error', 6000)
+      toast(t('common.couldNotSave', { msg: errText(e) }), 'error', 6000)
     })
   }
 
   return (
     <Section
-      title={`Keys and logins · ${list.length}`}
-      footer="Hermux switches to another key here when one is rate-limited or out of credit, and to the next fallback model when none is left. Status is from each key’s last use."
+      title={t('keyPool.title', { count: list.length })}
+      footer={t('keyPool.footer')}
     >
       {error && <LoadError error={error} onRetry={reload} />}
-      {list.map(e => (
-        <Row
-          key={`${e.provider}/${e.id || e.index}`}
-          title={
-            <span className="key-line">
-              <span>{e.label || `Key ${e.index}`}</span>
-              <Badge e={e} next={e.provider === p.id ? next : undefined} strategy={strategy} />
-            </span>
-          }
-          sub={
-            <>
-              {e.token_preview && <span className="mono small">{e.token_preview} · </span>}
-              {sourceText(e)} · {e.request_count || 0} {e.request_count === 1 ? 'use' : 'uses'}
-            </>
-          }
-          trailing={
-            e.index ? (
-              <button className="btn" disabled={busy} onClick={() => remove(e)}>
-                Remove
-              </button>
-            ) : undefined
-          }
-        />
-      ))}
+      {list.map(e => {
+        const acctUsage = list.length > 1 ? findAccountUsage(providerUsage, e) : null
+        return (
+          <Row
+            key={`${e.provider}/${e.id || e.index}`}
+            title={
+              <span className="key-line">
+                <span>{e.label || t('keyPool.keyN', { n: e.index ?? '' })}</span>
+                <Badge e={e} next={e.provider === p.id ? next : undefined} strategy={strategy} />
+              </span>
+            }
+            sub={
+              <>
+                {e.token_preview && <span className="mono small">{e.token_preview} · </span>}
+                {sourceText(e)} · {e.request_count === 1 ? t('keyPool.useOne') : t('keyPool.useMany', { count: e.request_count || 0 })}
+                {acctUsage && <AccountUsageBars account={acctUsage} />}
+              </>
+            }
+            trailing={
+              e.index ? (
+                <button className="btn" disabled={busy} onClick={() => remove(e)}>
+                  {t('common.remove')}
+                </button>
+              ) : undefined
+            }
+          />
+        )
+      })}
+      {fallbackAccounts && <AccountUsageList accounts={fallbackAccounts} />}
       {own.length > 1 && (
         <SelectRow
-          title="Which key to use"
-          options={STRATEGIES.map(s => ({ value: s.value, label: s.label, sub: s.sub }))}
+          title={t('keyPool.whichKey')}
+          options={STRATEGIES.map(s => ({ value: s.value, label: t(s.labelKey), sub: t(s.subKey) }))}
           value={strategy}
           onChange={pickStrategy}
         />
       )}
       {canAdd && (
         <div className="provider-key">
-          <input className="mono" type="password" autoComplete="off" value={key} onChange={ev => setKey(ev.target.value)} placeholder="Add another key" aria-label={`Another ${p.name} key`} />
+          <input className="mono" type="password" autoComplete="off" value={key} onChange={ev => setKey(ev.target.value)} placeholder={t('keyPool.addAnotherPlaceholder')} aria-label={t('keyPool.addAnotherAria', { name: p.name })} />
           <button className="btn" disabled={busy || !key.trim() || !data} onClick={add}>
-            Add
+            {t('composer.add')}
           </button>
         </div>
       )}

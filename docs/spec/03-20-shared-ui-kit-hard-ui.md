@@ -42,7 +42,8 @@
 |---|---|
 | `Drawer.tsx` | The drawer panel: profile switcher, New chat, tiles, search, hosts the session list |
 | `SessionList.tsx` | The chat list: groups, swipe rows, long-press-drag reorder, item menu, search hits, archive |
-| `chatorder.ts` | Pure ordering of the Chats list (`orderChats`, `recentIds`) |
+| `chatorder.ts` | Pure ordering and date grouping of the Chats list (`orderChats`, `recentIds`, `dayLabel`, `createdMs`, `activityTimes`, `sameTimes`, `frozenActivity`, `mergeListed`) |
+| `chatsnapshot.ts` | When the Chats list's order is read: the snapshot of each chat's last activity, taken when the drawer opens, the profile changes, the user sends in the open chat while docked, or a chat is created, deleted, archived or restored, never under a finger (`takeChatSnapshot`, `useChatSnapshot`, `chatListChanged`, `onChatSent`, `holdChatSnapshot`, `panelOpenGestureStarted`, `panelOpenGestureEnded`, `onAppResume`; 3.13) |
 | `order.ts` | Pins and custom order per profile, in `localStorage` and mirrored to the plugin |
 | `Screens.tsx` | The hub and the Skills, Memory, Cron, Files and Projects screens, plus `ScreenShell`, `Sheet`, `useLoader`, `Status` |
 | `Settings.tsx` | The Settings screen and its pages, the model picker, key and option sheets |

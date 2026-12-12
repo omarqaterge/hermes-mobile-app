@@ -3,6 +3,7 @@
 // that was picked once shows as a normal row under its provider from then on (Hermes Desktop's "Custom model").
 // Shared by all profiles, like favourites: an id whose provider isn't connected on this profile just doesn't show.
 import { useSyncExternalStore } from 'react'
+import { markSettingsDirty } from './settings-dirty'
 
 export type CustomModel = { p: string; m: string }
 type Row = { slug: string; models?: string[] | null }
@@ -28,6 +29,12 @@ function save(next: CustomModel[]): void {
   } catch {
     /* ignore */
   }
+  subs.forEach(cb => cb())
+  markSettingsDirty()
+}
+
+export function reloadCustoms(): void {
+  customs = read()
   subs.forEach(cb => cb())
 }
 

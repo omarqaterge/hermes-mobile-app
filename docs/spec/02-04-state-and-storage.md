@@ -27,9 +27,10 @@ profile. Every read is wrapped in try/catch: a missing or corrupt value gives th
 | `hm.favModels.v1` | `favs.ts` | Starred models `[{p: provider, m: model}]` in starring order. | No (shared by all profiles) |
 | `hm.sideHidden.v1` | `sidepanel.ts` | `1` while the user has hidden the docked chat list on a wide screen; absent = docked. | No |
 | `hm.canvasSplit.v1` | `splitview.ts` | The canvas column's share of the room beside the chat list on wide screens, 0.2–0.85, set by dragging the divider; absent = the default width. | No |
-| `hm.modelOptions.v1` | `modelcache.ts` | The chat model picker's last list per profile `{<profile>: {list, liveAt}}`: only provider slug, name, models, signed-in, current and free-tier flags (no prices or usage), and when the last live list came (0 after `modelsChanged`). Shown at once on the next open. | Yes (per profile) |
+| `hm.modelOptions.v1` | `modelcache.ts` | The chat and Settings model pickers' last list per profile `{<profile>: {list, liveAt}}`: only provider slug, name, models, signed-in, current and free-tier flags (no prices or usage), and when the last live list came (0 after `modelsChanged`). Shown at once on the next open. | Yes (per profile) |
 | `hm.customModels.v1` | `custommodels.ts` | Model ids typed into a model picker and picked once `[{p: provider, m: model}]`; shown as normal rows under their provider. | No (shared by all profiles) |
 | `hm.hermesSeen` | `hermes-update.ts` | The Hermes version already warned about ("This Hermux agent is a different version…"), so the toast shows once per version. | No |
+| `hm.lang` | `i18n.ts` (`LANG_KEY`) | App language choice: `'system'` (Follow phone language, default when unset), `'en'`, `'ar'` (RTL), `'es'`, `'fr'`, `'de'`, or `'zh'`. Validated and applied live on restore by `settings-sync.ts`. | No |
 | `hm.lastSession` | `gateway.ts`, `store.ts` | The chat to reopen on start: `{id, profile}`; used only when the profile matches. | Records the profile |
 | `hm.live.pause` (inventory name `hm.live`) | `live.ts` (`PAUSE_KEY`) | Live mode: seconds of silence before sending (0.5–10, default 2). | No |
 | `hm.live.bargein` | `live.ts` (`BARGE_KEY`) | Live mode: talking over Hermes cuts it off (`"0"` = off; anything else or absent = on). | No |
@@ -61,11 +62,12 @@ profile. Every read is wrapped in try/catch: a missing or corrupt value gives th
 | `hm.tts` | `voice.ts` (`TTS`) | Voice settings `{engine, voice, rate, pitch}` (rate and pitch 0.5–2). | No |
 | `hm.welcomeDone` | `components/Connect.tsx` | `'1'` once the Welcome screen was finished. | No |
 | `hm.lockAssist.v1` | `lockview.ts` (`LOCK_ASSIST_KEY`) | Settings → Voice → Phone assistant → "Talk to Hermux on the lock screen": `'1'` on, `'0'` off; absent = off. Pushed to the shell with `setLockAssist`, which keeps its own copy. | No |
+| `hm.settingsSynced.v1` | `settings-sync.ts` (`SYNCED_KEY`) | Timestamp (ms) of the last mirrored or restored UI settings snapshot from `/app-settings`; prevents re-restoring on later launches. | No |
 | `hm.yolo.v1` | `gateway.ts` (`YOLO_KEY`) | Each chat's own access choice: `{chatId: true (Full) | 'auto' | false (explicit Off)}`; absent = follows `hm.defaultAccess.v1`. | No (chat ids) |
 
 Settings → Danger zone → Uninstall Hermux can put a settings snapshot into the backup: `uninstall.ts`
 `SETTINGS_KEYS` (`hm.theme`, `hm.oled`, `hm.textScale`, `hm.tts`, `hm.autoread`, `hm.autoread.chats`,
-`hm.favModels.v1`, `hm.customModels.v1`, `hm.live.pause`, `hm.live.bargein`, `hm.profile`, `hm.yolo.v1`). Caches, drafts and chat data are left out (3.19).
+`hm.favModels.v1`, `hm.customModels.v1`, `hm.live.pause`, `hm.live.bargein`, `hm.profile`, `hm.glass`, `hm.motion`, `hm.tray`, `hm.agentMotion`, `hm.lang`, `hm.yolo.v1`). Caches, drafts and chat data are left out (3.19). `settings-sync.ts` (`MIRROR_KEYS`, `collectMirroredSettings`, `applyMirroredSettings`, `scheduleSettingsMirror`, `syncSettingsOnConnect`, `resetSettingsSyncForTest`, `settings-dirty.ts`) mirrors the same safe UI keys (strictly excluding `hm.yolo.v1` and security/approval keys) to the plugin's `/app-settings` on change (debounced, zero polling) and restores them automatically on a fresh APK reinstall.
 
 In-memory page state (`store.ts` `AppState`, not persisted): connection state, the open chat (`active`) and the
 one being opened (`opening`, `preview`), pending server requests, open sheet/screen/drawer, toasts, health,
@@ -82,7 +84,7 @@ Owned by the Java side (4); listed here because the flows above depend on them.
 | `hermes` → `local_enforced`, `local_enforce_kid`, `local_verified`, `local_scripts_ok`, `local_cap`, `local_legacy_at`, `local_legacy_seen_at`, `local_legacy_run`, `local_legacy_paused`, `local_window_version`, `local_window_ms`, `local_window_seen`, `local_window_boot`, `local_ticker_ok` | `LocalKey`'s switch (2.3, "The compatibility window and its end"): step 3 done (the listener refuses the raw key), step 1 done (the key id the switch rotated to), a verified request under the current key since the last scripts line, that line said `ok`, the switch was forced by the cap (the Setup row), the last `legacy_seen` rotation and the last raw key reported (epoch ms), how many `legacy_seen` rotations ran in a row and whether they are paused, and the window (the app version, the real time counted in ms, and the time since boot and the boot count at the last look), and whether the cron ticker was heard running the new code since the last scripts line. |
 | `hermes` → `termux_ok` | Termux has accepted one of the app's commands; gates every automatic `RUN_COMMAND`. |
 | `hermes` → `intent_nonce` | The per-install secret (48 hex characters from `SecureRandom`) that `IntentGate` puts in the `hm_gate` extra of every intent the app builds for `MainActivity`; an incoming intent without it loses the extras that open a chat, fill the box, start an update or ask for the unlock screen (2.3). Made on first use, never sent anywhere. |
-| `hermes` → `plugin_state`, `plugin_detail`, `plugin_installed`, `plugin_at`, `plugin_checked_at`, `plugin_checked_version`, `plugin_try_at`, `plugin_tries_<stamp>` | The plugin update (6.6): the last state the script reported and why, the installed stamp, when it was checked (and for which app version), the last update try, failed tries per APK version. |
+| `hermes` → `plugin_state`, `plugin_detail`, `plugin_installed`, `plugin_at`, `plugin_checked_at`, `plugin_checked_version`, `plugin_checked_hash`, `plugin_try_at`, `plugin_tries_<stamp>` | The plugin update (6.6): the last state the script reported and why, the installed stamp, when it was checked (and for which app version and bundled plugin hash), the last update try, failed tries per APK version. |
 | `hermes` → `setup_token` | The installer's progress token while an install runs. |
 | `hermes` → `setup_seen` | What came from the copied command so far (`SetupLines.seen`: 0 nothing, 1 a line, 2 a beat), saved when it changes and removed with the token; after a service restart it tells a command never pasted (blocks nothing) from a running installer, and whether that installer beats (can be read as lost). |
 | `hermes` → `setup_failed` | The step named by the installer's last `FAIL` line, saved with the token and removed by the next `STEP`, a new command or `DONE`; after a service restart it restores the failed state, so a failed install does not read as installing again. |
@@ -105,6 +107,7 @@ Paths are inside Debian; `~` is `/root`. Exact formats are in 5.5.
 | `~/.hermes/mobile/activity.json` | plugin (every Hermes process) | What Hermes is doing now; `GET /activity` → the activity banner. |
 | `~/.hermes/mobile/auto.json` | `PUT /auto` | Chats in Auto access (the plugin's block rule reads it). |
 | `~/.hermes/mobile/prefs.json` | `PUT /prefs` | Drawer pins and order, per profile. |
+| `~/.hermes/mobile/app-settings.json` | `PUT /app-settings` | Mirrored safe UI settings (global across profiles) for automatic restore after APK reinstall. |
 | `~/.hermes/mobile/openui.json` | `PUT /openui` | Settings → Replies: cards on or off. |
 | `~/.hermes/mobile/bgapps.json` | `PUT /bgapps` | Background apps: allow sensitive apps. |
 | `~/.hermes/mobile/bots.json`, `bots.heartbeat` | `bots.py`, `PUT /bots/{name}` | Bots on/off (3.16). |

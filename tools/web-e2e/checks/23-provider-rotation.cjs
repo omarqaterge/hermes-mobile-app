@@ -135,4 +135,100 @@ module.exports = async t => {
     await fetch(MOCK + '/api/credentials/pool/deepseek/1?profile=default', { method: 'DELETE' })
     await mock({ poolSeeded: [] })
   }
+
+  // Shared providers across profiles: Model providers says providers are shared with all bots, and API keys shares provider keys automatically.
+  {
+    await mock({ envSet: { DEEPSEEK_API_KEY: 'sk-deepseek-shared-0001' } })
+    const pg = await browser.newPage({ viewport: { width: 375, height: 812 } })
+    await pg.goto(WEB + '/')
+    await pg.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+    await pg.getByRole('button', { name: /^Sessions/ }).click()
+    await pg.locator('.nav-tile', { hasText: 'Settings' }).click()
+    await pg.locator('.set-row', { hasText: 'Model providers' }).click()
+    await pg.getByText('shared with all bots').first().waitFor({ timeout: 5000 }).then(
+      () => check(true, 'shared providers: Model providers notes providers are shared with all bots'),
+      () => check(false, 'shared providers: Model providers notes providers are shared with all bots')
+    )
+    await pg.locator('.providers .set-row', { hasText: 'DeepSeek' }).first().click()
+    const psheet = pg.locator('.sheet', { has: pg.locator('.sheet-title', { hasText: 'DeepSeek' }) })
+    await psheet.getByText(/shared with all bots/).waitFor({ timeout: 5000 }).then(
+      () => check(true, 'shared providers: provider sheet footer says key is shared with all bots'),
+      () => check(false, 'shared providers: provider sheet footer says key is shared with all bots')
+    )
+    await pg.locator('.sheet-backdrop').last().click({ position: { x: 5, y: 5 } })
+    await pg.getByRole('button', { name: 'Back', exact: true }).click()
+    await pg.locator('.set-row', { has: pg.locator('.set-title', { hasText: 'API keys' }) }).click()
+    await pg.locator('.set-row', { hasText: 'DEEPSEEK_API_KEY' }).click()
+    const ksheet = pg.locator('.sheet', { has: pg.locator('.sheet-title', { hasText: 'DEEPSEEK_API_KEY' }) })
+    await ksheet.getByText('Model provider keys are shared with every bot').waitFor({ timeout: 5000 }).then(
+      () => check(true, 'shared providers: API keys sheet shares provider keys across every bot'),
+      () => check(false, 'shared providers: API keys sheet shares provider keys across every bot')
+    )
+    check((await ksheet.getByText('Apply to all bots').count()) === 0, 'shared providers: provider key hides single-bot toggle')
+    await pg.close()
+    await fetch(require('../lib.cjs').MOCK + '/api/env', { method: 'DELETE', body: JSON.stringify({ key: 'DEEPSEEK_API_KEY' }) })
+  }
+
+  // Changing an existing fallback in place, editing/removing a legacy `fallback_model` dict, and switching profiles.
+  {
+    await mock({
+      envSet: { DEEPSEEK_API_KEY: 'sk-deepseek-mock-0001' },
+      profiles: [
+        { name: 'default', model: 'mock-model', provider: 'mock' },
+        { name: 'work', model: 'deepseek-reasoner', provider: 'deepseek' }
+      ],
+      rotation: { fallback_providers: [{ provider: 'mock', model: 'mock-sonnet' }] },
+      profileRotation: {
+        work: { fallback_providers: [], fallback_model: { provider: 'deepseek', model: 'deepseek-chat' } }
+      }
+    })
+    const pg = await browser.newPage({ viewport: { width: 375, height: 812 } })
+    await pg.goto(WEB + '/')
+    await pg.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+    await pg.getByRole('button', { name: /^Sessions/ }).click()
+    await pg.locator('.nav-tile', { hasText: 'Settings' }).click()
+    await pg.locator('.set-row', { hasText: 'Model providers' }).click()
+    const card = pg.locator('.set-section', { hasText: 'Fallback models' })
+    await card.locator('.set-row', { hasText: 'mock-sonnet' }).waitFor({ timeout: 5000 })
+
+    // Switch to the second profile ("work"): it has a legacy `fallback_model` dict, which is now editable.
+    await pg.locator('.scope-bar .pill', { hasText: 'work' }).click()
+    await card.locator('.set-row', { hasText: 'deepseek-chat' }).waitFor({ timeout: 5000 })
+    const workRows = await card.locator('.set-row').allInnerTexts()
+    check(workRows[0].includes('deepseek-reasoner'), `rotation: switching profiles shows that profile’s main model (${JSON.stringify(workRows[0])})`)
+    check(await card.getByRole('button', { name: 'Remove deepseek-chat' }).isVisible(), 'rotation: a legacy fallback_model entry has remove controls')
+
+    // Tap the legacy fallback row to change it in place to mock-sonnet: writes fallback_providers and clears fallback_model with [].
+    await card.getByRole('button', { name: 'Change deepseek-chat' }).click()
+    const picker = pg.locator('.sheet', { hasText: 'Model · fallback' })
+    await picker.waitFor({ timeout: 5000 })
+    await picker.locator('.picker-opt', { hasText: 'mock-sonnet' }).click()
+    await card.locator('.set-row', { hasText: 'mock-sonnet' }).waitFor({ timeout: 5000 })
+    {
+      const put = calls().filter(c => c.path === '/api/config' && c.http === 'PUT' && c.query.includes('profile=work')).pop()
+      check(
+        put &&
+          put.body?.profile === 'work' &&
+          Array.isArray(put.body?.config?.fallback_providers) &&
+          put.body.config.fallback_providers.length === 1 &&
+          put.body.config.fallback_providers[0].model === 'mock-sonnet' &&
+          Array.isArray(put.body?.config?.fallback_model) &&
+          put.body.config.fallback_model.length === 0,
+        `rotation: changing a profile’s legacy fallback writes fallback_providers for that profile and clears fallback_model (${JSON.stringify(put)})`
+      )
+    }
+    check((await card.locator('.set-row', { hasText: 'deepseek-chat' }).count()) === 0, 'rotation: the replaced fallback leaves the list')
+
+    // Remove the fallback on work and switch back to default: default’s own fallback chain is untouched.
+    await card.getByRole('button', { name: 'Remove mock-sonnet' }).click()
+    await card.getByText('No fallback models yet').waitFor({ timeout: 5000 })
+    await pg.locator('.scope-bar .pill', { hasText: 'default' }).click()
+    await card.locator('.set-row', { hasText: 'mock-sonnet' }).waitFor({ timeout: 5000 }).then(
+      () => check(true, 'rotation: editing one profile’s fallback leaves the other profile’s chain untouched'),
+      () => check(false, 'rotation: editing one profile’s fallback leaves the other profile’s chain untouched')
+    )
+    await pg.close()
+    await fetch(require('../lib.cjs').MOCK + '/api/env', { method: 'DELETE', body: JSON.stringify({ key: 'DEEPSEEK_API_KEY' }) })
+    await mock({ rotation: {}, profileRotation: {}, profiles: [{ name: 'default', model: 'mock-model' }] })
+  }
 }

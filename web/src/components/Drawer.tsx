@@ -4,15 +4,17 @@ import { setState, useStore, type Screen } from '../store'
 import { SessionList } from './SessionList'
 import { haptic } from '../bridge'
 import { setSideHidden } from '../sidepanel'
+import { useLang, type MessageKey } from '../i18n'
 
 // Skills, memory, cron, files and projects live on the Hermux hub (one tile, more room for chats).
-const NAV: [Exclude<Screen, null>, string, string][] = [
-  ['hub', '☤', 'Hermux'],
-  ['bots', '🤖', 'Bots'],
-  ['settings', '⚙', 'Settings']
+const NAV: [Exclude<Screen, null>, string, MessageKey][] = [
+  ['hub', '☤', 'drawer.navHermux'],
+  ['bots', '🤖', 'drawer.navBots'],
+  ['settings', '⚙', 'drawer.navSettings']
 ]
 
 export function Drawer() {
+  const { t } = useLang()
   const open = useStore(s => s.drawer)
   const profiles = useStore(s => s.profiles)
   const profile = useStore(s => s.profile)
@@ -30,13 +32,13 @@ export function Drawer() {
             <button className="profile-switch" onClick={() => setShowProfiles(v => !v)}>
               <span className="avatar">{(current?.display_name || profile).slice(0, 1).toUpperCase()}</span>
               <span className="profile-name">
-                {current?.display_name || profile}
-                <span className="dim small">{current?.description || (profile === 'default' ? 'Main profile' : '')}</span>
+                <span className="profile-name-text" dir="auto">{current?.display_name || profile}</span>
+                <span className="dim small">{current?.description || (profile === 'default' ? t('drawer.mainProfile') : '')}</span>
               </span>
               <span className="chev">{showProfiles ? '▴' : '▾'}</span>
             </button>
             {/* Only shown while the list is docked on a wide screen (styles.css): hides it, also from Settings and other pages. */}
-            <button className="icon-btn side-hide" aria-label="Hide the chat list" onClick={() => { haptic(); setSideHidden(true) }}>
+            <button className="icon-btn side-hide" aria-label={t('drawer.hideChatList')} onClick={() => { haptic(); setSideHidden(true) }}>
               «
             </button>
           </div>
@@ -60,22 +62,22 @@ export function Drawer() {
                 </button>
               ))}
               <button className="row dim" onClick={() => { setShowProfiles(false); setState({ screen: 'bots', drawer: false }) }}>
-                ＋ New bot / manage bots…
+                ＋ {t('drawer.manageBots')}
               </button>
             </div>
           )}
           <button className="btn primary block" onClick={() => startDraft()}>
-            ＋ New chat
+            ＋ {t('drawer.newChat')}
           </button>
           <div className="nav-grid">
-            {NAV.map(([key, icon, label]) => (
+            {NAV.map(([key, icon, labelKey]) => (
               <button key={key} className="nav-tile" onClick={() => { haptic(); setState({ screen: key, screenProfile: null, screenBack: null, drawer: false }) }}>
                 <span>{icon}</span>
-                {label}
+                {t(labelKey)}
               </button>
             ))}
           </div>
-          <input className="search" placeholder="Search sessions…" value={q} onChange={e => setQ(e.target.value)} />
+          <input className="search" placeholder={t('drawer.searchSessions')} value={q} onChange={e => setQ(e.target.value)} />
         </div>
         <div className="drawer-list">
           <SessionList query={q} />

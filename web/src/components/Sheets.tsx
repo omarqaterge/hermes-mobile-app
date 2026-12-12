@@ -3,6 +3,7 @@ import type { CommandsCatalogResult, GoalSnapshot, ModelOptionsResult } from '@h
 import { canRestoreFile, checkpointDiff, folderLabel, hunksOnly, listCheckpoints, reasonLabel, restoreCheckpoint, restoreLines, restoreSummary, type CheckpointFolder, type DiffFile, type Snapshot } from '../checkpoints'
 import { REASONING_EFFORT_VALUES } from '@hermes/shared/reasoning-effort'
 import { deleteSession, compressChat, errText, goalAction, reconnectNow, renameSession, renameStored, resumeSession, rpc, setModel, setReasoning, undoLast } from '../gateway'
+import { chatListChanged } from '../chatsnapshot'
 import { openCanvas, useCanvas } from '../canvas'
 import { confirmDialog } from '../dialog'
 import { Title, keepBranch, plainTitle } from './Title'
@@ -25,10 +26,10 @@ import { fmtCost } from '../ctxring'
 import { openReport } from './Report'
 import { LoadError } from './Screens'
 import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
-import { cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, type ModelList } from '../modelcache'
-
-/** How long the model picker's live refresh waits for the subscription-token renewal before going on without it. */
-const LOGIN_LIMIT_MS = 8000
+import { LOGIN_LIMIT_MS, cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, visibleModels, type ModelList } from '../modelcache'
+import { findProviderUsage } from '../provider-usage'
+import { ProviderUsageCard, useProviderUsage } from './ProviderUsage'
+import { useLang } from '../i18n'
 
 function Shell({ title, children, onClose }: { title: string; children: React.ReactNode; onClose?: () => void }) {
   const close = onClose ?? (() => setState({ sheet: null }))
@@ -45,6 +46,7 @@ function Shell({ title, children, onClose }: { title: string; children: React.Re
 }
 
 export function ModelSheet() {
+  const { t } = useLang()
   const active = useStore(s => s.active)
   const profile = useStore(s => s.profile)
   // The list shown last time, at once (Hermes takes seconds to build it on a phone); Hermes's answer replaces it.
@@ -52,8 +54,11 @@ export function ModelSheet() {
   const [q, setQ] = useState('')
   const [err, setErr] = useState('')
   const [updating, setUpdating] = useState(() => refreshing(profile))
-  const [tries, setTries] = useState(0) // Try again / Refresh the list: load once more
+  const [tries, setTries] = useState(0) // Try again / Refresh: load once more
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const forced = useRef(false)
+  const workingRef = useRef(Boolean(active?.running))
+  workingRef.current = Boolean(active?.running)
   useEffect(() => {
     let gone = false
     let live = false // a live list arrived: a later plain read (maybe staler) must not replace it
@@ -71,15 +76,17 @@ export function ModelSheet() {
       })
       .catch(() => {})
     timeLimit(plain, LOAD_LIMIT_MS).catch(e => !gone && !live && setErr(errText(e)))
-    // The live list (every catalog fetched again) only when the last one is old, or when asked: it is slow on a phone
-    // and runs beside a reply. One already running (opened before) is waited for instead of starting another.
-    if (forced.current || refreshDue(profile) || refreshing(profile)) {
+    // The live list (every catalog fetched again) only when the last one is old, or when asked: it is slow on a phone.
+    // While a reply is streaming (`working`), defer automatic background live refresh so it never competes for proot
+    // CPU/radio; manual Refresh (`forced`) always runs immediately, and an already-running refresh is rejoined.
+    const working = workingRef.current
+    if (forced.current || refreshing(profile) || (!working && refreshDue(profile))) {
       forced.current = false
       setUpdating(true)
       liveOnce(profile, () =>
         // An expired subscription token is renewed first, so the live list has that provider's models; a dashboard that
         // doesn't answer holds it for LOGIN_LIMIT_MS at most.
-        timeLimit(refreshLogins(), LOGIN_LIMIT_MS)
+        timeLimit(refreshLogins(profile), LOGIN_LIMIT_MS)
           .catch(() => null)
           .then(() => rpc<ModelOptionsResult>('model.options', { session_id: active?.runtimeId, refresh: true }))
       )
@@ -103,6 +110,8 @@ export function ModelSheet() {
   }
   const currentModel = active?.info.model || data?.model
   const currentProvider = active?.info.provider || data?.provider
+  const quota = useProviderUsage(profile, { provider: currentProvider || undefined, enabled: Boolean(currentProvider) })
+  const quotaEntry = findProviderUsage(quota.data?.providers, currentProvider)
   const defaultEffort = useStore(s => s.defaultEffort)
   const effort = active?.info.reasoning_effort || defaultEffort || 'medium'
   const touched = useRef(false) // a level picked in this sheet wins over the medium reset on a model switch
@@ -177,7 +186,7 @@ export function ModelSheet() {
     )
   }
   return (
-    <Shell title="Model">
+    <Shell title={t('modelPicker.title')}>
       <div className="effort-row">
         {REASONING_EFFORT_VALUES.map(e => (
           <button
@@ -193,28 +202,62 @@ export function ModelSheet() {
           </button>
         ))}
       </div>
-      <input className="search" placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="model-search-row">
+        <input className="search" placeholder={t('modelPicker.searchPlaceholder')} value={q} onChange={e => setQ(e.target.value)} />
+        <button
+          type="button"
+          className="model-refresh-btn"
+          aria-label={t('modelPicker.refreshAria')}
+          disabled={updating}
+          onClick={() => again(true)}
+        >
+          {updating ? t('common.updating') : t('common.refresh')}
+        </button>
+      </div>
       <div className="sheet-scroll">
         {err && !data && <LoadError error={err} onRetry={() => again(false)} />}
-        {!data && !err && <div className="dim pad">Loading models…</div>}
+        {!data && !err && <div className="dim pad">{t('modelPicker.loading')}</div>}
+        {quotaEntry?.available && (quotaEntry.windows.length > 0 || quotaEntry.details.length > 0) && (
+          <ProviderUsageCard entry={quotaEntry} compact />
+        )}
         {favRows.length > 0 && (
           <div className="group fav-group">
-            <div className="group-title">Favourites</div>
+            <div className="group-title">{t('modelPicker.favourites')}</div>
             {favRows.map(({ p, m }) => row(p, m, p.name))}
           </div>
         )}
-        {providers.map(p => (
-          <div key={p.slug} className="group">
-            <div className="group-title">
-              {p.name}
-              {p.free_tier ? <span className="tag">free</span> : null}
+        {providers.map(p => {
+          const isCurProvider = p.slug === currentProvider || `custom:${p.slug}` === currentProvider
+          const vis = visibleModels(p.models, {
+            searching: Boolean(q.trim()),
+            expanded: Boolean(expanded[p.slug]),
+            currentModel: isCurProvider ? currentModel : null
+          })
+          return (
+            <div key={p.slug} className="group">
+              <div className="group-title">
+                {p.name}
+                {p.free_tier ? <span className="tag">{t('modelPicker.free')}</span> : null}
+              </div>
+              {vis.models.map(m => row(p, m))}
+              {vis.truncated && (
+                <button
+                  type="button"
+                  className="model-more-btn"
+                  onClick={() => {
+                    haptic()
+                    setExpanded(prev => ({ ...prev, [p.slug]: true }))
+                  }}
+                >
+                  {t('modelPicker.showAll', { count: vis.total })}
+                </button>
+              )}
             </div>
-            {p.models.map(m => row(p, m))}
-          </div>
-        ))}
+          )
+        })}
         {typed && connected.length > 0 && (
           <div className="group typed-group">
-            <div className="group-title">Use “{typed}”</div>
+            <div className="group-title">{t('modelPicker.useTyped', { typed })}</div>
             {connected.map(p => (
               <div key={p.slug} className="row model-row">
                 <button className="model-pick" aria-label={`Use ${typed} with ${p.name}`} onClick={() => pick(p.slug, typed, true)}>
@@ -225,16 +268,9 @@ export function ModelSheet() {
             ))}
           </div>
         )}
-        {data && !q && (
+        {data && !q && providers.length > 0 && (
           <div className="dim small pad model-foot">
-            Missing a model? Type its exact name in the search box to use it.{' '}
-            {updating ? (
-              <span className="model-updating">Updating the list…</span>
-            ) : (
-              <button className="report-link" onClick={() => again(true)}>
-                Refresh the list
-              </button>
-            )}
+            {t('modelPicker.missingHint')}
           </div>
         )}
       </div>
@@ -290,6 +326,7 @@ export function CommandsSheet({ onPick }: { onPick: (cmd: string) => void }) {
 
 /** The header ⋮: things you can do to this chat (rename, pin, archive, undo, details, delete). */
 export function ChatMenuSheet() {
+  const { t } = useLang()
   const active = useStore(s => s.active)
   const running = useStore(s => s.active?.running ?? false)
   const [editing, setEditing] = useState(false)
@@ -310,7 +347,7 @@ export function ChatMenuSheet() {
       <div className="sheet session-menu" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
         <div className="sheet-title session-menu-title">
-          <Title text={active.title} fallback="New chat" />
+          <Title text={active.title} fallback={t('drawer.newChat')} />
         </div>
         {editing ? (
           <form
@@ -323,20 +360,20 @@ export function ChatMenuSheet() {
                 .catch(err => toast(errText(err), 'error'))
             }}
           >
-            <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder="Chat title" />
+            <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder={t('chatMenu.chatTitle')} />
             <button className="btn" type="submit">
-              Save
+              {t('common.save')}
             </button>
           </form>
         ) : (
           <div className="menu-list">
             <button className="menu-item" onClick={act(() => setState({ find: { q: '', i: 0 } }))}>
               <span className="mi-icon">🔍</span>
-              Search in chat
+              {t('chatMenu.searchInChat')}
             </button>
             <button className="menu-item" onClick={() => setEditing(true)}>
               <span className="mi-icon">✏️</span>
-              Rename
+              {t('chatMenu.rename')}
             </button>
             <button
               className="menu-item"
@@ -347,9 +384,9 @@ export function ChatMenuSheet() {
             >
               <span className="mi-icon gold">🔊</span>
               <span className="mi-text">
-                Read every reply aloud
+                {t('chatMenu.readAloud')}
                 <span className="mi-sub">
-                  {reading ? 'On' : 'Off'}
+                  {reading ? t('common.on') : t('common.off')}
                   {hasChatOverride(id) ? ' · this chat only' : autoReadFor(id) ? ' · all chats' : ''}
                 </span>
               </span>
@@ -357,8 +394,8 @@ export function ChatMenuSheet() {
             <button className="menu-item" onClick={act(() => openCanvas())}>
               <span className="mi-icon gold">🗒</span>
               <span className="mi-text">
-                Canvas
-                <span className="mi-sub">{canvasCount ? `${canvasCount} document${canvasCount === 1 ? '' : 's'}` : 'Documents, notes and pages beside the chat'}</span>
+                {t('chatMenu.canvas')}
+                <span className="mi-sub">{canvasCount ? `${canvasCount} document${canvasCount === 1 ? '' : 's'}` : t('chatMenu.canvasSub')}</span>
               </span>
             </button>
             <button
@@ -369,24 +406,24 @@ export function ChatMenuSheet() {
             >
               <span className="mi-icon">📤</span>
               <span className="mi-text">
-                Share chat
-                <span className="mi-sub">As Markdown, to any app</span>
+                {t('chatMenu.shareChat')}
+                <span className="mi-sub">{t('chatMenu.shareChatSub')}</span>
               </span>
             </button>
             <button className="menu-item" onClick={() => setState({ sheet: 'rollback' })}>
               <span className="mi-icon">⏪</span>
               <span className="mi-text">
-                File checkpoints
-                <span className="mi-sub">See and undo Hermux's file changes</span>
+                {t('chatMenu.fileCheckpoints')}
+                <span className="mi-sub">{t('chatMenu.fileCheckpointsSub')}</span>
               </span>
             </button>
             <button className="menu-item" disabled={running} onClick={act(() => void undoLast())}>
               <span className="mi-icon">↶</span>
-              Undo last turn
+              {t('chatMenu.undoLastTurn')}
             </button>
             <button className="menu-item" onClick={() => setState({ sheet: 'session-actions' })}>
               <span className="mi-icon">ℹ️</span>
-              Chat details
+              {t('chatMenu.chatDetails')}
             </button>
             <button
               className="menu-item danger"
@@ -394,13 +431,16 @@ export function ChatMenuSheet() {
                 void confirmDialog({ title: `Delete “${plainTitle(active.title) || 'this chat'}”?`, message: 'The whole conversation is removed. This cannot be undone.', danger: true }).then(ok => {
                   if (ok)
                     deleteSession(id)
-                      .then(() => toast('Deleted'))
+                      .then(() => {
+                        chatListChanged()
+                        toast('Deleted')
+                      })
                       .catch(err => toast(errText(err), 'error'))
                 })
               })}
             >
               <span className="mi-icon red">🗑</span>
-              Delete
+              {t('common.delete')}
             </button>
           </div>
         )}
@@ -411,6 +451,7 @@ export function ChatMenuSheet() {
 
 /** The header ⋮ on the empty new-chat screen: only what makes sense before the first message. */
 export function DraftMenuSheet() {
+  const { t } = useLang()
   const reading = useDraftAutoRead()
   const drag = useSheetDrag(() => setState({ sheet: null }))
   const close = () => setState({ sheet: null })
@@ -418,7 +459,7 @@ export function DraftMenuSheet() {
     <div className="sheet-backdrop" onClick={close}>
       <div className="sheet session-menu" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
-        <div className="sheet-title session-menu-title">New chat</div>
+        <div className="sheet-title session-menu-title">{t('drawer.newChat')}</div>
         <div className="menu-list">
           <button
             className="menu-item"
@@ -431,16 +472,16 @@ export function DraftMenuSheet() {
           >
             <span className="mi-icon gold">🔊</span>
             <span className="mi-text">
-              Read every reply aloud
-              <span className="mi-sub">{reading ? 'On' : 'Off'} · applies once the chat starts</span>
+              {t('chatMenu.readAloud')}
+              <span className="mi-sub">{reading ? t('common.on') : t('common.off')} · applies once the chat starts</span>
             </span>
           </button>
           <button className="menu-item" onClick={() => setState({ sheet: 'model' })}>
             <span className="mi-icon">🤖</span>
-            Change model
+            {t('chatMenu.changeModel')}
           </button>
         </div>
-        <div className="dim pad small">Rename, pin, archive and delete are available once you have sent a message.</div>
+        <div className="dim pad small">{t('chatMenu.draftHint')}</div>
       </div>
     </div>
   )
@@ -448,11 +489,12 @@ export function DraftMenuSheet() {
 
 /** Chat details (from the ⋮ menu): read-only facts. Rename / undo / delete live in the ⋮ menu itself. */
 export function SessionActionsSheet() {
+  const { t } = useLang()
   const active = useStore(s => s.active)
   if (!active) return null
   const u = active.usage
   return (
-    <Shell title="Chat details">
+    <Shell title={t('chatMenu.chatDetails')}>
       <div className="sheet-scroll">
         <div className="kv">
           <div>Title</div>
@@ -474,7 +516,7 @@ export function SessionActionsSheet() {
               {u.context_percent != null && (
                 <>
                   <div>Context</div>
-                  <div>{Math.round(u.context_percent)}% used</div>
+                  <div>{t('context.usedPct', { pct: Math.round(u.context_percent) })}</div>
                 </>
               )}
               {u.cost_usd != null && (
@@ -872,41 +914,67 @@ export function useCompress(onDone?: () => void): { busy: boolean; run: () => vo
   return { busy, run }
 }
 
-/** The chat's context window: how full it is, what Hermes reports about tokens, cost and cache, and a Compress button. */
+/** The chat's context window: how full it is, what Hermes reports about tokens, cost and cache, active provider quota, and a Compress button. */
 export function ContextSheet() {
+  const { t } = useLang()
   const ctx = useStore(s => s.active?.ctx)
   const usage = useStore(s => s.active?.usage)
   const running = useStore(s => s.active?.running ?? false)
+  const profile = useStore(s => s.profile)
+  const prof = useStore(s => s.profiles.find(p => p.name === s.profile))
+  const activeProvider = useStore(s => s.active?.info.provider) || prof?.provider || ''
+  const quota = useProviderUsage(profile, { provider: activeProvider || undefined })
+  const quotaEntry = activeProvider ? findProviderUsage(quota.data?.providers, activeProvider) : quota.data?.providers?.[0] ?? null
   const { busy, run } = useCompress()
   const pct = ctx ? Math.min(100, Math.max(0, ctx.percent)) : 0
+  const openProviders = () => {
+    haptic()
+    setState({ sheet: null, screen: 'settings', settingsPage: 'accounts', screenProfile: null, screenBack: null })
+  }
   return (
-    <Shell title="Context window">
+    <Shell title={t('context.title')}>
       <div className="sheet-scroll">
         {ctx ? (
           <>
-            <div className="ctx-bar" role="img" aria-label={`${Math.round(pct)}% used`}>
+            <div className="ctx-bar" role="img" aria-label={t('context.usedPct', { pct: Math.round(pct) })}>
               <div className={`ctx-bar-fill ${pct >= 90 ? 'full' : pct >= 80 ? 'warn' : ''}`} style={{ width: `${pct}%` }} />
             </div>
-            <div className="ctx-figures">{Math.round(pct)}% used</div>
+            <div className="ctx-figures">{t('context.usedPct', { pct: Math.round(pct) })}</div>
             <div>
-              {ctx.used.toLocaleString()} of {ctx.max.toLocaleString()} tokens
+              {t('context.tokensOf', { used: ctx.used.toLocaleString(), max: ctx.max.toLocaleString() })}
             </div>
-            {usage?.context_estimated ? <div className="dim small">estimated by Hermux</div> : null}
+            {usage?.context_estimated ? <div className="dim small">{t('context.estimated')}</div> : null}
           </>
         ) : (
-          <div className="dim">Nothing to show yet.</div>
+          <div className="dim">{t('context.empty')}</div>
         )}
         {usage && (usage.input != null || usage.output != null) ? (
           <div className="ctx-row">
-            This chat so far: input {(usage.input ?? 0).toLocaleString()} · output {(usage.output ?? 0).toLocaleString()}
+            {t('context.soFar', { input: (usage.input ?? 0).toLocaleString(), output: (usage.output ?? 0).toLocaleString() })}
           </div>
         ) : null}
-        {usage?.cost_usd != null ? <div className="ctx-row">Cost: {fmtCost(usage.cost_usd)}</div> : null}
-        {usage?.cache_hit_pct != null ? <div className="ctx-row">Cache hits: {Math.round(usage.cache_hit_pct)}%</div> : null}
+        {usage?.cost_usd != null ? <div className="ctx-row">{t('context.cost', { cost: fmtCost(usage.cost_usd) })}</div> : null}
+        {usage?.cache_hit_pct != null ? <div className="ctx-row">{t('context.cacheHits', { pct: Math.round(usage.cache_hit_pct) })}</div> : null}
         <button className="btn block ctx-compress" disabled={running || busy || !ctx} onClick={run}>
-          {busy ? <Spinner small /> : 'Compress older turns'}
+          {busy ? <Spinner small /> : t('context.compressOlder')}
         </button>
-        {running ? <div className="dim small">Wait for the reply to finish</div> : null}
+        {running ? <div className="dim small">{t('context.waitFinish')}</div> : null}
+        <div className="usage-section">
+          <div className="usage-section-head">
+            <span className="usage-section-title">{t('context.accountQuota')}</span>
+            <button className="report-link small" onClick={openProviders}>
+              {t('context.allProviders')}
+            </button>
+          </div>
+          <ProviderUsageCard
+            entry={quotaEntry}
+            loading={quota.loading}
+            refreshing={quota.refreshing}
+            error={quota.error}
+            onRefresh={quota.refresh}
+            emptyText={t('context.noQuotaData')}
+          />
+        </div>
       </div>
     </Shell>
   )

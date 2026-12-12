@@ -14,14 +14,16 @@ import { previewKind, type PreviewKind } from '../filekind'
 import { Linked } from './Linked'
 import { ReportLink } from './Report'
 import { LOAD_LIMIT_MS, timeLimit, TimeLimitError } from '../timelimit'
+import { t as tr, useLang, type MessageKey } from '../i18n'
 
 // ── shared building blocks ──────────────────────────────────
 
 export function ScreenShell({ title, actions, children, onBack, className }: { title: string; actions?: ReactNode; children: ReactNode; onBack?: () => void; className?: string }) {
+  const { t } = useLang()
   return (
     <div className={className ? `screen ${className}` : 'screen'}>
       <header className="topbar">
-        <button className="back-btn" aria-label="Back" onClick={() => (onBack ? onBack() : closeScreen())}>
+        <button className="back-btn" aria-label={t('common.back')} onClick={() => (onBack ? onBack() : closeScreen())}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M14.5 5.5 8 12l6.5 6.5" />
           </svg>
@@ -36,12 +38,12 @@ export function ScreenShell({ title, actions, children, onBack, className }: { t
   )
 }
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children, tall = true }: { title: string; onClose: () => void; children: ReactNode; tall?: boolean }) {
   const drag = useSheetDrag(onClose)
   useBackHandler(onClose)
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet tall" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
+      <div className={`sheet${tall ? ' tall' : ''}`} role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
         <div className="sheet-title">{title}</div>
         {children}
@@ -92,6 +94,7 @@ function openSetupCheck() {
 }
 
 export function LoadError({ error, onRetry }: { error: string; onRetry?: () => void }) {
+  const { t } = useLang()
   // The dashboard didn't answer at all (api.ts): Setup check finds and fixes what stopped it.
   const unreachable = error.startsWith('Hermux unreachable')
   return (
@@ -101,7 +104,7 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
         {unreachable && (
           <>
             <button className="report-link" onClick={openSetupCheck}>
-              Setup check
+              {t('settings.connection.setupCheck')}
             </button>
             {' · '}
           </>
@@ -110,7 +113,7 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
       </span>
       {onRetry && (
         <button className="btn" onClick={onRetry}>
-          Try again
+          {t('common.tryAgain')}
         </button>
       )}
     </div>
@@ -118,8 +121,9 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
 }
 
 export function Status({ loading, error, empty, emptyText, onRetry }: { loading: boolean; error: string; empty: boolean; emptyText: string; onRetry?: () => void }) {
+  const { t } = useLang()
   if (error) return <LoadError error={error} onRetry={onRetry} />
-  if (loading && empty) return <div className="dim pad">Loading…</div>
+  if (loading && empty) return <div className="dim pad">{t('common.loading')}</div>
   if (empty && emptyText) return <div className="dim pad">{emptyText}</div>
   return null
 }
@@ -152,6 +156,7 @@ interface SkillRow {
 }
 
 export function SkillsScreen({ onUse }: { onUse: (text: string) => void }) {
+  const { t } = useLang()
   const profile = useStore(s => s.profile)
   const { data, error, loading, setData } = useLoader(() => api<SkillRow[]>('GET', '/api/skills'), [profile])
   const [q, setQ] = useState('')
@@ -197,7 +202,7 @@ export function SkillsScreen({ onUse }: { onUse: (text: string) => void }) {
   const total = data?.length ?? 0
   const on = (data || []).filter(s => s.enabled).length
   return (
-    <ScreenShell title={`Skills ${total ? `· ${on}/${total} on` : ''}`}>
+    <ScreenShell title={`${t('hub.skills')}${total ? ` · ${t('hub.skillsHeaderOn', { on, total })}` : ''}`}>
       <div className="screen-tools">
         <input className="search" placeholder="Search skills…" value={q} onChange={e => setQ(e.target.value)} />
         <button className={`pill${onlyOn ? ' on' : ''}`} onClick={() => setOnlyOn(v => !v)}>
@@ -970,13 +975,13 @@ export function ProjectsScreen() {
 // ── Hermux hub ───────────────────────────────────────────────
 // One screen for what Hermes knows and does on its own, each with a one-line summary; Back from a page returns here.
 
-const HUB: { key: Exclude<Screen, null>; icon: string; title: string; tone: string }[] = [
-  { key: 'skills', icon: '✦', title: 'Skills', tone: 'gold' },
-  { key: 'memory', icon: '🧠', title: 'Memory', tone: 'purple' },
-  { key: 'cron', icon: '⏱', title: 'Scheduled jobs', tone: 'blue' },
-  { key: 'files', icon: '📁', title: 'Files', tone: 'teal' },
-  { key: 'projects', icon: '🗂', title: 'Projects', tone: 'green' },
-  { key: 'gallery', icon: '🖼', title: 'Canvas gallery', tone: 'gold' }
+const HUB: { key: Exclude<Screen, null>; icon: string; titleKey: MessageKey; tone: string }[] = [
+  { key: 'skills', icon: '✦', titleKey: 'hub.skills', tone: 'gold' },
+  { key: 'memory', icon: '🧠', titleKey: 'hub.memory', tone: 'purple' },
+  { key: 'cron', icon: '⏱', titleKey: 'hub.cron', tone: 'blue' },
+  { key: 'files', icon: '📁', titleKey: 'hub.files', tone: 'teal' },
+  { key: 'projects', icon: '🗂', titleKey: 'hub.projects', tone: 'green' },
+  { key: 'gallery', icon: '🖼', titleKey: 'hub.gallery', tone: 'gold' }
 ]
 
 interface HubData {
@@ -993,7 +998,7 @@ const HUB_LOADERS: (() => Promise<Partial<HubData>>)[] = [
   async () => {
     const skills = await api<SkillRow[]>('GET', '/api/skills')
     const on = skills.filter(s => s.enabled !== false).length
-    return { skills: `${on} enabled${on < skills.length ? ` of ${skills.length}` : ''}` }
+    return { skills: on < skills.length ? tr('hub.skillsOnOf', { on, total: skills.length }) : tr('hub.skillsOn', { on }) }
   },
   async () => {
     const mem = await api<MemData>('GET', '/api/plugins/hermes-mobile/memory')
@@ -1012,22 +1017,23 @@ const HUB_LOADERS: (() => Promise<Partial<HubData>>)[] = [
     return {
       cron: list.length
         ? `${active.length} active${list.length > active.length ? `, ${list.length - active.length} paused` : ''}${next ? ` · next ${fmtTime(next)}` : ''}`
-        : 'None yet'
+        : tr('hub.noneYet')
     }
   },
   async () => {
     const r = await rpc<{ projects: Project[] }>('projects.list')
     const n = r.projects.length
-    return { projects: n ? `${n} project${n > 1 ? 's' : ''}` : 'None yet' }
+    return { projects: n ? `${n} project${n > 1 ? 's' : ''}` : tr('hub.noneYet') }
   },
   async () => {
     const r = await api<{ items: unknown[]; categories: Record<string, number> }>('GET', '/api/plugins/hermes-mobile/gallery', undefined, { profile: false })
     const n = r.items.length, c = Object.keys(r.categories).length
-    return { gallery: n ? `${n} document${n > 1 ? 's' : ''} · ${c} categor${c > 1 ? 'ies' : 'y'}` : 'Every canvas shows up here' }
+    return { gallery: n ? `${n} document${n > 1 ? 's' : ''} · ${c} categor${c > 1 ? 'ies' : 'y'}` : tr('hub.galleryEmpty') }
   }
 ]
 
 export function HubScreen() {
+  const { locale, t } = useLang()
   const profile = useStore(s => s.profile)
   const [data, setData] = useState<HubData>({})
   const [failed, setFailed] = useState<Set<number>>(() => new Set())
@@ -1044,11 +1050,11 @@ export function HubScreen() {
     return () => {
       live = false
     }
-  }, [profile])
+  }, [profile, locale])
   const sub = (k: string): string => {
-    if (k === 'files') return 'Browse, open and upload on the phone'
+    if (k === 'files') return t('hub.filesSub')
     const v = data[k as keyof HubData]
-    return typeof v === 'string' ? v : failed.has(['skills', 'memory', 'cron', 'projects', 'gallery'].indexOf(k)) ? 'Couldn’t load' : 'Loading…'
+    return typeof v === 'string' ? v : failed.has(['skills', 'memory', 'cron', 'projects', 'gallery'].indexOf(k)) ? t('hub.loadError') : t('common.loading')
   }
   return (
     <ScreenShell title="Hermux">
@@ -1064,7 +1070,7 @@ export function HubScreen() {
           >
             <span className={`set-icon tone-${h.tone}`} aria-hidden="true">{h.icon}</span>
             <span className="hub-text">
-              <span className="hub-title">{h.title}</span>
+              <span className="hub-title">{t(h.titleKey)}</span>
               <span className="hub-sub">{sub(h.key)}</span>
               {h.key === 'memory' && data.memPct != null && (
                 <span className="hub-meter" aria-hidden="true">

@@ -700,4 +700,37 @@ module.exports = async t => {
   check(rpcs('session.list').length === opened, 'with the socket open the signal does nothing')
   await rp.close()
   await sleep(4000) // the other open pages are back on their own backoff by now
+
+  // ── Overlapping hermesResume / __hmHermesReady while token fetch is in flight share one connect ──
+  const cp = await browser.newPage({ viewport: { width: 375, height: 812 } })
+  await cp.addInitScript(nativeShell)
+  await cp.addInitScript(() => {
+    const orig = window.HermesAndroid.getTokenAsync
+    const held = []
+    window.__releaseToken = () => {
+      while (held.length) held.shift()()
+    }
+    window.HermesAndroid.getTokenAsync = (key, id) => {
+      if (window.__tokenHeld) return orig(key, id)
+      window.__tokenHeld = true
+      window.__nativeCalls.push('getTokenAsync')
+      held.push(() => window.__hmToken(id, 'tok'))
+    }
+  })
+  const beforeList = rpcs('session.list').length
+  await cp.goto(WEB + '/')
+  await cp.waitForFunction(() => Boolean(window.__tokenHeld), { timeout: 10000 })
+  await cp.evaluate(() => {
+    window.hermesResume()
+    window.__hmHermesReady()
+  })
+  await sleep(200) // confirm nothing extra fires while the first getTokenAsync is still pending
+  const tokenCalls = await cp.evaluate(() => window.__nativeCalls.filter(c => c === 'getTokenAsync').length)
+  check(tokenCalls === 1, `overlapping resume/ready during token wait made one getTokenAsync call (${tokenCalls})`)
+  await cp.evaluate(() => window.__releaseToken())
+  await cp.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+  await sleep(300) // confirm no duplicate session.list fires after the single open
+  const afterList = rpcs('session.list').length - beforeList
+  check(afterList === 1, `overlapping resume/ready ran afterConnect once (${afterList} session.list calls)`)
+  await cp.close()
 }

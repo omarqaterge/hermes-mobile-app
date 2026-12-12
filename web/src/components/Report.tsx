@@ -5,6 +5,7 @@ import { openExternal } from '../bridge'
 import { collectDiagnostics } from '../diagnostics'
 import { fallbackUrl, MAX_TEXT, MAX_TITLE, prepareScreenshot, relayUrl, reportDetails, REPORT_REPO, sendReport, type Report, type Screenshot } from '../report'
 import { toast, useStore } from '../store'
+import { useLang } from '../i18n'
 import { Sheet } from './Screens'
 import { Row, ToggleRow } from './ui'
 
@@ -205,14 +206,16 @@ export function ReportHost() {
 
 /** Settings → About. */
 export function ReportRow() {
-  return <Row icon="🐞" tone="red" title="Report a problem" sub="Becomes a public issue on GitHub" chevron onClick={openReport} />
+  const { t } = useLang()
+  return <Row icon="🐞" tone="red" title={t('settings.about.reportProblem')} sub={t('settings.about.reportProblemSub')} chevron onClick={openReport} />
 }
 
 /** A small "Report a problem" link under an error message. */
 export function ReportLink() {
+  const { t } = useLang()
   return (
     <button className="report-link" onClick={openReport}>
-      Report a problem
+      {t('settings.about.reportProblem')}
     </button>
   )
 }

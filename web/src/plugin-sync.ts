@@ -2,6 +2,7 @@
 // phone/plugin-update.sh in Termux). The shell updates it by itself at a quiet moment; this row shows how it stands and
 // lets the user update now, try again after a failure, or replace a copy changed by hand.
 import { useEffect, useState } from 'react'
+import { t } from './i18n'
 
 export type PluginStateName = 'unknown' | 'not-ready' | 'current' | 'older' | 'busy' | 'busy-unknown' | 'newer' | 'modified' | 'held' | 'failed'
 export interface PluginState {
@@ -34,13 +35,13 @@ const date = (stamp: string) => {
 
 /** The row for a state (pure, unit-tested). */
 export function pluginRow(s: PluginState): PluginRowView {
-  const value = date(s.installed) || (s.installed === '0' ? 'Old version' : '—')
-  if (s.running === 'apply') return { value, sub: 'Updating… Hermux restarts for a moment', action: null, tone: 'blue' }
-  if (s.running === 'check') return { value, sub: 'Checking…', action: null, tone: 'blue' }
+  const value = date(s.installed) || (s.installed === '0' ? t('settings.about.pluginOldVersion') : '—')
+  if (s.running === 'apply') return { value, sub: t('settings.about.pluginApplying'), action: null, tone: 'blue' }
+  if (s.running === 'check') return { value, sub: t('settings.about.pluginChecking'), action: null, tone: 'blue' }
   const tap = 'Tap to update now (Hermux restarts for a moment)'
   switch (s.state) {
     case 'current':
-      return { value, sub: 'Up to date with this app', action: null, tone: 'green' }
+      return { value, sub: t('settings.about.pluginCurrent'), action: null, tone: 'green' }
     case 'older':
       return { value, sub: `This app has a newer version. It installs by itself once Hermux is idle and the app is closed. ${tap}`, action: 'update', tone: 'gold' }
     case 'busy':
@@ -61,7 +62,7 @@ export function pluginRow(s: PluginState): PluginRowView {
       return { value, sub: `Couldn’t update${why}. The plugin that was there still works. ${more}. Tap to try now`, action: 'update', tone: 'red' }
     }
     default:
-      return { value, sub: 'Not checked yet', action: null, tone: 'blue' }
+      return { value, sub: t('settings.about.pluginNotChecked'), action: null, tone: 'blue' }
   }
 }
 

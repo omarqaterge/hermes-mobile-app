@@ -3,6 +3,7 @@
 // section heading) is `find`. The Hermux settings come from the catalog in hermes-settings.ts; the rest is kept here
 // by hand, so a new setting in Settings.tsx belongs in this list too.
 import { HERMES_SETTINGS } from './hermes-settings'
+import { t } from './i18n'
 
 export type SettingsPageId = 'hub' | 'appearance' | 'voice' | 'stt' | 'models' | 'accounts' | 'keys' | 'connectors' | 'hermes' | 'config'
 
@@ -21,64 +22,90 @@ export interface SettingsEntry {
 
 const PAGE_NAME: Record<SettingsPageId, string> = { hub: 'Settings', appearance: 'Appearance', voice: 'Voice', stt: 'Speech recognition', models: 'Default models', accounts: 'Model providers', keys: 'API keys', connectors: 'Connectors', hermes: 'Hermux settings', config: 'Advanced settings' }
 
+function pageName(page: SettingsPageId): string {
+  switch (page) {
+    case 'hub': return t('settings.page.hub')
+    case 'appearance': return t('settings.page.appearance')
+    case 'voice': return t('settings.page.voice')
+    case 'stt': return t('settings.page.stt')
+    case 'models': return t('settings.page.models')
+    case 'accounts': return t('settings.page.accounts')
+    case 'keys': return t('settings.page.keys')
+    case 'connectors': return t('settings.page.connectors')
+    case 'hermes': return t('settings.page.hermes')
+    case 'config': return t('settings.page.config')
+  }
+}
+
 const e = (page: SettingsPageId, title: string, where: string, sub?: string, words?: string, find: string | null = title): SettingsEntry => ({ page, title, where, sub, words, find: find ?? undefined })
 
-const STATIC: SettingsEntry[] = [
+function staticEntries(): SettingsEntry[] {
+  const sSettings = t('settings.page.hub')
+  const sAppearance = t('settings.page.appearance')
+  const sVoice = t('settings.page.voice')
+  const sHermux = t('settings.section.hermux')
+  const sBackup = t('settings.section.backup')
+  return [
   // Hub
-  e('appearance', 'Appearance', 'Settings', 'Theme and text size', 'theme dark light oled font look', null),
-  e('hub', 'Read every reply aloud', 'Settings › Voice', 'In all chats', 'tts speak speech auto read'),
-  e('voice', 'Voice', 'Settings', 'Engine, voice, speed and pitch', 'tts speech speak', null),
-  e('models', 'Default models', 'Settings › Hermux', 'Which model each bot starts with', 'model bot profile', null),
-  e('accounts', 'Model providers', 'Settings › Hermux', 'Sign-ins, API keys, your own server', 'login account chatgpt claude openai nous grok minimax', null),
-  e('keys', 'API keys', 'Settings › Hermux', 'Providers and tools', 'token secret env openai tavily', null),
-  e('connectors', 'Connectors', 'Settings › Hermux', 'MCP servers, web search, Home Assistant and other services', 'mcp integrations services plugins skills', null),
-  e('hermes', 'Hermux settings', 'Settings › Hermux', 'Limits, memory, long chats, sub-agents, safety', 'agent hermes config', null),
-  e('config', 'Advanced settings', 'Settings › Hermux', 'Every Hermux option, by its config name', 'config yaml hermes agent options', null),
-  e('hub', 'Auto for all chats', 'Settings › Permissions', 'What new and existing chats start in', 'yolo full access approve run without asking permission'),
-  e('hub', 'Confirm approvals with fingerprint', 'Settings › Permissions', undefined, 'biometric lock screen security approval'),
-  e('hub', 'Dynamic UI', 'Settings › Replies', 'Tables, charts and forms you can tap', 'openui cards plugin'),
-  e('hub', 'Phone data for the agent', 'Settings', 'Contacts, calendar, call log, messages, location and latest photos', 'read permission privacy sms contacts calls location photos'),
-  e('hub', 'Let the agent read phone data', 'Settings › Phone data for the agent', undefined, 'contacts calendar call log messages sms location photos privacy master'),
-  e('hub', 'Allow banking, payment, password and 2FA apps', 'Settings › Background apps', "Off: Hermux won't open them in the background", 'hidden screen phone control sensitive'),
-  e('hub', 'Status', 'Settings › Connection', undefined, 'connected offline'),
-  e('hub', 'Reconnect / start Hermux', 'Settings › Connection', undefined, 'restart connection'),
-  e('hub', 'Setup check', 'Settings › Connection', 'Permissions, background running, the plugin', 'battery notifications diagnose'),
-  e('hub', 'Check for updates', 'Settings › About', undefined, 'update app version install download'),
-  e('hub', 'Report a problem', 'Settings › About', 'Becomes a public issue on GitHub', 'bug issue feedback'),
-  e('hub', 'Keep a diagnostic log', 'Settings › About', undefined, 'debug logs'),
-  e('hub', 'Hermux agent', 'Settings › About', undefined, 'hermes version'),
-  e('hub', 'Hermux plugin', 'Settings › About', undefined, 'plugin update sync'),
-  e('hub', 'Share anonymous usage stats', 'Settings › About', undefined, 'analytics telemetry privacy'),
-  e('hub', 'Remote debugging', 'Settings › About', undefined, 'developer adb'),
-  e('hub', 'Uninstall Hermux', 'Settings › Danger zone', 'Hermux, Debian, chats, Termux and the helper apps', 'remove delete backup'),
+  e('appearance', sAppearance, sSettings, t('settings.appearance.rowSub'), 'appearance theme dark light oled font look language languages translation translations arabic spanish french german chinese rtl', null),
+  e('hub', t('settings.voice.readAloud'), `${sSettings} › ${sVoice}`, t('settings.voice.readAloudSub'), 'read every reply aloud tts speak speech auto read'),
+  e('voice', sVoice, sSettings, t('settings.voice.rowSub'), 'voice tts speech speak', null),
+  e('models', t('settings.page.models'), `${sSettings} › ${sHermux}`, t('settings.hermux.modelsSub'), 'default models model bot profile', null),
+  e('accounts', t('settings.page.accounts'), `${sSettings} › ${sHermux}`, t('accounts.searchSub'), 'model providers login account chatgpt claude openai nous grok minimax quota usage limits credits', null),
+  e('keys', t('settings.page.keys'), `${sSettings} › ${sHermux}`, t('settings.hermux.keysSub'), 'api keys token secret env openai tavily', null),
+  e('connectors', t('settings.page.connectors'), `${sSettings} › ${sHermux}`, t('settings.hermux.connectorsSub'), 'connectors mcp integrations services plugins skills', null),
+  e('hermes', t('settings.page.hermes'), `${sSettings} › ${sHermux}`, t('settings.hermux.hermesSub'), 'hermux settings agent hermes config', null),
+  e('config', t('settings.page.config'), `${sSettings} › ${sHermux}`, t('settings.hermux.configSub'), 'advanced settings config yaml hermes agent options', null),
+  e('hub', t('settings.permissions.autoAll'), `${sSettings} › ${t('settings.section.permissions')}`, 'What new and existing chats start in', 'auto for all chats yolo full access approve run without asking permission'),
+  e('hub', t('settings.permissions.approvalLock'), `${sSettings} › ${t('settings.section.permissions')}`, undefined, 'confirm approvals with fingerprint biometric lock screen security approval'),
+  e('hub', t('settings.replies.dynamicUi'), `${sSettings} › ${t('settings.section.replies')}`, t('settings.replies.dynamicUiSub'), 'dynamic ui openui cards plugin'),
+  e('hub', t('settings.section.phoneData'), sSettings, 'Contacts, calendar, call log, messages, location and latest photos', 'phone data read permission privacy sms contacts calls location photos'),
+  e('hub', t('settings.phoneData.master'), `${sSettings} › ${t('settings.section.phoneData')}`, undefined, 'let the agent read phone data contacts calendar call log messages sms location photos privacy master'),
+  e('hub', t('settings.bgApps.allowSensitive'), `${sSettings} › ${t('settings.section.bgApps')}`, t('settings.bgApps.allowSensitiveSub'), 'allow banking payment password 2fa apps hidden screen phone control sensitive'),
+  e('hub', t('settings.connection.status'), `${sSettings} › ${t('settings.section.connection')}`, undefined, 'status connected offline'),
+  e('hub', t('settings.connection.reconnect'), `${sSettings} › ${t('settings.section.connection')}`, undefined, 'reconnect start hermux restart connection'),
+  e('hub', t('settings.connection.setupCheck'), `${sSettings} › ${t('settings.section.connection')}`, t('settings.connection.setupCheckSub'), 'setup check battery notifications diagnose'),
+  e('hub', t('settings.about.checkUpdates'), `${sSettings} › ${t('settings.section.about')}`, undefined, 'check for updates update app version install download'),
+  e('hub', t('settings.about.reportProblem'), `${sSettings} › ${t('settings.section.about')}`, t('settings.about.reportProblemSub'), 'report a problem bug issue feedback'),
+  e('hub', t('settings.about.diagLog'), `${sSettings} › ${t('settings.section.about')}`, undefined, 'keep a diagnostic log debug logs'),
+  e('hub', t('settings.about.hermuxAgent'), `${sSettings} › ${t('settings.section.about')}`, undefined, 'hermux agent hermes version'),
+  e('hub', t('settings.about.hermuxPlugin'), `${sSettings} › ${t('settings.section.about')}`, undefined, 'hermux plugin plugin update sync'),
+  e('hub', t('settings.about.statsTitle'), `${sSettings} › ${t('settings.section.about')}`, undefined, 'share anonymous usage stats analytics telemetry privacy'),
+  e('hub', t('settings.about.remoteDebug'), `${sSettings} › ${t('settings.section.about')}`, undefined, 'remote debugging developer adb'),
+  e('hub', t('backup.title'), `${sSettings} › ${sBackup}`, t('backup.rowSub'), 'backup restore import export archive tar'),
+  e('hub', t('settings.danger.uninstall'), `${sSettings} › ${t('settings.section.dangerZone')}`, t('settings.danger.uninstallSub'), 'uninstall hermux danger zone remove delete backup'),
   // Appearance
-  e('appearance', 'Theme', 'Appearance', 'Default, OLED black, Light or System', 'dark light oled black system colors'),
-  e('appearance', 'Text size', 'Appearance', undefined, 'font bigger larger smaller zoom'),
+  e('appearance', t('settings.appearance.theme'), sAppearance, 'Default, OLED black, Light or System', 'theme dark light oled black system colors'),
+  e('appearance', t('settings.appearance.textSize'), sAppearance, undefined, 'text size font bigger larger smaller zoom'),
+  e('appearance', t('settings.appearance.language'), sAppearance, t('settings.lang.followPhone'), 'language languages translation translations arabic spanish french german chinese rtl locale'),
   // Voice
-  e('voice', 'Speech engine', 'Voice', undefined, 'tts text to speech'),
-  e('voice', 'Speed', 'Voice › Sound', undefined, 'rate faster slower'),
-  e('voice', 'Pitch', 'Voice › Sound', undefined, 'tone'),
-  e('voice', 'Speech recognition', 'Voice › Dictation', 'Speech-to-text for the microphone button and Live mode', 'stt dictation microphone whisper model offline'),
-  e('voice', 'Live mode', 'Voice', undefined, 'conversation hands free'),
-  e('voice', 'Pause before sending', 'Voice › Live mode', undefined, 'silence wait'),
-  e('voice', 'Interrupt by talking', 'Voice › Live mode', 'Talk over Hermux to cut it off', 'barge in'),
-  e('voice', 'Test voice', 'Voice', 'Plays a sample sentence with these settings'),
-  e('voice', 'Reset voice settings', 'Voice'),
-  e('stt', "Phone’s speech recognition", 'Speech recognition', 'Android’s recogniser (usually Google’s)', 'stt google'),
-  e('stt', 'Add from Hugging Face', 'Speech recognition', 'Paste the model’s link', 'model download onnx'),
-  e('stt', 'Add files from this phone', 'Speech recognition', 'The model’s .onnx files and tokens.txt, or a .zip', 'model import'),
+  e('voice', 'Speech engine', sVoice, undefined, 'tts text to speech'),
+  e('voice', 'Speed', `${sVoice} › Sound`, undefined, 'rate faster slower'),
+  e('voice', 'Pitch', `${sVoice} › Sound`, undefined, 'tone'),
+  e('voice', 'Speech recognition', `${sVoice} › Dictation`, 'Speech-to-text for the microphone button and Live mode', 'stt dictation microphone cohere whisper model offline'),
+  e('voice', 'Live mode', sVoice, undefined, 'conversation hands free'),
+  e('voice', 'Pause before sending', `${sVoice} › Live mode`, undefined, 'silence wait'),
+  e('voice', 'Interrupt by talking', `${sVoice} › Live mode`, 'Talk over Hermux to cut it off', 'barge in'),
+  e('voice', 'Test voice', sVoice, 'Plays a sample sentence with these settings'),
+  e('voice', 'Reset voice settings', sVoice),
+  e('stt', "Phone’s speech recognition", t('settings.page.stt'), 'Android’s recogniser (usually Google’s)', 'stt google'),
+  e('stt', 'Dictation language', t('settings.page.stt'), 'Used by Cohere Transcribe', 'stt language cohere'),
+  e('stt', 'Add from Hugging Face', t('settings.page.stt'), 'Paste the model’s link', 'model download onnx'),
+  e('stt', 'Add files from this phone', t('settings.page.stt'), 'The model’s .onnx files and tokens.txt, or a .zip', 'model import'),
   // Models, providers, keys
-  e('models', 'Set one model for all bots', 'Default models'),
-  e('accounts', 'Fallback models', 'Model providers', 'Tried when a model fails', 'rotation backup failover'),
-  e('keys', 'Only keys that are set', 'API keys', 'Turn off to see every key Hermux supports'),
-  e('keys', 'Add a custom key', 'API keys', undefined, 'env variable secret'),
+  e('models', t('models.setAllBots'), t('settings.page.models'), undefined, 'set one model for all bots default'),
+  e('accounts', t('fallback.title'), t('settings.page.accounts'), t('fallback.searchSub'), 'fallback models rotation backup failover'),
+  e('accounts', t('context.accountQuota'), t('settings.page.accounts'), t('accounts.quotaSearchSub'), 'account quota usage limits credits rate limit headroom', null),
+  e('keys', 'Only keys that are set', t('settings.page.keys'), 'Turn off to see every key Hermux supports'),
+  e('keys', 'Add a custom key', t('settings.page.keys'), undefined, 'env variable secret'),
   // Connectors
-  e('connectors', 'Apps and services (MCP)', 'Connectors', 'Notion, Linear, GitHub, your own server…', 'mcp server notion github linear'),
-  e('connectors', 'Add from the catalog', 'Connectors', 'Services Hermux knows how to connect', 'mcp'),
-  e('connectors', 'Add a server', 'Connectors', 'By its address, or a command that starts it', 'mcp url'),
-  e('connectors', 'Tools with a key or an account', 'Connectors', undefined, 'web search home assistant toolsets'),
-  e('connectors', 'Keys for skills', 'Connectors', 'Hermux’s skills read the key from the bot’s .env', 'skills api key')
-]
+  e('connectors', 'Apps and services (MCP)', t('settings.page.connectors'), 'Notion, Linear, GitHub, your own server…', 'mcp server notion github linear'),
+  e('connectors', 'Add from the catalog', t('settings.page.connectors'), 'Services Hermux knows how to connect', 'mcp'),
+  e('connectors', 'Add a server', t('settings.page.connectors'), 'By its address, or a command that starts it', 'mcp url'),
+  e('connectors', 'Tools with a key or an account', t('settings.page.connectors'), undefined, 'web search home assistant toolsets'),
+  e('connectors', 'Keys for skills', t('settings.page.connectors'), 'Hermux’s skills read the key from the bot’s .env', 'skills api key')
+  ]
+}
 
 const HERMUX: SettingsEntry[] = HERMES_SETTINGS.flatMap(g => g.items.map(s => ({ page: 'hermes' as const, find: s.label, title: s.label, sub: s.help, where: `Hermux settings › ${g.title}`, words: s.key.replace(/[._]/g, ' ') })))
 
@@ -89,9 +116,10 @@ export function setKnownHermesKeys(has: ((key: string) => boolean) | null): void
 }
 
 function all(): SettingsEntry[] {
-  if (!known) return [...STATIC, ...HERMUX]
+  const base = staticEntries()
+  if (!known) return [...base, ...HERMUX]
   const keys = new Map(HERMES_SETTINGS.flatMap(g => g.items.map(s => [s.label, s.key] as const)))
-  return [...STATIC, ...HERMUX.filter(h => known!(keys.get(h.title) || ''))]
+  return [...base, ...HERMUX.filter(h => known!(keys.get(h.title) || ''))]
 }
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ’']/g, '')
@@ -103,7 +131,7 @@ export function searchSettings(query: string, limit = 30): SettingsEntry[] {
   const scored: Array<[number, SettingsEntry]> = []
   for (const en of all()) {
     const title = norm(en.title)
-    const hay = `${title} ${norm(en.sub || '')} ${norm(en.where)} ${norm(PAGE_NAME[en.page])} ${norm(en.words || '')}`
+    const hay = `${title} ${norm(en.sub || '')} ${norm(en.where)} ${norm(PAGE_NAME[en.page])} ${norm(pageName(en.page))} ${norm(en.words || '')}`
     if (!terms.every(t => hay.includes(t))) continue
     const score = terms.every(t => title.startsWith(t) || title.includes(` ${t}`)) ? 0 : terms.every(t => title.includes(t)) ? 1 : 2
     scored.push([score, en])

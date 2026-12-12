@@ -26,6 +26,8 @@ sub-agent and kept-chat routing.
 
 Brought up to date with `main` (2026-11-24): merged `origin/main` (keeping both the lock-screen mock hooks and `main`'s timer/delay bounds); `tools/check.sh` passed (spec, changelog, attribution, web typecheck, 809 unit tests, all 7 browser e2e shards, patches, and `tools/java-check.sh` including `tools/test_approval_lock.sh`; `tools/api-check.sh` skipped without Android SDK, no phone).
 
+Brought up to date with `main` (2026-12-12): merged `origin/main` (v0.9.15 + provider usage, dynamic models, reinstall settings mirror, backup export/import, 6-locale i18n & RTL, onboarding language picker, translated models & starter chips) and renumbered `31-lock-screen-commands.cjs` to `35-lock-screen-commands.cjs` to avoid colliding with `31-provider-usage.cjs`; passed `check_spec.py` (821 items), `changelog.py check`, `tsc --noEmit`, `vitest run` (76 files, 875 tests), `java-check.sh` (including `test_update_notice.sh` and `test_approval_lock.sh`), `api-check.sh`, `hermes-commands.py --check`, `tools/hermes-contract/run.sh` (151/151 replies matched), and browser e2e checks `01,12,25,31,32,33,34,35` (not tried on a physical phone).
+
 **Next:** the owner merges; then delete this file.
 
 **Needs a real phone:** the checks listed in [docs/manual-tests.md](../manual-tests.md) under "Confirm approvals with

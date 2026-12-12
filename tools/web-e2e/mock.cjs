@@ -9,6 +9,7 @@ const HTML_REPLY = 'Page:\n\n```html\n<!doctype html>\n<h1 id="t">Hello frame</h
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const zlib = require('zlib')
 const { WebSocketServer } = require('ws')
 
 const LOG = process.env.HM_E2E_LOG || path.join(os.tmpdir(), 'hm-web-e2e-calls.jsonl')
@@ -47,15 +48,23 @@ canvasDocs['s-panel'] = [{ id: 'dside', title: 'Side', type: 'markdown', lang: '
 let activityItems = []
 // The plugin's /tool-result: the stored output of a finished tool call, by tool_id (filled by every tool.complete the mock sends).
 const toolResults = new Map()
-// The chat model picker's model.options: {fail, mark, delay} (see the RPC case), set through /__mock {models: {...}}.
+// The chat model picker's model.options: {fail, mark, delay, extraCount} (see the RPC case), set through /__mock {models: {...}}.
 const MAX_MODEL_DELAY_MS = 10_000
+const MAX_MODEL_EXTRA_COUNT = 200
 const MAX_TIMER_MS = 60_000
-let modelsMock = { fail: false, mark: false, delay: 0 }
+let modelsMock = { fail: false, mark: false, delay: 0, extraCount: 0 }
 // The plugin's /memory (MEMORY.md / USER.md) and /bots, kept so POST /memory and PUT /bots/<name> change what the next GET says.
 const memory = { memory: { target: 'memory', entries: ['x', 'y'], used: 1100, limit: 2200 }, user: { target: 'user', entries: ['z'], used: 10, limit: 1375 } }
 let botKeep = []
 let diagOn = true // the diagnostic log's switch on Hermes's side (plugin PUT /diag)
 let prefsOrder = null // PUT /prefs (the chat list's pinned / manual order)
+const bumped = [] // chats moved by /__mock {bump}, so {unbump: true} puts allSessions back as it was
+const APP_SETTINGS_ALLOWED = new Set([
+  'hm.theme', 'hm.oled', 'hm.textScale', 'hm.tts', 'hm.autoread', 'hm.autoread.chats',
+  'hm.favModels.v1', 'hm.customModels.v1', 'hm.live.pause', 'hm.live.bargein', 'hm.profile',
+  'hm.glass', 'hm.motion', 'hm.tray', 'hm.agentMotion', 'hm.lang'
+])
+let appSettingsStore = { at: 0, settings: {} } // GET/PUT /app-settings (mirrored UI settings)
 // Canvas versions (the plugin keeps one per save): `${session}/${doc}` -> [{ rev, at, by, note, content }], started when first asked.
 const canvasHist = new Map()
 const histOf = (s, d) => {
@@ -84,6 +93,7 @@ let catalogWarning = '' // commands.catalog's `warning` ({catalogWarning: '...'}
 let bgapps = { allow_sensitive: false, available: true } // the plugin's /bgapps (Settings → Background apps)
 let openui = { enabled: true } // the plugin's /openui (Settings → Replies)
 let phoneAccess = { files: true, termux_api: true, shizuku: 'ok' } // the plugin's /phone-access (Setup check)
+let providerUsageMock = { providers: [] } // the plugin's /provider-usage (quota & loading bars)
 let codexPolls = 0
 // Claude sign-in, like the pinned Hermes: `hermes auth add anthropic` (Termux) and the plugin's in-app login only add an
 // entry to the profile's credential pool; /api/providers/oauth keeps saying logged_in: false for the Anthropic card
@@ -108,6 +118,17 @@ let poolSeq = 0
 let poolSeeded = new Set()
 // config.yaml's fallback chain and per-provider rotation strategy (read with GET /api/config, merged by PUT /api/config).
 let rotation = { fallback_providers: [], credential_pool_strategies: {} }
+let profileRotation = new Map()
+let profilesList = [{ name: 'default', model: 'mock-model' }]
+const rotFor = prof => {
+  if (!prof || prof === 'default') return rotation
+  let entry = profileRotation.get(prof)
+  if (!entry) {
+    entry = { fallback_providers: [], credential_pool_strategies: {} }
+    profileRotation.set(prof, entry)
+  }
+  return entry
+}
 // Test hook `routeFail`: "METHOD /path" -> HTTP status that route answers with instead (a load error), until cleared.
 let routeFail = {}
 // The rest of config.yaml (Settings → Hermes settings): the pinned Hermes's defaults (tools/hermes-config-fixture.py)
@@ -116,15 +137,17 @@ let routeFail = {}
 const configDefaults = (({ _comment, ...d }) => d)(require('./fixtures/hermes-config-defaults.json'))
 let cfgSaved = {}
 const isMap = v => v && typeof v === 'object' && !Array.isArray(v)
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const deepMerge = (base, over) => {
   const out = { ...base }
   for (const [k, v] of Object.entries(over || {})) {
+    if (FORBIDDEN_KEYS.has(k)) continue
     if (isMap(out[k]) && isMap(v)) out[k] = deepMerge(out[k], v)
     else if (!(isMap(out[k]) && v == null)) out[k] = v
   }
   return out
 }
-const OWN_CONFIG = new Set(['model', 'plugins', 'fallback_providers', 'credential_pool_strategies'])
+const OWN_CONFIG = new Set(['model', 'plugins', 'fallback_providers', 'fallback_model', 'credential_pool_strategies'])
 const keyPreview = v => (v.length >= 12 ? `${v.slice(0, 4)}...${v.slice(-4)}` : '***')
 const poolEntry = (index, id, label, auth_type, source, key) => ({ index, id, label, auth_type, source, priority: index - 1, last_status: poolStatus[id] ?? null, request_count: poolStatus[id] ? 3 : 0, token_preview: keyPreview(key), has_refresh: auth_type === 'oauth' })
 function poolList() {
@@ -143,9 +166,11 @@ function poolList() {
 
 const FILE_TEXT = { 'table.csv': 'a,b\n1,2', 'page.html': '<h1>Hi</h1>', 'code.py': 'print("x")' }
 const server = http.createServer((req, res) => {
-  let body = ''
-  req.on('data', c => (body += c))
+  const chunks = []
+  req.on('data', c => chunks.push(c))
   req.on('end', () => {
+    const rawBody = Buffer.concat(chunks)
+    const body = rawBody.toString('utf8')
     const url = new URL(req.url, 'http://x')
     log({ http: req.method, path: url.pathname, query: url.search, body: body ? safeJson(body) : null })
     const send = (o, status = 200) => {
@@ -179,8 +204,11 @@ const server = http.createServer((req, res) => {
         poolStatus = {}
         poolSeeded = new Set()
         rotation = { fallback_providers: [], credential_pool_strategies: {} }
+        profileRotation = new Map()
         cfgSaved = {}
         routeFail = {}
+        providerUsageMock = { providers: [] }
+        appSettingsStore = { at: 0, settings: {} }
         codexPolls = 0 // nobody signed in to ChatGPT any more either
       }
       if (b.configured) providerConfigured = true
@@ -207,12 +235,30 @@ const server = http.createServer((req, res) => {
         }
         if (b.models.fail !== undefined) modelsMock.fail = Boolean(b.models.fail)
         if (b.models.mark !== undefined) modelsMock.mark = Boolean(b.models.mark)
+        if (b.models.extraCount !== undefined) {
+          const n = b.models.extraCount
+          if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > MAX_MODEL_EXTRA_COUNT) {
+            return send({ detail: `models.extraCount must be an integer between 0 and ${MAX_MODEL_EXTRA_COUNT}` }, 400)
+          }
+          modelsMock.extraCount = n
+        }
       }
       if (b.claudeSignedIn !== undefined) claudePool = b.claudeSignedIn ? [claudeEntry()] : []
+      if (Array.isArray(b.claudePool)) claudePool = b.claudePool
+      if (b.providerUsage !== undefined) providerUsageMock = b.providerUsage || { providers: [] }
+      if (b.appSettings !== undefined) {
+        appSettingsStore = b.appSettings
+          ? { at: Number(b.appSettings.at) || 0, settings: { ...(b.appSettings.settings || {}) } }
+          : { at: 0, settings: {} }
+      }
       if (b.claudeLoginMissing !== undefined) claudeLoginMissing = b.claudeLoginMissing
       if (b.poolSeeded) poolSeeded = new Set(b.poolSeeded)
       if (b.poolStatus) poolStatus = { ...poolStatus, ...b.poolStatus }
       if (b.rotation) rotation = { fallback_providers: [], credential_pool_strategies: {}, ...b.rotation }
+      if (b.profileRotation) {
+        profileRotation = new Map(Object.entries(b.profileRotation).map(([k, v]) => [k, { fallback_providers: [], credential_pool_strategies: {}, ...v }]))
+      }
+      if (Array.isArray(b.profiles)) profilesList = b.profiles
       if (b.envSet) envSet = { ...envSet, ...b.envSet }
       if (b.routeFail) routeFail = Object.fromEntries(Object.entries({ ...routeFail, ...b.routeFail }).filter(([, v]) => v))
       if (b.bgapps) bgapps = { ...bgapps, ...b.bgapps }
@@ -221,11 +267,24 @@ const server = http.createServer((req, res) => {
       if (b.bump) {
         // Like Hermes: session.list is sorted by last activity, so a chat that got a message moves to the front of the list.
         const i = allSessions.findIndex(x => x.id === b.bump)
+        bumped.push({ id: b.bump, i, n: allSessions[i].message_count })
         allSessions[i].message_count += 2
         allSessions.unshift(...allSessions.splice(i, 1))
       }
+      if (b.unbump) for (const u of bumped.splice(0).reverse()) {
+        const [row] = allSessions.splice(allSessions.findIndex(x => x.id === u.id), 1)
+        row.message_count = u.n
+        allSessions.splice(u.i, 0, row)
+      }
+      if (b.dropChats) for (const id of b.dropChats) {
+        const i = allSessions.findIndex(x => x.id === id)
+        if (i >= 0) allSessions.splice(i, 1)
+      }
+      if (b.prefsOrder !== undefined) prefsOrder = b.prefsOrder
       // A brand-new chat made elsewhere (started now; session.list only has started_at, no separate last-active field).
       if (b.newChat) allSessions.unshift({ id: b.newChat, title: 'Brand new chat', preview: 'x', message_count: 0, started_at: Math.floor(Date.now() / 1000) + 5, source: 'mobile' })
+      // `complete`: tell the page that connected last that a reply finished in that chat, so it lists the chats again.
+      if (b.complete) for (const c of [...wss.clients].slice(-1)) c.send(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'message.complete', session_id: b.complete, payload: { text: '', status: 'complete' } } }))
       // newRuntime: the next resumes mint a new runtime id (Hermes reaped the parked one); gen 0 = the usual rt-<id>.
       if (b.newRuntime) runtimeGen++
       if (b.gen !== undefined) runtimeGen = b.gen
@@ -285,6 +344,67 @@ const server = http.createServer((req, res) => {
         prefsOrder = { pinned: b.pinned || [], manual: b.manual ?? null, at: b.at ?? Date.now() }
       }
       return send({ order: prefsOrder })
+    }
+    if (p === '/api/plugins/hermes-mobile/app-settings') {
+      if (req.method === 'PUT') {
+        const b = JSON.parse(body || '{}')
+        const at = Number.isInteger(b.at) && b.at >= 0 ? b.at : 0
+        const clean = {}
+        if (b.settings && typeof b.settings === 'object') {
+          for (const [k, v] of Object.entries(b.settings)) {
+            if (APP_SETTINGS_ALLOWED.has(k) && typeof v === 'string') clean[k] = v
+          }
+        }
+        if (at >= appSettingsStore.at) appSettingsStore = { at, settings: clean }
+      }
+      return send(appSettingsStore)
+    }
+    if (p === '/api/plugins/hermes-mobile/backup/export' && req.method === 'POST') {
+      const b = JSON.parse(body || '{}')
+      const gz = zlib.gzipSync(Buffer.from('mock-hermux-backup-tar'))
+      const filename = 'hermux-backup-20261211-120000.tar.gz'
+      if (b.encoding === 'base64') {
+        return send({ filename, content_type: 'application/gzip', data_base64: gz.toString('base64'), size_bytes: gz.length })
+      }
+      res.writeHead(200, {
+        'Content-Type': 'application/gzip',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Content-Length': gz.length,
+        'Cache-Control': 'no-store'
+      })
+      return res.end(gz)
+    }
+    if (p === '/api/plugins/hermes-mobile/backup/inspect' && req.method === 'POST') {
+      if (!rawBody.length) return send({ detail: 'empty backup archive' }, 400)
+      return send({
+        valid: true,
+        files: 14,
+        chats_db: true,
+        memories: 3,
+        skills: 2,
+        profiles: ['work'],
+        has_keys: true,
+        has_app_settings: true,
+        skipped: 1,
+        size_bytes: rawBody.length,
+        unpacked_bytes: 12345
+      })
+    }
+    if (p === '/api/plugins/hermes-mobile/backup/import' && req.method === 'POST') {
+      if (!rawBody.length) return send({ detail: 'empty backup archive' }, 400)
+      const restoreKeys = url.searchParams.get('restore_keys') === 'true'
+      return send({
+        ok: true,
+        restored_files: 14,
+        skipped: 1,
+        profiles: ['work'],
+        restored_keys: restoreKeys,
+        app_settings: {
+          'hm.theme': 'light',
+          'hm.textScale': '1.1',
+          'hm.yolo.v1': '{"s-1":true}'
+        }
+      })
     }
     if (p === '/api/plugins/hermes-mobile/media') {
       // The shell's media URL (plugin /media): a file with byte ranges (parse_range, 206 + Content-Range). The mock has no phone files,
@@ -355,8 +475,16 @@ const server = http.createServer((req, res) => {
     if (p === '/api/plugins/hermes-mobile/phone-access') return send(phoneAccess)
     if (p === '/api/hermes/update/check') return send({ install_method: 'git', current_version: '0.21.5+4582.gb8a8be1', behind: 12, update_available: true, can_apply: true, message: null })
     if (p === '/api/plugins/hermes-mobile/refresh-logins') return send({ ok: true, anthropic: 0 })
+    if (p === '/api/plugins/hermes-mobile/provider-usage' && req.method === 'GET') {
+      const want = (url.searchParams.get('provider') || '').trim().toLowerCase()
+      const fresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true'
+      const all = Array.isArray(providerUsageMock.providers) ? providerUsageMock.providers : []
+      const providers = want ? all.filter(x => String(x.provider || '').toLowerCase() === want) : all
+      return send({ fetched_at: new Date().toISOString(), cached: !fresh, providers })
+    }
     if (p === '/api/plugins/hermes-mobile/cleanup') return send({ ok: true, dry_run: false, removed: [], freed_bytes: 0 })
     if (p === '/api/plugins/hermes-mobile/profiles/link') return send({ linked: [] }) // profiles that now share the default's plugin
+    if (p === '/api/plugins/hermes-mobile/providers/sync') return send({ ok: true, auth: [], config: [], env: [] })
     if (p === '/api/model/info') return send({ model: 'mock-model' })
     // Account sign-ins: the pinned Hermes's list; ChatGPT is a device-code flow approved on the 2nd poll.
     if (p === '/api/providers/oauth' && req.method === 'GET')
@@ -459,17 +587,23 @@ const server = http.createServer((req, res) => {
       return send({ ok: true, key: b.key, config_updates: [] })
     }
     if (p === '/api/model/options') {
-      const providers = [{ slug: 'mock', name: 'Mock', authenticated: true, models: ['mock-model', 'mock-sonnet'] }]
+      if (modelsMock.fail) return send({ detail: 'model catalog unavailable' }, 503)
+      const refresh = url.searchParams.get('refresh') === 'true'
+      const extras = Array.from({ length: modelsMock.extraCount }, (_, i) => `mock-extra-${i + 1}`)
+      const list = ['mock-model', 'mock-sonnet', ...extras, ...(modelsMock.mark && refresh ? ['mock-live'] : [])]
+      const providers = [{ slug: 'mock', name: 'Mock', authenticated: true, models: list }]
       if (envSet.DEEPSEEK_API_KEY) providers.push({ slug: 'deepseek', name: 'DeepSeek', authenticated: true, models: ['deepseek-chat', 'deepseek-reasoner'] })
       for (const e of endpoints) providers.push({ slug: e.id, name: e.name, authenticated: true, models: e.models })
-      return send({ model: 'mock-model', provider: 'mock', providers })
+      const answer = () => send({ model: 'mock-model', provider: 'mock', providers })
+      return modelsMock.delay && !refresh ? setTimeout(answer, modelsMock.delay) : answer()
     }
     if (p === '/api/model/set') return send({ ok: true })
     if (p === '/api/dashboard/plugins') return send([{ name: 'hermes-mobile' }, { name: 'kanban' }])
     if (p === '/api/config' && req.method === 'GET') {
       // Like Hermes: load_config (defaults merged) without the top-level keys that start with "_".
+      const prof = url.searchParams.get('profile') || 'default'
       const c = Object.fromEntries(Object.entries(deepMerge(configDefaults, cfgSaved)).filter(([k]) => !k.startsWith('_')))
-      return send({ ...c, agent: { ...c.agent, reasoning_effort: 'high' }, plugins: { ...c.plugins, enabled: pluginEnabled ? ['other', 'hermes-mobile'] : ['other'] }, ...rotation })
+      return send({ ...c, agent: { ...c.agent, reasoning_effort: 'high' }, plugins: { ...c.plugins, enabled: pluginEnabled ? ['other', 'hermes-mobile'] : ['other'] }, ...rotFor(prof) })
     }
     if (p === '/api/config/defaults') return send(configDefaults)
     // Hermes's schema has a field per option; the app reads only the time zone list from it (Hermes Settings).
@@ -480,13 +614,20 @@ const server = http.createServer((req, res) => {
       })
     if (p === '/api/config' && req.method === 'PUT') {
       const b = JSON.parse(body || '{}')
+      const prof = b.profile || url.searchParams.get('profile') || 'default'
+      const rot = rotFor(prof)
       if (b.config?.plugins?.enabled) pluginEnabled = b.config.plugins.enabled.includes('hermes-mobile') // other config writes (the model) leave it alone
-      // Hermes deep-merges: a list replaces the old one, a map gains or changes keys.
-      if (Array.isArray(b.config?.fallback_providers)) rotation.fallback_providers = b.config.fallback_providers
+      // Hermes deep-merges: a list replaces the old one (or a dict), a map gains or changes keys, null over a map is ignored.
+      if (Array.isArray(b.config?.fallback_providers)) rot.fallback_providers = b.config.fallback_providers
+      if (b.config && 'fallback_model' in b.config) {
+        const nextFm = b.config.fallback_model
+        if (isMap(rot.fallback_model) && isMap(nextFm)) rot.fallback_model = deepMerge(rot.fallback_model, nextFm)
+        else if (!(isMap(rot.fallback_model) && nextFm == null)) rot.fallback_model = nextFm
+      }
       const rest = Object.fromEntries(Object.entries(b.config || {}).filter(([k]) => !OWN_CONFIG.has(k)))
       if (rest.agent) rest.agent = Object.fromEntries(Object.entries(rest.agent).filter(([k]) => !k.startsWith('reasoning')))
       cfgSaved = deepMerge(cfgSaved, rest)
-      if (b.config?.credential_pool_strategies) rotation.credential_pool_strategies = { ...rotation.credential_pool_strategies, ...b.config.credential_pool_strategies }
+      if (b.config?.credential_pool_strategies) rot.credential_pool_strategies = { ...rot.credential_pool_strategies, ...b.config.credential_pool_strategies }
       return send({ ok: true })
     }
     if (p === '/api/skills') return send([{ name: 'a', enabled: true }, { name: 'b', enabled: true }, { name: 'c', enabled: false }])
@@ -768,7 +909,7 @@ wss.on('connection', ws => {
       case 'session.list':
         return reply({ sessions: allSessions.slice(0, params.limit || 50) })
       case 'profiles.list':
-        return reply({ profiles: [{ name: 'default', model: 'mock-model' }] })
+        return reply({ profiles: profilesList })
       case 'session.create': {
         // Like Hermes: the agent is built in the background and announced by session.info. A model in the
         // params is the chat's own model from the start (a per-session override).
@@ -786,7 +927,8 @@ wss.on('connection', ws => {
         // fail: every model.options call fails (the picker's error + Try again); mark: a live (refresh) answer
         // lists one more model, so a check can tell the live list from the cached one.
         if (modelsMock.fail) return ws.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: 5033, message: 'model catalog unavailable' } }))
-        const list = ['mock-model', 'mock-sonnet', ...(modelsMock.mark && params.refresh ? ['mock-live'] : [])]
+        const extras = Array.from({ length: modelsMock.extraCount }, (_, i) => `mock-extra-${i + 1}`)
+        const list = ['mock-model', 'mock-sonnet', ...extras, ...(modelsMock.mark && params.refresh ? ['mock-live'] : [])]
         const answer = () => reply({ model: 'mock-model', provider: 'mock', providers: [{ slug: 'mock', name: 'Mock', authenticated: true, models: list }] })
         return modelsMock.delay && !params.refresh ? later(modelsMock.delay, answer) : answer() // delay: a slow plain read
       }

@@ -43,14 +43,14 @@ One line per user-visible feature, with the section that describes it. Sources: 
 | Read-aloud player: pause, seek bar, 5-second back and forward, speed, any installed speech engine; card in the notification shade with real position | 3.11, 4.6 |
 | Read-aloud says "card shown in the app" for a card | 4.6 |
 | Dictation and hands-free Live mode; approvals asked and answered by voice in Live mode | 3.11, 4.6 |
-| On-device speech recognition: offline models (Moonshine, NeMo, Zipformer) or your own sherpa-onnx model, each checked on a test recording | 3.15, 4.6 |
+| On-device speech recognition: offline default model (Cohere Transcribe 2.0 Nano, 14 languages) or your own sherpa-onnx model, each checked on a test recording | 3.15, 4.6 |
 | Hermux as the phone's Digital assistant (long-press power opens Live mode) | 4.6 |
 
 **Navigation and settings**
 
 | Feature | Section |
 |---|---|
-| Drawer: search inside every message, pin, archive, delete, stable order by creation time, Sort by recent | 3.13 |
+| Drawer: search inside every message, pin, archive, delete, order and date groups by last activity (snapshotted when opened), Sort by recent | 3.13 |
 | Links from one chat to another (`hermes-chat:` links in replies, bare chat ids become links) | 3.3, 5.3 |
 | Skills, memory screen, cron jobs, files, projects | 3.14 |
 | Settings: Dark / OLED black / Light theme, every Hermux setting | 3.15 |

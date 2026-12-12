@@ -1,4 +1,5 @@
 import { setState } from './store'
+import { panelOpenGestureEnded, panelOpenGestureStarted } from './chatsnapshot'
 
 // The drawer follows the finger (swipe.ts): a swipe right on the chat pulls it in from the left edge, a swipe left on
 // the open drawer or its backdrop pushes it back. While the finger is down the drawer and the backdrop are moved by
@@ -41,6 +42,7 @@ export function drawerDragStart(x: number, open: boolean): void {
   if (!e) return
   clearTimeout(clearTimer)
   const w = e.drawer.offsetWidth || 1
+  if (!open) panelOpenGestureStarted() // the chats are put in order before the drawer comes into view (chatsnapshot.ts)
   e.drawer.style.transition = 'none'
   e.backdrop.style.transition = 'none'
   drag = { x0: x, p0: open ? w : 0, w, p: open ? w : 0, samples: [{ x, t: performance.now() }] }
@@ -76,4 +78,5 @@ export function drawerDragEnd(cancelled = false): void {
     }, SNAP_MS)
   }
   setState({ drawer: open })
+  panelOpenGestureEnded()
 }

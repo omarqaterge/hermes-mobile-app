@@ -1,0 +1,257 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  LANG_KEY,
+  LANG_OPTIONS,
+  LOCALES,
+  applyLang,
+  isRtl,
+  isValidLang,
+  langNativeName,
+  resolveLang,
+  savedLang,
+  setLang,
+  t,
+  type LocaleCode
+} from './i18n'
+import { registerSettingsMirror } from './settings-dirty'
+import { ago } from './unread'
+import { accountStatusText, formatPercent, formatResetTime, localizeQuotaPlan, localizeUsageDetail, localizeWindowLabel } from './provider-usage'
+import { pluginRow } from './plugin-sync'
+import { remoteDebugRow } from './remotedebug'
+import { sourceText } from './components/Rotation'
+import { connectedText, methods, type ProviderEntry } from './providers'
+
+const NON_EN_LOCALES: LocaleCode[] = ['ar', 'es', 'fr', 'de', 'zh']
+
+function placeholders(str: string): string[] {
+  return [...str.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort()
+}
+
+describe('i18n', () => {
+  const originalLanguages = Object.getOwnPropertyDescriptor(Navigator.prototype, 'languages')
+  const originalLanguage = Object.getOwnPropertyDescriptor(Navigator.prototype, 'language')
+
+  function stubNavigatorLanguages(languages: string[], language = languages[0] ?? '') {
+    Object.defineProperty(navigator, 'languages', { value: languages, configurable: true })
+    Object.defineProperty(navigator, 'language', { value: language, configurable: true })
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    document.documentElement.removeAttribute('dir')
+    document.documentElement.removeAttribute('lang')
+    stubNavigatorLanguages(['en-US'], 'en-US')
+    applyLang('en')
+  })
+
+  afterEach(() => {
+    registerSettingsMirror(() => {})
+    if (originalLanguages) Object.defineProperty(Navigator.prototype, 'languages', originalLanguages)
+    else delete (navigator as unknown as Record<string, unknown>).languages
+    if (originalLanguage) Object.defineProperty(Navigator.prototype, 'language', originalLanguage)
+    else delete (navigator as unknown as Record<string, unknown>).language
+    localStorage.clear()
+    applyLang('en')
+  })
+
+  it('has 100% key completeness, no extra keys, and no empty strings across all locales', () => {
+    const enKeys = Object.keys(LOCALES.en).sort()
+    expect(enKeys.length).toBeGreaterThan(50)
+
+    for (const [key, value] of Object.entries(LOCALES.en)) {
+      expect(value.trim().length, `en["${key}"] must be non-empty`).toBeGreaterThan(0)
+    }
+
+    for (const code of NON_EN_LOCALES) {
+      const dict = LOCALES[code]
+      const keys = Object.keys(dict).sort()
+      expect(keys, `${code} must match en keys exactly`).toEqual(enKeys)
+      for (const [key, value] of Object.entries(dict)) {
+        expect(value.trim().length, `${code}["${key}"] must be non-empty`).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('preserves every {var} placeholder token across all locales', () => {
+    for (const [key, enVal] of Object.entries(LOCALES.en)) {
+      const expected = placeholders(enVal)
+      for (const code of NON_EN_LOCALES) {
+        const got = placeholders(LOCALES[code][key as keyof typeof LOCALES.en])
+        expect(got, `${code}["${key}"] placeholders must match en`).toEqual(expected)
+      }
+    }
+  })
+
+  it('resolves system language prefixes and falls back to en for unsupported locales', () => {
+    stubNavigatorLanguages(['ar-SA', 'en-US'], 'ar-SA')
+    expect(resolveLang('system')).toBe('ar')
+
+    stubNavigatorLanguages(['es-MX'], 'es-MX')
+    expect(resolveLang('system')).toBe('es')
+
+    stubNavigatorLanguages(['zh-CN'], 'zh-CN')
+    expect(resolveLang('system')).toBe('zh')
+
+    stubNavigatorLanguages(['fr-CA'], 'fr-CA')
+    expect(resolveLang('system')).toBe('fr')
+
+    stubNavigatorLanguages(['de-AT'], 'de-AT')
+    expect(resolveLang('system')).toBe('de')
+
+    stubNavigatorLanguages(['ja-JP', 'ko-KR'], 'ja-JP')
+    expect(resolveLang('system')).toBe('en')
+
+    // Falls back to navigator.language when navigator.languages is empty
+    stubNavigatorLanguages([], 'ar-EG')
+    expect(resolveLang('system')).toBe('ar')
+  })
+
+  it('identifies RTL locales accurately', () => {
+    expect(isRtl('ar')).toBe(true)
+    expect(isRtl('en')).toBe(false)
+    expect(isRtl('es')).toBe(false)
+    expect(isRtl('fr')).toBe(false)
+    expect(isRtl('de')).toBe(false)
+    expect(isRtl('zh')).toBe(false)
+  })
+
+  it('validates language choices and defaults to system when unset or invalid', () => {
+    expect(LANG_OPTIONS.map(o => o.value)).toEqual(['system', 'en', 'ar', 'es', 'fr', 'de', 'zh'])
+    const zhOpt = LANG_OPTIONS.find(o => o.value === 'zh')
+    expect(zhOpt?.nativeLabel).toBe('简体中文')
+    expect(zhOpt?.englishLabel).toBe('Chinese (Simplified)')
+    expect(langNativeName('zh')).toBe('简体中文')
+    expect(isValidLang('system')).toBe(true)
+    expect(isValidLang('ar')).toBe(true)
+    expect(isValidLang('xx')).toBe(false)
+
+    expect(savedLang()).toBe('system')
+    localStorage.setItem(LANG_KEY, 'not-a-lang')
+    expect(savedLang()).toBe('system')
+  })
+
+  it('translates onboarding strings cleanly across locales while keeping English exact', () => {
+    applyLang('en')
+    expect(t('setup.flow.title')).toBe('Set up Hermux')
+    expect(t('setup.apps.title')).toBe('Get the helper apps')
+    expect(t('setup.stepOf', { n: 1, total: 4 })).toBe('Step 1 of 4')
+    expect(t('welcome.title')).toBe('Connect Hermux to a model')
+
+    applyLang('zh')
+    expect(t('setup.flow.title')).toBe('设置 Hermux')
+    expect(t('setup.apps.title')).toBe('安装辅助应用')
+    expect(t('setup.stepOf', { n: 1, total: 4 })).toBe('第 1 步，共 4 步')
+    expect(t('welcome.title')).toBe('将 Hermux 连接到模型')
+
+    applyLang('ar')
+    expect(t('setup.flow.title')).toBe('إعداد Hermux')
+    expect(t('setup.apps.title')).toBe('تثبيت التطبيقات المساعدة')
+    expect(t('setup.stepOf', { n: 1, total: 4 })).toBe('الخطوة 1 من 4')
+    expect(t('welcome.title')).toBe('ربط Hermux بنموذج')
+  })
+
+  it('updates document dir/lang, persists hm.lang, translates strings, and triggers settings mirror dirty hook', () => {
+    const onDirty = vi.fn()
+    registerSettingsMirror(onDirty)
+
+    setLang('ar')
+    expect(document.documentElement.dir).toBe('rtl')
+    expect(document.documentElement.lang).toBe('ar')
+    expect(localStorage.getItem(LANG_KEY)).toBe('ar')
+    expect(savedLang()).toBe('ar')
+    expect(t('settings.title')).toBe('الإعدادات')
+    expect(t('modelPicker.showAll', { count: 33 })).toBe('عرض كل النماذج (33)')
+    expect(onDirty).toHaveBeenCalledTimes(1)
+
+    setLang('es')
+    expect(document.documentElement.dir).toBe('ltr')
+    expect(document.documentElement.lang).toBe('es')
+    expect(t('settings.title')).toBe('Ajustes')
+    expect(t('modelPicker.showAll', { count: 12 })).toBe('Mostrar los 12 modelos')
+    expect(onDirty).toHaveBeenCalledTimes(2)
+
+    setLang('en')
+    expect(document.documentElement.dir).toBe('ltr')
+    expect(document.documentElement.lang).toBe('en')
+    expect(t('settings.title')).toBe('Settings')
+    expect(t('composer.placeholder')).toBe('Message Hermux')
+    expect(t('modelPicker.showAll', { count: 33 })).toBe('Show all 33 models')
+  })
+
+  it('localizes relative time, quota labels, plugin status, and remote debugging cleanly in Arabic and English', () => {
+    const now = Date.parse('2026-12-12T12:00:00Z')
+    applyLang('en')
+    expect(ago(now - 20_000, now)).toBe('now')
+    expect(ago(now - 5 * 60_000, now)).toBe('5 min')
+    expect(ago(now - 3 * 3600_000, now)).toBe('3 h')
+    expect(ago(now - 2 * 86400_000, now)).toBe('2 d')
+    expect(ago(now - 28 * 86400_000, now)).toBe('4 wk')
+    expect(formatPercent(20)).toBe('20% used')
+    expect(localizeQuotaPlan('Free')).toBe('Free')
+    expect(localizeWindowLabel('Session')).toBe('Session')
+    expect(localizeUsageDetail('Balance exhausted')).toBe('Balance exhausted')
+
+    applyLang('ar')
+    expect(ago(now - 20_000, now)).toBe('الآن')
+    expect(ago(now - 5 * 60_000, now)).toBe('5 د')
+    expect(ago(now - 3 * 3600_000, now)).toBe('3 س')
+    expect(ago(now - 2 * 86400_000, now)).toBe('2 ي')
+    expect(ago(now - 28 * 86400_000, now)).toBe('4 أس')
+    expect(ago(now - 28 * 86400_000, now)).not.toMatch(/[a-zA-Z]/)
+    expect(formatPercent(20)).toBe('20% مستخدم')
+    expect(formatPercent(20)).not.toMatch(/[a-zA-Z]/)
+    expect(formatResetTime('2026-12-12T12:00:30Z', now)).toBe('تُجدَّد قريباً')
+    expect(formatResetTime('2026-12-12T14:15:00Z', now)).toBe('تُجدَّد خلال 2 س 15 د')
+    expect(localizeQuotaPlan('Free')).toBe('مجاني')
+    expect(localizeWindowLabel('Session')).toBe('الجلسة')
+    expect(localizeUsageDetail('Balance exhausted')).toBe('نفد الرصيد')
+    expect(accountStatusText('ok')).toBe('نشط')
+    expect(pluginRow({ state: 'current', detail: '', installed: '1793648698', apk: '1793648698', running: '', tries: 0, maxTries: 3 }).sub).toBe('محدّثة ومتوافقة مع هذا التطبيق')
+    expect(remoteDebugRow({ available: true, on: false, minutesLeft: 0, secondsLeft: 0 })?.sub).toBe('متوقف')
+  })
+
+  it('localizes default starter prompt chips, Default models, Model providers, and Fallback models across locales', () => {
+    const sampleProvider: ProviderEntry = {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      blurb: 'DeepSeek API key',
+      slugs: ['deepseek'],
+      key: { env: 'DEEPSEEK_API_KEY', description: '', set: true, preview: 'sk-d…1234', secret: true },
+      fields: [],
+      signIns: [],
+      url: '',
+      connected: true,
+      rank: 5
+    }
+
+    applyLang('en')
+    expect(t('empty.suggestion1')).toBe("What's on my calendar today?")
+    expect(t('empty.suggestion2')).toBe('Summarise my unread email')
+    expect(t('empty.suggestion3')).toBe('Quiz me on Knowledge-based AI')
+    expect(t('empty.suggestion4')).toBe('What files are in my Downloads?')
+    expect(t('fallback.title')).toBe('Fallback models')
+    expect(t('fallback.mainModel')).toBe('Main model')
+    expect(t('fallback.addTitle')).toBe('Add a fallback model')
+    expect(t('models.setAllBots')).toBe('Set one model for all bots')
+    expect(t('accounts.modelsFor')).toBe('Models for')
+    expect(sourceText({ source: 'env:OPENAI_API_KEY' })).toBe('Saved key (OPENAI_API_KEY)')
+    expect(methods(sampleProvider)).toBe('API key')
+    expect(connectedText(sampleProvider)).toBe('Connected · key sk-d…1234')
+
+    applyLang('ar')
+    expect(t('empty.suggestion1')).toBe('ما المواعيد في تقويمي اليوم؟')
+    expect(t('empty.suggestion2')).toBe('لخّص رسائل البريد غير المقروءة')
+    expect(t('empty.suggestion3')).toBe('اختبرني في الذكاء الاصطناعي القائم على المعرفة')
+    expect(t('empty.suggestion4')).toBe('ما الملفات الموجودة في مجلد التنزيلات؟')
+    expect(t('fallback.title')).toBe('النماذج الاحتياطية')
+    expect(t('fallback.mainModel')).toBe('النموذج الرئيسي')
+    expect(t('fallback.addTitle')).toBe('إضافة نموذج احتياطي')
+    expect(t('fallback.keysCoolingDown')).toBe('المفاتيح في فترة تهدئة')
+    expect(t('models.setAllBots')).toBe('تعيين نموذج واحد لكل البوتات')
+    expect(t('accounts.modelsFor')).toBe('النماذج لـ')
+    expect(sourceText({ source: 'env:OPENAI_API_KEY' })).toBe('مفتاح محفوظ (OPENAI_API_KEY)')
+    expect(methods(sampleProvider)).toBe('مفتاح API')
+    expect(connectedText(sampleProvider)).toBe('متصل · مفتاح sk-d…1234')
+  })
+})
