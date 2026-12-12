@@ -50,7 +50,7 @@ One line per user-visible feature, with the section that describes it. Sources: 
 
 | Feature | Section |
 |---|---|
-| Drawer: search inside every message, pin, archive, delete, stable order by creation time, Sort by recent | 3.13 |
+| Drawer: search inside every message, pin, archive, delete, order and date groups by last activity (snapshotted when opened), Sort by recent | 3.13 |
 | Links from one chat to another (`hermes-chat:` links in replies, bare chat ids become links) | 3.3, 5.3 |
 | Skills, memory screen, cron jobs, files, projects | 3.14 |
 | Settings: Dark / OLED black / Light theme, every Hermux setting | 3.15 |

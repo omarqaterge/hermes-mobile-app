@@ -1,7 +1,8 @@
 import { btwDone, openBtw } from './btw'
 import { bootMark } from './boot'
 import { fmtDuration } from './text'
-import { markSeen, noteSessions } from './unread'
+import { markSeen, noteSessions, touchSession } from './unread'
+import { onChatSent } from './chatsnapshot'
 import { loadSentCounts } from './sent-counts'
 import { isAway, markVisit, noteAway, noteBack } from './visit'
 import { rememberPrompt } from './recent'
@@ -773,6 +774,14 @@ export async function searchMessages(q: string): Promise<MessageHit[]> {
   return out
 }
 
+/** Record activity right after the user sends a prompt or steer in the open chat, so its last-active time and
+ *  date group update immediately without waiting for sessions.changed. */
+function noteSentActivity(storedId: string): void {
+  touchSession(storedId)
+  onChatSent(storedId)
+  loadSessionsSoon()
+}
+
 /** Send a message (or run a slash command, or steer the running turn). Resolves `false` only when `prompt.submit` failed (the
  *  "Send failed" notice is already shown and the turn ended as `not-sent`); `true` otherwise. Other failures still throw. */
 export async function sendPrompt(text: string): Promise<boolean> {
@@ -801,6 +810,7 @@ export async function sendPrompt(text: string): Promise<boolean> {
   if (a.running) {
     // Mid-turn: steer the running turn instead of queueing a new prompt.
     await rpc('session.steer', { session_id: a.runtimeId, text: trimmed })
+    noteSentActivity(a.storedId)
     pushItem({ kind: 'notice', id: newId('n'), text: `Steer: ${trimmed}`, level: 'info' })
     return true
   }
@@ -818,6 +828,7 @@ export async function sendPrompt(text: string): Promise<boolean> {
     await agents.whenSwitched(a.runtimeId) // a model picked a moment ago must apply to this turn
     const r = await rpc<PromptSubmitResult>('prompt.submit', { session_id: a.runtimeId, text: body, surface: 'mobile' })
     setUserRowId(uid, r?.user_row_id)
+    noteSentActivity(a.storedId)
     return true
   } catch (err) {
     // Not sent: the attachments are still queued, so show them again.
@@ -1117,6 +1128,7 @@ async function runSlash(a: ActiveSession, text: string, depth = 0): Promise<void
     updateActive(() => turnSent())
     try {
       await rpc('prompt.submit', { session_id: a.runtimeId, text: message, display_kind: type === 'skill' ? 'skill' : null, title_preview: r?.display || `/${body}`, surface: 'mobile' })
+      noteSentActivity(a.storedId)
     } catch (err) {
       endTurn(a.runtimeId, 'not-sent')
       pushItem({ kind: 'notice', id: newId('n'), text: `Send failed: ${errText(err)}`, level: 'error' })
@@ -1768,6 +1780,10 @@ client.onEvent((ev: GatewayEvent) => {
       const turnSecs = turnStartSecs()
       const watching = getState().active?.storedId
       if (watching && document.visibilityState === 'visible' && !isAway()) markVisit(watching) // they watched the turn end
+      if (watching && !p.error && !p.failure_reason) {
+        touchSession(watching)
+        loadSessionsSoon()
+      }
       endTurn(getState().active?.runtimeId ?? '', p.error || p.failure_reason ? 'failed' : 'done', { usage: p.usage ?? getState().active?.usage ?? null })
       void finishTurnStats(lastId, p.usage, turnSecs)
       break
@@ -1914,6 +1930,7 @@ export async function resendFrom(itemId: string, text: string, images?: MsgImage
     }
     rebindKeptRowIds(kept, r?.survivor_user_row_ids)
     setUserRowId(uid, r?.user_row_id)
+    noteSentActivity(a.storedId)
   } catch (err) {
     endTurn(a.runtimeId, 'not-sent')
     // Not sent: take the photos back out of Hermes's queue, or they would ride along with the next message.

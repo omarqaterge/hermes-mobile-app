@@ -51,6 +51,7 @@ import { refreshBg } from './bgapp'
 import { bootMark } from './boot'
 import { UninstallResume } from './components/Uninstall'
 import { toggleSide, useSidePanel } from './sidepanel'
+import { onAppResume } from './chatsnapshot'
 import { cancelSettingsMirror, syncSettingsOnConnect } from './settings-sync'
 import { useLang } from './i18n'
 
@@ -84,6 +85,7 @@ window.hermesBack = () => {
 window.hermesOpenSession = (id: string, draft?: string) => openSessionFromNotification(id, draft)
 // Called by the shell when the app returns to the foreground.
 window.hermesResume = () => {
+  onAppResume() // the docked list's order (chatsnapshot.ts)
   noteBack()
   if (getState().conn !== 'open') reconnectNow()
   refreshBg()

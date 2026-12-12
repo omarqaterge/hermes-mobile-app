@@ -239,4 +239,122 @@ module.exports = async t => {
   check((await page.locator('.screen').count()) === 0, 'gallery: Back returns to the hub, then the chat')
   await page.getByRole('button', { name: 'Canvas' }).first().click()
   await page.locator('.canvas-panel').waitFor({ timeout: 5000 })
+
+  // ── chat list order by last activity: resuming an old chat and sending moves it to Today ──
+  {
+    const { WEB, MOCK } = require('../lib.cjs')
+    const savedPrefs = await fetch(MOCK + '/api/plugins/hermes-mobile/prefs').then(r => r.json()).then(r => r.order ?? null, () => null)
+    const openPage = async (viewport = { width: 375, height: 812 }, seed = {}) => {
+      const p = await t.browser.newPage({ viewport })
+      await p.addInitScript(vals => {
+        if (!sessionStorage.getItem('__hm_order_seeded')) {
+          localStorage.clear()
+          for (const [k, v] of Object.entries(vals)) localStorage.setItem(k, v)
+          sessionStorage.setItem('__hm_order_seeded', '1')
+        }
+      }, seed)
+      await p.goto(WEB + '/')
+      await p.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+      return p
+    }
+    const helpers = p => {
+      const drawer = p.locator('.drawer')
+      const shown = () => drawer.evaluate(el => el.getBoundingClientRect().left >= 0)
+      const until = async (fn, ms = 5000) => {
+        for (let end = Date.now() + ms; Date.now() < end; ) {
+          if (await fn()) return true
+          await p.waitForTimeout(80)
+        }
+        return fn()
+      }
+      const title = name => drawer.locator('.session-title', { hasText: new RegExp(`^${name}$`) })
+      const y = async name => (await title(name).boundingBox())?.y ?? NaN
+      const group = async name => {
+        const ry = await y(name)
+        let label = ''
+        for (const h of await drawer.locator('.group-title').all()) {
+          const b = await h.boundingBox()
+          if (b && b.y < ry) label = (await h.textContent()).trim()
+        }
+        return label
+      }
+      return {
+        drawer, shown, until, title, y, group,
+        open: async () => { await p.getByRole('button', { name: /^Sessions/ }).click(); await until(shown) },
+        close: async () => { await p.mouse.click(360, 400); await until(async () => !(await shown())) }
+      }
+    }
+
+    const cl = await openPage()
+    const c = helpers(cl)
+    try {
+      await c.open()
+      // 1. Background reply does NOT jump rows while the drawer is open, then moves to Today when reopened.
+      check((await c.group('Chat 70')) === 'This week' && (await c.y('Chat 69')) < (await c.y('Chat 70')), `chat order: before activity, Chat 70 sits under This week (${await c.group('Chat 70')})`)
+      await mock({ bump: 's-70', complete: 's-70' })
+      const arrived = await c.until(async () => (await c.drawer.locator('.session-row', { hasText: /^Chat 70/ }).locator('.unread-dot').count()) === 1, 6000)
+      const [y69, y70, y71] = [await c.y('Chat 69'), await c.y('Chat 70'), await c.y('Chat 71')]
+      check(arrived && y69 < y70 && y70 < y71 && (await c.group('Chat 70')) === 'This week', `chat order: background reply keeps rows still while drawer stays open (${arrived}, ${await c.group('Chat 70')})`)
+      await c.close()
+      await c.open()
+      const topBefore = Math.min(...(await Promise.all(['Chat 0', 'Running chat', 'Card chat', 'Stale edit chat'].map(c.y))))
+      check((await c.y('Chat 70')) < topBefore && (await c.group('Chat 70')) === 'Today', `chat order: reopening drawer puts Chat 70 first under Today (${await c.group('Chat 70')})`)
+
+      // 2. Resuming an old chat (Chat 68, This week) and sending a message moves it to Today right away (even without a background bump) and persists across reload.
+      check((await c.group('Chat 68')) === 'This week', `chat order: Chat 68 starts under This week (${await c.group('Chat 68')})`)
+      await c.title('Chat 68').scrollIntoViewIfNeeded()
+      await c.title('Chat 68').click()
+      await cl.locator('.msg.assistant', { hasText: 'answer s-68' }).waitFor({ timeout: 5000 })
+      await cl.getByPlaceholder('Message Hermux').fill('resuming an old chat')
+      await cl.locator('.composer').getByRole('button', { name: 'Send' }).click()
+      await cl.locator('.msg.user', { hasText: 'resuming an old chat' }).waitFor({ timeout: 5000 })
+      await c.open()
+      check((await c.y('Chat 68')) < (await c.y('Chat 70')) && (await c.group('Chat 68')) === 'Today', `chat order: resuming Chat 68 and sending moves it to the top under Today (${await c.group('Chat 68')})`)
+      await cl.reload()
+      await cl.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+      await c.open()
+      check((await c.y('Chat 68')) < (await c.y('Chat 70')) && (await c.group('Chat 68')) === 'Today', `chat order: Chat 68 stays under Today after reload (${await c.group('Chat 68')})`)
+
+      // 3. Custom order stays untouched by new activity.
+      const order = { pinned: [], manual: ['s-71', 's-69', 's-70', 's-68'], at: Date.now() }
+      await mock({ prefsOrder: order })
+      const cm = await openPage({ width: 375, height: 812 }, { 'hm.order.v1.default': JSON.stringify(order) })
+      try {
+        const mh = helpers(cm)
+        await mh.open()
+        await mh.title('Chat 68').click()
+        await cm.locator('.msg.assistant', { hasText: 'answer s-68' }).waitFor({ timeout: 5000 })
+        await cm.getByPlaceholder('Message Hermux').fill('custom order check')
+        await cm.locator('.composer').getByRole('button', { name: 'Send' }).click()
+        await cm.locator('.msg.user', { hasText: 'custom order check' }).waitFor({ timeout: 5000 })
+        await mh.open()
+        const [m71, m69, m68] = [await mh.y('Chat 71'), await mh.y('Chat 69'), await mh.y('Chat 68')]
+        check(m71 < m69 && m69 < m68, `chat order: custom order stays put after sending (${m71} < ${m69} < ${m68})`)
+      } finally {
+        await cm.close()
+        await mock({ prefsOrder: savedPrefs })
+      }
+
+      // 4. Wide screen (docked left panel): resuming an old chat and sending moves it to Today in the docked list.
+      const wide = await openPage({ width: 1024, height: 768 })
+      try {
+        const wh = helpers(wide)
+        await wh.title('Chat 67').waitFor({ timeout: 5000 })
+        check((await wh.group('Chat 67')) === 'This week', `chat order (docked): Chat 67 starts under This week (${await wh.group('Chat 67')})`)
+        await wh.title('Chat 67').scrollIntoViewIfNeeded()
+        await wh.title('Chat 67').click()
+        await wide.locator('.msg.assistant', { hasText: 'answer s-67' }).waitFor({ timeout: 5000 })
+        await wide.getByPlaceholder('Message Hermux').fill('docked resume ping')
+        await wide.locator('.composer').getByRole('button', { name: 'Send' }).click()
+        const moved = await wh.until(async () => (await wh.group('Chat 67')) === 'Today', 5000)
+        const topDocked = Math.min(...(await Promise.all(['Chat 0', 'Running chat', 'Card chat', 'Stale edit chat'].map(wh.y))))
+        check(moved && (await wh.y('Chat 67')) < topDocked, `chat order (docked): sending moves Chat 67 to the top under Today (${await wh.group('Chat 67')})`)
+      } finally {
+        await wide.close()
+      }
+    } finally {
+      await mock({ unbump: true, prefsOrder: savedPrefs })
+      await cl.close()
+    }
+  }
 }
