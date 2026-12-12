@@ -46,6 +46,8 @@ import { BEAT_MS, DEADLINE_MS, beatDecision, retryBanner, retryDelayMs, retryHer
 import { createAgentBuilds } from './agentbuild'
 import { askUnlock, lockView } from './lockview'
 import { onChatOpen, runChatOpen } from './chatopen'
+import { mergePrependedItems, mergeReconnectTail, messagesEndpoint, parseHistoryPage, type HistoryPageResponse, type ParsedHistoryPage } from './history-paging'
+import { t } from './i18n'
 import { ctxFromStatText, stripCtxStat } from './ctxring'
 import { appInBackground, cancelNotification, chatSeen, lastTokenTimedOut, notify, setLastChat, startHermes, watchHermes, wsUrl } from './bridge'
 import {
@@ -53,7 +55,6 @@ import {
   type Attachment,
   type ChatItem,
   type Ctx,
-  addsToScreen,
   getState,
   hydrate,
   newId,
@@ -542,10 +543,14 @@ async function closeActiveIfIdle(): Promise<void> {
   }
 }
 
-function baseActive(r: SessionCreateResult | SessionResumeResult, storedId: string): ActiveSession {
+function baseActive(
+  r: SessionCreateResult | SessionResumeResult,
+  storedId: string,
+  page?: ParsedHistoryPage | null
+): ActiveSession {
   const resumed = r as SessionResumeResult
   const running = Boolean(resumed.running ?? r.info?.running)
-  const items = hydrate(r.messages ?? [])
+  const items = hydrate(page ? page.messages : (r.messages ?? []))
   const openAssistantId = running ? addInflight(items, resumed.inflight) : null
   return {
     runtimeId: r.session_id,
@@ -564,8 +569,54 @@ function baseActive(r: SessionCreateResult | SessionResumeResult, storedId: stri
     attachments: [],
     // Hermes reports the start in epoch seconds; an older build doesn't, so count from now.
     turnStart: running ? (resumed.turn_started_at ? resumed.turn_started_at * 1000 : Date.now()) : null,
-    goal: null
+    goal: null,
+    historyHasMore: page ? page.hasMore : false,
+    historyOffset: page ? page.nextOffset : null,
+    loadingEarlier: false,
+    earlierError: null
   }
+}
+
+async function fetchHistoryPage(storedId: string, profile: string, offset = 0): Promise<ParsedHistoryPage> {
+  const res = await api<HistoryPageResponse>(
+    'GET',
+    `${messagesEndpoint(storedId, offset)}&profile=${encodeURIComponent(profile)}`,
+    undefined,
+    { profile: false }
+  )
+  const parsed = parseHistoryPage(res, offset)
+  if (!parsed) throw new Error('Invalid history page response')
+  return parsed
+}
+
+function fetchLatestPageSafe(storedId: string, profile: string): Promise<ParsedHistoryPage | null> {
+  return fetchHistoryPage(storedId, profile, 0).catch(() => null)
+}
+
+/** Resume a session using `omit_messages: true` + the latest REST `/messages` page, falling back seamlessly
+ *  to full `session.resume` messages on older Hermes builds or if `/messages` fails. */
+async function resumeWithHistory(
+  storedId: string,
+  profile: string,
+  timeoutMs: number
+): Promise<{ r: SessionResumeResult; page: ParsedHistoryPage | null }> {
+  const pagePromise = fetchLatestPageSafe(storedId, profile)
+  const r = await rpc<SessionResumeResult>('session.resume', { session_id: storedId, omit_messages: true }, timeoutMs)
+  if (r.messages_omitted !== true) {
+    return { r, page: null }
+  }
+  const resolvedId = r.stored_session_id || r.resumed || storedId
+  const resolvedProfile = typeof r.info?.profile === 'string' && r.info.profile ? r.info.profile : profile
+  let page: ParsedHistoryPage | null = null
+  if (resolvedId !== storedId || resolvedProfile !== profile) {
+    page = (await fetchLatestPageSafe(resolvedId, resolvedProfile)) ?? (await pagePromise)
+  } else {
+    page = await pagePromise
+  }
+  if (page) return { r, page }
+  // Fallback when Hermes omitted messages on resume but REST /messages failed: fetch full transcript over RPC.
+  const full = await rpc<SessionResumeResult>('session.resume', { session_id: storedId }, timeoutMs)
+  return { r: full, page: null }
 }
 
 /** Opening a chat while Hermes is still answering: the stored transcript lacks the live turn, so add
@@ -672,9 +723,13 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   // a second time on top of the reloaded transcript (duplicate tool cards and text).
   const replay = prev?.storedId === storedId ? client.sessionReplayBarrier(prev.runtimeId) : undefined
   if (replay) await replay
+  const resumeProfile = getState().profile
   let r: SessionResumeResult
+  let page: ParsedHistoryPage | null = null
   try {
-    r = await rpc<SessionResumeResult>('session.resume', { session_id: storedId }, 60_000)
+    const res = await resumeWithHistory(storedId, resumeProfile, 60_000)
+    r = res.r
+    page = res.page
   } catch (err) {
     if (seq === openSeq) setState({ opening: null, preview: null })
     throw err
@@ -682,14 +737,25 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   unwarm(storedId)
   agents.trackBuild(r.session_id) // a fresh resume builds its agent in the background too
   if (opts.auto && openSeq !== seq) return // the user went elsewhere while this was loading
-  const next = baseActive(r, storedId)
+  const next = baseActive(r, storedId, page)
   // the id asked for, the one Hermes resumed and the stored one are the same chat; its live id joins them (lineage.ts)
   noteLineage([storedId, r.resumed, r.stored_session_id, r.info?.stored_session_id], next.runtimeId)
   next.items = applySavedStats(next.items, next.storedId)
-  if (opts.keepItemsIfSame && prev && prev.storedId === next.storedId && !addsToScreen(next.items, prev.items)) {
-    next.items = prev.items
-    // Keep streaming into the reply that was open before the reconnect.
-    next.openAssistantId = next.running ? prev.openAssistantId : null
+  if (opts.keepItemsIfSame && prev && prev.storedId === next.storedId) {
+    const merged = mergeReconnectTail(prev.items, next.items)
+    if (!merged.changed) {
+      next.items = prev.items
+      // Keep streaming into the reply that was open before the reconnect.
+      next.openAssistantId = next.running ? prev.openAssistantId : null
+      if (prev.historyOffset !== undefined) {
+        next.historyHasMore = prev.historyHasMore
+        next.historyOffset = prev.historyOffset
+      }
+    } else if (merged.keptEarlier) {
+      next.items = merged.items
+      next.historyHasMore = prev.historyHasMore
+      next.historyOffset = prev.historyOffset
+    }
   }
   const title = next.title || getState().sessions.find(s => s.id === storedId)?.title || ''
   // Photos/files waiting in the composer stay with the chat across a reconnect.
@@ -707,6 +773,61 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   chatSeen(next.storedId)
   setLastChat(next.storedId, title)
   runChatOpen({ chat: next, kind: 'resume' }) // goal, access mode, context fill… (each feature's own step)
+}
+
+/** Fetch the next older page of messages from Hermes (`order=latest&offset=...`) and prepend them to the active chat.
+ *  Returns true when a page was loaded, false when skipped (already loading, exhausted, switched chat, or failed). */
+export async function loadEarlierMessages(): Promise<boolean> {
+  const a = getState().active
+  if (!a || !a.historyHasMore || typeof a.historyOffset !== 'number' || a.historyOffset <= 0 || a.loadingEarlier) return false
+  const { storedId, runtimeId, profile } = a
+  let offset = a.historyOffset
+  updateActive(x =>
+    x.storedId === storedId && x.runtimeId === runtimeId
+      ? { loadingEarlier: true, earlierError: null }
+      : null
+  )
+  try {
+    // If many new rows arrived since the chat opened, the first offset page may overlap already-shown items;
+    // step backward up to 5 pages until older items appear or history is exhausted.
+    let older: ChatItem[] = []
+    let nextOffset: number | null = null
+    let hasMore = false
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const page = await fetchHistoryPage(storedId, profile, offset)
+      const cur = getState().active
+      if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
+      const hydrated = applySavedStats(hydrate(page.messages), storedId)
+      older = older.length ? mergePrependedItems(hydrated, older) : hydrated
+      hasMore = Boolean(page.hasMore && typeof page.nextOffset === 'number' && page.nextOffset > offset)
+      nextOffset = hasMore ? page.nextOffset : null
+      const preview = mergePrependedItems(older, cur.items)
+      if (preview.length > cur.items.length || !hasMore || nextOffset == null) break
+      offset = nextOffset
+    }
+    const cur = getState().active
+    if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
+    updateActive(x => {
+      if (x.storedId !== storedId || x.runtimeId !== runtimeId) return null
+      return {
+        items: mergePrependedItems(older, x.items),
+        historyHasMore: hasMore,
+        historyOffset: nextOffset,
+        loadingEarlier: false,
+        earlierError: null
+      }
+    })
+    return true
+  } catch {
+    const errMsg = t('chat.loadEarlierError')
+    updateActive(x =>
+      x.storedId === storedId && x.runtimeId === runtimeId
+        ? { loadingEarlier: false, earlierError: errMsg }
+        : null
+    )
+    toast(errMsg, 'error')
+    return false
+  }
 }
 
 export async function deleteSession(storedId: string): Promise<void> {
@@ -1634,13 +1755,19 @@ async function syncRunning(): Promise<void> {
   const a = getState().active
   if (!a || !a.running || getState().conn !== 'open') return
   try {
-    const r = await rpc<SessionResumeResult>('session.resume', { session_id: a.storedId }, 20_000)
+    const { r, page } = await resumeWithHistory(a.storedId, a.profile, 20_000)
     const cur = getState().active
     if (!cur || cur.storedId !== a.storedId || !cur.running) return
     if (Boolean(r.running ?? r.info?.running)) return
     // Finished while we weren't listening: take the stored transcript and stop the spinner.
-    const next = baseActive(r, a.storedId)
+    const next = baseActive(r, a.storedId, page)
     next.items = applySavedStats(next.items, next.storedId)
+    const merged = mergeReconnectTail(cur.items, next.items)
+    if (merged.keptEarlier) {
+      next.items = merged.items
+      next.historyHasMore = cur.historyHasMore
+      next.historyOffset = cur.historyOffset
+    }
     setState({ active: { ...next, title: next.title || cur.title, goal: cur.goal } })
   } catch {
     /* keep waiting */
@@ -1997,7 +2124,7 @@ export async function resendFrom(itemId: string, text: string, images?: MsgImage
         truncate_before_row_id: rowId,
         confirm_truncate: true,
         // Editing the first message leaves nothing before it; that's intended here.
-        confirm_empty_truncate: !a.items.slice(0, cut).some(i => i.kind === 'user')
+        confirm_empty_truncate: !a.historyHasMore && !a.items.slice(0, cut).some(i => i.kind === 'user')
       })
     } catch (err) {
       if (!/no longer in session history/i.test(errText(err))) throw err
@@ -2045,9 +2172,18 @@ export async function branchAt(itemId: string): Promise<void> {
   const visible = (i: ChatItem) => (i.kind === 'user' || i.kind === 'assistant') && !!i.text.trim()
   const total = a.items.filter(visible).length
   const count = a.items.slice(0, end + 1).filter(visible).length
+  const isPartial = count < total
+  let branchCount = count
+  if (a.historyHasMore && isPartial) {
+    // Only a tail of the session is loaded locally; derive the absolute visible prefix count from stored history.
+    const h = await rpc<{ messages: TranscriptMessage[] }>('session.history', { session_id: a.runtimeId })
+    const fullTotal = hydrate(h.messages || []).filter(visible).length
+    const after = a.items.slice(end + 1).filter(visible).length
+    branchCount = Math.max(1, fullTotal - after)
+  }
   const r = await rpc<{ stored_session_id: string; title: string }>('session.branch', {
     session_id: a.runtimeId,
-    ...(count < total ? { count } : {})
+    ...(isPartial ? { count: branchCount } : {})
   })
   // The branch keeps the original name, with a branch icon in front (stored as a leading "⎇").
   const base = (a.title || r.title || 'New chat').replace(/^⎇\s*/, '')

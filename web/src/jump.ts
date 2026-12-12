@@ -19,16 +19,31 @@ export function parseSnippet(snippet: string): { terms: string[]; plain: string 
 export const itemText = (it: ChatItem): string =>
   it.kind === 'user' || it.kind === 'assistant' ? it.text : it.kind === 'tool' ? `${it.context || ''} ${it.resultText || ''}` : ''
 
-/** Index of the message the snippet came from, or -1. Every marked word counts; a longer piece of the snippet
- * found verbatim counts more. Ties go to the latest message. */
-export function findHit(items: ChatItem[], terms: string[], plain: string): number {
-  // Pieces of the snippet between "…" (FTS elides around the match), longest first.
-  const pieces = plain
+/** Pieces of an FTS snippet between "…" / "...", longest first. */
+function snippetPieces(plain: string): string[] {
+  return plain
     .toLowerCase()
     .split(/…|\.\.\./)
     .map(p => p.trim())
     .filter(p => p.length >= 3)
     .sort((a, b) => b.length - a.length)
+}
+
+/** True when `items` already holds a verbatim snippet hit (so paginated jump can stop loading earlier pages). */
+export function hasExactHit(items: ChatItem[], terms: string[], plain: string): boolean {
+  const pieces = snippetPieces(plain)
+  if (!pieces.length) return findHit(items, terms, plain) >= 0
+  return items.some(it => {
+    const t = itemText(it).replace(/\s+/g, ' ').toLowerCase()
+    if (!t) return false
+    return pieces.some(p => t.includes(p)) && terms.every(w => t.includes(w))
+  })
+}
+
+/** Index of the message the snippet came from, or -1. Every marked word counts; a longer piece of the snippet
+ * found verbatim counts more. Ties go to the latest message. */
+export function findHit(items: ChatItem[], terms: string[], plain: string): number {
+  const pieces = snippetPieces(plain)
   let best = -1
   let bestScore = 0
   items.forEach((it, i) => {

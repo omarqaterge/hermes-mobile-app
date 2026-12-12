@@ -22,6 +22,8 @@ module.exports = async t => {
   check(Math.abs(topAfter - topBefore) < 4, `the message that was first stays where it was (${Math.round(topBefore)} → ${Math.round(topAfter)})`)
   for (let k = 0; k < 10 && (await page.locator('.msg.user', { hasText: 'question 0' }).count()) === 0; k++) {
     await page.locator('.chat').evaluate(el => (el.scrollTop = 0))
+    const loadBtn = page.locator('.chat-earlier button')
+    if (await loadBtn.count()) await loadBtn.click()
     await sleep(400)
   }
   check((await page.locator('.msg.user .bubble').filter({ hasText: /^question 0$/ }).count()) === 1, `scrolling to the very top reaches the first turn (${firstSeen.slice(0, 20)}…)`)
