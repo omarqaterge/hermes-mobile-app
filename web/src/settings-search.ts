@@ -51,7 +51,7 @@ function staticEntries(): SettingsEntry[] {
   e('hub', t('settings.voice.readAloud'), `${sSettings} › ${sVoice}`, t('settings.voice.readAloudSub'), 'read every reply aloud tts speak speech auto read'),
   e('voice', sVoice, sSettings, t('settings.voice.rowSub'), 'voice tts speech speak', null),
   e('models', t('settings.page.models'), `${sSettings} › ${sHermux}`, t('settings.hermux.modelsSub'), 'default models model bot profile', null),
-  e('accounts', t('settings.page.accounts'), `${sSettings} › ${sHermux}`, 'Sign-ins, API keys, quota, your own server', 'model providers login account chatgpt claude openai nous grok minimax quota usage limits credits', null),
+  e('accounts', t('settings.page.accounts'), `${sSettings} › ${sHermux}`, t('accounts.searchSub'), 'model providers login account chatgpt claude openai nous grok minimax quota usage limits credits', null),
   e('keys', t('settings.page.keys'), `${sSettings} › ${sHermux}`, t('settings.hermux.keysSub'), 'api keys token secret env openai tavily', null),
   e('connectors', t('settings.page.connectors'), `${sSettings} › ${sHermux}`, t('settings.hermux.connectorsSub'), 'connectors mcp integrations services plugins skills', null),
   e('hermes', t('settings.page.hermes'), `${sSettings} › ${sHermux}`, t('settings.hermux.hermesSub'), 'hermux settings agent hermes config', null),
@@ -93,9 +93,9 @@ function staticEntries(): SettingsEntry[] {
   e('stt', 'Add from Hugging Face', t('settings.page.stt'), 'Paste the model’s link', 'model download onnx'),
   e('stt', 'Add files from this phone', t('settings.page.stt'), 'The model’s .onnx files and tokens.txt, or a .zip', 'model import'),
   // Models, providers, keys
-  e('models', 'Set one model for all bots', t('settings.page.models')),
-  e('accounts', 'Fallback models', t('settings.page.accounts'), 'Tried when a model fails', 'rotation backup failover'),
-  e('accounts', t('context.accountQuota'), t('settings.page.accounts'), 'Provider usage bars and limits', 'account quota usage limits credits rate limit headroom', null),
+  e('models', t('models.setAllBots'), t('settings.page.models'), undefined, 'set one model for all bots default'),
+  e('accounts', t('fallback.title'), t('settings.page.accounts'), t('fallback.searchSub'), 'fallback models rotation backup failover'),
+  e('accounts', t('context.accountQuota'), t('settings.page.accounts'), t('accounts.quotaSearchSub'), 'account quota usage limits credits rate limit headroom', null),
   e('keys', 'Only keys that are set', t('settings.page.keys'), 'Turn off to see every key Hermux supports'),
   e('keys', 'Add a custom key', t('settings.page.keys'), undefined, 'env variable secret'),
   // Connectors

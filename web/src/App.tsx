@@ -53,7 +53,7 @@ import { UninstallResume } from './components/Uninstall'
 import { toggleSide, useSidePanel } from './sidepanel'
 import { onAppResume } from './chatsnapshot'
 import { cancelSettingsMirror, syncSettingsOnConnect } from './settings-sync'
-import { useLang } from './i18n'
+import { useLang, type MessageKey } from './i18n'
 
 declare global {
   interface Window {
@@ -335,15 +335,15 @@ function StatusBar() {
   )
 }
 
-const SUGGESTIONS = [
-  "What's on my calendar today?",
-  'Summarise my unread email',
-  'Quiz me on Knowledge-based AI',
-  'What files are in my Downloads?'
+const SUGGESTION_KEYS: readonly MessageKey[] = [
+  'empty.suggestion1',
+  'empty.suggestion2',
+  'empty.suggestion3',
+  'empty.suggestion4'
 ]
 
 /** Up to four: what you asked lately, then a couple of your skills, then the defaults. */
-function suggestions(skills: CommandEntry[] | null): { text: string; label: string }[] {
+function suggestions(skills: CommandEntry[] | null, t: (k: MessageKey) => string): { text: string; label: string }[] {
   const out: { text: string; label: string }[] = []
   const seen = new Set<string>()
   const add = (text: string, label = text) => {
@@ -354,15 +354,15 @@ function suggestions(skills: CommandEntry[] | null): { text: string; label: stri
   }
   for (const p of recentPrompts().slice(0, 3)) add(p, p.length > 70 ? p.slice(0, 68) + '…' : p)
   for (const c of (skills ?? []).filter(c => c.kind === 'skill').slice(0, 2)) add(`/${bare(c.name)} `, `/${bare(c.name)} · ${c.desc || 'skill'}`.slice(0, 70))
-  for (const s of SUGGESTIONS) add(s)
+  for (const key of SUGGESTION_KEYS) add(t(key))
   return out
 }
 
 function Empty({ onPick }: { onPick: (t: string) => void }) {
-  const { t } = useLang()
+  const { locale, t } = useLang()
   const profile = useStore(s => s.profile)
   const catalog = useCommandCatalog()
-  const picks = useMemo(() => suggestions(catalog), [catalog, profile])
+  const picks = useMemo(() => suggestions(catalog, t), [catalog, profile, locale, t])
   return (
     <div className="empty">
       <svg className="logo" viewBox="0 0 100 100" role="img" aria-label="Hermux" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />

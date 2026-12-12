@@ -22,13 +22,14 @@ import { LoadError, Status, useLoader } from './Screens'
 import { Row, Section, SelectRow } from './ui'
 import { findAccountUsage, type ProviderUsageEntry } from '../provider-usage'
 import { AccountUsageBars, AccountUsageList } from './ProviderUsage'
+import { t as tr, useLang, type MessageKey } from '../i18n'
 
 /** Hermes's SUPPORTED_POOL_STRATEGIES (agent/credential_pool.py); a missing or unknown value means fill_first. */
-export const STRATEGIES = [
-  { value: 'fill_first', label: 'In order', sub: 'Uses the first key until it is rate-limited or out of credit, then the next' },
-  { value: 'round_robin', label: 'Take turns', sub: 'Moves on to the next key after each use' },
-  { value: 'least_used', label: 'Least used', sub: 'Picks the key used least so far' },
-  { value: 'random', label: 'Random', sub: 'Picks a key at random each time' }
+export const STRATEGIES: { value: string; label: string; sub: string; labelKey: MessageKey; subKey: MessageKey }[] = [
+  { value: 'fill_first', label: 'In order', sub: 'Uses the first key until it is rate-limited or out of credit, then the next', labelKey: 'keyPool.strategy.fillFirst', subKey: 'keyPool.strategy.fillFirstSub' },
+  { value: 'round_robin', label: 'Take turns', sub: 'Moves on to the next key after each use', labelKey: 'keyPool.strategy.roundRobin', subKey: 'keyPool.strategy.roundRobinSub' },
+  { value: 'least_used', label: 'Least used', sub: 'Picks the key used least so far', labelKey: 'keyPool.strategy.leastUsed', subKey: 'keyPool.strategy.leastUsedSub' },
+  { value: 'random', label: 'Random', sub: 'Picks a key at random each time', labelKey: 'keyPool.strategy.random', subKey: 'keyPool.strategy.randomSub' }
 ]
 
 export interface FallbackEntry {
@@ -95,19 +96,20 @@ export function nextUp(entries: PoolEntry[], strategy: string): PoolEntry | unde
 /** Where an entry came from, in words. */
 export function sourceText(e: PoolEntry): string {
   const s = e.source || ''
-  if (s.startsWith('env:')) return `Saved key (${s.slice(4)})`
-  if (s === 'manual') return 'Added here'
-  if (s === 'claude_code') return 'Claude Code’s login'
-  if (s.startsWith('manual:') || e.auth_type === 'oauth') return 'Sign-in'
-  if (s.startsWith('config:') || s.startsWith('custom')) return 'From the config file'
-  return s || 'Key'
+  if (s.startsWith('env:')) return tr('keyPool.sourceEnv', { env: s.slice(4) })
+  if (s === 'manual') return tr('keyPool.sourceManual')
+  if (s === 'claude_code') return tr('keyPool.sourceClaudeCode')
+  if (s.startsWith('manual:') || e.auth_type === 'oauth') return tr('keyPool.sourceSignIn')
+  if (s.startsWith('config:') || s.startsWith('custom')) return tr('keyPool.sourceConfig')
+  return s || tr('keyPool.sourceKey')
 }
 
 /** Badge for one entry: its last status, or In use / Next. */
 function Badge({ e, next, strategy }: { e: PoolEntry; next?: PoolEntry; strategy: string }) {
-  if (e.last_status === 'dead') return <span className="pool-badge dead">Stopped working</span>
-  if (e.last_status === 'exhausted') return <span className="pool-badge cooling">Cooling down</span>
-  if (next && e.id === next.id) return <span className="pool-badge on">{strategy === 'fill_first' ? 'In use' : 'Next'}</span>
+  const { t } = useLang()
+  if (e.last_status === 'dead') return <span className="pool-badge dead">{t('usage.statusDead')}</span>
+  if (e.last_status === 'exhausted') return <span className="pool-badge cooling">{t('usage.statusCooling')}</span>
+  if (next && e.id === next.id) return <span className="pool-badge on">{strategy === 'fill_first' ? t('keyPool.inUse') : t('keyPool.next')}</span>
   return null
 }
 
@@ -128,7 +130,7 @@ const cooling = (pool: Record<string, PoolEntry[]> | undefined, provider: string
 async function removeById(profile: string, e: PoolEntry & { provider: string }) {
   const now = (await loadPool(profile))[e.provider] || []
   const cur = e.id ? now.find(x => x.id === e.id) : now.find(x => x.index === e.index)
-  if (!cur?.index) throw new Error('That key is already gone. The list is up to date now.')
+  if (!cur?.index) throw new Error(tr('keyPool.alreadyGone'))
   return api<{ hints?: string[] }>('DELETE', `/api/credentials/pool/${encodeURIComponent(e.provider)}/${cur.index}?${qs({ profile })}`, undefined, { profile: false })
 }
 
@@ -141,6 +143,7 @@ const saveConfig = (profile: string, config: Record<string, unknown>) => api('PU
  * `version` changes when something on the page was connected or removed, so the cooling-down notes are re-read.
  */
 export function FallbackSection({ profile, version = 0 }: { profile: string; version?: number }) {
+  const { t } = useLang()
   // The chain needs only the config; the pool (for "Keys cooling down") loads on its own, so a slow pool never holds it.
   const { data, error, loading, reload, setData } = useLoader(() => api<RotationConfig>('GET', `/api/config?${qs({ profile })}`, undefined, { profile: false }), [profile, version])
   const pool = useLoader(() => loadPool(profile), [profile, version]).data
@@ -164,7 +167,7 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
       })
       .catch(e => {
         setData(before)
-        toast(`Couldn’t save: ${errText(e)}`, 'error', 6000)
+        toast(t('common.couldNotSave', { msg: errText(e) }), 'error', 6000)
         return false
       })
       .finally(() => setBusy(false))
@@ -180,17 +183,17 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
     haptic()
     void write(
       chain.filter((_, j) => j !== i),
-      `${chain[i].model} is no longer a fallback`
+      t('fallback.removedToast', { model: chain[i].model })
     )
   }
 
-  const status = (provider: string) => (cooling(pool ?? undefined, provider) ? <span className="pool-badge cooling">Keys cooling down</span> : null)
+  const status = (provider: string) => (cooling(pool ?? undefined, provider) ? <span className="pool-badge cooling">{t('fallback.keysCoolingDown')}</span> : null)
   const mainProvider = (prof?.provider || '').trim()
   const mainModel = (prof?.model || (typeof data?.model === 'string' ? data.model : '') || '').trim()
   return (
     <Section
-      title="Fallback models"
-      footer="When the main model is rate-limited, out of credit, refuses its key or is gone, Hermux switches to the next model in this list and goes back to the main one once it works again."
+      title={t('fallback.title')}
+      footer={t('fallback.footer')}
     >
       {error ? (
         <LoadError error={error} onRetry={reload} /> // first, so a list from before a failed re-read can't be edited and saved
@@ -202,12 +205,12 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             title={
               <span className="chain-title">
                 <span className="chain-n">1</span>
-                {mainModel || 'No model set'}
+                {mainModel || t('fallback.noModelSet')}
               </span>
             }
             sub={
               <span className="key-line">
-                Main model{mainProvider ? ` · ${mainProvider.replace(/^custom:/, '')}` : ''}
+                {t('fallback.mainModel')}{mainProvider ? ` · ${mainProvider.replace(/^custom:/, '')}` : ''}
                 {mainProvider ? status(mainProvider) : null}
               </span>
             }
@@ -216,7 +219,7 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             <div key={`${c.provider}/${c.model}/${i}`} className="set-row static">
               <button
                 className="set-text chain-pick"
-                aria-label={`Change ${c.model}`}
+                aria-label={t('fallback.changeAria', { model: c.model })}
                 disabled={busy}
                 onClick={() => {
                   haptic()
@@ -237,26 +240,26 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
                 </span>
               </button>
               <span className="chain-ctl">
-                <button className="icon-btn" aria-label={`Move ${c.model} up`} disabled={busy || i === 0} onClick={() => move(i, -1)}>
+                <button className="icon-btn" aria-label={t('fallback.moveUpAria', { model: c.model })} disabled={busy || i === 0} onClick={() => move(i, -1)}>
                   ↑
                 </button>
-                <button className="icon-btn" aria-label={`Move ${c.model} down`} disabled={busy || i === chain.length - 1} onClick={() => move(i, 1)}>
+                <button className="icon-btn" aria-label={t('fallback.moveDownAria', { model: c.model })} disabled={busy || i === chain.length - 1} onClick={() => move(i, 1)}>
                   ↓
                 </button>
-                <button className="icon-btn" aria-label={`Remove ${c.model}`} disabled={busy} onClick={() => remove(i)}>
+                <button className="icon-btn" aria-label={t('fallback.removeAria', { model: c.model })} disabled={busy} onClick={() => remove(i)}>
                   ✕
                 </button>
               </span>
             </div>
           ))}
-          {!chain.length && <div className="dim pad">No fallback models yet</div>}
-          <Row icon="＋" tone="gold" title="Add a fallback model" sub={chain.length ? 'Tried after the ones above' : 'Any model of a connected provider'} chevron disabled={busy} onClick={() => setPicking('add')} />
+          {!chain.length && <div className="dim pad">{t('fallback.empty')}</div>}
+          <Row icon="＋" tone="gold" title={t('fallback.addTitle')} sub={chain.length ? t('fallback.addSubAfter') : t('fallback.addSubAny')} chevron disabled={busy} onClick={() => setPicking('add')} />
         </>
       )}
       {picking !== null && (
         <ModelPicker
           profile={profile}
-          target="fallback"
+          target={t('fallback.pickerTarget')}
           noEffort
           onClose={() => setPicking(null)}
           onPick={async (provider, model) => {
@@ -265,18 +268,18 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             if (typeof picking === 'number') {
               if (same(chain[picking], e)) return
               if (chain.some((c, j) => j !== picking && same(c, e)) || isMain) {
-                toast(`${model} is already in the list`)
+                toast(t('fallback.alreadyInList', { model }))
                 return
               }
               const next = chain.map((c, j) => (j === picking ? e : c))
-              if (!(await write(next, `Fallback changed to ${model}`))) throw new Error('Cancelled')
+              if (!(await write(next, t('fallback.changedToast', { model })))) throw new Error('Cancelled')
               return
             }
             if (chain.some(c => same(c, e)) || isMain) {
-              toast(`${model} is already in the list`)
+              toast(t('fallback.alreadyInList', { model }))
               return
             }
-            if (!(await write([...chain, e], `${model} added as a fallback`))) throw new Error('Cancelled')
+            if (!(await write([...chain, e], t('fallback.addedToast', { model })))) throw new Error('Cancelled')
           }}
         />
       )}
@@ -303,6 +306,7 @@ export function KeyPoolSection({
   onChanged: () => void
   providerUsage?: ProviderUsageEntry | null
 }) {
+  const { t } = useLang()
   const { data, error, reload, setData } = useLoader(
     async () => {
       const [pool, cfg] = await Promise.all([loadPool(profile), api<RotationConfig>('GET', `/api/config?${qs({ profile })}`, undefined, { profile: false }).catch(() => null)])
@@ -340,20 +344,21 @@ export function KeyPoolSection({
   }
   const add = () => {
     haptic()
-    void done(api('POST', `/api/credentials/pool?${qs({ profile })}`, { provider: p.id, api_key: key.trim() }, { profile: false }), `Key added to ${p.name}`).then(ok => ok && setKey(''))
+    void done(api('POST', `/api/credentials/pool?${qs({ profile })}`, { provider: p.id, api_key: key.trim() }, { profile: false }), t('keyPool.keyAdded', { name: p.name })).then(ok => ok && setKey(''))
   }
   const remove = (e: PoolEntry & { provider: string }) =>
     void confirmDialog({
-      title: `Remove ${e.label || 'this key'}?`,
-      message: e.source?.startsWith('env:') ? `Hermux deletes ${e.source.slice(4)} from all bots’ .env and stops using it.` : 'Hermux forgets it and stops using it.',
-      confirmLabel: 'Remove',
+      title: t('keyPool.removeTitle', { label: e.label || t('keyPool.thisKey') }),
+      message: e.source?.startsWith('env:') ? t('keyPool.removeEnvMsg', { env: e.source.slice(4) }) : t('keyPool.removeMsg'),
+      confirmLabel: t('common.remove'),
       danger: true
     }).then(
       ok =>
         ok &&
         done(removeById(profile, e), r => {
           const hint = (r as { hints?: string[] } | null)?.hints?.[0]
-          return `${e.label || 'Key'} removed${hint ? `. ${hint}` : ''}`
+          const base = t('keyPool.keyRemoved', { label: e.label || t('keyPool.sourceKey') })
+          return hint ? `${base}. ${hint}` : base
         })
     )
   const pickStrategy = (s: string) => {
@@ -363,14 +368,14 @@ export function KeyPoolSection({
     setData({ ...data, cfg: { ...(data.cfg || {}), credential_pool_strategies: { ...(data.cfg?.credential_pool_strategies || {}), [p.id]: s } } })
     saveConfig(profile, { credential_pool_strategies: { [p.id]: s } }).catch(e => {
       setData(before)
-      toast(`Couldn’t save: ${errText(e)}`, 'error', 6000)
+      toast(t('common.couldNotSave', { msg: errText(e) }), 'error', 6000)
     })
   }
 
   return (
     <Section
-      title={`Keys and logins · ${list.length}`}
-      footer="Hermux switches to another key here when one is rate-limited or out of credit, and to the next fallback model when none is left. Status is from each key’s last use."
+      title={t('keyPool.title', { count: list.length })}
+      footer={t('keyPool.footer')}
     >
       {error && <LoadError error={error} onRetry={reload} />}
       {list.map(e => {
@@ -380,21 +385,21 @@ export function KeyPoolSection({
             key={`${e.provider}/${e.id || e.index}`}
             title={
               <span className="key-line">
-                <span>{e.label || `Key ${e.index}`}</span>
+                <span>{e.label || t('keyPool.keyN', { n: e.index ?? '' })}</span>
                 <Badge e={e} next={e.provider === p.id ? next : undefined} strategy={strategy} />
               </span>
             }
             sub={
               <>
                 {e.token_preview && <span className="mono small">{e.token_preview} · </span>}
-                {sourceText(e)} · {e.request_count || 0} {e.request_count === 1 ? 'use' : 'uses'}
+                {sourceText(e)} · {e.request_count === 1 ? t('keyPool.useOne') : t('keyPool.useMany', { count: e.request_count || 0 })}
                 {acctUsage && <AccountUsageBars account={acctUsage} />}
               </>
             }
             trailing={
               e.index ? (
                 <button className="btn" disabled={busy} onClick={() => remove(e)}>
-                  Remove
+                  {t('common.remove')}
                 </button>
               ) : undefined
             }
@@ -404,17 +409,17 @@ export function KeyPoolSection({
       {fallbackAccounts && <AccountUsageList accounts={fallbackAccounts} />}
       {own.length > 1 && (
         <SelectRow
-          title="Which key to use"
-          options={STRATEGIES.map(s => ({ value: s.value, label: s.label, sub: s.sub }))}
+          title={t('keyPool.whichKey')}
+          options={STRATEGIES.map(s => ({ value: s.value, label: t(s.labelKey), sub: t(s.subKey) }))}
           value={strategy}
           onChange={pickStrategy}
         />
       )}
       {canAdd && (
         <div className="provider-key">
-          <input className="mono" type="password" autoComplete="off" value={key} onChange={ev => setKey(ev.target.value)} placeholder="Add another key" aria-label={`Another ${p.name} key`} />
+          <input className="mono" type="password" autoComplete="off" value={key} onChange={ev => setKey(ev.target.value)} placeholder={t('keyPool.addAnotherPlaceholder')} aria-label={t('keyPool.addAnotherAria', { name: p.name })} />
           <button className="btn" disabled={busy || !key.trim() || !data} onClick={add}>
-            Add
+            {t('composer.add')}
           </button>
         </div>
       )}

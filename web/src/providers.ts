@@ -7,6 +7,8 @@
 // blurbs, grouping a vendor's sign-in with its API key) and falls back to Hermes's own label for anything unknown.
 // Pure functions: unit-tested in providers.test.ts against the pinned Hermes's real answers.
 
+import { t as tr } from './i18n'
+
 export interface EnvRow {
   is_set?: boolean
   redacted_value?: string | null
@@ -264,24 +266,27 @@ export function matches(e: ProviderEntry, q: string): boolean {
 
 /** How this row connects, for its subtitle: "API key", "Sign in", "API key or sign in". */
 export function methods(e: ProviderEntry): string {
-  if (e.endpoint) return 'Your endpoint'
+  if (e.endpoint) return tr('providers.method.endpoint')
   const k = Boolean(e.key || e.preset?.needs_key)
   const s = e.signIns.some(x => x.kind !== 'command')
-  if (k && s) return 'Key or sign in'
-  if (k) return 'API key'
-  if (s) return 'Sign in'
-  return 'Set up'
+  if (k && s) return tr('providers.method.keyOrSignIn')
+  if (k) return tr('providers.method.apiKey')
+  if (s) return tr('providers.method.signIn')
+  return tr('providers.method.setUp')
 }
 
 /** What is connected, for a connected row's subtitle. */
 export function connectedText(e: ProviderEntry): string {
-  if (e.endpoint) return `Connected · ${e.endpoint.model || e.endpoint.base_url}`
+  if (e.endpoint) return tr('providers.status.connectedDetail', { detail: e.endpoint.model || e.endpoint.base_url })
   const signed = e.signIns.find(s => s.on)
   const keySet = Boolean(e.key?.set) || e.fields.some(f => f.set && f.secret)
-  const key = e.key?.set ? `key ${e.key.preview || 'set'}` : 'key set'
-  if (signed) return `Signed in${signed.account.status?.source_label ? ` · ${signed.account.status.source_label}` : ''}${keySet ? ` · ${key}` : ''}`
-  if (keySet) return `Connected · ${key}`
-  return 'Connected'
+  const key = e.key?.set ? tr('providers.status.keyPreview', { preview: e.key.preview || tr('providers.status.set') }) : tr('providers.status.keySet')
+  if (signed) {
+    const base = signed.account.status?.source_label ? tr('providers.status.signedInSource', { source: signed.account.status.source_label }) : tr('providers.status.signedIn')
+    return keySet ? `${base} · ${key}` : base
+  }
+  if (keySet) return tr('providers.status.connectedDetail', { detail: key })
+  return tr('settings.connection.connected')
 }
 
 /** Only these providers in the model picker (Hermes model.options slugs). No match (another spelling): all of them, never an empty picker. */

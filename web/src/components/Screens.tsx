@@ -121,8 +121,9 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
 }
 
 export function Status({ loading, error, empty, emptyText, onRetry }: { loading: boolean; error: string; empty: boolean; emptyText: string; onRetry?: () => void }) {
+  const { t } = useLang()
   if (error) return <LoadError error={error} onRetry={onRetry} />
-  if (loading && empty) return <div className="dim pad">Loading…</div>
+  if (loading && empty) return <div className="dim pad">{t('common.loading')}</div>
   if (empty && emptyText) return <div className="dim pad">{emptyText}</div>
   return null
 }
