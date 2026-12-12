@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { errText } from '../gateway'
 import { toast } from '../store'
+import { useLang } from '../i18n'
 import { ToggleRow } from './ui'
 import { toastNewChats } from '../newchats'
 
@@ -34,5 +35,6 @@ export function useDynamicUI(): { on: boolean; set: (v: boolean) => void } | nul
 }
 
 export function DynamicUIRow({ state }: { state: { on: boolean; set: (v: boolean) => void } }) {
-  return <ToggleRow icon="puzzle" tone="green" title="Dynamic UI" sub="Tables, charts and forms you can tap. Applies to new chats" on={state.on} onChange={state.set} />
+  const { t } = useLang()
+  return <ToggleRow icon="puzzle" tone="green" title={t('settings.replies.dynamicUi')} sub={t('settings.replies.dynamicUiSub')} on={state.on} onChange={state.set} />
 }

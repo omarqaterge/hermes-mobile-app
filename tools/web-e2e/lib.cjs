@@ -215,6 +215,18 @@ const nativeShell = () => {
         k(key, 'uninstallApp')
         ;(window.__unLog ||= []).push({ app: which })
         return true
+      },
+      // Settings → About & help → Backup & restore: native streaming saveBackup bridge.
+      saveBackup: (key, id, includeKeys, appSettingsJson) => {
+        k(key, 'saveBackup')
+        ;(window.__backupLog ||= []).push({ id, includeKeys: Boolean(includeKeys), appSettingsJson })
+        const res = window.__backupResult || {
+          ok: true,
+          filename: 'hermux-backup-20261212-120000.tar.gz',
+          location: 'Downloads/Hermux/hermux-backup-20261212-120000.tar.gz',
+          sizeBytes: 1024
+        }
+        setTimeout(() => window.__hmBackup && window.__hmBackup(id, JSON.stringify(res)), 30)
       }
     }
 }

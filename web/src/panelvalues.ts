@@ -3,8 +3,9 @@
 // wide screen, when the app returns to the foreground), at most once a minute per bot, with no timer. A value that has
 // not loaded or failed is left out and the row still works. The same jobs list gives the chat list the job names of
 // scheduled runs (`useJobName`).
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { api } from './api'
+import { resolveLang, t, useLang } from './i18n'
 import { getState } from './store'
 
 export interface PanelValues {
@@ -26,25 +27,38 @@ interface Job {
   next_run?: unknown
 }
 
-let values: PanelValues = {}
+let rawJobs: Job[] | { jobs?: Job[] } | undefined
+let skillsCount: number | undefined
+let ver = 0
 let jobNames: Record<string, string> = {}
 let loadedAt = 0
 let loadedFor = ''
 let token = 0
 const subs = new Set<() => void>()
-const emit = () => subs.forEach(f => f())
+const emit = () => {
+  ver++
+  subs.forEach(f => f())
+}
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
-/** "next 07:00" today, "next Mon 09:00" within the coming week, else "next 3 Dec 09:00". 24-hour clock, English day names. */
+/** "next 07:00" today, "next Mon 09:00" within the coming week, else "next 3 Dec 09:00". Localized for non-English locales. */
 export function nextLabel(ms: number, now = Date.now()): string {
   const d = new Date(ms)
   const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`
   const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
   const days = Math.round((startOf(d) - startOf(new Date(now))) / 86_400_000)
-  if (days <= 0) return `next ${time}`
-  if (days < 7) return `next ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${time}`
-  return `next ${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${time}`
+  const lang = resolveLang()
+  if (days <= 0) return t('drawer.nextRun', { when: time })
+  if (days < 7) {
+    const day = lang === 'en' ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] : d.toLocaleDateString(lang, { weekday: 'short' })
+    return t('drawer.nextRun', { when: `${day} ${time}` })
+  }
+  const datePart =
+    lang === 'en'
+      ? `${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]}`
+      : d.toLocaleDateString(lang, { day: 'numeric', month: 'short' })
+  return t('drawer.nextRun', { when: `${datePart} ${time}` })
 }
 
 const jobPaused = (j: Job) => Boolean(j.paused) || j.enabled === false || String(j.state || '').toLowerCase() === 'paused'
@@ -54,9 +68,9 @@ const toMs = (v: unknown) => (typeof v === 'number' ? (v > 1e12 ? v : v * 1000) 
  *  paused; undefined (left out) when a job is active but the list gives no next time. */
 export function scheduledValue(raw: Job[] | { jobs?: Job[] }, now = Date.now()): string | undefined {
   const list = Array.isArray(raw) ? raw : raw.jobs ?? []
-  if (!list.length) return 'None yet'
+  if (!list.length) return t('hub.noneYet')
   const active = list.filter(j => !jobPaused(j))
-  if (!active.length) return 'Paused'
+  if (!active.length) return t('drawer.paused')
   const next = active
     .map(j => toMs(j.next_run_at ?? j.next_run))
     .filter(n => Number.isFinite(n) && n > now)
@@ -69,23 +83,25 @@ export function refreshPanelValues(force = false): void {
   const profile = getState().profile
   if (!force && profile === loadedFor && Date.now() - loadedAt < PANEL_VALUES_TTL_MS) return
   if (profile !== loadedFor) {
-    values = {}
+    rawJobs = undefined
+    skillsCount = undefined
     jobNames = {}
     emit()
   }
   loadedFor = profile
   loadedAt = Date.now()
   const mine = ++token
-  const put = (v: PanelValues) => {
-    if (mine !== token) return
-    values = { ...values, ...v }
-    emit()
-  }
   api<Job[] | { jobs?: Job[] }>('GET', '/api/cron/jobs').then(r => {
-    if (mine === token) jobNames = namesOf(r)
-    put({ scheduled: scheduledValue(r) })
+    if (mine !== token) return
+    jobNames = namesOf(r)
+    rawJobs = r
+    emit()
   }, () => {})
-  api<Array<{ enabled?: boolean }>>('GET', '/api/skills').then(r => put({ skills: `${r.filter(s => s.enabled !== false).length} on` }), () => {})
+  api<Array<{ enabled?: boolean }>>('GET', '/api/skills').then(r => {
+    if (mine !== token) return
+    skillsCount = r.filter(s => s.enabled !== false).length
+    emit()
+  }, () => {})
 }
 
 /** Job id → name, from the jobs list. */
@@ -110,9 +126,9 @@ export function cronJobId(id: string): string | null {
  *  start of the run's title (Hermes titles a run "<job name> · Nov 17 09:00"), else "Scheduled". */
 export function runName(run: { title?: string }, jobName?: string): string {
   if (jobName) return jobName
-  const t = (run.title || '').trim()
-  const cut = t.lastIndexOf(' · ')
-  return cut > 0 ? t.slice(0, cut).trim() : 'Scheduled'
+  const title = (run.title || '').trim()
+  const cut = title.lastIndexOf(' · ')
+  return cut > 0 ? title.slice(0, cut).trim() : t('drawer.scheduled')
 }
 
 function subscribe(f: () => void) {
@@ -123,7 +139,15 @@ function subscribe(f: () => void) {
 }
 
 export function usePanelValues(): PanelValues {
-  return useSyncExternalStore(subscribe, () => values)
+  const { locale } = useLang()
+  const v = useSyncExternalStore(subscribe, () => ver)
+  return useMemo(
+    () => ({
+      scheduled: rawJobs !== undefined ? scheduledValue(rawJobs) : undefined,
+      skills: skillsCount !== undefined ? t('drawer.skillsOn', { count: skillsCount }) : undefined
+    }),
+    [v, locale]
+  )
 }
 
 /** The name of a scheduled job, once the jobs list has been read (the panel reads it when it opens). */

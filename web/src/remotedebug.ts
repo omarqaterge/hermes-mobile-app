@@ -2,6 +2,7 @@
 // confirmation or to turn off; turning on happens in native code after the phone's screen lock.
 import { useEffect, useRef, useState } from 'react'
 import { remoteDebuggingState } from './bridge'
+import { t } from './i18n'
 
 export interface RemoteDebugState {
   available: boolean
@@ -41,12 +42,14 @@ export function formatLeft(secondsLeft: number): string {
 /** The row: null = hidden (Developer options are off). Tapping opens the native confirmation, or turns it off. */
 export function remoteDebugRow(s: RemoteDebugState): RemoteDebugRow | null {
   if (!s.available) return null
-  return s.on ? { sub: `On · ${formatLeft(s.secondsLeft)} left`, action: 'off' } : { sub: 'Off', action: 'open' }
+  return s.on
+    ? { sub: t('settings.about.remoteDebugOn', { time: formatLeft(s.secondsLeft) }), action: 'off' }
+    : { sub: t('common.off'), action: 'open' }
 }
 
 /** The strip text while it is on, else null. */
 export function remoteDebugStrip(s: RemoteDebugState): string | null {
-  return s.available && s.on ? `Remote debugging is on · ${formatLeft(s.secondsLeft)} left` : null
+  return s.available && s.on ? t('settings.about.remoteDebugStrip', { time: formatLeft(s.secondsLeft) }) : null
 }
 
 /** Live state, counting down every second while it is on and the page is visible (at most 3600 ticks, then it is off

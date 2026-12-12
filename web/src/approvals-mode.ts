@@ -6,6 +6,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { api } from './api'
 import type { Access } from './gateway'
+import { t } from './i18n'
 import { getState, subscribe, useStore } from './store'
 
 export type ApprovalsMode = 'manual' | 'smart' | 'off'
@@ -223,21 +224,21 @@ export function autoRestoreOffNotice(hermesMode: ApprovalsMode | null): string {
 
 /** Value shown on the Settings main page's Access & privacy row. Blank when offline/unknown so it never implies Hermes asks. */
 export function accessSummary(access: Access, hermesMode: ApprovalsMode | null): string {
-  if (access === 'auto') return 'Auto access'
-  if (access === 'full') return 'Full access'
-  if (hermesMode === 'smart') return 'Smart approvals'
-  if (hermesMode === 'off') return 'Approvals off'
-  if (hermesMode === 'manual') return 'Auto off'
+  if (access === 'auto') return t('settings.permissions.autoAccess')
+  if (access === 'full') return t('settings.permissions.fullAccess')
+  if (hermesMode === 'smart') return t('settings.permissions.smartApprovals')
+  if (hermesMode === 'off') return t('settings.permissions.approvalsOff')
+  if (hermesMode === 'manual') return t('settings.permissions.autoOff')
   return ''
 }
 
 /** Subtitle shown under Settings → Access & privacy → Auto for all chats. */
 export function defaultAccessSub(access: Access, hermesMode: ApprovalsMode | null): string {
-  if (access === 'auto') return 'Auto access'
-  if (access === 'full') return 'Full access'
+  if (access === 'auto') return t('settings.permissions.autoAccess')
+  if (access === 'full') return t('settings.permissions.fullAccess')
   if (hermesMode === 'smart') return 'Off · Hermux approves low-risk commands by itself'
   if (hermesMode === 'off') return 'Off · Hermux approves every command without asking'
-  if (hermesMode === 'manual') return 'Off'
+  if (hermesMode === 'manual') return t('common.off')
   return 'Off · follows the approvals setting'
 }
 

@@ -54,12 +54,12 @@ export function ScreenShell({ title, actions, children, onBack, className }: { t
   )
 }
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children, tall = true }: { title: string; onClose: () => void; children: ReactNode; tall?: boolean }) {
   const drag = useSheetDrag(onClose)
   useBackHandler(onClose)
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet tall" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
+      <div className={`sheet${tall ? ' tall' : ''}`} role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
         <div className="sheet-title">{title}</div>
         {children}
@@ -174,6 +174,7 @@ interface SkillRow {
 }
 
 export function SkillsScreen({ onUse }: { onUse: (text: string) => void }) {
+  const { t } = useLang()
   const profile = useStore(s => s.profile)
   const { data, error, loading, setData } = useLoader(() => api<SkillRow[]>('GET', '/api/skills'), [profile])
   const [q, setQ] = useState('')
@@ -219,7 +220,7 @@ export function SkillsScreen({ onUse }: { onUse: (text: string) => void }) {
   const total = data?.length ?? 0
   const on = (data || []).filter(s => s.enabled).length
   return (
-    <ScreenShell title={`Skills ${total ? `· ${on}/${total} on` : ''}`} actions={<BotTag />}>
+    <ScreenShell title={`${t('hub.skills')}${total ? ` · ${t('hub.skillsHeaderOn', { on, total })}` : ''}`} actions={<BotTag />}>
       <div className="screen-tools">
         <input className="search" placeholder="Search skills…" value={q} onChange={e => setQ(e.target.value)} />
         <button className={`pill${onlyOn ? ' on' : ''}`} onClick={() => setOnlyOn(v => !v)}>

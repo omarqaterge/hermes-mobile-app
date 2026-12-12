@@ -2,7 +2,9 @@
 // Works both through the Android native bridge (JSON base64 over httpAsync) and in desktop/E2E
 // browsers (raw gzip/octet-stream over /__api).
 import { ApiError, api } from './api'
+import { hasNativeSaveBackup, saveBackupNative } from './bridge'
 import { loadProfiles, loadSessions } from './gateway'
+import { t } from './i18n'
 import { modelsChanged } from './modelcache'
 import { clearProviderUsageCache } from './provider-usage'
 import { applyMirroredSettings, collectMirroredSettings } from './settings-sync'
@@ -23,6 +25,14 @@ export interface BackupPreview {
   has_app_settings: boolean
   skipped: number
   size_bytes: number
+  unpacked_bytes?: number
+}
+
+export interface BackupExportResult {
+  filename: string
+  sizeBytes: number
+  location?: string
+  cancelled?: boolean
 }
 
 export interface BackupImportResult {
@@ -66,13 +76,15 @@ export function formatBackupSize(bytes: number): string {
 
 export function summarizePreview(p: BackupPreview): string[] {
   const items: string[] = []
-  items.push(p.chats_db ? 'Chats database included' : 'No chats database')
-  items.push(p.memories === 1 ? '1 memory file' : `${p.memories} memory files`)
-  items.push(p.skills === 1 ? '1 skill file' : `${p.skills} skill files`)
-  items.push(p.profiles.length ? `Profiles: ${p.profiles.join(', ')}` : 'Default profile only')
-  if (p.has_app_settings) items.push('App settings included')
-  items.push(p.has_keys ? 'API keys and sign-ins present' : 'No API keys or sign-ins')
-  if (p.skipped > 0) items.push(`${p.skipped} unsupported ${p.skipped === 1 ? 'entry' : 'entries'} will be skipped`)
+  items.push(p.chats_db ? t('backup.previewChatsYes') : t('backup.previewChatsNo'))
+  items.push(p.memories === 1 ? t('backup.previewMemoriesOne') : t('backup.previewMemoriesMany', { count: p.memories }))
+  items.push(p.skills === 1 ? t('backup.previewSkillsOne') : t('backup.previewSkillsMany', { count: p.skills }))
+  items.push(p.profiles.length ? t('backup.previewProfiles', { profiles: p.profiles.join(', ') }) : t('backup.previewDefaultProfile'))
+  if (p.has_app_settings) items.push(t('backup.previewAppSettings'))
+  items.push(p.has_keys ? t('backup.previewKeysYes') : t('backup.previewKeysNo'))
+  if (p.skipped > 0) {
+    items.push(p.skipped === 1 ? t('backup.previewSkippedOne') : t('backup.previewSkippedMany', { count: p.skipped }))
+  }
   return items
 }
 
@@ -118,9 +130,23 @@ async function parseErrorResponse(r: Response): Promise<ApiError> {
   return new ApiError(detail || `HTTP ${r.status}`, r.status)
 }
 
-/** Export a .tar.gz backup of ~/.hermes plus mirrored non-secret app settings and trigger download. */
-export async function exportBackup(includeKeys: boolean): Promise<{ filename: string; sizeBytes: number }> {
+/** Export a .tar.gz backup of ~/.hermes plus mirrored non-secret app settings and save/download it. */
+export async function exportBackup(includeKeys: boolean): Promise<BackupExportResult> {
   const settings = collectMirroredSettings()
+  if (hasNativeSaveBackup()) {
+    const res = await saveBackupNative({ includeKeys, appSettings: settings })
+    if (res.cancelled) {
+      return { filename: res.filename || '', sizeBytes: 0, cancelled: true }
+    }
+    if (!res.ok) {
+      throw new ApiError(res.error || 'Could not save backup', 500)
+    }
+    return {
+      filename: res.filename || defaultBackupFilename(),
+      sizeBytes: res.sizeBytes ?? 0,
+      location: res.location
+    }
+  }
   if (hasNativeHttp()) {
     const res = await api<NativeExportResponse>(
       'POST',

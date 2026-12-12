@@ -54,6 +54,7 @@ interface RowProps {
 }
 
 function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onOpen, onRight, onDelete, onLongPress, onMenu }: RowProps) {
+  const { t } = useLang()
   // Working right now: the open chat's own turn, or any chat in the plugin's activity feed (a background
   // memory/skills review after a reply doesn't count: the answer is already in).
   const working = (useStore(
@@ -138,7 +139,7 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
   const r = dx > 0 ? rightAction(dx) : null
   const del = dx < -width() * DELETE_AT
   const bg = dx > 0 ? 'blue' : dx < 0 ? 'red' : ''
-  const label = dx > 0 ? (archived ? 'Unarchive' : 'Archive') : 'Delete'
+  const label = dx > 0 ? (archived ? t('drawer.unarchive') : t('drawer.archive')) : t('common.delete')
   const icon = dx > 0 ? 'archive' : 'trash'
   const armed = dx > 0 ? Boolean(r) : del
 
@@ -167,20 +168,20 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
         }}
       >
         <span className="session-main">
-          {working && <span className="visually-hidden">Working</span>}
-          {need && <span className="visually-hidden">Needs you</span>}
+          {working && <span className="visually-hidden">{t('drawer.working')}</span>}
+          {need && <span className="visually-hidden">{t('drawer.needsYou')}</span>}
           <span className={`session-title${working ? ' working' : ''}`}>
             {need && <span className="needs-dot" />}
             {unread && <span className="unread-dot" role="img" aria-label="Finished, not opened yet" />}
             {pinned && <span className="pin-dot"><Icon n="pin" /> </span>}
-            {s.title ? <Title text={s.title} /> : s.preview || 'Untitled'}
+            {s.title ? <Title text={s.title} /> : s.preview || t('drawer.untitled')}
           </span>
           {need ? <NeedLine need={need} /> : hasAgents ? <AgentsRowLine s={s} state={working ? 'Working' : unread ? 'Finished' : ''} /> : <RowLine s={s} state={working ? 'Working' : unread ? 'Finished' : ''} />}
         </span>
         {hasAgents && <NestedToggle chat={s.id} />}
         <button
             className="row-menu-btn"
-            aria-label="Chat options"
+            aria-label={t('header.chatOptions')}
             onPointerDown={e => e.stopPropagation()}
             onClick={e => {
               e.stopPropagation()
@@ -201,10 +202,11 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
  *  title (the dot's label, the hidden "Working"), so the word is hidden from them and they hear it once. One line: it
  *  never wraps, a long source is cut with an ellipsis. */
 function RowLine({ s, state, agents = 0 }: { s: SessionListRow; state: '' | 'Working' | 'Finished'; agents?: number }) {
+  const { t } = useLang()
   const parts: React.ReactNode[] = []
   const when = ago(lastActive(s))
   if (when) parts.push(when)
-  if (state) parts.push(<span key="state" className="session-state" aria-hidden="true">{state}</span>)
+  if (state) parts.push(<span key="state" className="session-state" aria-hidden="true">{state === 'Working' ? t('drawer.working') : t('drawer.finished')}</span>)
   if (agents) parts.push(`${agents} sub-agent${agents === 1 ? '' : 's'}`)
   if (s.source === 'cron') parts.push(<RunSource key="run" s={s} />)
   else if (s.source && s.source !== 'mobile') parts.push(s.source)
@@ -229,9 +231,10 @@ export function NeedWords({ need }: { need: Need }) {
 /** The line under the title of a chat that waits: the state word, then what for. Screen readers already heard the word
  *  before the title, as with "Working". */
 function NeedLine({ need }: { need: Need }) {
+  const { t } = useLang()
   return (
     <span className="session-sub dim small">
-      <span className="session-state needs-word" aria-hidden="true">Needs you</span> · <NeedWords need={need} />
+      <span className="session-state needs-word" aria-hidden="true">{t('drawer.needsYou')}</span> · <NeedWords need={need} />
     </span>
   )
 }
@@ -430,17 +433,18 @@ function SessionMenu({
   onArchive: (on: boolean) => void
   onDelete: () => void
 }) {
+  const { t } = useLang()
   const act = (fn: () => void) => () => {
     close()
     fn()
   }
   return (
-    <MenuSheet label="Chat options" onClose={close} solid>
-      <ChatMenuHeader id={s.id} title={s.title} fallback={s.preview || 'Untitled'} onDone={close} />
+    <MenuSheet label={t('header.chatOptions')} onClose={close} solid>
+      <ChatMenuHeader id={s.id} title={s.title} fallback={s.preview || t('drawer.untitled')} onDone={close} />
       <MenuGroup>
-        {!archived && <MenuRow icon="pin" title={pinned ? 'Unpin' : 'Pin to top'} onClick={act(() => onPin(!pinned))} />}
-        <MenuRow icon="archive" title={archived ? 'Unarchive' : 'Archive'} onClick={act(() => onArchive(!archived))} />
-        <MenuRow icon="trash" title="Delete" danger onClick={act(onDelete)} />
+        {!archived && <MenuRow icon="pin" title={pinned ? t('drawer.unpin') : t('drawer.pinToTop')} onClick={act(() => onPin(!pinned))} />}
+        <MenuRow icon="archive" title={archived ? t('drawer.unarchive') : t('drawer.archive')} onClick={act(() => onArchive(!archived))} />
+        <MenuRow icon="trash" title={t('common.delete')} danger onClick={act(onDelete)} />
       </MenuGroup>
     </MenuSheet>
   )
@@ -458,7 +462,7 @@ function NeedsGroup({ children }: { children: ReactNode }) {
   return (
     <div role="group" aria-labelledby="needs-you-title" className={runs || agents > 0 ? 'needs-still' : undefined}>
       <div id="needs-you-title" className="group-title needs-title" role="heading" aria-level={2}>
-        Needs you
+        {t('drawer.needsYou')}
       </div>
       {children}
     </div>
@@ -729,11 +733,11 @@ export function SessionList({ query }: { query: string }) {
       {(pinnedRows.length > 0 || pinZone) && (
         <>
           <div id="pinned-title" className="group-title" role="heading" aria-level={2}>
-            <Icon n="pin" /> {t('drawer.pinned')}{hover === 'unpin' && <span className="pin-hint"> · release to unpin</span>}
+            <Icon n="pin" /> {t('drawer.pinned')}{hover === 'unpin' && <span className="pin-hint">{t('drawer.releaseToUnpin')}</span>}
           </div>
           <div ref={pinnedRef} role="group" aria-labelledby="pinned-title" className={hover === 'pin' ? 'pin-list drop-hot' : 'pin-list'}>
             {pinnedRows.map((s, i) => row(s, 'pinned', i))}
-            {pinnedRows.length === 0 && <div className="pin-empty">Drop here to pin</div>}
+            {pinnedRows.length === 0 && <div className="pin-empty">{t('drawer.dropToPin')}</div>}
           </div>
         </>
       )}
@@ -763,7 +767,7 @@ export function SessionList({ query }: { query: string }) {
                   .catch(e => toast(errText(e), 'error'))
               }}
             >
-              <span className="hit-title">{h.title ? <Title text={h.title} /> : 'Untitled'}</span>
+              <span className="hit-title">{h.title ? <Title text={h.title} /> : t('drawer.untitled')}</span>
               <span className="hit-snippet">
                 {h.snippet
                   .replace(/\\+[nt]/g, ' ')
@@ -808,8 +812,8 @@ export function SessionList({ query }: { query: string }) {
         )}
       {archivedOpen && (
         <div className="archived-list">
-          {archived == null && <div className="dim pad">Loading…</div>}
-          {archived?.length === 0 && <div className="dim pad">Nothing archived. Swipe a chat right to archive it.</div>}
+          {archived == null && <div className="dim pad">{t('common.loading')}</div>}
+          {archived?.length === 0 && <div className="dim pad">{t('drawer.nothingArchived')}</div>}
           {archived?.filter(match).map((s, i) => row(s, null, i))}
         </div>
       )}
