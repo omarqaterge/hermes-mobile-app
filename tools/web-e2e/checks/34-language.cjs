@@ -1,6 +1,7 @@
-// Settings -> Appearance -> Language: search, live Arabic RTL switch + zero horizontal overflow,
-// reload persistence, /app-settings mirroring, Spanish LTR switch, and clean restore to English.
-const { WEB, MOCK, check, mock } = require('../lib.cjs')
+// Settings -> Appearance -> Language + Onboarding header language picker:
+// search, Simplified Chinese native label ("简体中文"), live Arabic RTL switch + zero horizontal overflow,
+// reload persistence, /app-settings mirroring, Spanish LTR switch, onboarding Step 1 language switching & RTL, and clean restore to English.
+const { WEB, MOCK, check, mock, nativeShell } = require('../lib.cjs')
 
 module.exports = async t => {
   const { browser } = t
@@ -36,6 +37,7 @@ module.exports = async t => {
   check(await langRow.isVisible(), 'Settings -> Appearance shows Language row')
   await langRow.click()
   await page.locator('.picker', { hasText: 'العربية' }).waitFor({ state: 'visible', timeout: 5000 })
+  check((await page.locator('.picker-opt .set-title', { hasText: /^简体中文$/ }).count()) === 1, 'Settings -> Appearance lists Simplified Chinese as "简体中文"')
 
   const putAr = page.waitForResponse(
     r => r.url().includes('/api/plugins/hermes-mobile/app-settings') && r.request().method() === 'PUT' && r.status() === 200,
@@ -135,5 +137,119 @@ module.exports = async t => {
   check(pageErrors.length === 0, `no page errors during language switching (${pageErrors.join('; ')})`)
 
   await ctx.close()
-  await mock({ appSettings: { at: 0, settings: {} } })
+
+  // 6. Onboarding (SetupFlow) header language picker: visible on Step 1, 简体中文 live switch + reload persistence,
+  // Arabic RTL + zero overflow at 320px & 375px in Default dark & Light themes, Android Back closes sheet only, restore English.
+  await mock({ unconfigured: true, pluginEnabled: true, drop: 600000 })
+  {
+    const obCtx = await browser.newContext({ viewport: { width: 320, height: 640 }, locale: 'en-US' })
+    const ob = await obCtx.newPage()
+    const obErrors = []
+    ob.on('pageerror', err => obErrors.push(String(err)))
+    await ob.addInitScript(s => { window.__setup = s }, {
+      termux: false, runCommand: false, notifications: false, batteryApp: false, batteryTermux: false,
+      termuxApi: false, termuxBoot: false, termuxBootStopped: false, shizuku: false,
+      canInstall: true, devOptions: false, wirelessDebugging: false, termuxSigner: '', probe: true, startError: '', maker: 'google'
+    })
+    await ob.addInitScript(nativeShell)
+    await ob.goto(WEB, { waitUntil: 'domcontentloaded' })
+    await ob.locator('.flow-card-title', { hasText: 'Get the helper apps' }).waitFor({ state: 'visible', timeout: 10_000 })
+
+    const langBtn = ob.locator('.screen.takeover .topbar .setup-lang-btn')
+    check(await langBtn.isVisible(), 'onboarding: header language picker button is visible on Step 1')
+    const btnCheck320 = await ob.evaluate(() => {
+      const btn = document.querySelector('.setup-lang-btn')
+      const svg = btn?.querySelector('svg')
+      const rect = btn?.getBoundingClientRect()
+      return {
+        text: btn?.textContent?.trim() || '',
+        hasSvg: Boolean(svg),
+        fits: Boolean(rect && rect.right <= window.innerWidth + 1 && btn.scrollWidth <= btn.clientWidth + 1),
+        overflow: document.documentElement.scrollWidth > window.innerWidth
+      }
+    })
+    check(btnCheck320.text === 'English' && btnCheck320.hasSvg, `onboarding: header button shows SVG globe + "English" (${btnCheck320.text})`)
+    check(btnCheck320.fits && !btnCheck320.overflow, 'onboarding: header language button fits without truncation or overflow at 320px')
+
+    // Open sheet, verify 简体中文 & no native <select>, verify Android Back closes only the sheet
+    await langBtn.click()
+    const sheet = ob.locator('.sheet', { hasText: '简体中文' })
+    await sheet.waitFor({ state: 'visible', timeout: 5000 })
+    check((await ob.locator('.sheet select').count()) === 0, 'onboarding: language sheet uses custom app Sheet, no native <select>')
+    check((await sheet.locator('.picker-opt .set-title', { hasText: /^简体中文$/ }).count()) === 1, 'onboarding: language sheet shows Simplified Chinese as "简体中文"')
+    await ob.evaluate(() => window.hermesBack())
+    await sheet.waitFor({ state: 'detached', timeout: 4000 })
+    check(await ob.locator('.screen.takeover').isVisible(), 'onboarding: Android Back closes language sheet without closing onboarding')
+
+    // Switch to 简体中文 -> instant translation + persistence across reload
+    await langBtn.click()
+    await ob.locator('.sheet .picker-opt', { hasText: '简体中文' }).click()
+    await ob.locator('.screen.takeover .topbar .title', { hasText: '设置 Hermux' }).waitFor({ state: 'visible', timeout: 5000 })
+    const zhState = await ob.evaluate(() => ({
+      lang: document.documentElement.lang,
+      dir: document.documentElement.dir,
+      stored: localStorage.getItem('hm.lang'),
+      title: document.querySelector('.screen.takeover .topbar .title')?.textContent?.trim() || '',
+      btn: document.querySelector('.setup-lang-btn')?.textContent?.trim() || '',
+      card: document.querySelector('.flow-card-title')?.textContent?.trim() || ''
+    }))
+    check(zhState.lang === 'zh' && zhState.dir === 'ltr' && zhState.stored === 'zh', `onboarding: switching to 简体中文 sets lang=zh, dir=ltr, hm.lang=zh (${JSON.stringify(zhState)})`)
+    check(zhState.title === '设置 Hermux' && zhState.btn === '简体中文' && zhState.card === '安装辅助应用', `onboarding: header and Step 1 translate to Simplified Chinese (${zhState.title} / ${zhState.btn} / ${zhState.card})`)
+
+    await ob.reload({ waitUntil: 'domcontentloaded' })
+    await ob.locator('.flow-card-title', { hasText: '安装辅助应用' }).waitFor({ state: 'visible', timeout: 10_000 })
+    const zhReload = await ob.evaluate(() => ({
+      lang: document.documentElement.lang,
+      title: document.querySelector('.screen.takeover .topbar .title')?.textContent?.trim() || '',
+      btn: document.querySelector('.setup-lang-btn')?.textContent?.trim() || ''
+    }))
+    check(zhReload.lang === 'zh' && zhReload.title === '设置 Hermux' && zhReload.btn === '简体中文', `onboarding: Simplified Chinese persists across reload (${JSON.stringify(zhReload)})`)
+
+    // Switch to العربية -> RTL + zero horizontal overflow at 320px & 375px in Default dark and Light themes
+    await langBtn.click()
+    await ob.locator('.sheet .picker-opt', { hasText: 'العربية' }).click()
+    await ob.locator('.screen.takeover .topbar .title', { hasText: 'إعداد Hermux' }).waitFor({ state: 'visible', timeout: 5000 })
+    const arOb = await ob.evaluate(() => ({
+      lang: document.documentElement.lang,
+      dir: document.documentElement.dir,
+      title: document.querySelector('.screen.takeover .topbar .title')?.textContent?.trim() || '',
+      btn: document.querySelector('.setup-lang-btn')?.textContent?.trim() || '',
+      card: document.querySelector('.flow-card-title')?.textContent?.trim() || ''
+    }))
+    check(arOb.dir === 'rtl' && arOb.lang === 'ar', `onboarding: switching to Arabic sets <html dir="rtl" lang="ar"> (${arOb.dir}/${arOb.lang})`)
+    check(arOb.title === 'إعداد Hermux' && arOb.btn === 'العربية' && arOb.card === 'تثبيت التطبيقات المساعدة', `onboarding: header and Step 1 translate to Arabic (${arOb.title} / ${arOb.btn} / ${arOb.card})`)
+
+    for (const width of [320, 375]) {
+      await ob.setViewportSize({ width, height: 700 })
+      for (const theme of ['default', 'light']) {
+        await ob.evaluate(th => document.documentElement.setAttribute('data-theme', th), theme)
+        const layout = await ob.evaluate(() => {
+          const btn = document.querySelector('.setup-lang-btn')
+          const rect = btn?.getBoundingClientRect()
+          return {
+            overflow: document.documentElement.scrollWidth > window.innerWidth,
+            btnFits: Boolean(rect && rect.left >= -1 && rect.right <= window.innerWidth + 1 && btn.scrollWidth <= btn.clientWidth + 1)
+          }
+        })
+        check(!layout.overflow && layout.btnFits, `onboarding Arabic RTL has zero horizontal overflow and clean button fit at ${width}px (${theme} theme)`)
+      }
+    }
+
+    // Switch back to English -> restores English & LTR cleanly
+    await langBtn.click()
+    await ob.locator('.sheet .picker-opt', { hasText: /^English$/ }).click()
+    await ob.locator('.screen.takeover .topbar .title', { hasText: 'Set up Hermux' }).waitFor({ state: 'visible', timeout: 5000 })
+    const backEn = await ob.evaluate(() => ({
+      lang: document.documentElement.lang,
+      dir: document.documentElement.dir,
+      title: document.querySelector('.screen.takeover .topbar .title')?.textContent?.trim() || '',
+      btn: document.querySelector('.setup-lang-btn')?.textContent?.trim() || '',
+      card: document.querySelector('.flow-card-title')?.textContent?.trim() || ''
+    }))
+    check(backEn.dir === 'ltr' && backEn.lang === 'en' && backEn.title === 'Set up Hermux' && backEn.btn === 'English' && backEn.card === 'Get the helper apps', `onboarding: switching back to English restores LTR & English copy (${JSON.stringify(backEn)})`)
+    check(obErrors.length === 0, `onboarding: no page errors during language switching (${obErrors.join('; ')})`)
+    await obCtx.close()
+  }
+
+  await mock({ configured: true, pluginEnabled: true, up: true, appSettings: { at: 0, settings: {} } })
 }
