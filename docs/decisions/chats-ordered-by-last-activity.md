@@ -11,12 +11,16 @@ told nobody anything they act on, while whether the chat is working or finished 
 
 - **The default order and the date groups** (Today, Yesterday, This week, This month, Older) follow each chat's last
   activity, newest first.
+- **Sending a message updates activity at once (updated 2026-12-12).** Sending a prompt, steer, edit/retry or skill
+  command in the open chat (and a turn finishing in it) records its last-active time immediately (`touchSession`), even
+  before the next `session.list` arrives and even for an older chat that was not yet on the first page.
 - **Rows never move while someone is looking at them.** The order is a snapshot of each chat's last activity, taken
   only when the side panel opens (before its rows come into view), when the bot changes, when a chat is created,
-  deleted, archived or restored, and, while the list is docked on a wide screen, when another chat is opened or the
-  app returns to the foreground. It is never taken while a finger is on the list, during a drag or a swipe (one asked
-  for then waits until the finger lifts), and never just because a message arrived. Moving rows under the eye makes
-  people tap the wrong chat; a reply landing elsewhere can wait for the next look at the list.
+  deleted, archived or restored, and, while the list is docked on a wide screen, when the user sends a message in the
+  open chat, opens another chat, or returns to the foreground. It is never taken while a finger is on the list, during
+  a drag or a swipe (one asked for then waits until the finger lifts), and never just because a reply landed in another
+  chat. Moving rows under the eye makes people tap the wrong chat; a reply landing elsewhere can wait for the next look
+  at the list.
 - **A custom order stays as it is.** After a drag the list keeps the person's order exactly as before; "Sort by recent"
   still sorts it once by activity and keeps it custom. Pinned chats keep their pin order.
 - **The line under a title:** the time since last activity, then a state word when there is one ("Working" while the
