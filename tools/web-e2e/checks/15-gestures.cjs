@@ -75,6 +75,14 @@ module.exports = async t => {
   await page.goto(WEB + '/')
   await page.locator('.msg.assistant', { hasText: 'answer 30' }).waitFor({ timeout: 5000 })
   await page.locator('.scrubber').waitFor({ timeout: 3000 })
+  // s-scrub has 30 turns (60 messages); with 50-message server pagination, load the remaining earlier page first so all 30 ticks are present.
+  await page.locator('.chat').evaluate(el => (el.scrollTop = 0))
+  const earlierBtn = page.getByRole('button', { name: 'Load earlier messages' })
+  await earlierBtn.waitFor({ timeout: 5000 })
+  await earlierBtn.click()
+  await page.waitForFunction(() => document.querySelectorAll('.scrubber .scrub-tick').length === 30, null, { timeout: 5000 })
+  await page.locator('.chat').evaluate(el => (el.scrollTop = el.scrollHeight))
+  await page.waitForFunction(() => Number(document.querySelector('.scrubber')?.getAttribute('aria-valuenow')) >= 29, null, { timeout: 5000 })
   check((await page.locator('.scrubber .scrub-tick').count()) === 30, 'scrubber: one tick per message you sent')
   check((await page.locator('.scrubber').getAttribute('aria-label')) === 'Jump to a message' && (await page.locator('.scrubber').getAttribute('role')) === 'slider', 'scrubber: slider role and label')
   { const v = Number(await page.locator('.scrubber').getAttribute('aria-valuenow')); check(v >= 29, `scrubber: at the bottom the current tick is one of the last messages (${v})`) }

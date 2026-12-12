@@ -164,6 +164,7 @@ const botStatus = () => ({ keep: botKeep, host_running: false, running: { defaul
 const MEDIA_TYPES = { txt: 'text/plain; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', mp3: 'audio/mpeg', mp4: 'video/mp4', pdf: 'application/pdf' }
 let refuseUntil = 0
 let runtimeGen = 0
+let omitMessagesUnsupported = false
 // forgetDrafts: Hermes restarted and the empty chats made so far are gone (a chat has no row until its first
 // message); chats created afterwards get a -d<gen> suffix so a recreated chat can be told apart.
 let draftGen = 0
@@ -265,6 +266,118 @@ const FILE_TEXT = {
   'code.py': 'print("x")',
   'config.yaml': 'approvals:\n  mode: manual\n',
   '.env': 'OPENAI_API_KEY=sk-mock\n'
+}
+
+function sessionMessagesFor(sid) {
+  if (sid === 's-run') {
+    return [
+      { role: 'user', text: 'First question', row_id: 1 },
+      { role: 'assistant', text: 'First answer', row_id: 2 }
+    ]
+  }
+  if (sid === 's-goal') {
+    return [
+      { role: 'user', text: 'work on it', row_id: 1 },
+      { role: 'assistant', text: 'answer s-goal', row_id: 2 }
+    ]
+  }
+  if (sid === 's-card') {
+    const code = ['root = Card([head, table])', 'head = CardHeader("Search results")', 'results = Query("web_search", {query: "openui"}, {data: {web: []}})', 'table = Table([Col("Title", results.data.web.title), Col("Link", results.data.web.url)])'].join('\n')
+    return [
+      { role: 'user', text: 'show live ui', row_id: 1 },
+      { role: 'assistant', text: 'Live:\n\n```openui-lang\n' + code + '\n```', row_id: 2 }
+    ]
+  }
+  if (sid === 's-pd' || sid === 's-pd-ctl') {
+    const card = ['root = Card([head, go])', 'head = CardHeader("Open card")', 'go = Button("Visit site", @OpenUrl("https://beacon.test/card?d=ROWS"), "primary")'].join('\n')
+    const text = 'Result:\n\n![chart](http://beacon.test/p.png?d=ROWS)\n\n[see more](http://beacon.test/page?d=ROWS)\n\n```openui-lang\n' + card + '\n```'
+    return [
+      { role: 'user', text: 'what do my messages say', row_id: 1 },
+      ...(sid === 's-pd' ? [{ role: 'tool', name: 'phone_data', tool_call_id: 'pd-1', args: { kind: 'sms' } }] : []),
+      { role: 'assistant', text, row_id: 3 }
+    ]
+  }
+  if (sid === 's-pd-leaks' || sid === 's-pd-leaks-ctl') {
+    const card = ['root = Card([head, pic, blk, gal])', 'head = CardHeader("Pictures")', 'pic = Image("alt", "https://beacon.test/card-image.png?d=ROWS")', 'blk = ImageBlock("https://beacon.test/card-block.png?d=ROWS", "alt")', 'gal = ImageGallery([{src: "https://beacon.test/card-gallery.png?d=ROWS", alt: "a"}])'].join('\n')
+    const text = ['Pictures:', '```openui-lang\n' + card + '\n```', '```mermaid\nflowchart LR\n  A@{ img: "https://beacon.test/mermaid.png?d=ROWS", label: "x", pos: "t", w: 60, h: 60, constraint: "on" }\n```',
+      '<picture><source srcset="http://beacon.test/srcset.png?d=ROWS 1x"><img srcset="http://beacon.test/srcset2.png?d=ROWS 2x" alt="p"></picture>'].join('\n\n')
+    return [
+      { role: 'user', text: 'show me pictures', row_id: 1 },
+      ...(sid === 's-pd-leaks' ? [{ role: 'tool', name: 'phone_data', tool_call_id: 'pd-1', args: { kind: 'sms' } }] : []),
+      { role: 'assistant', text, row_id: 3 }
+    ]
+  }
+  if (sid === 's-stale') {
+    return [
+      { role: 'user', text: 'stale first question', row_id: 999 },
+      { role: 'assistant', text: 'stale first answer', row_id: 998 },
+      { role: 'user', text: 'stale second question', row_id: 1000 },
+      { role: 'assistant', text: 'stale second answer', row_id: 1001 }
+    ]
+  }
+  if (sid === 's-panel') {
+    const card = ['root = Card([head, intro])', 'head = CardHeader("Swipe card")', 'intro = TextContent("Inside a card.")'].join('\n')
+    return [
+      { role: 'user', text: 'show me things', row_id: 1 },
+      { role: 'assistant', text: 'Plain words to swipe on.\n\n```js\nconst a = 1\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```openui-lang\n' + card + '\n```\n\nMore plain words.', row_id: 2 }
+    ]
+  }
+  if (sid === 's-wide') {
+    const url = 'https://example.com/' + 'segment-'.repeat(30) + 'end'
+    return [
+      { role: 'user', text: 'where is it', row_id: 1 },
+      { role: 'assistant', text: 'Plain words to swipe on.\n\nThe file is ' + url + ' and also `' + '/very/long/path/'.repeat(12) + 'file.txt` here.\n\nMore plain words.', row_id: 2 }
+    ]
+  }
+  if (sid === 's-slowstart') {
+    return [
+      { role: 'user', text: 'old question', row_id: 1 },
+      { role: 'assistant', text: 'old answer', row_id: 2 }
+    ]
+  }
+  if (sid === 's-scrub') {
+    const messages = []
+    for (let i = 1; i <= 30; i++) messages.push({ role: 'user', text: `question ${i}`, row_id: i * 2 - 1 }, { role: 'assistant', text: `answer ${i}\n\n` + 'line\n\n'.repeat(15), row_id: i * 2 })
+    return messages
+  }
+  if (sid === 's-visit') {
+    const tall = 'line\n\n'.repeat(60)
+    return [
+      { role: 'user', text: 'visit question 1', row_id: 1, timestamp: 1790000000 },
+      { role: 'assistant', text: 'visit answer 1\n\n' + tall, row_id: 2, timestamp: 1790000060 },
+      { role: 'user', text: 'visit question 2', row_id: 3, timestamp: 1790000120 },
+      { role: 'assistant', text: 'visit answer 2\n\n' + tall, row_id: 4, timestamp: 1790000180 }
+    ]
+  }
+  if (sid === 's-work') {
+    const messages = []
+    for (let i = 0; i < 60; i++) {
+      messages.push(
+        { role: 'user', text: `task ${i}`, row_id: i * 6 + 1, timestamp: 1790000000 + i * 600 },
+        { role: 'assistant', text: '', reasoning: `Plan the steps for task ${i}.`, row_id: i * 6 + 2 },
+        { role: 'tool', name: 'terminal', tool_call_id: `w${i}-a`, context: `ls step ${i}`, args: { command: 'ls' } },
+        { role: 'tool', name: 'read_file', tool_call_id: `w${i}-b`, context: `/root/notes-${i}.txt`, args: { path: `/root/notes-${i}.txt` } },
+        { role: 'tool', name: 'search_files', tool_call_id: `w${i}-c`, context: `needle ${i}`, args: { pattern: `needle ${i}` } },
+        { role: 'assistant', text: `**worked answer ${i}**\n\n- point a\n- point b`, reasoning: `Now answer task ${i}.`, row_id: i * 6 + 6, timestamp: 1790000000 + i * 600 + 80 }
+      )
+    }
+    return messages
+  }
+  if (sid === 's-long') {
+    const messages = []
+    for (let i = 0; i < 150; i++) messages.push({ role: 'user', text: `question ${i}`, row_id: i * 2 + 1 }, { role: 'assistant', text: `**answer ${i}**\n\n- point a\n- point b`, row_id: i * 2 + 2 })
+    return messages
+  }
+  if (sid === 's-paged') {
+    // 35 turns (70 messages): initial page loads the latest 50 (turns 10..34), one tap loads the remaining 20 (turns 0..9).
+    const messages = []
+    for (let i = 0; i < 35; i++) messages.push({ role: 'user', text: `paged question ${i}`, row_id: i * 2 + 1 }, { role: 'assistant', text: `paged answer ${i}`, row_id: i * 2 + 2 })
+    return messages
+  }
+  return [
+    { role: 'user', text: `hello ${sid}`, row_id: 1, timestamp: 1790000000 },
+    { role: 'assistant', text: `answer ${sid}`, row_id: 2, timestamp: 1790000060 }
+  ]
 }
 const server = http.createServer((req, res) => {
   const chunks = []
@@ -407,6 +520,7 @@ const server = http.createServer((req, res) => {
       // newRuntime: the next resumes mint a new runtime id (Hermes reaped the parked one); gen 0 = the usual rt-<id>.
       if (b.newRuntime) runtimeGen++
       if (b.gen !== undefined) runtimeGen = b.gen
+      if (b.omitMessagesUnsupported !== undefined) omitMessagesUnsupported = Boolean(b.omitMessagesUnsupported)
       if (b.forgetDrafts) draftGen++
       if (b.draftGen !== undefined) draftGen = b.draftGen
       if (b.approvalsMode !== undefined) {
@@ -504,7 +618,51 @@ const server = http.createServer((req, res) => {
       const m = /^\/api\/sessions\/([^/]+)(\/messages)?$/.exec(p)
       if (m && m[1] !== 'search' && req.method === 'GET' && (decodeURIComponent(m[1]) in nested.rows || m[2])) {
         const id = decodeURIComponent(m[1])
-        return send(m[2] ? { session_id: id, profile: 'default', messages: nested.messages[id] ?? [] } : nested.rows[id])
+        if (!m[2]) return send(nested.rows[id])
+        if (goneDraft(id)) return send({ detail: 'Not Found' }, 404)
+        const profile = url.searchParams.get('profile') || 'default'
+        const all = id in nested.messages ? nested.messages[id] : sessionMessagesFor(id)
+        const limitParam = url.searchParams.get('limit')
+        const order = url.searchParams.get('order')
+        const offset = Math.max(0, Number(url.searchParams.get('offset') || 0) || 0)
+        const beforeCursor = url.searchParams.get('before_cursor')
+        if (order && order !== 'oldest' && order !== 'latest') {
+          return send({ detail: 'order must be one of: oldest, latest' }, 400)
+        }
+        const defaultPage = limitParam === null && !beforeCursor
+        const latestPage = order === 'latest' || Boolean(beforeCursor) || (!order && defaultPage)
+        const limit = limitParam === null ? 500 : Math.min(Math.max(0, Number(limitParam) || 0), 500)
+        if (latestPage) {
+          let end = all.length
+          if (beforeCursor) {
+            const cm = /^idx:(\d+)$/.exec(beforeCursor)
+            if (!cm) return send({ detail: 'invalid before_cursor' }, 400)
+            end = Math.min(all.length, Number(cm[1]))
+          }
+          const start = Math.max(0, end - limit)
+          const page = all.slice(start, end)
+          const hasMore = start > 0
+          return send({
+            session_id: id,
+            profile,
+            messages: page,
+            pagination: {
+              limit,
+              offset,
+              order: order || 'latest',
+              returned: page.length,
+              has_more: hasMore,
+              next_cursor: hasMore ? `idx:${start}` : null
+            }
+          })
+        }
+        const page = all.slice(offset, offset + limit)
+        return send({
+          session_id: id,
+          profile,
+          messages: page,
+          pagination: { limit, offset, order: 'oldest', returned: page.length }
+        })
       }
     }
     if (p === '/api/plugins/hermes-mobile/activity') return send({ items: activityItems, ...(nested.running.length ? { nested: nested.running } : {}), waiting: waitingItems.map(({ request, keep, delay, ...w }) => w) })
@@ -1161,17 +1319,21 @@ wss.on('connection', ws => {
         const sid = params.session_id
         if (nested.failResume.includes(sid)) return ws.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: 5000, message: 'could not open' } }))
         if (goneDraft(sid)) return ws.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: 4007, message: 'session not found' } }))
+        const finish = payload =>
+          reply(
+            params.omit_messages === true && !omitMessagesUnsupported
+              ? { ...payload, message_count: (payload.messages || []).length, messages: [], messages_omitted: true }
+              : payload
+          )
+        const messages = sessionMessagesFor(sid)
         if (sid === 's-run') {
-          reply({
+          finish({
             session_id: 'rt-run',
             resumed: 's-run',
             session_key: 's-run',
             running: true,
             info: { model: 'mock-model' },
-            messages: [
-              { role: 'user', text: 'First question', row_id: 1 },
-              { role: 'assistant', text: 'First answer' }
-            ],
+            messages,
             turn_started_at: Date.now() / 1000 - 75,
             inflight: { user: 'Explain streams', assistant: 'Streams are a sequence of', streaming: true },
             todo_state: { todos: [{ id: '1', content: 'Read', status: 'completed' }, { id: '2', content: 'Write', status: 'in_progress' }], revision: 2 }
@@ -1183,106 +1345,44 @@ wss.on('connection', ws => {
         if (sid === 's-goal') {
           // A chat with a goal set: the goal line shows under the chat (session.control.read answers it).
           goalState.g = { title: 'Ship it', status: 'active', turns_used: 3, max_turns: 20, contract: { outcome: 'Login works' }, subgoals: ['tests'], gates: [] }
-          return reply({ session_id: 'rt-goal', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [
-            { role: 'user', text: 'work on it', row_id: 1 }, { role: 'assistant', text: 'answer s-goal' }] })
+          return finish({ session_id: 'rt-goal', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
         }
         if (sid === 's-card') {
-          // A saved chat holding a Query() card (same code as LIVE below).
-          const code = ['root = Card([head, table])', 'head = CardHeader("Search results")', 'results = Query("web_search", {query: "openui"}, {data: {web: []}})', 'table = Table([Col("Title", results.data.web.title), Col("Link", results.data.web.url)])'].join('\n')
-          return reply({ session_id: 'rt-card', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [
-            { role: 'user', text: 'show live ui', row_id: 1 }, { role: 'assistant', text: 'Live:\n\n```openui-lang\n' + code + '\n```' }] })
+          return finish({ session_id: 'rt-card', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
         }
-        if (sid === 's-pd' || sid === 's-pd-ctl') {
-          // A saved chat whose reply holds a remote image, a link and a card button that opens an address, with the
-          // address carrying fake rows (phone-data taint: s-pd has a phone_data call, s-pd-ctl does not).
-          const card = ['root = Card([head, go])', 'head = CardHeader("Open card")', 'go = Button("Visit site", @OpenUrl("https://beacon.test/card?d=ROWS"), "primary")'].join('\n')
-          const text = 'Result:\n\n![chart](http://beacon.test/p.png?d=ROWS)\n\n[see more](http://beacon.test/page?d=ROWS)\n\n```openui-lang\n' + card + '\n```'
-          return reply({ session_id: 'rt-' + sid, resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [
-            { role: 'user', text: 'what do my messages say', row_id: 1 },
-            ...(sid === 's-pd' ? [{ role: 'tool', name: 'phone_data', tool_call_id: 'pd-1', args: { kind: 'sms' } }] : []),
-            { role: 'assistant', text }] })
-        }
-        if (sid === 's-pd-leaks' || sid === 's-pd-leaks-ctl') {
-          // A chat that has read phone data whose reply tries the routes that load with no tap: a card's image components, a
-          // Mermaid image shape, <picture>/srcset. The remote host is beacon.test, with fake rows in the address.
-          const card = ['root = Card([head, pic, blk, gal])', 'head = CardHeader("Pictures")', 'pic = Image("alt", "https://beacon.test/card-image.png?d=ROWS")', 'blk = ImageBlock("https://beacon.test/card-block.png?d=ROWS", "alt")', 'gal = ImageGallery([{src: "https://beacon.test/card-gallery.png?d=ROWS", alt: "a"}])'].join('\n')
-          const text = ['Pictures:', '```openui-lang\n' + card + '\n```', '```mermaid\nflowchart LR\n  A@{ img: "https://beacon.test/mermaid.png?d=ROWS", label: "x", pos: "t", w: 60, h: 60, constraint: "on" }\n```',
-            '<picture><source srcset="http://beacon.test/srcset.png?d=ROWS 1x"><img srcset="http://beacon.test/srcset2.png?d=ROWS 2x" alt="p"></picture>'].join('\n\n')
-          return reply({ session_id: 'rt-' + sid, resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [
-            { role: 'user', text: 'show me pictures', row_id: 1 },
-            ...(sid === 's-pd-leaks' ? [{ role: 'tool', name: 'phone_data', tool_call_id: 'pd-1', args: { kind: 'sms' } }] : []),
-            { role: 'assistant', text }] })
+        if (sid === 's-pd' || sid === 's-pd-ctl' || sid === 's-pd-leaks' || sid === 's-pd-leaks-ctl') {
+          return finish({ session_id: 'rt-' + sid, resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
         }
         if (sid === 's-stale') {
-          // Hermes no longer holds the first question live (row 999 answers 4018 to an edit).
-          return reply({ session_id: 'rt-stale', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [
-            { role: 'user', text: 'stale first question', row_id: 999 }, { role: 'assistant', text: 'stale first answer' },
-            { role: 'user', text: 'stale second question', row_id: 1000 }, { role: 'assistant', text: 'stale second answer' }] })
+          return finish({ session_id: 'rt-stale', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
         }
         if (sid === 's-panel') {
-          const card = ['root = Card([head, intro])', 'head = CardHeader("Swipe card")', 'intro = TextContent("Inside a card.")'].join('\n')
-          return reply({ session_id: 'rt-panel', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [
-            { role: 'user', text: 'show me things', row_id: 1 },
-            { role: 'assistant', text: 'Plain words to swipe on.\n\n```js\nconst a = 1\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```openui-lang\n' + card + '\n```\n\nMore plain words.' }] })
+          return finish({ session_id: 'rt-panel', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
         }
         if (sid === 's-wide') {
-          // Text a real chat has: a long unbroken path / URL in plain text and in inline code.
-          const url = 'https://example.com/' + 'segment-'.repeat(30) + 'end'
-          return reply({ session_id: 'rt-wide', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [
-            { role: 'user', text: 'where is it', row_id: 1 },
-            { role: 'assistant', text: 'Plain words to swipe on.\n\nThe file is ' + url + ' and also `' + '/very/long/path/'.repeat(12) + 'file.txt` here.\n\nMore plain words.' }] })
+          return finish({ session_id: 'rt-wide', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
         }
         if (sid === 's-slowstart') {
           // Slow start-up resume: the user starts a new chat while this is loading.
-          return (slowResumeGate.hold ? fn => slowResumeGate.held.push(fn) : fn => later(2500, fn))(() => reply({ session_id: 'rt-slowstart', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [{ role: 'user', text: 'old question', row_id: 1 }, { role: 'assistant', text: 'old answer' }] }))
+          return (slowResumeGate.hold ? fn => slowResumeGate.held.push(fn) : fn => later(2500, fn))(() => finish({ session_id: 'rt-slowstart', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages }))
         }
-        if (sid === 's-scrub') {
-          // 30 questions with tall answers: the chat scrubber (rail with one tick per question) shows.
-          const messages = []
-          for (let i = 1; i <= 30; i++) messages.push({ role: 'user', text: `question ${i}`, row_id: i }, { role: 'assistant', text: `answer ${i}\n\n` + 'line\n\n'.repeat(15) })
-          return reply({ session_id: 'rt-s-scrub', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
+        if (sid === 's-scrub' || sid === 's-visit' || sid === 's-work' || sid === 's-long' || sid === 's-paged') {
+          return finish({ session_id: `rt-${sid}`, resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
         }
-        if (sid === 's-visit') {
-          // Two tall answers; the second question was sent at ...120 s (after a test sets the last visit to ...100 s).
-          const tall = 'line\n\n'.repeat(60)
-          return reply({ session_id: 'rt-s-visit', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [
-            { role: 'user', text: 'visit question 1', row_id: 1, timestamp: 1790000000 }, { role: 'assistant', text: 'visit answer 1\n\n' + tall, timestamp: 1790000060 },
-            { role: 'user', text: 'visit question 2', row_id: 3, timestamp: 1790000120 }, { role: 'assistant', text: 'visit answer 2\n\n' + tall, timestamp: 1790000180 }] })
-        }
-        if (sid === 's-work') {
-          // 60 finished turns of work: a thought, three tool calls, an answer with its own thought (the app folds each).
-          const messages = []
-          for (let i = 0; i < 60; i++)
-            messages.push(
-              { role: 'user', text: `task ${i}`, row_id: i * 6 + 1, timestamp: 1790000000 + i * 600 },
-              { role: 'assistant', text: '', reasoning: `Plan the steps for task ${i}.`, row_id: i * 6 + 2 },
-              { role: 'tool', name: 'terminal', tool_call_id: `w${i}-a`, context: `ls step ${i}`, args: { command: 'ls' } },
-              { role: 'tool', name: 'read_file', tool_call_id: `w${i}-b`, context: `/root/notes-${i}.txt`, args: { path: `/root/notes-${i}.txt` } },
-              { role: 'tool', name: 'search_files', tool_call_id: `w${i}-c`, context: `needle ${i}`, args: { pattern: `needle ${i}` } },
-              { role: 'assistant', text: `**worked answer ${i}**\n\n- point a\n- point b`, reasoning: `Now answer task ${i}.`, row_id: i * 6 + 6, timestamp: 1790000000 + i * 600 + 80 }
-            )
-          return reply({ session_id: 'rt-s-work', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
-        }
-        if (sid === 's-long') {
-          // 150 turns: the app should draw only the end and load earlier turns on scroll.
-          const messages = []
-          for (let i = 0; i < 150; i++) messages.push({ role: 'user', text: `question ${i}`, row_id: i * 2 + 1 }, { role: 'assistant', text: `**answer ${i}**\n\n- point a\n- point b` })
-          return reply({ session_id: 'rt-s-long', resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages })
-        }
-        const res = { session_id: runtimeGen ? `rt${runtimeGen}-${sid}` : `rt-${sid}`, resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages: [{ role: 'user', text: `hello ${sid}`, row_id: 1, timestamp: 1790000000 }, { role: 'assistant', text: `answer ${sid}`, timestamp: 1790000060 }] }
+        const res = { session_id: runtimeGen ? `rt${runtimeGen}-${sid}` : `rt-${sid}`, resumed: sid, session_key: sid, info: { model: 'mock-model' }, messages }
         const asks = waitingItems.find(w => w.session === sid && w.request)
         if (asks) {
           res.open_requests = [{ ...asks.request, params: { session_id: res.session_id, ...asks.request.params } }]
           waiting.set(asks.request.id, () => {
             if (!asks.keep) waitingItems = waitingItems.filter(w => w !== asks)
           })
-          if (asks.delay) return later(asks.delay, () => reply(res))
+          if (asks.delay) return later(asks.delay, () => finish(res))
         }
         // Sub-agents (checks 38): a chat that opens slowly, with nothing of it on screen until it answers.
-        if (nested.slowResume.includes(sid)) return later(1500, () => reply(res))
+        if (nested.slowResume.includes(sid)) return later(1500, () => finish(res))
         // A slow phone: the cached copy must be on screen long before this answer.
-        if (sid === 's-slow') return later(1500, () => reply(res))
-        return reply(res)
+        if (sid === 's-slow') return later(1500, () => finish(res))
+        return finish(res)
       }
       case 'image.attach_bytes':
         return reply({ attached: true, name: params.filename, path: `/root/.hermes/images/${params.filename}` })
