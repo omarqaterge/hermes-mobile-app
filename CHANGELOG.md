@@ -4,6 +4,23 @@ User-facing changes, newest first. Each release section collects what shipped si
 
 ## Unreleased
 
+## v0.9.15 (2026-12-12)
+
+- **Save and restore backups from Settings.** You can now export a backup of your chats, memories, skills, and settings anytime under Settings → Backup & restore, preview what a backup contains before restoring it, and keep API keys and sign-ins excluded by default.
+- **Choose the app's language.** Pick English, Arabic, Spanish, French, German, Chinese, or follow your phone's language in Settings → Appearance. Arabic switches the layout right-to-left right away, and your choice stays saved across reinstalls and backups.
+- **Continued older chats now move to Today.** When you go back to an older chat and send a message, it moves to the top of your chat list under Today instead of staying under an earlier week or month.
+- **Choose your language during first-time setup.** Tap the language button in the top corner of the setup screen to switch languages right away from Step 1, with the entire setup guide translated into English, Arabic, Spanish, French, German, and Simplified Chinese (now shown as 简体中文).
+- **Backups now save directly to your phone's Downloads folder.** Saving a backup from Settings writes the file straight to Downloads/Hermux (or lets you pick a folder on older Android versions) and shows where it was saved.
+- **Cleaner backup previews and fuller translations.** Backups created by Hermux no longer show skipped-entry warnings when inspected, the backup sheet fits its content cleanly, and more screens across Settings, chat timestamps, and account quota are translated in all supported languages with improved right-to-left alignment.
+- **Keep your app settings after reinstalling.** Reinstalling Hermux now brings back your theme, text size, voice choices, and starred models automatically when it reconnects.
+- **New models appear automatically in the model picker.** Newly released OpenAI, Google Gemini, and OpenRouter models show up when you refresh your model list, with a quick Refresh button right beside the search box and a fast collapsible list for providers with many models.
+- **Account balance support for DeepSeek and Kimi.** See your remaining balance — and a clear warning when credits run out — for connected DeepSeek and Moonshot / Kimi accounts alongside your other providers.
+- **See provider quota and usage bars in chat and Settings.** Check how much of your session, weekly, or credit quota is left — along with reset countdowns and per-account bars when you use multiple keys or logins — in the chat context sheet, the model picker, and Settings → Model providers, with a manual Refresh button.
+
+### Smaller changes and fixes
+
+- **Cleaner model picker and smoother app updates.** Removed the duplicate refresh button from the bottom of the model list, and made app updates pick up bundled plugin updates right away.
+
 ## v0.9.14 (2026-12-11)
 
 - **Stronger security for shared providers, updates, and displayed replies.** Shared provider settings now strictly keep each bot's messaging and app tokens separate, update checks handle version text more safely, and the library that cleans formatted replies has been updated.
