@@ -43,6 +43,8 @@ export function shizukuRow(native: Pick<NativeSetup, 'shizuku' | 'shizukuRunning
       return { value: 'Not answering', state: 'err', note: 'Set Shizuku’s and Termux’s Battery to Unrestricted.', fix }
     case 'missing':
       return { value: 'Not set up for Hermux', state: 'err', note: 'Run the installer in Termux again.', fix }
+    case 'error':
+      return { value: 'Can’t run rish', state: 'err', note: 'Re-export rish in Shizuku or run the installer again.', fix: 'setup' }
     default: // off: Hermes can't reach Shizuku (while the app knows it runs: Termux isn't allowed yet)
       return knowsNative
         ? { value: 'Termux not allowed', state: 'err', note: 'In Shizuku, allow Termux.', fix }
