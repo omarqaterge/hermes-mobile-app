@@ -33,6 +33,11 @@ module.exports = async t => {
     await sp.evaluate(s => (window.__setup = s), base)
     await mock({ phone: { files: true, shizuku: 'denied' } })
     check((await shRow()).includes('Termux not allowed'), 'status: Shizuku denied for Termux')
+    await mock({ phone: { files: true, shizuku: 'error' } })
+    {
+      const t = await shRow()
+      check(t.includes('Can’t run rish') && !t.includes('Termux not allowed'), `status: Shizuku rish error says Can’t run rish, not Termux not allowed (${t})`)
+    }
     await mock({ phone: { files: true, shizuku: 'ok' } })
     await sp.evaluate(s => (window.__setup = { ...s, shizuku: false, shizukuRunning: false }), base)
     { const t = await shRow(); check(t.includes('Not installed'), `status: Shizuku not installed (${t})`) }

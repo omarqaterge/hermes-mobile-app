@@ -30,6 +30,8 @@ HOST_LOG = "/data/local/tmp/hm-bghost.log"  # the host's output; only the shell 
 APP_PKG = "com.omarqaterge.hermesmobile"
 HOST_CLASS = "com.omarqaterge.hermesmobile.bg.BgHost"
 RISH_BIN = Path("/data/data/com.termux/files/home/bin/rish")
+RISH_USR_BIN = Path("/data/data/com.termux/files/usr/bin/rish")
+_preferred_rish: Optional[Path] = None
 PREFS = Path.home() / ".hermes" / "mobile" / "bgapps.json"
 SHOT_DIR = Path.home() / ".hermes" / "cache" / "phone_app"
 NOTES_DIR = Path.home() / ".hermes" / "mobile" / "app-notes"   # <package>.md: what the model learned about an app
@@ -111,8 +113,40 @@ def android_sdk() -> int:
     return 0
 
 
+def _rish_candidates() -> List[Path]:
+    """Existing Termux rish paths in preference order: ~/bin/rish first, $PREFIX/bin/rish second
+    (promoting a previously working candidate while it still matches one of the current paths)."""
+    out: List[Path] = []
+    seen = set()
+    for p in (RISH_BIN, RISH_USR_BIN):
+        if p is None:
+            continue
+        key = str(p)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if p.exists():
+                out.append(p)
+        except OSError:
+            continue
+    if _preferred_rish is not None and len(out) > 1:
+        pref = str(_preferred_rish)
+        for i, p in enumerate(out):
+            if str(p) == pref:
+                if i > 0:
+                    out.insert(0, out.pop(i))
+                break
+    return out
+
+
+def find_rish() -> Optional[Path]:
+    cands = _rish_candidates()
+    return cands[0] if cands else None
+
+
 def availability() -> Tuple[bool, str]:
-    if not RISH_BIN.exists():
+    if find_rish() is None:
         return False, "Needs Shizuku (rish isn't set up)"
     sdk = android_sdk()
     if 0 < sdk < MIN_SDK:
@@ -155,9 +189,60 @@ def add_note(pkg: str, text: str) -> None:
 
 # ── host process ───────────────────────────────────────────────────────────
 
+def _rish_env() -> Dict[str, str]:
+    env = dict(os.environ)
+    env.setdefault("RISH_APPLICATION_ID", "com.termux")
+    return env
+
+
+def _rish_failed_output(text: str) -> bool:
+    """True when a non-zero rish call looks like rish/Shizuku itself failed rather than the inner command."""
+    lines = []
+    for line in (text or "").splitlines():
+        low = line.lower()
+        if "getprop:" in low and ("not found" in low or "inaccessible" in low):
+            continue
+        lines.append(line)
+    low = "\n".join(lines).lower()
+    return any(tok in low for tok in (
+        "permission denied", "request timeout", "server is not running", "binder",
+        "writable", "securityexception", "classnotfoundexception", "noclassdeffounderror",
+        "no such file", "not found", "cannot find",
+    ))
+
+
 def _rish(cmd: str, stdin: str = "", timeout: float = 20) -> str:
-    p = subprocess.run([str(RISH_BIN), "-c", cmd], input=stdin, capture_output=True, text=True, timeout=timeout)
-    return (p.stdout or "") + (p.stderr or "")
+    global _preferred_rish
+    candidates = _rish_candidates() or [RISH_BIN]
+    kw: Dict[str, Any] = {"capture_output": True, "text": True, "timeout": timeout, "env": _rish_env()}
+    if stdin:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    last_out = ""
+    last_err: Optional[BaseException] = None
+    for idx, rish in enumerate(candidates):
+        has_next = idx + 1 < len(candidates)
+        try:
+            p = subprocess.run([str(rish), "-c", cmd], **kw)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            last_err = e
+            if has_next:
+                continue
+            raise
+        out = (p.stdout or "") + (p.stderr or "")
+        last_out = out
+        if p.returncode == 0 and not _rish_failed_output(out):
+            _preferred_rish = rish
+            return out
+        if has_next and (p.returncode in (126, 127) or (p.returncode != 0 and _rish_failed_output(out))):
+            continue
+        if p.returncode == 0:
+            _preferred_rish = rish
+        return out
+    if last_err is not None:
+        raise last_err
+    return last_out
 
 
 def _local_auth():

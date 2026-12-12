@@ -180,7 +180,7 @@ export interface FlowStep {
 export interface PhoneAccess {
   files: boolean
   termux_api: boolean
-  shizuku: 'ok' | 'off' | 'denied' | 'blocked' | 'missing'
+  shizuku: 'ok' | 'off' | 'denied' | 'blocked' | 'missing' | 'error'
 }
 
 /** What the dashboard says (null until it answered). */

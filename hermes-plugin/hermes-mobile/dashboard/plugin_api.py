@@ -1634,14 +1634,134 @@ def get_activity():  # a plain def: FastAPI runs it in its thread pool, so the f
 # ── what of the phone Hermes can reach (the app's Setup check) ──
 
 _RISH = Path("/data/data/com.termux/files/home/bin/rish")  # Shizuku's shell, put there by the installer
+_RISH_USR = Path("/data/data/com.termux/files/usr/bin/rish")  # Shizuku's own export ($PREFIX/bin/rish)
+_preferred_rish: Optional[Path] = None
 _phone_cache: dict = {}
+
+_SHIZUKU_RANK = {"ok": 4, "denied": 3, "blocked": 3, "off": 2, "error": 1}
+
+
+def _rish_candidates() -> list[tuple[str, Path]]:
+    """Existing Termux rish paths in preference order: installer's ~/bin/rish first, Shizuku's $PREFIX/bin/rish second
+    (promoting a previously working candidate while it still matches one of the current paths)."""
+    out: list[tuple[str, Path]] = []
+    seen: set[str] = set()
+    for src, path in (("home_bin", _RISH), ("usr_bin", _RISH_USR)):
+        if path is None:
+            continue
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if path.exists():
+                out.append((src, path))
+        except OSError:
+            continue
+    if _preferred_rish is not None and len(out) > 1:
+        pref = str(_preferred_rish)
+        for i, (_, p) in enumerate(out):
+            if str(p) == pref:
+                if i > 0:
+                    out.insert(0, out.pop(i))
+                break
+    return out
+
+
+def find_rish() -> Optional[Path]:
+    """First existing Termux rish wrapper (~/bin/rish or $PREFIX/bin/rish), or None."""
+    cands = _rish_candidates()
+    return cands[0][1] if cands else None
+
+
+def _rish_env() -> dict:
+    """Environment for running Termux's rish from Debian: keep os.environ and default RISH_APPLICATION_ID."""
+    env = dict(os.environ)
+    env.setdefault("RISH_APPLICATION_ID", "com.termux")
+    return env
+
+
+def _strip_harmless_rish(text: str) -> str:
+    """Drop rish's harmless 'getprop: inaccessible or not found' lines inside Debian proot before classifying errors."""
+    lines = []
+    for line in (text or "").splitlines():
+        low = line.lower()
+        if "getprop:" in low and ("not found" in low or "inaccessible" in low):
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _classify_rish_output(text: str, returncode: Optional[int]) -> tuple[str, str]:
+    """Classify `rish -c id` output into (state, why) using closed tokens (never raw text)."""
+    if "uid=2000" in text or "uid=0(" in text:
+        return "ok", "ok"
+    cleaned = _strip_harmless_rish(text)
+    low = cleaned.lower()
+    if "writable" in low:
+        return "error", "dex_writable"
+    if any(tok in low for tok in (
+        "securityexception", "classnotfoundexception", "noclassdeffounderror",
+        "unsatisfiedlinkerror", "no such file", "not found", "cannot find",
+    )):
+        return "error", "exec_error"
+    if "request timeout" in low:
+        return "blocked", "request_timeout"
+    if "permission denied" in low or "permission" in low:
+        return "denied", "permission"
+    if returncode in (126, 127):
+        return "error", "exec_error"
+    if not cleaned.strip():
+        return "off", "empty"
+    return "off", "not_running"
+
+
+def _probe_rish_candidate(path: Path, env: dict) -> tuple[str, Optional[int], str]:
+    """Run `rish -c id` against one candidate (with one retry on 'Request timeout'). Returns (state, rc, why)."""
+    import subprocess
+
+    try:
+        # A first call makes Shizuku ask whether Termux may use it; rish waits for the answer. A Shizuku app frozen
+        # in the background can miss the first request ("Request timeout"): one retry.
+        text = ""
+        rc: Optional[int] = None
+        for _ in range(2):
+            r = subprocess.run(
+                [str(path), "-c", "id"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                env=env,
+            )
+            rc = r.returncode
+            text = (r.stdout or "") + (r.stderr or "")
+            if "request timeout" not in text.lower():
+                break
+        state, why = _classify_rish_output(text, rc)
+        return state, rc, why
+    except subprocess.TimeoutExpired:
+        return "denied", None, "timeout"  # still waiting on Shizuku's prompt
+    except OSError:
+        return "error", None, "exec_error"
+    except Exception:
+        return "error", None, "exec_error"
+
+
+def _record_shizuku_diag(result: str, rc: Optional[int], src: str, why: str) -> None:
+    """Record a privacy-safe diagnostic event when Shizuku is not working (closed enum fields only)."""
+    try:
+        _diag_mod().event("shizuku", "check", result=result, rc=rc, src=src, why=why)
+    except Exception:
+        pass
 
 
 def phone_access_now() -> dict:
     """files: /sdcard is readable here (only a Hermes started after Termux got the permission sees it).
     termux_api: a termux-* command answers (needs the Termux:API app). shizuku: ok | off (not running) |
     denied (Termux not allowed in Shizuku) | blocked (the Shizuku app doesn't answer: missing or battery-restricted) |
-    missing (no rish: the installer didn't set it up)."""
+    error (rish failed to run or load its dex) | missing (no rish: neither ~/bin/rish nor $PREFIX/bin/rish exists)."""
+    global _preferred_rish
     import shutil
     import subprocess
 
@@ -1663,22 +1783,29 @@ def phone_access_now() -> dict:
             if api:
                 break
     shizuku = "missing"
-    if _RISH.exists():
-        try:
-            # A first call makes Shizuku ask whether Termux may use it; rish waits for the answer. A Shizuku app frozen
-            # in the background can miss the first request ("Request timeout"): one retry.
-            text = ""
-            for _ in range(2):
-                r = subprocess.run([str(_RISH), "-c", "id"], capture_output=True, text=True, timeout=20)
-                text = r.stdout + r.stderr
-                if "Request timeout" not in text:
-                    break
-            shizuku = ("ok" if "uid=2000" in text else "denied" if "Permission denied" in text
-                       else "blocked" if "Request timeout" in text else "off")
-        except subprocess.TimeoutExpired:
-            shizuku = "denied"  # still waiting on Shizuku's prompt
-        except Exception:
-            shizuku = "off"
+    diag_rc: Optional[int] = None
+    diag_src = "none"
+    diag_why = "missing"
+    candidates = _rish_candidates()
+    if candidates:
+        env = _rish_env()
+        best: Optional[tuple[str, Optional[int], str, str]] = None
+        for src, path in candidates:
+            state, rc, why = _probe_rish_candidate(path, env)
+            if state == "ok":
+                _preferred_rish = path
+                shizuku = "ok"
+                best = None
+                break
+            if best is None or _SHIZUKU_RANK.get(state, 0) > _SHIZUKU_RANK.get(best[0], 0):
+                best = (state, rc, src, why)
+        if best is not None:
+            _preferred_rish = None
+            shizuku, diag_rc, diag_src, diag_why = best
+    else:
+        _preferred_rish = None
+    if shizuku != "ok":
+        _record_shizuku_diag(shizuku, diag_rc, diag_src, diag_why)
     return {"files": files, "termux_api": api, "shizuku": shizuku}
 
 
