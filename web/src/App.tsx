@@ -368,15 +368,15 @@ function StatusBar() {
   )
 }
 
-const SUGGESTIONS = [
-  "What's on my calendar today?",
-  'Summarise my unread email',
-  'Quiz me on Knowledge-based AI',
-  'What files are in my Downloads?'
-]
+const SUGGESTION_KEYS = [
+  'empty.suggestion.calendar',
+  'empty.suggestion.email',
+  'empty.suggestion.quiz',
+  'empty.suggestion.downloads'
+] as const
 
 /** Up to four: what you asked lately, then a couple of your skills, then the defaults. */
-function suggestions(skills: CommandEntry[] | null): { text: string; label: string }[] {
+function suggestions(skills: CommandEntry[] | null, defaults: string[]): { text: string; label: string }[] {
   const out: { text: string; label: string }[] = []
   const seen = new Set<string>()
   const add = (text: string, label = text) => {
@@ -387,15 +387,15 @@ function suggestions(skills: CommandEntry[] | null): { text: string; label: stri
   }
   for (const p of recentPrompts().slice(0, 3)) add(p, p.length > 70 ? p.slice(0, 68) + '…' : p)
   for (const c of (skills ?? []).filter(c => c.kind === 'skill').slice(0, 2)) add(`/${bare(c.name)} `, `/${bare(c.name)} · ${c.desc || 'skill'}`.slice(0, 70))
-  for (const s of SUGGESTIONS) add(s)
+  for (const s of defaults) add(s)
   return out
 }
 
 function Empty({ onPick }: { onPick: (t: string) => void }) {
-  const { t } = useLang()
+  const { locale, t } = useLang()
   const profile = useStore(s => s.profile)
   const catalog = useCommandCatalog()
-  const picks = useMemo(() => suggestions(catalog), [catalog, profile])
+  const picks = useMemo(() => suggestions(catalog, SUGGESTION_KEYS.map(k => t(k))), [catalog, profile, locale, t])
   // The bot can't think yet: a notice under the mark (which keeps its place: `.has-notice` adds the notice's height above
   // as well, so the centred column doesn't move), with the way to Add a provider. Asked once per bot (model-ready.ts).
   const noModel = useModelReady() === false
