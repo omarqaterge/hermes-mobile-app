@@ -22,6 +22,7 @@ import { Row, Section, SelectRow } from './ui'
 import { modelsChanged } from '../modelcache'
 import { clearProviderUsageCache, findProviderUsage, type ProviderUsageEntry } from '../provider-usage'
 import { InlineProviderUsage, ProviderUsageCard, useProviderUsage } from './ProviderUsage'
+import { t as tr, useLang } from '../i18n'
 
 const loadCatalog = async (profile: string) => {
   const p = qs({ profile })
@@ -39,6 +40,7 @@ const OWN: Preset = { name: '', base_url: '', needs_key: false }
 
 /** Every provider for one profile. `onChange` after anything was connected or removed; `onPicked` after a model was picked. */
 export function ProviderList({ profile, onChange, onPicked }: { profile: string; onChange?: () => void; onPicked?: () => void }) {
+  const { t } = useLang()
   const { data, error, loading, reload } = useLoader(() => loadCatalog(profile), [profile])
   const [q, setQ] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
@@ -61,9 +63,9 @@ export function ProviderList({ profile, onChange, onPicked }: { profile: string;
       void loadCatalog(profile)
         .then(list => {
           if (list.find(x => x.id === 'anthropic')?.connected) {
-            toast('Signed in to Claude')
+            toast(tr('providers.claudeSignedIn'))
             afterSignIn()
-          } else toast('Claude is not signed in. If Termux showed an error, try again.', 'error', 6000)
+          } else toast(tr('providers.claudeNotSignedIn'), 'error', 6000)
         })
         .catch(() => {})
         .finally(changed)
@@ -119,26 +121,26 @@ export function ProviderList({ profile, onChange, onPicked }: { profile: string;
     <div className="providers">
       <label className="set-search">
         <span aria-hidden="true">🔍</span>
-        <input placeholder="Search providers (e.g. deepseek, groq)" value={q} onChange={e => setQ(e.target.value)} />
+        <input placeholder={t('providers.searchPlaceholder')} value={q} onChange={e => setQ(e.target.value)} />
       </label>
-      <Status loading={loading} error={error} empty={!loading && !error && !shown.length} emptyText="No provider matches. Try your own server below." onRetry={reload} />
+      <Status loading={loading} error={error} empty={!loading && !error && !shown.length} emptyText={t('providers.empty')} onRetry={reload} />
       {connected.length > 0 && (
         <>
           {hasAnyQuota && (
             <div className="usage-list-bar">
-              <button className="usage-refresh-btn" aria-label="Refresh quota" onClick={usage.refresh} disabled={usage.refreshing}>
-                {usage.refreshing ? 'Refreshing...' : 'Refresh quota'}
+              <button className="usage-refresh-btn" aria-label={t('usage.refreshAria')} onClick={usage.refresh} disabled={usage.refreshing}>
+                {usage.refreshing ? t('common.refreshing') : t('providers.refreshQuota')}
               </button>
             </div>
           )}
-          <Section title={`Connected · ${connected.length}`}>{connected.map(row)}</Section>
+          <Section title={t('providers.connectedCount', { count: connected.length })}>{connected.map(row)}</Section>
         </>
       )}
-      {popular.length > 0 && <Section title="Popular">{popular.map(row)}</Section>}
-      {rest.length > 0 && <Section title={q.trim() ? 'More' : `All providers · ${rest.length}`}>{rest.map(row)}</Section>}
+      {popular.length > 0 && <Section title={t('providers.popular')}>{popular.map(row)}</Section>}
+      {rest.length > 0 && <Section title={q.trim() ? t('providers.more') : t('providers.allCount', { count: rest.length })}>{rest.map(row)}</Section>}
       {data && (
-        <Section title="Your own server" footer="Any OpenAI-compatible API: vLLM, llama.cpp, LocalAI, a company gateway…">
-          <Row icon="＋" tone="gold" title="Add an OpenAI-compatible endpoint" sub="Its address, and a key if it needs one" chevron onClick={() => setCustom(OWN)} />
+        <Section title={t('providers.ownServer')} footer={t('providers.ownServerFooter')}>
+          <Row icon="＋" tone="gold" title={t('providers.addEndpoint')} sub={t('providers.addEndpointSub')} chevron onClick={() => setCustom(OWN)} />
         </Section>
       )}
       {open && (

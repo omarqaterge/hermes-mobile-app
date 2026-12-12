@@ -7,6 +7,7 @@ import {
   applyLang,
   isRtl,
   isValidLang,
+  langNativeName,
   resolveLang,
   savedLang,
   setLang,
@@ -115,6 +116,10 @@ describe('i18n', () => {
 
   it('validates language choices and defaults to system when unset or invalid', () => {
     expect(LANG_OPTIONS.map(o => o.value)).toEqual(['system', 'en', 'ar', 'es', 'fr', 'de', 'zh'])
+    const zhOpt = LANG_OPTIONS.find(o => o.value === 'zh')
+    expect(zhOpt?.nativeLabel).toBe('简体中文')
+    expect(zhOpt?.englishLabel).toBe('Chinese (Simplified)')
+    expect(langNativeName('zh')).toBe('简体中文')
     expect(isValidLang('system')).toBe(true)
     expect(isValidLang('ar')).toBe(true)
     expect(isValidLang('xx')).toBe(false)
@@ -122,6 +127,26 @@ describe('i18n', () => {
     expect(savedLang()).toBe('system')
     localStorage.setItem(LANG_KEY, 'not-a-lang')
     expect(savedLang()).toBe('system')
+  })
+
+  it('translates onboarding strings cleanly across locales while keeping English exact', () => {
+    applyLang('en')
+    expect(t('setup.flow.title')).toBe('Set up Hermux')
+    expect(t('setup.apps.title')).toBe('Get the helper apps')
+    expect(t('setup.stepOf', { n: 1, total: 4 })).toBe('Step 1 of 4')
+    expect(t('welcome.title')).toBe('Connect Hermux to a model')
+
+    applyLang('zh')
+    expect(t('setup.flow.title')).toBe('设置 Hermux')
+    expect(t('setup.apps.title')).toBe('安装辅助应用')
+    expect(t('setup.stepOf', { n: 1, total: 4 })).toBe('第 1 步，共 4 步')
+    expect(t('welcome.title')).toBe('将 Hermux 连接到模型')
+
+    applyLang('ar')
+    expect(t('setup.flow.title')).toBe('إعداد Hermux')
+    expect(t('setup.apps.title')).toBe('تثبيت التطبيقات المساعدة')
+    expect(t('setup.stepOf', { n: 1, total: 4 })).toBe('الخطوة 1 من 4')
+    expect(t('welcome.title')).toBe('ربط Hermux بنموذج')
   })
 
   it('updates document dir/lang, persists hm.lang, translates strings, and triggers settings mirror dirty hook', () => {

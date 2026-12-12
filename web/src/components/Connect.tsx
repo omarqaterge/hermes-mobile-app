@@ -14,6 +14,7 @@ import { Sheet } from './Screens'
 import { ModelPicker, setProfileModel } from './Settings'
 import { ProviderList } from './Providers'
 import { Spinner } from './Spinner'
+import { t as tr, useLang } from '../i18n'
 
 interface OAuthStatus {
   logged_in?: boolean
@@ -54,6 +55,7 @@ export const cliFor = (p: OAuthProvider, profile: string) => (profile && profile
 
 /** Device-code login: show the code, open the provider's page, wait until Hermes says it's approved. */
 export function DeviceLoginSheet({ provider, profile, onClose, onDone }: { provider: OAuthProvider; profile: string; onClose: () => void; onDone: () => void }) {
+  const { t } = useLang()
   const [start, setStart] = useState<DeviceStart | null>(null)
   const [err, setErr] = useState('')
   const done = useRef(false)
@@ -73,16 +75,16 @@ export function DeviceLoginSheet({ provider, profile, onClose, onDone }: { provi
         const every = Math.max(2, s.poll_interval || 3) * 1000
         const tick = () => {
           if (!alive) return
-          if (Date.now() > until) return setErr('The code expired. Close this and try again.')
+          if (Date.now() > until) return setErr(tr('deviceLogin.expired'))
           api<Poll>('GET', `/api/providers/oauth/${encodeURIComponent(provider.id)}/poll/${encodeURIComponent(sid)}?${qs({ profile })}`, undefined, { profile: false })
             .then(p => {
               if (!alive) return
               if (p.status === 'approved') {
                 done.current = true
-                toast(`Signed in to ${name}`)
+                toast(tr('deviceLogin.signedIn', { name }))
                 onDone()
               } else if (p.status === 'pending') timer = window.setTimeout(tick, every)
-              else setErr(p.error_message || (p.status === 'denied' ? 'The sign-in was declined.' : 'The sign-in didn’t finish. Try again.'))
+              else setErr(p.error_message || (p.status === 'denied' ? tr('deviceLogin.declined') : tr('deviceLogin.unfinished')))
             })
             .catch(e => alive && setErr(errText(e)))
         }
@@ -99,24 +101,24 @@ export function DeviceLoginSheet({ provider, profile, onClose, onDone }: { provi
   }, [provider.id, profile])
 
   return (
-    <Sheet title={`Sign in to ${name}`} onClose={onClose}>
+    <Sheet title={t('deviceLogin.title', { name })} onClose={onClose}>
       <div className="sheet-scroll">
         {err && <div className="notice notice-error">{err}</div>}
-        {!start && !err && <div className="dim pad">Asking {name} for a sign-in code…</div>}
+        {!start && !err && <div className="dim pad">{t('deviceLogin.asking', { name })}</div>}
         {start && !err && (
           <div className="device-login">
-            <div className="dim small">1. Copy this code</div>
+            <div className="dim small">{t('deviceLogin.step1')}</div>
             <button
               className="device-code mono"
               onClick={() => {
                 haptic()
                 void copyText(start.user_code)
-                toast('Code copied')
+                toast(t('deviceLogin.codeCopied'))
               }}
             >
               {start.user_code}
             </button>
-            <div className="dim small">2. Open the sign-in page, sign in and enter the code</div>
+            <div className="dim small">{t('deviceLogin.step2')}</div>
             <button
               className="btn primary block"
               onClick={() => {
@@ -125,10 +127,10 @@ export function DeviceLoginSheet({ provider, profile, onClose, onDone }: { provi
                 openExternal(start.verification_url)
               }}
             >
-              Copy code and open {hostOf(start.verification_url)}
+              {t('deviceLogin.copyAndOpen', { host: hostOf(start.verification_url, t('deviceLogin.thePage')) })}
             </button>
             <div className="device-wait dim small">
-              <Spinner small /> 3. Come back here: this closes by itself once you’re signed in
+              <Spinner small /> {t('deviceLogin.step3')}
             </div>
           </div>
         )}
@@ -137,11 +139,11 @@ export function DeviceLoginSheet({ provider, profile, onClose, onDone }: { provi
   )
 }
 
-const hostOf = (u: string) => {
+const hostOf = (u: string, fallback: string) => {
   try {
     return new URL(u).host
   } catch {
-    return 'the page'
+    return fallback
   }
 }
 
@@ -166,6 +168,7 @@ export const markWelcomeDone = () => {
 /** The "model" step of the first-run SetupFlow (Setup.tsx): sign in or paste a key, then pick the model.
  *  `onChange` runs when a provider was connected, `onFinish` when the user picked a model, kept the current one or skipped. */
 export function WelcomeBody({ onChange, onFinish }: { onChange?: () => void; onFinish: () => void }) {
+  const { t } = useLang()
   const profile = useStore(s => s.profile)
   const [ready, setReady] = useState(false)
   const [picking, setPicking] = useState(false)
@@ -183,27 +186,27 @@ export function WelcomeBody({ onChange, onFinish }: { onChange?: () => void; onF
   return (
     <>
       <div className="welcome-hero">
-        <div className="welcome-title">Connect Hermux to a model</div>
-        <div className="dim">Hermux runs on this phone, but it thinks with a model in the cloud. Pick a provider: sign in with a subscription you already pay for, or paste an API key.</div>
+        <div className="welcome-title">{t('welcome.title')}</div>
+        <div className="dim">{t('welcome.desc')}</div>
       </div>
       <ProviderList profile={profile} onChange={recheck} onPicked={finish} />
       <div className="welcome-actions">
         <button className="btn primary block" disabled={!ready} onClick={() => setPicking(true)}>
-          {ready ? 'Pick a model' : 'Connect a provider first'}
+          {ready ? t('welcome.pickModel') : t('welcome.connectFirst')}
         </button>
         <button className="btn block" onClick={finish}>
-          {ready ? 'Keep the current model' : 'Skip for now'}
+          {ready ? t('welcome.keepModel') : t('welcome.skip')}
         </button>
       </div>
       {picking && (
         <ModelPicker
           profile={profile}
-          target="new chats"
+          target={t('welcome.newChats')}
           refresh
           onClose={() => setPicking(false)}
           onPick={async (provider, model, effort) => {
             await setProfileModel(profile, provider, model, effort)
-            toast(`New chats use ${model}`)
+            toast(t('welcome.newChatsUse', { model }))
             finish()
           }}
         />
