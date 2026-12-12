@@ -120,6 +120,12 @@ module.exports = async t => {
     await mp.addInitScript(() => localStorage.setItem('hm.lastSession', JSON.stringify({ id: 's-scrub', profile: 'default' })))
     await mp.goto(WEB + '/')
     await mp.getByText('answer 30', { exact: true }).waitFor({ timeout: 8000 })
+    // s-scrub has 30 turns (60 messages); load its earlier page first so in-chat search spans all 30 turns.
+    await mp.locator('.chat').evaluate(el => (el.scrollTop = 0))
+    const earlierBtn = mp.getByRole('button', { name: 'Load earlier messages' })
+    await earlierBtn.waitFor({ timeout: 5000 })
+    await earlierBtn.click()
+    await mp.getByText('question 1', { exact: true }).waitFor({ timeout: 5000 })
     const header = mp.getByRole('banner')
     const menu = async () => {
       await header.getByRole('button', { name: 'Chat options' }).click()

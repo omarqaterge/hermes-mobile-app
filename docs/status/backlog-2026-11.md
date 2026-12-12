@@ -78,7 +78,7 @@
 - [x] **Survive APK reinstall without in-app uninstall:** mirror safe non-secret app UI settings (theme, text size, glass, motion, model bar, voice, favourites, custom models, live mode, profile) into `~/.hermes/mobile/app-settings.json` (`GET`/`PUT /app-settings`) with debounced zero-polling sync and automatic restore on first connect after a fresh APK reinstall, strictly excluding `hm.yolo.v1` and security/approval keys.
 - [x] **App language setting & translations:** lightweight zero-dependency i18n framework (`web/src/i18n.ts`, `web/src/locales/{en,ar,es,fr,de,zh}.ts`), Settings → Appearance → Language picker (with Settings search indexing and `hm.lang` reinstall/backup sync), instant live switching, and Arabic RTL polish across `styles.css`, `panel.css`, `menu.css`, `glass.css`, and `motion.css`.
 - [x] **Hermes & Hermes Desktop parity audit:** code-verified item-by-item comparison of settings, Gateway RPCs, slash commands, and Dashboard REST APIs against official Hermes and Hermes Desktop ([docs/status/hermes-parity-audit.md](hermes-parity-audit.md)).
-- [ ] **Load earlier messages from Hermes** *(skipped earlier; revisit if desired)*: fetch chat history in pages (e.g. 50 on open + 50 per "Load earlier" tap) instead of downloading the whole transcript on open.
+- [x] **Load earlier messages from Hermes:** fetch chat history in pages (50 latest messages on open via `session.resume({ omit_messages: true })` + `GET /api/sessions/{id}/messages?limit=50&order=latest` + 50 per "Load earlier messages" tap via `before_cursor`, with graceful fallback to full `session.resume` messages on older Hermes builds, anchored scroll position, bounded message-search jump paging, and translations in all 6 languages).
 
 ---
 

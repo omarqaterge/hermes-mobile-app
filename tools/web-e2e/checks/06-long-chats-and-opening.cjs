@@ -22,6 +22,8 @@ module.exports = async t => {
   check(Math.abs(topAfter - topBefore) < 4, `the message that was first stays where it was (${Math.round(topBefore)} → ${Math.round(topAfter)})`)
   for (let k = 0; k < 10 && (await page.locator('.msg.user', { hasText: 'question 0' }).count()) === 0; k++) {
     await page.locator('.chat').evaluate(el => (el.scrollTop = 0))
+    const loadBtn = page.locator('.chat-earlier button')
+    if (await loadBtn.count()) await loadBtn.click()
     await sleep(400)
   }
   check((await page.locator('.msg.user .bubble').filter({ hasText: /^question 0$/ }).count()) === 1, `scrolling to the very top reaches the first turn (${firstSeen.slice(0, 20)}…)`)
@@ -143,10 +145,10 @@ module.exports = async t => {
     if (await rail.count()) {
       const rb = await rail.boundingBox()
       await wp.mouse.click(rb.x + rb.width / 2, rb.y + 2)
-      const first = wp.locator('.msg.user').filter({ has: wp.locator('.bubble', { hasText: /^task \d$/ }) }).first()
+      const first = wp.locator('.msg.user').filter({ has: wp.locator('.bubble', { hasText: /^task 5[12]$/ }) }).first()
       const cb = await wp.locator('.chat').boundingBox()
       // Wait for the jump to land (earlier turns are drawn first), then measure.
-      await wp.waitForFunction(top => [...document.querySelectorAll('.msg.user .bubble')].some(b => /^task \d$/.test(b.textContent.trim()) && Math.abs(b.getBoundingClientRect().top - top) < 160), cb.y, { timeout: 4000 }).catch(() => {})
+      await wp.waitForFunction(top => [...document.querySelectorAll('.msg.user .bubble')].some(b => /^task 5[12]$/.test(b.textContent.trim()) && Math.abs(b.getBoundingClientRect().top - top) < 160), cb.y, { timeout: 4000 }).catch(() => {})
       const qb = await first.boundingBox().catch(() => null)
       check(!!qb && qb.y >= cb.y - 2 && qb.y <= cb.y + 140, `turn fold: the scrubber lands on an early message (${qb && Math.round(qb.y - cb.y)} px below the top)`)
     } else check(false, 'turn fold: the scrubber shows on a long chat of work')
