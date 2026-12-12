@@ -34,6 +34,7 @@ export type ChatItem =
       warning?: string
       /** Turn stats shown beside the actions, e.g. "~41 tok/s · ctx 2%". */
       meta?: string
+      rowId?: number
       /** ms */
       at?: number
     }
@@ -50,7 +51,7 @@ export type ChatItem =
       inlineDiff?: string | null
       risk?: string
     }
-  | { kind: 'notice'; id: string; text: string; level: 'info' | 'warn' | 'error' }
+  | { kind: 'notice'; id: string; text: string; level: 'info' | 'warn' | 'error'; rowId?: number }
   | {
       kind: 'subagent'
       id: string
@@ -105,6 +106,14 @@ export interface ActiveSession {
   goal: GoalSnapshot | null
   /** Auto access (the composer's Auto button): with info.yolo, the plugin still blocks Hermes's dangerous-command list. */
   autoAccess?: boolean
+  /** True when Hermes holds older pages before `items` (GET /api/sessions/{id}/messages pagination). */
+  historyHasMore?: boolean
+  /** Next reverse `offset` for fetching the previous `order=latest` page from Hermes, or null when exhausted. */
+  historyOffset?: number | null
+  /** True while `loadEarlierMessages()` is fetching an older page from Hermes. */
+  loadingEarlier?: boolean
+  /** Inline error text shown beside the "Load earlier messages" button if the last fetch failed. */
+  earlierError?: string | null
 }
 
 export interface Ctx {
@@ -348,7 +357,7 @@ export function hydrate(messages: TranscriptMessage[]): ChatItem[] {
     } else if (m.role === 'assistant') {
       const reasoning = (typeof m.reasoning === 'string' && m.reasoning) || ''
       if (text.trim() || reasoning.trim())
-        out.push({ kind: 'assistant', id: newId('a'), text, reasoning, streaming: false, at })
+        out.push({ kind: 'assistant', id: newId('a'), text, reasoning, streaming: false, rowId: typeof m.row_id === 'number' ? m.row_id : undefined, at })
     } else if (m.role === 'tool') {
       out.push({
         kind: 'tool',
@@ -361,7 +370,7 @@ export function hydrate(messages: TranscriptMessage[]): ChatItem[] {
         inlineDiff: storedInlineDiff(m.display_metadata)
       })
     } else if (m.role === 'system' && text.trim()) {
-      out.push({ kind: 'notice', id: newId('n'), text, level: 'info' })
+      out.push({ kind: 'notice', id: newId('n'), text, level: 'info', rowId: typeof m.row_id === 'number' ? m.row_id : undefined })
     }
   }
   return out

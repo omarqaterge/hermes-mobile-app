@@ -2,7 +2,8 @@ import { HERMUX_MARK } from './components/hermux-mark'
 import { appVersion, isDevtoolsBuild } from './bridge'
 import { remoteDebugStrip, useRemoteDebug } from './remotedebug'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { afterChatOpens, compressChat, connect, errText, openSessionFromNotification, reconnectNow, switchProfile } from './gateway'
+import { afterChatOpens, compressChat, connect, errText, loadEarlierMessages, openSessionFromNotification, reconnectNow, switchProfile } from './gateway'
+import { MAX_JUMP_PAGES } from './history-paging'
 import { closeScreen, getState, setState, toast, useStore, type ChatItem, type Todo } from './store'
 import { ItemView, ToolRunHead } from './components/ChatItems'
 import { stepMark } from './toolsay'
@@ -29,7 +30,7 @@ import { shownItems, shownKey, shownTitle, viewKind, viewSettled } from './chatv
 import { backTop } from './backstack'
 import { installSwipeToDrawer, openChatCanvas } from './swipe'
 import { installPullToBtw } from './pullbtw'
-import { findHit, findMatches, firstRange, highlightWords } from './jump'
+import { findHit, findMatches, firstRange, hasExactHit, highlightWords } from './jump'
 import { useBackHandler } from './backstack'
 import { recentPrompts } from './recent'
 import { BACK_GRACE_MS, firstUnseen, lastBack, lastVisit, newWhileAway, noteAway, noteBack, onBack } from './visit'
@@ -423,11 +424,15 @@ function FindBar() {
 }
 
 function Chat({ onPick }: { onPick: (t: string) => void }) {
+  const { t } = useLang()
   // While a chat opens, its last-seen items (chatcache.ts) stand in: read-only, no message actions.
   const kind = useStore(viewKind)
   const previewing = kind === 'preview'
   const items = useStore(shownItems)
   const running = useStore(s => s.active?.running ?? false)
+  const historyHasMore = useStore(s => s.active?.historyHasMore ?? false)
+  const loadingEarlier = useStore(s => s.active?.loadingEarlier ?? false)
+  const earlierError = useStore(s => s.active?.earlierError ?? null)
   const sessionKey = useStore(shownKey)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -465,14 +470,37 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const dividerIdx = visitRef.current.idx ?? -1
   // Long chats: only the last WINDOW items are drawn on open (each one parses markdown); scrolling near the top
   // draws the previous WINDOW, keeping what's on screen in place. The start index stays put while new items
-  // arrive, so nothing shifts under the reader.
+  // arrive at the end, and shifts when older pages are prepended from Hermes.
   const count = items?.length ?? 0
   const [win, setWin] = useState({ key: sessionKey, start: Math.max(0, count - WINDOW) })
+  const prevHeadRef = useRef<{ key: string | undefined; firstId: string | undefined; len: number }>({
+    key: sessionKey,
+    firstId: items?.[0]?.id,
+    len: count
+  })
   let start = win.start
   if (win.key !== sessionKey || win.start > count) {
     start = Math.max(0, count - WINDOW)
     setWin({ key: sessionKey, start })
+  } else if (
+    items &&
+    prevHeadRef.current.key === sessionKey &&
+    prevHeadRef.current.firstId &&
+    items.length > prevHeadRef.current.len &&
+    items[0]?.id !== prevHeadRef.current.firstId
+  ) {
+    const delta = items.findIndex(it => it.id === prevHeadRef.current.firstId)
+    if (delta > 0) {
+      if (visitRef.current.idx !== null && visitRef.current.idx >= 0) visitRef.current.idx += delta
+      if (win.start > 0) {
+        start = win.start + delta
+        setWin({ key: sessionKey, start })
+      }
+    }
   }
+  prevHeadRef.current = { key: sessionKey, firstId: items?.[0]?.id, len: count }
+  const hasEarlierRow = start > 0 || (!previewing && historyHasMore)
+  const firstOffset = hasEarlierRow ? 1 : 0
   // Runs of tool calls fold into one line; tapping it opens them (keyed by the run's first item id).
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set())
   const folds = useMemo(() => foldMap(items ?? [], openRuns), [items, openRuns])
@@ -498,7 +526,8 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     return false
   }
   const topSentinel = useRef<HTMLDivElement>(null)
-  const anchor = useRef<{ node: Element; top: number } | null>(null)
+  const anchor = useRef<{ node: Element; top: number; firstId: string | undefined; start: number } | null>(null)
+  const itemsFirstId = items?.[0]?.id
   useEffect(() => {
     const el = scroller.current
     const s = topSentinel.current
@@ -507,19 +536,43 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       es => {
         const first = s.nextElementSibling
         if (!es.some(e => e.isIntersecting) || anchor.current || !first) return
-        anchor.current = { node: first, top: first.getBoundingClientRect().top }
+        anchor.current = { node: first, top: first.getBoundingClientRect().top, firstId: itemsFirstId, start }
         setWin(w => ({ ...w, start: Math.max(0, w.start - WINDOW) }))
       },
       { root: el, rootMargin: '800px 0px 0px 0px' }
     )
     io.observe(s)
     return () => io.disconnect()
-  }, [start, sessionKey])
-  // Message search: scroll to the hit (drawing earlier turns first if it is above the window) and flash it.
+  }, [start, sessionKey, itemsFirstId])
+  const loadEarlier = useCallback(async () => {
+    const el = scroller.current
+    const first = el?.children[firstOffset]
+    if (first) {
+      stick.current = false
+      anchor.current = { node: first, top: first.getBoundingClientRect().top, firstId: itemsFirstId, start }
+    }
+    const loaded = await loadEarlierMessages()
+    if (!loaded) anchor.current = null
+  }, [firstOffset, itemsFirstId, start])
+  // Message search: scroll to the hit (fetching earlier pages up to MAX_JUMP_PAGES and drawing earlier turns if above the window) and flash it.
   const jump = useStore(s => s.jump)
+  const jumpPages = useRef<{ jump: typeof jump; count: number }>({ jump: null, count: 0 })
   useEffect(() => {
     const el = scroller.current
-    if (!jump || !items || !el || jump.storedId !== sessionKey) return
+    if (!jump || !items || !el || previewing || jump.storedId !== sessionKey) return
+    if (jumpPages.current.jump !== jump) jumpPages.current = { jump, count: 0 }
+    if (!hasExactHit(items, jump.terms, jump.snippet) && historyHasMore && jumpPages.current.count < MAX_JUMP_PAGES) {
+      if (!loadingEarlier) {
+        jumpPages.current.count++
+        void loadEarlierMessages().then(loaded => {
+          if (!loaded && getState().jump === jump) {
+            jumpPages.current.count = MAX_JUMP_PAGES
+            setState({ jump: { ...jump } })
+          }
+        })
+      }
+      return
+    }
     const idx = findHit(items, jump.terms, jump.snippet)
     if (idx < 0) {
       setState({ jump: null })
@@ -532,7 +585,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     }
     if (unfold(idx)) return // runs again once it is drawn
     setState({ jump: null })
-    const node = el.children[(start > 0 ? 1 : 0) + idx - start]
+    const node = el.children[firstOffset + idx - start]
     if (!node) return
     stick.current = false
     node.scrollIntoView({ block: 'center' })
@@ -540,7 +593,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     const unmark = highlightWords(node, jump.terms)
     setTimeout(() => node.classList.remove('hit-flash'), 2500)
     setTimeout(unmark, 6000)
-  }, [jump, items, sessionKey, start, folds]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [jump, items, sessionKey, start, folds, previewing, historyHasMore, loadingEarlier, firstOffset]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // In-chat search: mark every hit in the drawn messages, centre the current message (drawing earlier turns first if
   // it is above the window) and bring its first hit into view. Scrolls only when the query or the chosen match changes.
@@ -560,7 +613,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       return // runs again once it is drawn
     }
     if (unfold(idx)) return // runs again once it is drawn
-    const node = el.children[(start > 0 ? 1 : 0) + idx - start]
+    const node = el.children[firstOffset + idx - start]
     if (!node) return
     const term = find.q.trim().toLowerCase()
     const unmarkAll = highlightWords(el, [term], 'hm-find')
@@ -578,17 +631,23 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       unmarkAll()
       unmarkCur()
     }
-  }, [find, items, sessionKey, start, folds]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [find, items, sessionKey, start, folds, firstOffset]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => {
     const el = scroller.current
     const a = anchor.current
+    if (!a) return
+    if (start === a.start && itemsFirstId === a.firstId) return
     anchor.current = null
     // Keep the message that was first where it was (the browser's own scroll anchoring may already have).
-    if (el && a && a.node.isConnected) el.scrollTop += a.node.getBoundingClientRect().top - a.top
-  }, [start])
+    if (el && a.node.isConnected) {
+      stick.current = false
+      el.scrollTop += a.node.getBoundingClientRect().top - a.top
+    }
+  }, [start, items, itemsFirstId])
 
   useLayoutEffect(() => {
+    anchor.current = null
     stick.current = true
   }, [sessionKey])
 
@@ -638,6 +697,8 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const findOpen = useStore(s => Boolean(s.find))
   const startRef = useRef(start)
   startRef.current = start
+  const firstOffsetRef = useRef(firstOffset)
+  firstOffsetRef.current = firstOffset
   const topRaf = useRef(0)
   /** Where the screen is between your messages (moves the rail's thumb), and whether the chat is long enough for the rail. */
   const trackTop = () => {
@@ -649,7 +710,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     if (ms.length < SCRUB_MIN) return
     // Each mark's top in the list's content (`.chat` is the children's offsetParent); marks above the drawn window
     // share the top of the list.
-    const first = startRef.current > 0 ? 1 : 0
+    const first = firstOffsetRef.current
     const tops = ms.map(m => {
       const node = m.idx >= startRef.current ? (el.children[first + m.idx - startRef.current] as HTMLElement | undefined) : undefined
       return node ? node.offsetTop : 0
@@ -659,7 +720,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     paintRail(rail.current, pos, ms.length)
     setCurMark(Math.floor(pos + 1e-6))
   }
-  useLayoutEffect(trackTop, [items, start]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(trackTop, [items, start, firstOffset]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => cancelAnimationFrame(topRaf.current), [])
   // Same steps as the search jump: draw earlier turns first if the message is above the window, then scroll and flash.
   useEffect(() => {
@@ -672,13 +733,13 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     }
     if (unfold(scrubTo)) return // runs again once it is drawn
     setScrubTo(null)
-    const node = el.children[(start > 0 ? 1 : 0) + scrubTo - start]
+    const node = el.children[firstOffset + scrubTo - start]
     if (!node) return
     stick.current = false
     el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - 8
     node.classList.add('hit-flash')
     setTimeout(() => node.classList.remove('hit-flash'), 2500)
-  }, [scrubTo, items, sessionKey, start, folds]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scrubTo, items, sessionKey, start, folds, firstOffset]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const opening = useStore(s => s.opening)
   const conn = useStore(s => s.conn)
@@ -719,14 +780,40 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
         const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
         stick.current = near
         setShowJump(!near)
+        if (loadingEarlier && anchor.current?.node.isConnected) {
+          anchor.current.top = anchor.current.node.getBoundingClientRect().top
+        }
         if (!topRaf.current) topRaf.current = requestAnimationFrame(trackTop)
       }}
     >
-      {start > 0 && (
+      {start > 0 ? (
         <div ref={topSentinel} className="chat-earlier dim">
-          <Spinner /> Earlier messages…
+          <Spinner /> {t('chat.earlierMessages')}
         </div>
-      )}
+      ) : !previewing && historyHasMore ? (
+        <div className="chat-earlier chat-earlier-more">
+          <button
+            type="button"
+            className="btn chat-earlier-btn"
+            disabled={loadingEarlier}
+            aria-busy={loadingEarlier || undefined}
+            onClick={() => void loadEarlier()}
+          >
+            {loadingEarlier ? (
+              <>
+                <Spinner small /> {t('chat.loadingEarlier')}
+              </>
+            ) : (
+              t('chat.loadEarlier')
+            )}
+          </button>
+          {earlierError && (
+            <span className="chat-earlier-err" role="alert">
+              {earlierError}
+            </span>
+          )}
+        </div>
+      ) : null}
       {items.slice(start).map((it, i) => {
         // One element per item, also when folded: search and jump find messages by child index.
         const f = folds.get(start + i)

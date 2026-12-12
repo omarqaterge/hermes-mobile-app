@@ -379,6 +379,26 @@ textarea {
   padding: 14px 0;
   font-size: 13px;
 }
+.chat-earlier-more {
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 16px 14px;
+}
+.chat-earlier-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+.chat-earlier-err {
+  color: var(--err);
+  font-size: 12px;
+  text-align: center;
+}
 .chat-pad {
   height: 8px;
   flex: none;
