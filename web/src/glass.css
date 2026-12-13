@@ -15,7 +15,7 @@
 :root {
   --glass-blur: 20px;
   --glass-filter: blur(var(--glass-blur)) saturate(170%) brightness(0.52);
-  --glass-tint: rgba(20, 24, 30, 0.66); /* the floor that keeps text readable over a white picture */
+  --glass-tint: rgba(20, 24, 30, 0.72); /* the floor that keeps #d9a441 and text readable at 4.5:1 over a white picture */
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01));
   --glass-highlight: radial-gradient(120% 90% at 10% -20%, rgba(255, 255, 255, 0.1), transparent 50%);
   --glass-edge: rgba(255, 255, 255, 0.1); /* the border */
@@ -24,7 +24,7 @@
   --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.36);
   --glass-bar-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
   --glass-dim: #b0b7c0; /* dim text on glass */
-  --glass-accent: #e6b553; /* gold text on glass (the gold of a button stays --accent) */
+  --glass-accent: #d9a441; /* matches --accent and the Hermux logo */
   --glass-err: #ff9d93; /* red text on glass */
   --glass-group: rgba(255, 255, 255, 0.05); /* a group inside a glass surface */
   --glass-field: rgba(0, 0, 0, 0.24); /* a text box on glass */
@@ -42,7 +42,7 @@
   --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   --glass-bar-shadow: none;
   --glass-dim: #9ea5af;
-  --glass-accent: #e6b553;
+  --glass-accent: #d9a441;
   --glass-err: #ff9d93;
   --glass-group: rgba(255, 255, 255, 0.04);
   --glass-field: rgba(255, 255, 255, 0.04);

@@ -908,7 +908,7 @@ function AssistantSection() {
 const THEMES: Array<{ id: Theme; label: string; bg: string; bar: string; user: string; dim: string }> = [
   { id: 'default', label: 'Default', bg: '#0e1115', bar: '#1d222a', user: '#d9a441', dim: '#3a414d' },
   { id: 'oled', label: 'OLED black', bg: '#000000', bar: '#15161a', user: '#d9a441', dim: '#2b2d33' },
-  { id: 'light', label: 'Light', bg: '#ffffff', bar: '#ebe9e2', user: '#8c600e', dim: '#d6d3c8' },
+  { id: 'light', label: 'Light', bg: '#ffffff', bar: '#ebe9e2', user: '#b57a10', dim: '#d6d3c8' },
   { id: 'system', label: 'System', bg: 'linear-gradient(135deg,#000000 50%,#ffffff 50%)', bar: '#8a8a8a', user: '#c48f1c', dim: '#777777' }
 ]
 const MOTION_OPTIONS: Array<{ value: MotionLevel; label: string }> = [

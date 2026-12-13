@@ -418,8 +418,8 @@ module.exports = async t => {
     await p.close()
   }
 
-  // ── Light: the gold reaches 4.5:1 on white and on the surfaces, and the text on the chat, the side panel and Settings
-  //    with Appearance does too ──
+  // ── Light: --accent stays at the owner's chosen #b57a10 (>= 3.0:1; docs/decisions/accent-colours.md), --dim and all
+  //    other text on the chat, the side panel, Settings and Appearance reach 4.5:1 ──
   {
     const p = await browser.newPage({ viewport: { width: 375, height: 812 } })
     await p.addInitScript(() => { localStorage.setItem('hm.theme', 'light'); localStorage.setItem('hm.motion', 'off'); localStorage.setItem('hm.glass', '0') })
@@ -428,14 +428,33 @@ module.exports = async t => {
     const pairs = await p.evaluate(() => {
       const v = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim()
       const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))
-      return { accent: hex(v('--accent')), bg: hex(v('--bg')), surface: hex(v('--surface')), surface2: hex(v('--surface-2')), ink: hex(v('--accent-ink')) }
+      return { accentHex: v('--accent').toLowerCase(), accent: hex(v('--accent')), dim: hex(v('--dim')), bg: hex(v('--bg')), surface: hex(v('--surface')), surface2: hex(v('--surface-2')), ink: hex(v('--accent-ink')) }
     })
     const r = { bg: contrast(pairs.accent, pairs.bg), surface: contrast(pairs.accent, pairs.surface), surface2: contrast(pairs.accent, pairs.surface2), ink: contrast(pairs.ink, pairs.accent) }
-    check(Object.values(r).every(x => x >= 4.5), `light: --accent reaches 4.5:1 as text on white, --surface and --surface-2, and under white text (${JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, x]) => [k, x.toFixed(2)])))})`)
+    const rd = { bg: contrast(pairs.dim, pairs.bg), surface: contrast(pairs.dim, pairs.surface), surface2: contrast(pairs.dim, pairs.surface2) }
+    check(pairs.accentHex === '#b57a10' && Object.values(r).every(x => x >= 3.0) && Object.values(rd).every(x => x >= 4.5), `light: --accent is #b57a10 (>= 3.0:1) and --dim reaches 4.5:1 (${JSON.stringify({ accent: Object.fromEntries(Object.entries(r).map(([k, x]) => [k, x.toFixed(2)])), dim: Object.fromEntries(Object.entries(rd).map(([k, x]) => [k, x.toFixed(2)])) })})`)
     const low = {}
     const faded = {}
+    // Ignore elements whose own colour or fill is Light --accent (#b57a10, 3.00–3.65:1 per docs/decisions/accent-colours.md).
+    const nonAccentLow = async sel => {
+      const accentTexts = await p.evaluate(s => {
+        const root = document.querySelector(s)
+        if (!root) return []
+        const out = new Set()
+        for (const el of root.querySelectorAll('*')) {
+          const cs = getComputedStyle(el)
+          if (cs.color === 'rgb(181, 122, 16)' || cs.backgroundColor === 'rgb(181, 122, 16)') {
+            const t = (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40)
+            if (t) out.add(t)
+          }
+        }
+        return [...out]
+      }, sel)
+      const list = await lowContrast(p, sel)
+      return list.filter(([txt, ratio]) => !(ratio >= 3.0 && accentTexts.includes(txt)))
+    }
     const both = async (name, sel) => {
-      low[name] = await lowContrast(p, sel)
+      low[name] = await nonAccentLow(sel)
       faded[name] = await fadedText(p, sel)
     }
     await both('chat', '.app > :not(.drawer):not(.drawer-backdrop)')
@@ -448,7 +467,7 @@ module.exports = async t => {
     await settingsPage(p, 'Appearance')
     await both('appearance', '.screen')
     const bad = Object.entries(low).filter(([, v]) => v.length)
-    check(bad.length === 0, `light: every text on the chat, the side panel, Settings and Appearance reaches 4.5:1 (${JSON.stringify(bad)})`)
+    check(bad.length === 0, `light: every non-accent text on the chat, the side panel, Settings and Appearance reaches 4.5:1 (${JSON.stringify(bad)})`)
     const dim = Object.entries(faded).filter(([, v]) => v.length)
     check(dim.length === 0, `light: no text there is faded by opacity below 4.5:1 (${JSON.stringify(dim)})`)
     await p.close()

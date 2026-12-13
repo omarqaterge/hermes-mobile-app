@@ -32,8 +32,8 @@ scrubber's label. Content never is: messages, cards, the chat list, full screens
 stay as they were (a group inside a sheet gets a faint solid tint, `--glass-group`, never a second blur). The material
 is painted on the surface's `::before` (blur, tint, sheen and a faint highlight from the tokens of 2.6), with a hairline
 edge and a soft shadow; text keeps at least 4.5:1 contrast over a white or a black picture behind it in all three
-themes, which is why dim, gold and red text is a little stronger on glass (`--glass-dim`, `--glass-accent`,
-`--glass-err`). OLED black is darker and quieter (no highlight); Light is a frosted white. Warnings keep their solid
+themes, with stronger glass text tokens (`--glass-dim`, `--glass-accent`, `--glass-err`; Dark and OLED keep
+`--glass-accent` at `#d9a441` to match `--accent` and the logo, `docs/decisions/accent-colours.md`). OLED black is darker and quieter (no highlight); Light is a frosted white. Warnings keep their solid
 colour. At most three surfaces blur at once: the two bars, and while a sheet covers the chat its bars stop blurring
 (`.app:has(> .sheet-backdrop)`); while a finger is on the scrubber (`<html data-scrubbing>`) a toast is solid. A glass
 surface moves but never fades (a fading element cuts its blur off). With Glass effects off (`html[data-glass='off']`)
