@@ -4,13 +4,18 @@
 // (chatsnapshot.ts `chatListChanged`) so its order stays correct. Spec 3.5, 3.13.
 import { deleteSession, errText, setArchived } from './gateway'
 import { updateOrder } from './order'
+import { removeManualId } from './chatorder'
 import { toast } from './store'
 import { confirmDialog } from './dialog'
 import { chatListChanged } from './chatsnapshot'
 
 /** Pins the chat first in Pinned, or unpins it. */
 export function pinChat(profile: string, id: string, on: boolean): void {
-  updateOrder(profile, o => ({ ...o, pinned: on ? [id, ...o.pinned.filter(x => x !== id)] : o.pinned.filter(x => x !== id) }))
+  updateOrder(profile, o => ({
+    ...o,
+    pinned: on ? [id, ...o.pinned.filter(x => x !== id)] : o.pinned.filter(x => x !== id),
+    manual: on ? removeManualId(o.manual, id) : o.manual
+  }))
   toast(on ? 'Pinned' : 'Unpinned')
 }
 
@@ -42,7 +47,7 @@ export async function deleteChat(profile: string, id: string, label: string): Pr
   if (!ok) return false
   return deleteSession(id, profile)
     .then(() => {
-      updateOrder(profile, o => ({ ...o, pinned: o.pinned.filter(x => x !== id), manual: o.manual && o.manual.filter(x => x !== id) }))
+      updateOrder(profile, o => ({ ...o, pinned: o.pinned.filter(x => x !== id), manual: removeManualId(o.manual, id) }))
       chatListChanged()
       toast('Deleted')
       return true

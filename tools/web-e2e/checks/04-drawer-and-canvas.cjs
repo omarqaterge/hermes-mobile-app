@@ -399,20 +399,40 @@ module.exports = async t => {
     check(!calls().some(x => x.path === '/api/plugins/hermes-mobile/sent-counts'), 'chat list: the app no longer asks for sent counts (POST /sent-counts)')
     await cl.close()
 
-    // A custom order (after a drag, here stored before start) keeps its places when a message arrives, and after reopening.
-    const co = await page0({ 'hm.order.v1.default': JSON.stringify({ pinned: [], manual: ['s-3', 's-1', 's-2'], at: Date.now() + 60000 }) })
+    // A legacy flat custom order from earlier versions no longer hides date sections; Pinned stays manual and new
+    // activity still moves chats to the top under Today. Within-section order (#sections) keeps custom order inside
+    // each date section while keeping date headings visible.
+    const co = await page0({ 'hm.order.v1.default': JSON.stringify({ pinned: ['s-1'], manual: ['s-71', 's-69', 's-68'], at: Date.now() + 60000 }) })
     const d = tools(co)
     await d.open()
     const sortBtn = await d.panel.getByRole('button', { name: 'Sort by recent' }).count()
-    const order0 = [await d.y('Chat 3'), await d.y('Chat 1'), await d.y('Chat 2')]
-    check(sortBtn === 1 && order0[0] < order0[1] && order0[1] < order0[2], `custom order: shown as saved, with Sort by recent (${order0})`)
-    await mock({ bump: 's-1', complete: 's-1' })
-    const got = await d.until(async () => /Finished/.test((await d.line('Chat 1')) || ''), 6000)
-    await d.close()
-    await d.open()
-    const order1 = [await d.y('Chat 3'), await d.y('Chat 1'), await d.y('Chat 2')]
-    check(got && order1[0] < order1[1] && order1[1] < order1[2] && (await d.panel.getByRole('heading', { name: 'Today' }).count()) === 0, `custom order: a new message and reopening the panel leave it as it is (${got}, ${order1})`)
+    check(sortBtn === 0 && (await d.panel.getByRole('heading', { name: 'Today' }).count()) === 1 && (await d.panel.getByRole('heading', { name: 'Pinned' }).count()) === 1, 'date sections: legacy flat manual order keeps Pinned, shows date headings, and has no Sort by recent button')
     await co.close()
+
+    const cs = await page0({ 'hm.order.v1.default': JSON.stringify({ pinned: ['s-1'], manual: ['#sections', 's-71', 's-69', 's-68'], at: Date.now() + 60000 }) })
+    const ds = tools(cs)
+    await ds.open()
+    const order0 = [await ds.y('Chat 71'), await ds.y('Chat 69'), await ds.y('Chat 68')]
+    check((await ds.group('Chat 71')) === 'This week' && order0[0] < order0[1] && order0[1] < order0[2], `within-section order: rows stay reordered inside This week with date headings intact (${order0})`)
+    await mock({ bump: 's-68', complete: 's-68' })
+    const got = await ds.until(async () => /Finished/.test((await ds.line('Chat 68')) || ''), 6000)
+    await ds.close()
+    await ds.open()
+    const topToday = Math.min(...(await Promise.all(['Chat 0', 'Running chat', 'Card chat', 'Stale edit chat'].map(ds.y))))
+    check(got && (await ds.group('Chat 68')) === 'Today' && (await ds.y('Chat 68')) < topToday && (await ds.y('Chat 71')) < (await ds.y('Chat 69')), `within-section order: new activity moves Chat 68 to the top of Today while Chat 71 stays above Chat 69 in This week (${got}, ${await ds.group('Chat 68')})`)
+    // Real long-press + drag inside Today: drag Chat 0 above Chat 68 without hiding date headings.
+    await cs.evaluate(() => { document.querySelector('.drawer-list').scrollTop = 0 })
+    const box0 = await ds.title('Chat 0').boundingBox()
+    const box68 = await ds.title('Chat 68').boundingBox()
+    await cs.mouse.move(box0.x + 20, box0.y + box0.height / 2)
+    await cs.mouse.down()
+    await cs.waitForTimeout(550) // fixed wait needed: long-press threshold in SwipeRow is 450 ms
+    await cs.mouse.move(box0.x + 20, box68.y + 4, { steps: 10 })
+    await cs.waitForTimeout(80) // fixed wait needed: let rAF settle drag slot before releasing
+    await cs.mouse.up()
+    const swapped = await ds.until(async () => (await ds.y('Chat 0')) < (await ds.y('Chat 68')), 3000)
+    check(swapped && (await ds.group('Chat 0')) === 'Today' && (await ds.group('Chat 68')) === 'Today', `within-section drag: long-press drag reorders inside Today while keeping date headings (${swapped}, ${await ds.group('Chat 0')})`)
+    await cs.close()
     await mock({ unbump: true, dropChats: ['s-held', 'cron_j1_20261117_090000', 'local-0a1b2c'], prefsOrder: savedPrefs })
   }
 
