@@ -121,9 +121,13 @@ const ONE: View = { z: 1, x: 0, y: 0 }
 export function Lightbox({ src, url, alt, onClose }: { src: string; url: string; alt?: string; onClose: () => void }) {
   const guarded = useGuard()
   const [view, setView] = useState<View>(ONE)
+  const viewRef = useRef<View>(ONE)
+  viewRef.current = view
+  const imgRef = useRef<HTMLImageElement>(null)
   const pts = useRef(new Map<number, { x: number; y: number }>())
   const pinch = useRef<{ d: number; z: number } | null>(null)
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null)
+  const suppressClick = useRef(false)
   const lastTap = useRef(0)
   useBackHandler(onClose)
   const name = alt || localPath(src).split('/').pop() || 'image'
@@ -131,6 +135,19 @@ export function Lightbox({ src, url, alt, onClose }: { src: string; url: string;
   const dist = () => {
     const [a, b] = [...pts.current.values()]
     return Math.hypot(a.x - b.x, a.y - b.y)
+  }
+  const clampView = (v: View): View => {
+    if (v.z <= 1) return ONE
+    const img = imgRef.current
+    if (!img) return v
+    const maxX = Math.max(0, (img.clientWidth * (v.z - 1)) / 2)
+    const maxY = Math.max(0, (img.clientHeight * (v.z - 1)) / 2)
+    return { z: v.z, x: Math.max(-maxX, Math.min(maxX, v.x)), y: Math.max(-maxY, Math.min(maxY, v.y)) }
+  }
+  const applyLive = (next: View) => {
+    const clamped = clampView(next)
+    viewRef.current = clamped
+    if (imgRef.current) imgRef.current.style.transform = `translate(${clamped.x}px, ${clamped.y}px) scale(${clamped.z})`
   }
   return createPortal(
     <div
@@ -145,14 +162,29 @@ export function Lightbox({ src, url, alt, onClose }: { src: string; url: string;
       <div
         className="lightbox-stage"
         onClick={e => {
-          if (e.target === e.currentTarget && view.z === 1) onClose()
+          if (suppressClick.current) {
+            suppressClick.current = false
+            return
+          }
+          if (e.target === e.currentTarget && viewRef.current.z === 1) onClose()
         }}
         onPointerDown={e => {
+          if (e.button !== 0) return
           pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
           if (pts.current.size === 2) {
-            pinch.current = { d: dist(), z: view.z }
+            for (const id of pts.current.keys()) {
+              try {
+                e.currentTarget.setPointerCapture(id)
+              } catch {
+                /* synthetic pointers can't be captured */
+              }
+            }
+            pinch.current = { d: Math.max(1, dist()), z: viewRef.current.z }
             drag.current = null
-          } else drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false }
+            suppressClick.current = true
+          } else {
+            drag.current = { x: e.clientX, y: e.clientY, vx: viewRef.current.x, vy: viewRef.current.y, moved: false }
+          }
         }}
         onPointerMove={e => {
           if (!pts.current.has(e.pointerId)) return
@@ -160,12 +192,20 @@ export function Lightbox({ src, url, alt, onClose }: { src: string; url: string;
           if (pts.current.size === 2 && pinch.current) {
             const p = pinch.current
             const z = Math.min(6, Math.max(1, (p.z * dist()) / p.d))
-            setView(v => (z === 1 ? ONE : { ...v, z }))
+            applyLive(z === 1 ? ONE : { ...viewRef.current, z })
           } else if (drag.current) {
             const d = drag.current
             const dx = e.clientX - d.x, dy = e.clientY - d.y
-            if (Math.abs(dx) + Math.abs(dy) > 8) d.moved = true
-            if (d.moved) setView(v => (v.z > 1 ? { ...v, x: d.vx + dx, y: d.vy + dy } : v))
+            if (!d.moved && Math.abs(dx) + Math.abs(dy) > 8) {
+              d.moved = true
+              suppressClick.current = true
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId)
+              } catch {
+                /* synthetic pointers can't be captured */
+              }
+            }
+            if (d.moved && viewRef.current.z > 1) applyLive({ z: viewRef.current.z, x: d.vx + dx, y: d.vy + dy })
           }
         }}
         onPointerUp={e => {
@@ -174,6 +214,7 @@ export function Lightbox({ src, url, alt, onClose }: { src: string; url: string;
           if (pts.current.size < 2) pinch.current = null
           const tap = drag.current && !drag.current.moved && !wasPinch
           drag.current = null
+          setView(viewRef.current)
           if (!tap || (e.target as Element).tagName !== 'IMG') return
           const now = Date.now()
           if (now - lastTap.current < 300) {
@@ -186,9 +227,11 @@ export function Lightbox({ src, url, alt, onClose }: { src: string; url: string;
           pts.current.delete(e.pointerId)
           pinch.current = null
           drag.current = null
+          setView(viewRef.current)
         }}
       >
         <img
+          ref={imgRef}
           src={url}
           alt={alt || ''}
           draggable={false}

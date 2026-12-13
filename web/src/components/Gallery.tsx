@@ -88,41 +88,43 @@ function Viewer({ itemKey, onClose }: { itemKey: string; onClose: () => void }) 
     void openItemChat(item, canvas)
   }
   return (
-    <Sheet title={item.title} onClose={onClose}>
-      <div className="lib-viewer">
-        {/* No chat buttons (old saved copies, deleted chats): the ⋮ shares the label's row instead of sitting alone. */}
-        <div className={`lib-viewer-bar${item.chat ? '' : ' solo'}`}>
-          <span className="dim small">
-            <Icon n={TYPE_ICON[item.type] ?? 'file'} /> {item.category} · {noChat(item) ? 'saved copy' : `from ${chatLabel(item)}`} · {ago(item.updated * 1000)}
-          </span>
-          {canOpen && (
-            <button className="btn primary" onClick={go(true)}>
-              Open canvas
+    <>
+      <Sheet title={item.title} onClose={onClose}>
+        <div className="lib-viewer">
+          {/* No chat buttons (old saved copies, deleted chats): the ⋮ shares the label's row instead of sitting alone. */}
+          <div className={`lib-viewer-bar${item.chat ? '' : ' solo'}`}>
+            <span className="dim small">
+              <Icon n={TYPE_ICON[item.type] ?? 'file'} /> {item.category} · {noChat(item) ? 'saved copy' : `from ${chatLabel(item)}`} · {ago(item.updated * 1000)}
+            </span>
+            {canOpen && (
+              <button className="btn primary" onClick={go(true)}>
+                Open canvas
+              </button>
+            )}
+            {item.chat && (
+              <button className="btn" onClick={go(false)}>
+                Go to chat
+              </button>
+            )}
+            <button className="icon-btn" aria-label="Item options" onClick={() => setMenu('item')}>
+              <Icon n="dots" />
             </button>
-          )}
-          {item.chat && (
-            <button className="btn" onClick={go(false)}>
-              Go to chat
-            </button>
-          )}
-          <button className="icon-btn" aria-label="Item options" onClick={() => setMenu('item')}>
-            <Icon n="dots" />
-          </button>
+          </div>
+          <div className="lib-viewer-body">
+            {error ? (
+              <div className="notice notice-error"><Linked text={error} /></div>
+            ) : text == null ? (
+              <div className="pad" aria-busy="true">
+                <Spinner />
+              </div>
+            ) : (
+              <DocView type={item.type} lang={item.lang} title={item.title} text={text} network={false} from={item.session || null} />
+            )}
+          </div>
         </div>
-        <div className="lib-viewer-body">
-          {error ? (
-            <div className="notice notice-error"><Linked text={error} /></div>
-          ) : text == null ? (
-            <div className="pad" aria-busy="true">
-              <Spinner />
-            </div>
-          ) : (
-            <DocView type={item.type} lang={item.lang} title={item.title} text={text} network={false} from={item.session || null} />
-          )}
-        </div>
-      </div>
+      </Sheet>
       {menu === 'item' && <ItemMenu item={item} text={text} onClose={() => setMenu(null)} onGone={onClose} />}
-    </Sheet>
+    </>
   )
 }
 

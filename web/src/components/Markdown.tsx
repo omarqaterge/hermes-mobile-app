@@ -141,12 +141,25 @@ function Mermaid({ code }: { code: string }) {
 /** Full-screen diagram: pinch or use +/− to zoom, drag to pan, copy the source. */
 function DiagramViewer({ svg, source, onClose }: { svg: string; source: string; onClose: () => void }) {
   const [zoom, setZoom] = useState(1)
+  const innerRef = useRef<HTMLDivElement>(null)
   const pts = useRef(new Map<number, { x: number; y: number }>())
-  const base = useRef<{ d: number; z: number } | null>(null)
+  const base = useRef<{ d: number; z: number; live: number } | null>(null)
   useBackHandler(onClose)
   const dist = () => {
     const [a, b] = [...pts.current.values()]
     return Math.hypot(a.x - b.x, a.y - b.y)
+  }
+  const endPinch = (id: number) => {
+    pts.current.delete(id)
+    if (pts.current.size < 2 && base.current) {
+      const next = base.current.live
+      base.current = null
+      if (innerRef.current) {
+        innerRef.current.style.transform = ''
+        innerRef.current.style.transformOrigin = ''
+      }
+      setZoom(next)
+    }
   }
   return (
     <div className="diagram-view" onClick={onClose}>
@@ -162,21 +175,35 @@ function DiagramViewer({ svg, source, onClose }: { svg: string; source: string; 
         className="diagram-scroll"
         onClick={e => e.stopPropagation()}
         onPointerDown={e => {
+          if (e.button !== 0) return
           pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-          if (pts.current.size === 2) base.current = { d: dist(), z: zoom }
+          if (pts.current.size === 2) {
+            for (const id of pts.current.keys()) {
+              try {
+                e.currentTarget.setPointerCapture(id)
+              } catch {
+                /* synthetic pointers can't be captured */
+              }
+            }
+            base.current = { d: Math.max(1, dist()), z: zoom, live: zoom }
+          }
         }}
         onPointerMove={e => {
           if (!pts.current.has(e.pointerId)) return
           pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-          if (pts.current.size === 2 && base.current) setZoom(Math.min(6, Math.max(0.5, (base.current.z * dist()) / base.current.d)))
+          if (pts.current.size === 2 && base.current) {
+            const next = Math.min(6, Math.max(0.5, (base.current.z * dist()) / base.current.d))
+            base.current.live = next
+            if (innerRef.current) {
+              innerRef.current.style.transformOrigin = '0 0'
+              innerRef.current.style.transform = `scale(${next / base.current.z})`
+            }
+          }
         }}
-        onPointerUp={e => {
-          pts.current.delete(e.pointerId)
-          base.current = null
-        }}
-        onPointerCancel={e => pts.current.delete(e.pointerId)}
+        onPointerUp={e => endPinch(e.pointerId)}
+        onPointerCancel={e => endPinch(e.pointerId)}
       >
-        <div className="diagram-inner" style={{ width: `${zoom * 100}%` }} dangerouslySetInnerHTML={{ __html: svg }} />
+        <div ref={innerRef} className="diagram-inner" style={{ width: `${zoom * 100}%` }} dangerouslySetInnerHTML={{ __html: svg }} />
       </div>
     </div>
   )

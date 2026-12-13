@@ -9,6 +9,7 @@ import { Markdown } from './Markdown'
 import { useTainted } from '../phone-data-taint'
 import { Spinner } from './Spinner'
 import { Icon } from './icons'
+import { motionLevel } from '../motion'
 import { useStore } from '../store'
 
 /** /btw: small side chats about the open chat, as a bottom sheet over it, one tab each. */
@@ -29,6 +30,16 @@ function Inner({ msgs, tabs, at }: { msgs: ReturnType<typeof useBtw>['msgs']; ta
   const [text, setText] = useState('')
   const tainted = useTainted()
   const end = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  // Wait for the sheet's arrival spring before focusing, so the Android keyboard doesn't jump the sheet mid-rise.
+  useEffect(() => {
+    if (motionLevel() !== 'full') {
+      input.current?.focus()
+      return
+    }
+    const id = window.setTimeout(() => input.current?.focus(), 280)
+    return () => window.clearTimeout(id)
+  }, [])
   // Where this tab answers from: noted at its first question; before that, the main chat's last message now.
   const items = useStore(s => s.active?.items)
   const tab = tabs[at]
@@ -96,8 +107,8 @@ function Inner({ msgs, tabs, at }: { msgs: ReturnType<typeof useBtw>['msgs']; ta
         <div className="composer-wrap btw-input">
           <div className="composer">
             <textarea
+              ref={input}
               rows={1}
-              autoFocus
               placeholder="Ask a quick question…"
               value={text}
               onChange={e => setText(e.target.value)}

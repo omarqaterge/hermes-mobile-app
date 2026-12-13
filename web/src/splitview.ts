@@ -67,11 +67,12 @@ function keep(v: number) {
   store(Math.min(v, (r - CHAT_MIN) / r))
 }
 
-type Drag = { edge: boolean; offset: number; frac: number; lastX: number; lastT: number; v: number }
+type Drag = { edge: boolean; offset: number; roomW: number; frac: number; lastX: number; lastT: number; v: number }
 let drag: Drag | null = null
 
 function begin(edge: boolean, x: number, offset: number) {
-  drag = { edge, offset, frac: edge ? 0 : current(), lastX: x, lastT: performance.now(), v: 0 }
+  const roomW = room()
+  drag = { edge, offset, roomW, frac: edge ? 0 : current(), lastX: x, lastT: performance.now(), v: 0 }
   root.classList.add('resizing')
 }
 
@@ -105,7 +106,7 @@ export function dragTo(x: number): void {
     d.lastX = x
     d.lastT = now
   }
-  const r = room()
+  const r = d.roomW
   const w = window.innerWidth - x - d.offset
   d.frac = w / r
   root.style.setProperty('--canvas-live', `${Math.round(Math.max(0, Math.min(w, r - CHAT_MIN)))}px`)

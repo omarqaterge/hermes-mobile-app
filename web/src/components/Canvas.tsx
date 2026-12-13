@@ -40,7 +40,7 @@ import { Spinner } from './Spinner'
 import { DOCK, claimEdge, dividerStart, dragCancel, dragEnd, dragTo, dragging, nudgeSplit, resetSplit, useDock, useSplitPercent } from '../splitview'
 import { openChatCanvas } from '../swipe'
 import { openLibrary } from '../library'
-import { lessMotion } from '../motion'
+import { lessMotion, motionLevel } from '../motion'
 import { Icon, type IconName } from './icons'
 
 export const TYPE_ICON: Record<DocType, IconName> = { markdown: 'note', html: 'globe', code: 'code', text: 'file', json: 'json', csv: 'table', svg: 'image', mermaid: 'branch' }
@@ -524,6 +524,7 @@ function useAgoTick(on: boolean): void {
 function SplitHandle() {
   const dock = useDock()
   const pct = useSplitPercent()
+  const pid = useRef<number | null>(null)
   if (!dock) return null
   return (
     <div
@@ -536,14 +537,29 @@ function SplitHandle() {
       aria-valuenow={pct ?? undefined}
       tabIndex={0}
       onPointerDown={e => {
-        if (e.button !== 0) return
+        if (e.button !== 0 || pid.current !== null) return
         e.preventDefault()
-        e.currentTarget.setPointerCapture(e.pointerId)
+        pid.current = e.pointerId
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId)
+        } catch {
+          /* synthetic pointers can't be captured */
+        }
         dividerStart(e.clientX)
       }}
-      onPointerMove={e => dragging() && dragTo(e.clientX)}
-      onPointerUp={() => dragEnd()}
-      onPointerCancel={() => dragCancel()}
+      onPointerMove={e => {
+        if (pid.current === e.pointerId && dragging()) dragTo(e.clientX)
+      }}
+      onPointerUp={e => {
+        if (pid.current !== e.pointerId) return
+        pid.current = null
+        dragEnd()
+      }}
+      onPointerCancel={e => {
+        if (pid.current !== e.pointerId) return
+        pid.current = null
+        dragCancel()
+      }}
       onDoubleClick={() => resetSplit()}
       onKeyDown={e => {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -599,8 +615,10 @@ export function CanvasPanel() {
   const tabsRef = useRef<HTMLDivElement>(null)
   const activeTabRef = useRef<HTMLButtonElement>(null)
   const wasOpen = useRef(false)
-  const drag = useRef<{ x: number; y: number; dx: number; lastX: number; lastT: number; v: number; on: boolean } | null>(null)
+  const drag = useRef<{ x: number; x0: number; y: number; dx: number; id: number; dir: number; lastX: number; lastT: number; v: number; on: boolean } | null>(null)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const panel = useRef<HTMLDivElement>(null)
+  useEffect(() => () => clearTimeout(closeTimer.current), [])
 
   const meta: DocMeta | undefined = docs.find(d => d.id === activeId)
   const hasActiveTab = Boolean(meta)
@@ -669,53 +687,74 @@ export function CanvasPanel() {
     window.getSelection()?.removeAllRanges()
   }
 
-  /** Swipe right on the header (phones): the panel follows the finger; let go past 30 % of its width or with a quick
+  /** Swipe outward on the header (phones): the panel follows the finger; let go past 30 % of its width or with a quick
    * flick and it closes, otherwise it slides back. The tab row scrolls sideways itself, so a swipe there only drags the
    * panel when the row is at its start. Wide screens show a column with its own divider (`SplitHandle`) instead. */
+  const findTouch = (list: React.TouchList, id: number) => {
+    for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i]
+    return null
+  }
   const swipeProps = {
     onTouchStart: (e: React.TouchEvent<HTMLElement>) => {
       drag.current = null
+      clearTimeout(closeTimer.current)
       if (DOCK.matches || e.touches.length !== 1 || !panel.current) return
       const tabs = (e.target as Element).closest('.canvas-tabs')
-      if (tabs && tabs.scrollLeft > 1) return
-      const { clientX: x, clientY: y } = e.touches[0]
-      drag.current = { x, y, dx: 0, lastX: x, lastT: performance.now(), v: 0, on: false }
+      if (tabs && Math.abs(tabs.scrollLeft) > 1) return
+      const touch = e.touches[0]
+      const { clientX: x, clientY: y, identifier: id } = touch
+      const dir = document.documentElement.dir === 'rtl' ? -1 : 1
+      drag.current = { x, x0: x, y, dx: 0, id, dir, lastX: x, lastT: performance.now(), v: 0, on: false }
     },
     onTouchMove: (e: React.TouchEvent<HTMLElement>) => {
       const d = drag.current
       const el = panel.current
       if (!d || !el || e.touches.length !== 1) return
-      const { clientX: x, clientY: y } = e.touches[0]
-      const dx = x - d.x
+      const touch = findTouch(e.touches, d.id)
+      if (!touch) return
+      const { clientX: x, clientY: y } = touch
+      const sdx = (x - d.x) * d.dir
       if (!d.on) {
-        if (Math.abs(dx) < 10 && Math.abs(y - d.y) < 10) return
-        // Leftwards scrolls the tabs, mostly vertical is not a close swipe.
-        if (dx <= 0 || Math.abs(y - d.y) > dx) {
+        if (Math.abs(sdx) < 10 && Math.abs(y - d.y) < 10) return
+        // Inward scrolls the tabs, mostly vertical is not a close swipe.
+        if (sdx <= 0 || Math.abs(y - d.y) > sdx) {
           drag.current = null
           return
         }
         d.on = true
+        d.x0 = d.x + 10 * d.dir
+        d.lastX = x
+        d.lastT = performance.now()
+        el.style.willChange = 'transform'
       }
       // Finger speed over the last stretch (≥ 10 ms, so two events in the same frame don't look like a flick).
       const now = performance.now()
       if (now - d.lastT >= 10) {
-        d.v = (x - d.lastX) / (now - d.lastT)
+        d.v = ((x - d.lastX) * d.dir) / (now - d.lastT)
         d.lastX = x
         d.lastT = now
       }
-      d.dx = Math.max(0, dx)
+      d.dx = Math.max(0, (x - d.x0) * d.dir)
       el.style.transition = 'none'
-      el.style.transform = `translateX(${d.dx}px)`
+      el.style.transform = `translateX(${d.dir * d.dx}px)`
     },
-    onTouchEnd: () => {
+    onTouchEnd: (e: React.TouchEvent<HTMLElement>) => {
       const d = drag.current
+      if (!d || findTouch(e.touches, d.id)) return
       drag.current = null
       const el = panel.current
-      if (!d || !d.on || !el) return
+      if (!d.on || !el) return
       el.style.transition = ''
-      if (d.dx > el.offsetWidth * 0.3 || d.v > 0.5) {
-        el.style.transform = 'translateX(100%)'
-        window.setTimeout(() => closeCanvas(), 200)
+      el.style.willChange = ''
+      const shouldClose = d.v >= -0.5 && (d.dx > el.offsetWidth * 0.3 || d.v > 0.5)
+      if (shouldClose) {
+        if (motionLevel() === 'off') {
+          el.style.transform = ''
+          closeCanvas()
+        } else {
+          el.style.transform = `translateX(${d.dir * 100}%)`
+          closeTimer.current = setTimeout(() => closeCanvas(), 220)
+        }
       } else el.style.transform = ''
     },
     onTouchCancel: () => {
@@ -723,6 +762,7 @@ export function CanvasPanel() {
       if (panel.current) {
         panel.current.style.transition = ''
         panel.current.style.transform = ''
+        panel.current.style.willChange = ''
       }
     }
   }

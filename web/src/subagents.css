@@ -59,7 +59,7 @@ html:not([data-motion='full']) .sub-ring.turning, .drawer:not(.open) .sub-ring.t
   max-height: none;
   padding-bottom: 0;
   gap: 0;
-  transition: transform var(--motion-sheet, 0.22s) ease;
+  transition: transform var(--motion-settle) var(--spring-settle);
   animation: none;
   will-change: transform;
 }
@@ -89,7 +89,8 @@ html[data-motion='off'] .sheet.sub-sheet { transition: none; }
   gap: 12px;
   padding-bottom: calc(16px + env(safe-area-inset-bottom));
 }
-.sub-sheet.at-top .sub-sheet-scroll { max-height: none; }
+.sub-sheet.at-top .sub-sheet-scroll,
+.sub-sheet.pulling-up .sub-sheet-scroll { max-height: none; }
 .sub-values { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sub-value { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: 12px; background: var(--surface-2); }
 .sub-value-text { overflow-wrap: anywhere; font-size: 0.875rem; }

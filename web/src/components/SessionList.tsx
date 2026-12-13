@@ -19,6 +19,7 @@ import { Icon } from './icons'
 import { NestedRows, NestedToggle } from './SubAgentsCore'
 import { forgetChat, noteStored, searchNested, useChatsWithAgents, useNested, useRunningChats, type NestedHit } from '../subagents'
 import { useLang } from '../i18n'
+import { motionLevel } from '../motion'
 
 /** A scheduled job's run (source "cron"): a clock and the job's name. */
 function RunSource({ s }: { s: SessionListRow }) {
@@ -62,26 +63,70 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
   ) || agentsRun) && !need
   const unread = useStore(st => !active && st.unread.includes(s.id)) && !working && !need
   const ref = useRef<HTMLDivElement>(null)
-  const g = useRef({ down: false, x0: 0, y0: 0, mode: '' as '' | 'swipe' | 'scroll' | 'drag', moved: false, y: 0, id: 0, timer: 0 as unknown as ReturnType<typeof setTimeout>, zone: '' })
-  const [dx, setDx] = useState(0)
-  const [anim, setAnim] = useState(false)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const g = useRef({
+    down: false,
+    x0: 0,
+    swipeX0: 0,
+    y0: 0,
+    w: 320,
+    dx: 0,
+    mode: '' as '' | 'swipe' | 'scroll' | 'drag',
+    moved: false,
+    y: 0,
+    id: 0,
+    timer: 0 as unknown as ReturnType<typeof setTimeout>,
+    settleTimer: 0 as unknown as ReturnType<typeof setTimeout>,
+    actionTimer: 0 as unknown as ReturnType<typeof setTimeout>,
+    zone: ''
+  })
+  const [swipe, setSwipe] = useState<{ dir: '' | 'right' | 'left'; armed: boolean; moving: boolean }>({ dir: '', armed: false, moving: false })
 
-  const width = () => ref.current?.offsetWidth || 320
-  const rightAction = (x: number): RightAction | null => {
-    if (x > width() * ARCHIVE_AT) return archived ? 'unarchive' : 'archive'
+  useEffect(
+    () => () => {
+      clearTimeout(g.current.timer)
+      clearTimeout(g.current.settleTimer)
+      clearTimeout(g.current.actionTimer)
+    },
+    []
+  )
+
+  const rightAction = (x: number, w: number): RightAction | null => {
+    if (x > w * ARCHIVE_AT) return archived ? 'unarchive' : 'archive'
     return null
   }
-  const zoneOf = (x: number) => (x > 0 ? rightAction(x) || '' : x < -width() * DELETE_AT ? 'delete' : '')
+  const zoneOf = (x: number, w: number) => (x > 0 ? rightAction(x, w) || '' : x < -w * DELETE_AT ? 'delete' : '')
 
-  const settle = (to: number) => {
-    setAnim(true)
-    setDx(to)
-    setTimeout(() => setAnim(false), 220)
+  const settle = (to: number, after?: () => void) => {
+    clearTimeout(g.current.settleTimer)
+    clearTimeout(g.current.actionTimer)
+    const rowEl = rowRef.current
+    const instant = motionLevel() === 'off' || Math.abs(g.current.dx - to) < 1
+    g.current.dx = to
+    if (rowEl) {
+      rowEl.style.transition = instant ? '' : 'transform var(--motion-base) var(--spring-gentle)'
+      rowEl.style.transform = to ? `translateX(${to}px)` : ''
+    }
+    if (instant) {
+      if (to === 0) setSwipe({ dir: '', armed: false, moving: false })
+      after?.()
+      return
+    }
+    g.current.settleTimer = setTimeout(() => {
+      if (rowRef.current) rowRef.current.style.transition = ''
+      if (to === 0) setSwipe({ dir: '', armed: false, moving: false })
+    }, 220)
+    if (after) g.current.actionTimer = setTimeout(after, 180)
   }
 
   const onDown = (e: React.PointerEvent) => {
-    g.current = { ...g.current, down: true, x0: e.clientX, y0: e.clientY, y: e.clientY, id: e.pointerId, mode: '', moved: false, zone: '' }
+    if (e.button !== 0 || g.current.down) return
     clearTimeout(g.current.timer)
+    clearTimeout(g.current.settleTimer)
+    clearTimeout(g.current.actionTimer)
+    if (rowRef.current) rowRef.current.style.transition = ''
+    const w = ref.current?.offsetWidth || 320
+    g.current = { ...g.current, down: true, x0: e.clientX, swipeX0: e.clientX, y0: e.clientY, w, y: e.clientY, id: e.pointerId, mode: '', moved: false, zone: '' }
     g.current.timer = setTimeout(() => {
       if (!g.current.moved) {
         // Long-press: lift the row and keep dragging with the same finger.
@@ -93,7 +138,7 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
     }, 450)
   }
   const onMove = (e: React.PointerEvent) => {
-    if (!g.current.down) return // a mouse passing over the row is not a swipe; a press on its buttons never reaches onDown
+    if (!g.current.down || e.pointerId !== g.current.id) return // a mouse passing over the row is not a swipe; a press on its buttons never reaches onDown
     g.current.y = e.clientY
     if (g.current.mode === 'drag') return
     const x = e.clientX - g.current.x0
@@ -105,6 +150,8 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
     if (!g.current.mode) {
       if (Math.abs(x) > 10 && Math.abs(x) > Math.abs(y) * 1.3) {
         g.current.mode = 'swipe'
+        g.current.swipeX0 = g.current.x0 + Math.sign(x) * 10 - g.current.dx
+        if (rowRef.current) rowRef.current.style.transition = 'none'
         try {
           ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
         } catch {
@@ -113,52 +160,55 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
       } else if (Math.abs(y) > 10) g.current.mode = 'scroll'
     }
     if (g.current.mode === 'swipe') {
-      const clamped = Math.max(-width() * 0.9, Math.min(width() * 0.9, x))
-      const z = zoneOf(clamped)
+      const w = g.current.w
+      const clamped = Math.max(-w * 0.9, Math.min(w * 0.9, e.clientX - g.current.swipeX0))
+      g.current.dx = clamped
+      if (rowRef.current) rowRef.current.style.transform = clamped ? `translateX(${clamped}px)` : ''
+      const z = zoneOf(clamped, w)
       if (z !== g.current.zone) {
         if (z) haptic() // tick when crossing into an action
         g.current.zone = z
       }
-      setDx(clamped)
+      const dir: '' | 'right' | 'left' = clamped > 0 ? 'right' : clamped < 0 ? 'left' : ''
+      const armed = Boolean(z)
+      setSwipe(prev => (prev.dir === dir && prev.armed === armed && prev.moving ? prev : { dir, armed, moving: true }))
     }
   }
-  const onUp = () => {
+  const onUp = (e: React.PointerEvent) => {
+    if (!g.current.down || e.pointerId !== g.current.id) return
     g.current.down = false
     clearTimeout(g.current.timer)
     if (g.current.mode !== 'swipe') return
-    const z = zoneOf(dx)
+    const z = zoneOf(g.current.dx, g.current.w)
     if (z === 'delete') {
       settle(0)
       onDelete()
     } else if (z === 'archive' || z === 'unarchive') {
-      settle(width())
-      setTimeout(() => onRight(z), 180)
+      settle(g.current.w, () => onRight(z))
     } else settle(0)
   }
 
-  const r = dx > 0 ? rightAction(dx) : null
-  const del = dx < -width() * DELETE_AT
-  const bg = dx > 0 ? 'blue' : dx < 0 ? 'red' : ''
-  const label = dx > 0 ? (archived ? t('drawer.unarchive') : t('drawer.archive')) : t('common.delete')
-  const icon = dx > 0 ? 'archive' : 'trash'
-  const armed = dx > 0 ? Boolean(r) : del
+  const bg = swipe.dir === 'right' ? 'blue' : swipe.dir === 'left' ? 'red' : ''
+  const label = swipe.dir === 'right' ? (archived ? t('drawer.unarchive') : t('drawer.archive')) : t('common.delete')
+  const icon = swipe.dir === 'right' ? 'archive' : 'trash'
 
   return (
     <div className="swipe-row" ref={ref}>
-      {dx !== 0 && (
-        <div className={`swipe-bg ${bg}${dx > 0 ? ' left' : ' right'}${armed ? ' armed' : ''}`}>
+      {swipe.dir && (
+        <div className={`swipe-bg ${bg}${swipe.dir === 'right' ? ' left' : ' right'}${swipe.armed ? ' armed' : ''}`}>
           <span className="swipe-icon"><Icon n={icon} /></span>
           <span>{label}</span>
         </div>
       )}
       <div
-        className={`session-row${active ? ' on' : ''}${dx ? ' moving' : ''}`}
-        style={{ transform: dx ? `translateX(${dx}px)` : undefined, transition: anim ? 'transform 0.2s ease' : undefined }}
+        ref={rowRef}
+        className={`session-row${active ? ' on' : ''}${swipe.moving ? ' moving' : ''}`}
         onPointerDown={onDown}
         onContextMenu={e => e.preventDefault()}
         onPointerMove={onMove}
         onPointerUp={onUp}
-        onPointerCancel={() => {
+        onPointerCancel={e => {
+          if (!g.current.down || e.pointerId !== g.current.id) return
           g.current.down = false
           clearTimeout(g.current.timer)
           if (g.current.mode === 'swipe') settle(0)
@@ -256,7 +306,6 @@ interface DragView {
   id: string
   from: number
   to: number
-  dy: number
   h: number
 }
 
@@ -281,20 +330,29 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
     if (from < 0) return
     holdChatSnapshot(true) // the list's order is not read again until the row is dropped (chatsnapshot.ts)
     const grab = pointerY - rowTop
-    let d: { tops: number[]; hs: number[]; scroll0: number; scroller: HTMLElement } | null = null
+    let d: { tops: number[]; hs: number[]; scroll0: number; scroller: HTMLElement; scrollerRect: DOMRect; dragEl: HTMLElement } | null = null
     let lastY = pointerY
     let to = from
+    let viewH = 0
     let raf = 0
     let done = false
     let lifted = !opts.onLift
     let crossing = false
+    let sawPointerMove = false
 
     const measure = () => {
       const els = ids.map(i => container.querySelector<HTMLElement>(`[data-id="${CSS.escape(i)}"]`))
       if (els.some(e => !e)) return
       const rects = els.map(e => e!.getBoundingClientRect())
       const scroller = (container.closest('.drawer-list') as HTMLElement) || container
-      d = { tops: rects.map(r => r.top), hs: rects.map(r => r.height), scroll0: scroller.scrollTop, scroller }
+      d = {
+        tops: rects.map(r => r.top),
+        hs: rects.map(r => r.height),
+        scroll0: scroller.scrollTop,
+        scroller,
+        scrollerRect: scroller.getBoundingClientRect(),
+        dragEl: els[from]!
+      }
     }
     const update = () => {
       if (!lifted) {
@@ -312,6 +370,9 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
       const lo = opts.cross?.free === 'up' ? -1e6 : d.tops[0] - d.tops[from] - 8
       const hi = opts.cross?.free === 'down' ? 1e6 : d.tops[last] + d.hs[last] - h - d.tops[from] + 8
       dy = Math.max(lo, Math.min(hi, dy))
+      // Move the lifted row directly on its DOM node (synchronously, before paint) so mounting pinZone never causes a
+      // single-frame jump and dragging never re-renders the whole list per pixel.
+      d.dragEl.style.transform = `translateY(${dy}px)`
       if (opts.cross) {
         const now = opts.cross.over(lastY)
         if (now || now !== crossing) opts.cross.onHover(now, lastY)
@@ -323,44 +384,56 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
       const center = d.tops[from] + dy + h / 2
       let next = crossing ? from : 0
       if (!crossing) for (let j = 0; j < d.tops.length; j++) if (j !== from && d.tops[j] + d.hs[j] / 2 < center) next++
-      if (next !== to) {
+      if (next !== to || h !== viewH) {
+        if (next !== to) haptic()
         to = next
-        haptic()
+        viewH = h
+        setView({ list, id, from, to, h })
       }
-      setView({ list, id, from, to, dy, h })
     }
     const frame = () => {
       if (done) return
       if (d && lifted) {
-        const r = d.scroller.getBoundingClientRect()
+        const prev = d.scroller.scrollTop
+        const r = d.scrollerRect
         const edge = 72
         if (lastY < r.top + edge) d.scroller.scrollTop -= Math.ceil((r.top + edge - lastY) / 6)
         else if (lastY > r.bottom - edge) d.scroller.scrollTop += Math.ceil((lastY - (r.bottom - edge)) / 6)
-        update()
+        if (d.scroller.scrollTop !== prev) update()
       }
       raf = requestAnimationFrame(frame)
     }
     const onMove = (e: PointerEvent) => {
       if (e.pointerId !== pointerId) return
+      sawPointerMove = true
       lastY = e.clientY
       update()
     }
     const onTouch = (e: TouchEvent) => {
-      e.preventDefault() // keep the browser from scrolling (and cancelling) under the drag
+      if (e.cancelable) e.preventDefault() // keep the browser from scrolling (and cancelling) under the drag
+      if (sawPointerMove) return
       const t = e.touches[0]
       if (t) {
         lastY = t.clientY
         update()
       }
     }
+    const onPointerEnd = (e: PointerEvent) => {
+      if (e.pointerId === pointerId) finish()
+    }
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 0) finish()
+    }
     const cleanup = () => {
       done = true
       cancelAnimationFrame(raf)
+      if (d) d.dragEl.style.transform = ''
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', finish)
-      window.removeEventListener('pointercancel', finish)
+      window.removeEventListener('pointerup', onPointerEnd)
+      window.removeEventListener('pointercancel', onPointerEnd)
       window.removeEventListener('touchmove', onTouch)
-      window.removeEventListener('touchend', finish)
+      window.removeEventListener('touchend', onTouchEnd)
+      window.removeEventListener('touchcancel', finish)
       active.current = null
       holdChatSnapshot(false)
     }
@@ -378,12 +451,13 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
       setView(null)
     }
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', finish)
-    window.addEventListener('pointercancel', finish)
+    window.addEventListener('pointerup', onPointerEnd)
+    window.addEventListener('pointercancel', onPointerEnd)
     window.addEventListener('touchmove', onTouch, { passive: false })
-    window.addEventListener('touchend', finish)
+    window.addEventListener('touchend', onTouchEnd)
+    window.addEventListener('touchcancel', finish)
     active.current = cleanup
-    setView({ list, id, from, to: from, dy: 0, h: 0 }) // held: show it lifted right away
+    setView({ list, id, from, to: from, h: 0 }) // held: show it lifted right away
     // Measure after the layout settles.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
@@ -396,17 +470,18 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
   }
 
   const styleFor = (list: ListName, id: string, idx: number): React.CSSProperties | undefined => {
+    const moveTransition = 'transform var(--motion-base) var(--spring-gentle)'
     if (view && view.list !== list && gap?.list === list && idx >= gap.at && view.h) {
       // The dragged row is over this list: rows from the drop point slide down to open a gap.
-      return { transform: `translateY(${view.h}px)`, transition: 'transform 0.18s ease' }
+      return { transform: `translateY(${view.h}px)`, transition: moveTransition }
     }
-    if (view && view.list !== list && gap?.list === list) return { transition: 'transform 0.18s ease' }
+    if (view && view.list !== list && gap?.list === list) return { transition: moveTransition }
     if (!view || view.list !== list) return undefined
-    if (id === view.id) return { transform: `translateY(${view.dy}px)`, zIndex: 5, position: 'relative' }
+    if (id === view.id) return { zIndex: 5, position: 'relative' }
     let shift = 0
     if (view.from < view.to && idx > view.from && idx <= view.to) shift = -view.h
     if (view.from > view.to && idx >= view.to && idx < view.from) shift = view.h
-    return { transform: shift ? `translateY(${shift}px)` : undefined, transition: 'transform 0.18s ease' }
+    return { transform: shift ? `translateY(${shift}px)` : undefined, transition: moveTransition }
   }
 
   return { view, begin, styleFor }

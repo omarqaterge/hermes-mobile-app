@@ -24,7 +24,7 @@ const PAST = 0.3
 const STEP_DRAG = 16
 
 // The two moving layers, shared by the handle (App.tsx) and the body (Composer.tsx).
-const els: { body: HTMLElement | null; handle: HTMLElement | null; h: number } = { body: null, handle: null, h: 0 }
+const els: { body: HTMLElement | null; handle: HTMLElement | null; h: number; offset: number } = { body: null, handle: null, h: 0, offset: 0 }
 /** A drag on the handle that opened the tray: the body, when it mounts, starts where the finger is (`dy`, px). */
 let dragOpening: { dy: number } | null = null
 let settleTimer: ReturnType<typeof setTimeout> | undefined
@@ -40,6 +40,7 @@ function settleMs(): number {
 /** Puts the tray's layer `offset` px below its open place (0 = open, its height = hidden behind the text box). */
 function place(offset: number, fade = true): void {
   const { body, handle, h } = els
+  els.offset = offset
   const travel = motionLevel() === 'full'
   if (body) {
     body.style.translate = travel ? `0 ${offset}px` : ''
@@ -53,6 +54,7 @@ function place(offset: number, fade = true): void {
 function rest(): void {
   clearTimeout(settleTimer)
   settleTimer = undefined
+  els.offset = 0
   for (const el of [els.body, els.handle]) {
     if (!el) continue
     el.classList.remove('tray-settle')
@@ -62,11 +64,19 @@ function rest(): void {
   els.body?.parentElement?.classList.remove('tray-moving')
 }
 
+/** Stops an in-flight settle transition without resetting the current position. */
+function stopSettle(): void {
+  clearTimeout(settleTimer)
+  settleTimer = undefined
+  els.body?.classList.remove('tray-settle')
+  els.handle?.classList.remove('tray-settle')
+}
+
 /** Moves the layer from where it is now to `to` (0 = open, its height = closed) with the shared spring, then `done`. */
 function settle(to: number, done: () => void): void {
   const ms = settleMs()
   clearTimeout(settleTimer)
-  if (!ms || !els.body) {
+  if (!ms || !els.body || Math.abs(els.offset - to) < 1) {
     done()
     return
   }
@@ -166,7 +176,7 @@ export function TrayHandle() {
     return () => {
       if (els.handle === ref.current) els.handle = null
     }
-  })
+  }, [shown])
   // A touch anywhere takes the hint away.
   useEffect(() => {
     if (!hint) return
@@ -196,14 +206,14 @@ export function TrayHandle() {
     if (!p || p.id !== e.pointerId) return
     const dy = e.clientY - p.y0
     p.trail.push({ y: e.clientY, t: e.timeStamp })
-    if (p.trail.length > 6) p.trail.shift()
+    while (p.trail.length > 2 && e.timeStamp - p.trail[0].t > 100) p.trail.shift()
     if (!p.moved) {
       if (Math.abs(dy) < TAP_SLOP) return
       p.far = true
       if (p.opening ? dy > 0 : dy < 0) return // the wrong way: nothing to drag yet
       p.moved = true
       if (motionLevel() !== 'full') return // no following: the release decides
-      rest()
+      stopSettle()
       if (p.opening) {
         dragOpening = { dy } // the body mounts where the finger is (TrayBody) and follows from here
         setTrayOpen(true)
@@ -234,7 +244,7 @@ export function TrayHandle() {
     swallowClick.current = e.timeStamp + 500
     const dy = e.clientY - p.y0
     const first = p.trail[0]
-    const v = e.timeStamp > first.t ? (e.clientY - first.y) / (e.timeStamp - first.t) : 0
+    const v = e.timeStamp - first.t >= 10 ? (e.clientY - first.y) / (e.timeStamp - first.t) : 0
     if (motionLevel() !== 'full') {
       if (Math.abs(dy) >= STEP_DRAG || Math.abs(v) > FLICK) setTrayOpen(p.opening)
       return

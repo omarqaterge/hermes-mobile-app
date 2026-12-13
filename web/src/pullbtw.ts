@@ -36,11 +36,16 @@ function atBottom(el: HTMLElement): boolean {
  * Returns the cleanup.
  */
 export function installPullToBtw(el: HTMLElement): () => void {
-  let start: { x: number; y: number } | null = null
+  let start: { x: number; y: number; id: number } | null = null
   let pulling = false
   let armed = false
   let dy = 0
   let release: ReturnType<typeof setTimeout> | undefined
+
+  const findTouch = (list: TouchList, id: number): Touch | null => {
+    for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i]
+    return null
+  }
 
   const reset = () => {
     if (pulling || armed) {
@@ -59,20 +64,26 @@ export function installPullToBtw(el: HTMLElement): () => void {
   }
 
   const down = (e: TouchEvent) => {
+    if (e.touches.length !== 1) {
+      if (pulling) reset()
+      start = null
+      return
+    }
     start = null
     const s = getState()
-    if (e.touches.length !== 1 || s.drawer || s.screen || s.sheet || btwOpen() || !s.active?.runtimeId || lockView()) return
+    if (s.drawer || s.screen || s.sheet || btwOpen() || !s.active?.runtimeId || lockView()) return
     if (!atBottom(el)) return
     const t = e.target as Element | null
     if (!t || t.closest(SKIP)) return
     clearTimeout(release)
     el.classList.remove('pull-release')
-    start = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+    const touch = e.touches[0]
+    start = { x: touch.clientX, y: touch.clientY, id: touch.identifier }
   }
 
   const move = (e: TouchEvent) => {
     if (!start) return
-    const t = e.touches[0]
+    const t = findTouch(e.touches, start.id)
     if (!t) return
     const up = start.y - t.clientY
     const side = Math.abs(t.clientX - start.x)
@@ -101,7 +112,8 @@ export function installPullToBtw(el: HTMLElement): () => void {
     }
   }
 
-  const end = () => {
+  const end = (e: TouchEvent) => {
+    if (start && findTouch(e.touches, start.id)) return
     const open = pulling && shouldOpen(dy, true, Boolean(getState().active?.runtimeId))
     reset()
     if (open) openBtw()

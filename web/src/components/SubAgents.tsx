@@ -364,61 +364,105 @@ export function SubAgentSheet() {
 function SheetFor({ chat, first }: { chat: string; first: string }) {
   const [path, setPath] = useState([first])
   const [tall, setTall] = useState(false)
+  const tallRef = useRef(tall)
+  tallRef.current = tall
   const key = path[path.length - 1]
   const close = () => setState({ sheet: null })
   const back = () => setPath(p => p.slice(0, -1))
   useBackHandler(path.length > 1 ? back : close)
   const sheet = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ y: number; at: number; dy: number; id: number } | null>(null)
+  const closing = useRef(false)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const drag = useRef<{ y: number; dy: number; id: number; base: number; samples: Array<{ y: number; t: number }> } | null>(null)
+
+  useEffect(() => () => clearTimeout(closeTimer.current), [])
 
   /** How far down the sheet rests when it is at half height: it keeps one size and moves. */
-  const rest = () => (tall ? 0 : Math.max(0, (sheet.current?.offsetHeight ?? 0) - window.innerHeight * 0.54))
-  const place = (dy: number, moving: boolean) => {
+  const rest = (isTall = tallRef.current) => (isTall ? 0 : Math.max(0, (sheet.current?.offsetHeight ?? 0) - window.innerHeight * 0.54))
+  const place = (dy: number, moving: boolean, isTall = tallRef.current, base?: number) => {
     const n = sheet.current
     if (!n) return
     n.style.transition = moving ? 'none' : ''
-    n.style.transform = `translateY(${Math.max(0, rest() + dy)}px)`
+    n.style.transform = `translateY(${Math.max(0, (base ?? rest(isTall)) + dy)}px)`
   }
   // It comes up from below once; `.sub-sheet`'s transition carries it to its place.
   useLayoutEffect(() => {
     const n = sheet.current
-    if (!n) return
+    if (!n || document.documentElement.dataset.motion === 'off') return
     n.style.transition = 'none'
     n.style.transform = 'translateY(100%)'
     void n.offsetHeight
   }, [])
-  useLayoutEffect(() => place(0, false)) // also after every render: the height follows the keyboard
+  useLayoutEffect(() => {
+    if (!drag.current && !closing.current) place(0, false, tall)
+  }, [tall])
   useEffect(() => {
-    const on = () => place(0, false)
+    const on = () => {
+      if (!drag.current && !closing.current) place(0, false)
+    }
     window.addEventListener('resize', on)
     return () => window.removeEventListener('resize', on)
-  })
+  }, [])
   const grip = {
     onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || drag.current || closing.current) return
       if ((e.target as Element).closest('button, a, input, textarea')) return
-      drag.current = { y: e.clientY, at: Date.now(), dy: 0, id: e.pointerId }
-      e.currentTarget.setPointerCapture(e.pointerId)
+      e.stopPropagation()
+      const now = performance.now()
+      drag.current = { y: e.clientY, dy: 0, id: e.pointerId, base: rest(), samples: [{ y: e.clientY, t: now }] }
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        /* synthetic pointers can't be captured */
+      }
     },
     onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
       const d = drag.current
-      if (!d) return
+      if (!d || e.pointerId !== d.id) return
+      const now = performance.now()
+      d.samples.push({ y: e.clientY, t: now })
+      while (d.samples.length > 2 && now - d.samples[0].t > 100) d.samples.shift()
       d.dy = e.clientY - d.y
-      place(d.dy, true)
+      sheet.current?.classList.toggle('pulling-up', !tallRef.current && d.dy < -4)
+      place(d.dy, true, tallRef.current, d.base)
     },
-    onPointerUp: () => {
+    onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
       const d = drag.current
+      if (!d || e.pointerId !== d.id) return
       drag.current = null
-      if (!d) return
-      const quick = Math.abs(d.dy) / Math.max(1, Date.now() - d.at) > 0.5
-      const far = Math.abs(d.dy) > 70 || (quick && Math.abs(d.dy) > 24)
-      if (far && d.dy < 0) setTall(true)
-      else if (far && tall) setTall(false)
-      else if (far) return close()
-      place(0, false)
+      sheet.current?.classList.remove('pulling-up')
+      const a = d.samples[0]
+      const b = d.samples[d.samples.length - 1]
+      const v = b.t - a.t >= 10 ? (b.y - a.y) / (b.t - a.t) : 0
+      const isTall = tallRef.current
+      const farUp = d.dy < 0 && v <= 0.5 && (-d.dy > 70 || (v < -0.5 && -d.dy > 24))
+      const farDown = d.dy > 0 && v >= -0.5 && (d.dy > 70 || (v > 0.5 && d.dy > 24))
+      if (farUp && !isTall) {
+        setTall(true)
+        place(0, false, true)
+      } else if (farDown && isTall) {
+        setTall(false)
+        place(0, false, false)
+      } else if (farDown) {
+        closing.current = true
+        const n = sheet.current
+        if (n && document.documentElement.dataset.motion !== 'off') {
+          n.style.transition = 'transform var(--motion-base) var(--spring-gentle)'
+          n.style.transform = 'translateY(100%)'
+          closeTimer.current = setTimeout(close, 220)
+        } else {
+          close()
+        }
+      } else {
+        place(0, false, isTall)
+      }
     },
-    onPointerCancel: () => {
+    onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => {
+      const d = drag.current
+      if (!d || e.pointerId !== d.id) return
       drag.current = null
-      place(0, false)
+      sheet.current?.classList.remove('pulling-up')
+      place(0, false, tallRef.current)
     }
   }
   return (

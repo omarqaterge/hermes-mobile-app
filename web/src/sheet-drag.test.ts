@@ -21,6 +21,10 @@ describe('sheetRest: a sheet let go goes back to its height or closes', () => {
   test('a pull up always springs back', () => {
     expect(sheetRest(-300, 50, 600)).toBe('open')
   })
+  test('trailing velocity: flicking back up cancels closing unless pulled past 60 %', () => {
+    expect(sheetRest(150, 400, 600, -0.8)).toBe('open')
+    expect(sheetRest(400, 400, 600, -0.8)).toBe('closed')
+  })
 })
 
 describe('sheetStretch: pulled up, the sheet stretches less and less', () => {

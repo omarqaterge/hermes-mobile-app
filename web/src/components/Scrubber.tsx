@@ -26,6 +26,8 @@ export function Scrubber({
 }) {
   const [picked, setPicked] = useState<number | null>(null)
   const pickedRef = useRef<number | null>(null)
+  const pointerIdRef = useRef<number | null>(null)
+  const rectRef = useRef<{ top: number; height: number } | null>(null)
   const n = marks.length
 
   // Not React's onTouchMove: that listener is passive and cannot stop the chat scrolling under the finger.
@@ -49,10 +51,10 @@ export function Scrubber({
     return () => document.documentElement.removeAttribute('data-scrubbing')
   }, [scrubbing])
   // While a finger is on the rail the thumb sits on the picked tick; otherwise it follows the scroll.
-  useLayoutEffect(() => paintRail(rail.current, picked ?? pos.current ?? 0, marks.length, true))
+  useLayoutEffect(() => paintRail(rail.current, picked ?? pos.current ?? 0, marks.length, true), [picked, marks.length, rail, pos])
 
   const pickAt = (clientY: number) => {
-    const r = rail.current?.getBoundingClientRect()
+    const r = rectRef.current ?? rail.current?.getBoundingClientRect()
     if (!r || !r.height) return
     const k = nearestMark(marks, (clientY - r.top) / r.height)
     if (k !== pickedRef.current) {
@@ -64,6 +66,8 @@ export function Scrubber({
   const finish = (commit: boolean) => {
     const k = pickedRef.current
     pickedRef.current = null
+    pointerIdRef.current = null
+    rectRef.current = null
     setPicked(null)
     if (commit && k !== null) onPick(Math.min(k, marks.length - 1))
   }
@@ -86,7 +90,11 @@ export function Scrubber({
       onTouchStart={e => e.stopPropagation()}
       onTouchEnd={e => e.stopPropagation()}
       onPointerDown={e => {
+        if (e.button !== 0 || pointerIdRef.current !== null) return
         e.stopPropagation()
+        pointerIdRef.current = e.pointerId
+        const r = rail.current?.getBoundingClientRect()
+        rectRef.current = r && r.height ? { top: r.top, height: r.height } : null
         try {
           e.currentTarget.setPointerCapture(e.pointerId)
         } catch {
@@ -96,14 +104,19 @@ export function Scrubber({
         pickAt(e.clientY)
       }}
       onPointerMove={e => {
+        if (pointerIdRef.current !== e.pointerId) return
         e.stopPropagation()
         if (pickedRef.current !== null) pickAt(e.clientY)
       }}
       onPointerUp={e => {
+        if (pointerIdRef.current !== e.pointerId) return
         e.stopPropagation()
         finish(true)
       }}
-      onPointerCancel={() => finish(false)}
+      onPointerCancel={e => {
+        if (pointerIdRef.current !== e.pointerId) return
+        finish(false)
+      }}
       onKeyDown={e => {
         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
         e.preventDefault()
@@ -118,7 +131,7 @@ export function Scrubber({
       ))}
       <span className="scrub-thumb" aria-hidden="true" />
       {picked !== null && mark && (
-        <div className="scrub-bubble" style={{ top: `${at(picked)}%` }} aria-hidden="true">
+        <div className="scrub-bubble" style={{ top: `clamp(18px, ${at(picked)}%, calc(100% - 18px))` }} aria-hidden="true">
           <span className="scrub-num">
             {picked + 1} / {n}
           </span>

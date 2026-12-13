@@ -42,76 +42,107 @@ function scrollsSideways(el: Element | null): boolean {
 }
 
 export function installSwipeToDrawer(): () => void {
-  let start: { x: number; y: number; t: number; closing: boolean } | null = null
-  let edge: { x: number; y: number } | null = null
+  let start: { x: number; y: number; t: number; closing: boolean; id: number; dir: number } | null = null
+  let edge: { x: number; y: number; id: number } | null = null
+  let dragId: number | null = null
+
+  const findTouch = (list: TouchList, id: number): Touch | null => {
+    for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i]
+    return null
+  }
+
   const down = (e: TouchEvent) => {
     start = null
     edge = null
-    if (drawerDragging()) drawerDragEnd(true) // a second finger
+    if (drawerDragging()) {
+      drawerDragEnd(true) // a second finger
+      dragId = null
+    }
     const s = getState()
     if (e.touches.length !== 1 || s.screen || s.sheet) return
     const t = e.target as Element | null
-    const { clientX: x, clientY: y } = e.touches[0]
+    const touch = e.touches[0]
+    const { clientX: x, clientY: y, identifier: id } = touch
+    const dir = document.documentElement.dir === 'rtl' ? -1 : 1
     if (s.drawer) {
-      if (t?.closest('.drawer,.drawer-backdrop') && !t.closest(CLOSE_SKIP) && drawerSlides()) start = { x, y, t: Date.now(), closing: true }
+      if (t?.closest('.drawer,.drawer-backdrop') && !t.closest(CLOSE_SKIP) && drawerSlides()) start = { x, y, t: Date.now(), closing: true, id, dir }
       return
     }
     if (DOCK.matches && x >= window.innerWidth - EDGE && (s.active || s.opening) && !canvasState().open && !t?.closest(EDGE_SKIP)) {
-      edge = { x, y }
+      edge = { x, y, id }
       return
     }
     if (!t || t.closest(SKIP) || scrollsSideways(t)) return
-    start = { x, y, t: Date.now(), closing: false }
+    start = { x, y, t: Date.now(), closing: false, id, dir }
   }
   const move = (e: TouchEvent) => {
     if (edge) {
-      const { clientX: x, clientY: y } = e.touches[0]
-      if (dragging()) dragTo(x)
-      else if (x - edge.x < -10 && edge.x - x > Math.abs(y - edge.y)) edgePullStart(x, openChatCanvas)
-      else if (Math.abs(y - edge.y) > 20) edge = null // a vertical scroll
+      const touch = findTouch(e.touches, edge.id)
+      if (!touch) return
+      const { clientX: x, clientY: y } = touch
+      if (dragging()) {
+        if (e.cancelable) e.preventDefault()
+        dragTo(x)
+      } else if (x - edge.x < -10 && edge.x - x > Math.abs(y - edge.y)) {
+        if (e.cancelable) e.preventDefault()
+        edgePullStart(x, openChatCanvas)
+      } else if (Math.abs(y - edge.y) > 20) edge = null // a vertical scroll
       return
     }
     if (drawerDragging()) {
-      drawerDragTo(e.touches[0].clientX)
+      const touch = dragId !== null ? findTouch(e.touches, dragId) : e.touches[0]
+      if (!touch) return
+      if (e.cancelable) e.preventDefault()
+      drawerDragTo(touch.clientX)
       return
     }
     if (!start) return
-    const dx = e.touches[0].clientX - start.x
-    const dy = e.touches[0].clientY - start.y
+    const touch = findTouch(e.touches, start.id)
+    if (!touch) return
+    const x = touch.clientX
+    const y = touch.clientY
+    const dx = x - start.x
+    const dy = y - start.y
+    const sdx = dx * start.dir
     // The drawer takes the finger as soon as the move is clearly sideways, measured from where the touch began.
     if (start.closing) {
-      if (dx < -10 && -dx > Math.abs(dy) * 1.5) {
+      if (sdx < -10 && -sdx > Math.abs(dy) * 1.5) {
+        if (e.cancelable) e.preventDefault()
+        dragId = start.id
         drawerDragStart(start.x, true)
-        drawerDragTo(e.touches[0].clientX)
+        drawerDragTo(x)
         start = null
       } else if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) start = null // scrolling the chat list
       return
     }
     if (Math.abs(dy) > 40 && Math.abs(dy) > Math.abs(dx)) start = null // a vertical scroll
-    else if (dx > 10 && dx > Math.abs(dy) * 1.5 && drawerSlides()) {
+    else if (sdx > 10 && sdx > Math.abs(dy) * 1.5 && drawerSlides()) {
+      if (e.cancelable) e.preventDefault()
+      dragId = start.id
       drawerDragStart(start.x, false)
-      drawerDragTo(e.touches[0].clientX)
+      drawerDragTo(x)
       start = null
-    } else if (dx > 70 && dx > Math.abs(dy) * 2) {
-      start = null
-      setState({ drawer: true })
-    } else if (dx < -70 && -dx > Math.abs(dy) * 2) {
+    } else if (sdx < -70 && -sdx > Math.abs(dy) * 2) {
       start = null
       if (!canvasState().open) openChatCanvas() // on the empty new-chat screen too: it starts the chat first
     }
   }
-  const end = () => {
-    if (drawerDragging()) drawerDragEnd()
-    if (edge && dragging()) dragEnd()
-    start = edge = null
+  const end = (e: TouchEvent) => {
+    if (drawerDragging() && (dragId === null || !findTouch(e.touches, dragId))) {
+      drawerDragEnd()
+      dragId = null
+    }
+    if (edge && dragging() && !findTouch(e.touches, edge.id)) dragEnd()
+    if (e.touches.length === 0) start = edge = null
   }
   const cancel = () => {
     if (drawerDragging()) drawerDragEnd(true)
     if (edge && dragging()) dragCancel()
     start = edge = null
+    dragId = null
   }
   document.addEventListener('touchstart', down, { passive: true })
-  document.addEventListener('touchmove', move, { passive: true })
+  document.addEventListener('touchmove', move, { passive: false })
   document.addEventListener('touchend', end, { passive: true })
   document.addEventListener('touchcancel', cancel, { passive: true })
   return () => {

@@ -13,6 +13,7 @@
   background: var(--scrim);
   opacity: 0;
   pointer-events: none;
+  touch-action: none;
   transition: opacity var(--motion-base) var(--ease-fade);
   z-index: 20;
 }
@@ -91,7 +92,8 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
   scale: 0.965;
   will-change: transform;
 }
-.app:has(> .drawer.open) > .stage .glass::before {
+.app:has(> .drawer.open) > .stage .glass::before,
+.app:has(> .drawer.drawer-moving) > .stage .glass::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background: var(--glass-sheen), var(--surface);
@@ -124,6 +126,8 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   padding: 0 8px 12px;
 }
 .drawer .dim {
