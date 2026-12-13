@@ -2,12 +2,16 @@
 // (plugin /prefs, newest wins) and shared by everything that shows or changes them (drawer, chat menu).
 import { useEffect, useSyncExternalStore } from 'react'
 import { api } from './api'
+import { removeManualId, SECTION_ORDER_TAG } from './chatorder'
 
 export interface Order {
   pinned: string[]
-  manual: string[] | null // null = group by date (most recent first)
+  manual: string[] | null // null or ['#sections', ...ids] for within-section drag order; legacy flat arrays are dropped
   at?: number // last change (ms); the newest copy wins when syncing with the phone's Hermes
 }
+
+const cleanManual = (m: unknown): string[] | null =>
+  Array.isArray(m) && m[0] === SECTION_ORDER_TAG && m.length > 1 ? m : null
 
 const KEY = (p: string) => `hm.order.v1.${p}`
 const PREFS = '/api/plugins/hermes-mobile/prefs'
@@ -15,7 +19,7 @@ const PREFS = '/api/plugins/hermes-mobile/prefs'
 function load(profile: string): Order {
   try {
     const o = JSON.parse(localStorage.getItem(KEY(profile)) || 'null')
-    if (o && Array.isArray(o.pinned)) return { pinned: o.pinned, manual: Array.isArray(o.manual) ? o.manual : null, at: Number(o.at) || 0 }
+    if (o && Array.isArray(o.pinned)) return { pinned: o.pinned, manual: cleanManual(o.manual), at: Number(o.at) || 0 }
   } catch {
     /* fresh */
   }
@@ -59,6 +63,13 @@ export function updateOrder(profile: string, fn: (o: Order) => Order): void {
   push(next)
 }
 
+/** Drop a chat from any within-section custom order when new activity arrives, so it rises to the top of Today. */
+export function unplaceChat(profile: string, id: string): void {
+  const cur = getOrder(profile)
+  if (!cur.manual?.includes(id)) return
+  updateOrder(profile, o => ({ ...o, manual: removeManualId(o.manual, id) }))
+}
+
 const synced = new Set<string>()
 /** Pull the phone's copy once per profile per run; adopt it if newer, else upload ours. */
 function syncOrder(profile: string): void {
@@ -69,7 +80,7 @@ function syncOrder(profile: string): void {
     .then(r => {
       const remote = r.order
       if (remote && Array.isArray(remote.pinned) && (remote.at || 0) > (local.at || 0)) {
-        const next: Order = { pinned: remote.pinned, manual: Array.isArray(remote.manual) ? remote.manual : null, at: remote.at }
+        const next: Order = { pinned: remote.pinned, manual: cleanManual(remote.manual), at: remote.at }
         cache.set(profile, next)
         saveLocal(profile, next)
         emit()

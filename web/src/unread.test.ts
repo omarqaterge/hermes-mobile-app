@@ -8,6 +8,8 @@ vi.mock('./bridge', () => ({
 }))
 
 import { lastActive, markSeen, noteSessions, touchSession } from './unread'
+import { getOrder, updateOrder } from './order'
+import { SECTION_ORDER_TAG } from './chatorder'
 import { getState, setState, type ActiveSession } from './store'
 import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
 
@@ -106,5 +108,15 @@ describe('unread chats and the Done chip', () => {
     noteSessions([offPage, row('a', 2), row('b', 2)])
     expect(lastActive(offPage)).toBe(now)
     expect(getState().unread).toEqual(['old-121'])
+  })
+
+  it('new activity unplaces a chat from its within-section drag order so it rises to the top of Today', () => {
+    const profile = getState().profile
+    updateOrder(profile, o => ({ ...o, manual: [SECTION_ORDER_TAG, 'b', 'a'] }))
+    expect(getOrder(profile).manual).toEqual([SECTION_ORDER_TAG, 'b', 'a'])
+    touchSession('a', Date.now())
+    expect(getOrder(profile).manual).toEqual([SECTION_ORDER_TAG, 'b'])
+    noteSessions([row('a', 2), row('b', 4)])
+    expect(getOrder(profile).manual).toBeNull()
   })
 })
