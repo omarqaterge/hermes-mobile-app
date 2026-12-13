@@ -13,11 +13,20 @@ import { getState } from './store'
 import desktopRegistry from '../vendor/desktop-slash-registry.json'
 
 const REGISTRY = desktopRegistry as Record<string, string | null>
-/** Commands this app already covers with its own buttons/screens (or that make no sense on a phone). */
+/** Commands hidden from the mobile slash menu (docs/decisions/mobile-slash-commands.md): already
+ *  covered by Hermux's own UI, terminal/desktop/server-only, or held back by mobile policy. */
 const APP_COVERED = new Set([
+  // Covered by Hermux UI (chat, sheets, composer, drawer, settings)
   'new', 'reset', 'clear', 'start', 'resume', 'sessions', 'model', 'reasoning', 'stop', 'profile', 'title',
-  'memory', 'exit', 'quit', 'skin', 'pet', 'hatch', 'generate-pet', 'palette', 'timestamps', 'ts', 'paste',
-  'image', 'compose', 'voice'
+  'memory', 'voice', 'image', 'paste', 'queue', 'q', 'steer', 's', 'branch', 'fork', 'retry', 'undo',
+  'rollback', 'save', 'export', 'import', 'approvals', 'tools', 'status', 'version', 'v', 'help',
+  // Terminal, TUI, desktop, or server-only
+  'exit', 'quit', 'skin', 'pet', 'hatch', 'generate-pet', 'palette', 'timestamps', 'ts', 'compose',
+  'prompt', 'mouse', 'density', 'logs', 'battery', 'focus', 'wake', 'egress', 'handoff', 'browser',
+  'journey', 'learning', 'memory-graph', 'whoami', 'codex-runtime', 'codex_runtime', 'subscription',
+  'upgrade', 'topup',
+  // Held back or replaced by mobile-safe flows (nested-chats.md, Report a problem, Scheduled)
+  'bg', 'heartbeat', 'hb', 'debug'
 ])
 const guiHidden = new Set<string>()
 
@@ -122,9 +131,10 @@ export function useCommandCatalog(): CommandEntry[] | null {
 /** False for commands that only make sense in the terminal / messaging apps, or that the app has a button for. */
 export function usableInApp(c: CommandEntry): boolean {
   if (c.kind === 'skill') return true
-  if (APP_COVERED.has(c.name)) return false
-  if (REGISTRY[`/${c.name}`]) return false
-  return !guiHidden.has(c.name)
+  const name = c.name.toLowerCase()
+  if (APP_COVERED.has(name)) return false
+  if (REGISTRY[`/${name}`]) return false
+  return !guiHidden.has(name)
 }
 
 export function matchCommands(all: CommandEntry[], typed: string, limit = 40): CommandEntry[] {
