@@ -383,6 +383,31 @@ module.exports = async t => {
     await cp.getByText('Slow done.').waitFor({ timeout: 5000 })
     await cp.close()
   }
+  // ── slash autocomplete hides terminal, policy-held and UI-covered commands (docs/decisions/mobile-slash-commands.md) ──
+  {
+    const sample = [
+      'btw', 'goal', 'yolo', 'compress', 'context', 'usage', 'agents', 'loop', 'diff', 'worktree',
+      'mouse', 'density', 'logs', 'battery', 'focus', 'prompt', 'wake', 'egress', 'handoff', 'browser',
+      'journey', 'whoami', 'codex-runtime', 'subscription', 'topup',
+      'bg', 'heartbeat', 'debug',
+      'queue', 'steer', 'branch', 'retry', 'undo', 'rollback', 'save', 'export', 'import', 'approvals', 'tools', 'status', 'version', 'help'
+    ]
+    await mock({ quickCommands: sample })
+    const sp = await t.browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await sp.goto(WEB + '/')
+      await sp.getByPlaceholder('Message Hermux').waitFor({ timeout: 10000 })
+      const box = sp.getByPlaceholder('Message Hermux')
+      await box.fill('/')
+      await sp.locator('.slash-menu .slash-name').first().waitFor({ timeout: 5000 })
+      const shown = (await sp.locator('.slash-menu .slash-name').allTextContents()).map(s => s.trim()).sort()
+      const want = ['/agents', '/btw', '/compress', '/context', '/diff', '/goal', '/loop', '/usage', '/worktree', '/yolo']
+      check(JSON.stringify(shown) === JSON.stringify(want), `slash menu: shows only mobile-relevant commands (${shown.join(', ')})`)
+    } finally {
+      await mock({ quickCommands: [] })
+      await sp.close()
+    }
+  }
   await page.evaluate(() => localStorage.clear())
   await page.goto(WEB + '/')
   await page.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })

@@ -28,7 +28,7 @@ Every entry below was verified directly against source files rather than assumpt
 | Gateway JSON-RPC methods (`RpcMethods`) | 250 methods (+22 / -7 in `v0.23.6+`) | 41 called directly in `web/src/` | Many Desktop RPCs mirror REST routes Hermux calls via `/api/*` instead |
 | Gateway events (`GATEWAY_EVENT_TYPES`) | 74 events | 29 handled in `web/src/` | Remaining 45 are mostly Desktop UI/window, pet/skin, display, MoA, voice/wake, and messaging |
 | Gateway server requests (`ServerRequestMap`) | 8 Desktop-host requests | 0 (Desktop-only host automation/vault requests) | Approvals and clarify questions use the standard server-request flow (`answerRequest`/`rejectRequest`) |
-| Slash commands (`hermes-commands.json`) | 118 names + 27 aliases | 3 intercepted locally (`/btw`, `/yolo`, `/fast`), 24 covered by native UI (`APP_COVERED`), remainder dispatched via `slash.exec` -> `command.dispatch` | Terminal/messaging/pet commands hidden from inline autocomplete via `desktop-slash-registry.json` |
+| Slash commands (`hermes-commands.json`) | 118 names + 27 aliases | 3 intercepted locally (`/btw`, `/yolo`, `/fast`), 66 hidden from mobile autocomplete (`APP_COVERED`: UI-covered, terminal/desktop-only, or policy-held), 21 built-ins + all skills offered in `/` menu; typed commands dispatched via `slash.exec` -> `command.dispatch` | See `docs/decisions/mobile-slash-commands.md`; terminal/messaging/advanced commands also filtered via `desktop-slash-registry.json` |
 | Dashboard REST routes (`web_routers/*.py`) | 277 routes in 26 routers (+18 new routers in `v0.23.6+`) | 48 official `/api/*` routes called + 67 Hermux plugin routes under `/api/plugins/hermes-mobile/*` | Plugin routes cover mobile-only features, canvas, checkpoints, Google Workspace, Claude login, backup, and usage bars |
 
 ---
@@ -69,7 +69,7 @@ Hermux exposes Hermes configuration through three tiers: dedicated task screens 
 
 ### 2.1 Slash commands (`web/vendor/hermes-commands.json` and `web/src/commands.ts`)
 
-Hermux caches `commands.catalog` per profile for instant inline `/` autocomplete, filters out terminal/messaging/redundant entries using `desktop-slash-registry.json` and `APP_COVERED` (24 names), intercepts `/btw`, `/yolo`, and `/fast` locally, and routes all other typed commands and skills through `slash.exec` with fallback to `command.dispatch` (supporting `exec`, `plugin`, `alias`, `prefill`, `send`, and `skill` responses, plus lock-screen and `phone_taint` detached-work guards).
+Hermux caches `commands.catalog` per profile for instant inline `/` autocomplete, filters out terminal/desktop/messaging/policy-held and UI-covered entries using `desktop-slash-registry.json` and `APP_COVERED` (66 names, leaving 21 built-in commands plus all skills; see `docs/decisions/mobile-slash-commands.md`), intercepts `/btw`, `/yolo`, and `/fast` locally, and routes all other typed commands and skills through `slash.exec` with fallback to `command.dispatch` (supporting `exec`, `plugin`, `alias`, `prefill`, `send`, and `skill` responses, plus lock-screen and `phone_taint` detached-work guards).
 
 | Command(s) | Hermux handling | Gap / notes |
 |---|---|---|
@@ -100,7 +100,7 @@ Hermux caches `commands.catalog` per profile for instant inline `/` autocomplete
 | `/plugins` | **Fallback only** (marked `terminal` in desktop registry) | **Gap (Low-Medium):** no Hermes agent plugin browser/toggle UI (`plugins.list`/`manage`). |
 | `/subscription`, `/topup` | **Fallback only** (read-only Nous credits shown in `ProviderUsageCard`) | **Intentionally omitted:** in-app card charging stays on Nous Portal web. |
 | `/handoff`, `/platforms`, `/gateway`, `/approve`, `/deny` | **Omitted / messaging-only** | **Intentionally omitted** with messaging gateway. |
-| `/clear`, `/copy`, `/exit`, `/quit`, `/footer`, `/history`, `/indicator`, `/palette`, `/paste`, `/pet`, `/hatch`, `/generate-pet`, `/redraw`, `/sb`, `/statusbar`, `/skin`, `/snap`, `/snapshot`, `/timestamps` (`/ts`), `/verbose`, `/update`, `/set-home`, `/busy`, `/config`, `/image`, `/compose` | **Intentionally hidden** (`APP_COVERED` or `desktop-slash-registry.json` `terminal`) | Desktop/TUI-only chrome, replaced by native UI, or disabled by owner decision (`/update`). |
+| `/clear`, `/copy`, `/exit`, `/quit`, `/footer`, `/history`, `/indicator`, `/palette`, `/paste`, `/pet`, `/hatch`, `/generate-pet`, `/redraw`, `/sb`, `/statusbar`, `/skin`, `/snap`, `/snapshot`, `/timestamps` (`/ts`), `/verbose`, `/update`, `/set-home`, `/busy`, `/config`, `/image`, `/compose`, `/prompt`, `/mouse`, `/density`, `/logs`, `/battery`, `/focus`, `/wake`, `/egress`, `/browser`, `/journey` (`/learning`, `/memory-graph`), `/whoami`, `/codex-runtime`, `/subscription` (`/upgrade`), `/topup`, `/bg`, `/heartbeat` (`/hb`), `/debug`, `/queue` (`/q`), `/steer` (`/s`), `/branch` (`/fork`), `/retry`, `/undo`, `/rollback`, `/save`, `/export`, `/import`, `/approvals`, `/tools`, `/status`, `/version` (`/v`), `/help` | **Intentionally hidden from `/` menu** (`APP_COVERED` or `desktop-slash-registry.json`) | Desktop/TUI-only chrome, replaced by native `redesign` UI, or held back by owner decision (`docs/decisions/mobile-slash-commands.md`, `/update`, `/bg`). |
 
 ### 2.2 Notable unused Gateway RPC and event groups
 
