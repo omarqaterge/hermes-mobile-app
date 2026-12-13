@@ -315,27 +315,66 @@ module.exports = async t => {
       await c.open()
       check((await c.y('Chat 68')) < (await c.y('Chat 70')) && (await c.group('Chat 68')) === 'Today', `chat order: Chat 68 stays under Today after reload (${await c.group('Chat 68')})`)
 
-      // 3. Custom order stays untouched by new activity.
-      const order = { pinned: [], manual: ['s-71', 's-69', 's-70', 's-68'], at: Date.now() }
-      await mock({ prefsOrder: order })
-      const cm = await openPage({ width: 375, height: 812 }, { 'hm.order.v1.default': JSON.stringify(order) })
+      // 3. Legacy flat manual order from earlier versions no longer hides date sections; resuming an old chat still moves it to Today, and pinned stays manual.
+      const legacy = { pinned: ['s-1'], manual: ['s-71', 's-69', 's-70', 's-68'], at: Date.now() }
+      await mock({ prefsOrder: legacy })
+      const cm = await openPage({ width: 375, height: 812 }, { 'hm.order.v1.default': JSON.stringify(legacy) })
       try {
         const mh = helpers(cm)
         await mh.open()
+        check((await mh.drawer.getByRole('button', { name: 'Sort by recent' }).count()) === 0, 'chat order: no Sort by recent button; date sections always show')
+        check((await mh.group('Chat 68')) === 'This week' && (await mh.drawer.locator('.group-title', { hasText: 'Pinned' }).count()) === 1, `chat order: legacy flat manual order keeps Pinned and restores date sections (${await mh.group('Chat 68')})`)
+        await mh.title('Chat 68').scrollIntoViewIfNeeded()
         await mh.title('Chat 68').click()
         await cm.locator('.msg.assistant', { hasText: 'answer s-68' }).waitFor({ timeout: 5000 })
-        await cm.getByPlaceholder('Message Hermux').fill('custom order check')
+        await cm.getByPlaceholder('Message Hermux').fill('legacy order resume')
         await cm.locator('.composer').getByRole('button', { name: 'Send' }).click()
-        await cm.locator('.msg.user', { hasText: 'custom order check' }).waitFor({ timeout: 5000 })
+        await cm.locator('.msg.user', { hasText: 'legacy order resume' }).waitFor({ timeout: 5000 })
         await mh.open()
-        const [m71, m69, m68] = [await mh.y('Chat 71'), await mh.y('Chat 69'), await mh.y('Chat 68')]
-        check(m71 < m69 && m69 < m68, `chat order: custom order stays put after sending (${m71} < ${m69} < ${m68})`)
+        check((await mh.group('Chat 68')) === 'Today' && (await mh.y('Chat 68')) < (await mh.y('Chat 0')), `chat order: with legacy prefs, resuming Chat 68 and sending moves it to the top under Today (${await mh.group('Chat 68')})`)
       } finally {
         await cm.close()
         await mock({ prefsOrder: savedPrefs })
       }
 
-      // 4. Wide screen (docked left panel): resuming an old chat and sending moves it to Today in the docked list.
+      // 4. Within-section custom order keeps rows reordered inside each section while keeping date sections visible; new activity in a reordered chat still moves it to the top of Today.
+      const secOrder = { pinned: ['s-1'], manual: ['#sections', 's-71', 's-69', 's-68'], at: Date.now() }
+      await mock({ prefsOrder: secOrder })
+      const cs = await openPage({ width: 375, height: 812 }, { 'hm.order.v1.default': JSON.stringify(secOrder) })
+      try {
+        const sh = helpers(cs)
+        await sh.open()
+        const [y71, y69, y68] = [await sh.y('Chat 71'), await sh.y('Chat 69'), await sh.y('Chat 68')]
+        check((await sh.group('Chat 71')) === 'This week' && y71 < y69 && y69 < y68, `chat order: within-section order arranges rows inside This week while keeping date headings (${y71} < ${y69} < ${y68})`)
+        // Sending a message in Chat 68 unplaces it and moves it to the top of Today, while Chat 71 stays above Chat 69 inside This week.
+        await sh.title('Chat 68').scrollIntoViewIfNeeded()
+        await sh.title('Chat 68').click()
+        await cs.locator('.msg.assistant', { hasText: 'answer s-68' }).waitFor({ timeout: 5000 })
+        await cs.getByPlaceholder('Message Hermux').fill('move reordered chat to today')
+        await cs.locator('.composer').getByRole('button', { name: 'Send' }).click()
+        await cs.locator('.msg.user', { hasText: 'move reordered chat to today' }).waitFor({ timeout: 5000 })
+        await sh.open()
+        check((await sh.group('Chat 68')) === 'Today' && (await sh.y('Chat 68')) < (await sh.y('Chat 0')), `chat order: sending in a within-section reordered chat moves it to the top of Today (${await sh.group('Chat 68')})`)
+        check((await sh.group('Chat 71')) === 'This week' && (await sh.y('Chat 71')) < (await sh.y('Chat 69')), 'chat order: other chats in This week keep their within-section order')
+
+        // Real long-press + drag inside Today: dragging Chat 0 above Chat 68 reorders within Today without hiding date headings.
+        await cs.evaluate(() => { document.querySelector('.drawer-list').scrollTop = 0 })
+        const box0 = await sh.title('Chat 0').boundingBox()
+        const box68 = await sh.title('Chat 68').boundingBox()
+        await cs.mouse.move(box0.x + 20, box0.y + box0.height / 2)
+        await cs.mouse.down()
+        await cs.waitForTimeout(550) // fixed wait needed: long-press threshold in SwipeRow is 450 ms
+        await cs.mouse.move(box0.x + 20, box68.y + 4, { steps: 10 })
+        await cs.waitForTimeout(80) // fixed wait needed: let rAF settle drag slot before releasing
+        await cs.mouse.up()
+        const swapped = await sh.until(async () => (await sh.y('Chat 0')) < (await sh.y('Chat 68')), 3000)
+        check(swapped && (await sh.group('Chat 0')) === 'Today' && (await sh.group('Chat 68')) === 'Today', `chat order: long-press drag reorders inside Today while keeping date headings (${swapped}, ${await sh.group('Chat 0')})`)
+      } finally {
+        await cs.close()
+        await mock({ prefsOrder: savedPrefs })
+      }
+
+      // 5. Wide screen (docked left panel): resuming an old chat and sending moves it to Today in the docked list.
       const wide = await openPage({ width: 1024, height: 768 })
       try {
         const wh = helpers(wide)

@@ -5,6 +5,7 @@
 import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
 import { appInBackground, setUnseen } from './bridge'
 import { resolveLang, t } from './i18n'
+import { unplaceChat } from './order'
 import { getState, setState } from './store'
 
 interface Seen {
@@ -80,6 +81,7 @@ export function noteSessions(rows: SessionListRow[]): void {
     if (e.c !== c) {
       e.c = c
       e.t = Math.max(e.t, now)
+      unplaceChat(getState().profile, r.id)
     }
     // Off screen the open chat is not being read: a reply that lands then keeps it unread, and keeps the service's
     // sticky Done chip, until the app is back (below) or the chat is opened.
@@ -119,6 +121,7 @@ export function touchSession(id: string | undefined | null, at = Date.now()): vo
     }
   }
   save(map)
+  unplaceChat(getState().profile, id)
 }
 
 // Back on screen with a chat open: that chat is read now.

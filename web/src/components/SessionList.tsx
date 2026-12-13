@@ -10,7 +10,7 @@ import { haptic } from '../bridge'
 import { Title, keepBranch, plainTitle } from './Title'
 import { confirmDialog } from '../dialog'
 import { ago, lastActive } from '../unread'
-import { dayLabel, frozenActivity, orderChats, recentIds } from '../chatorder'
+import { frozenActivity, groupByDate, removeManualId, replaceSectionOrder, type DayGroup } from '../chatorder'
 import { chatListChanged, holdChatSnapshot, useChatSnapshot } from '../chatsnapshot'
 import { Chevron } from './ui'
 import { useLang } from '../i18n'
@@ -178,7 +178,7 @@ function SwipeRow({ s, active, pinned, archived, onOpen, onRight, onDelete, onLo
 // The dragged row follows the finger (translateY); the others slide aside to show the gap.
 // The DOM order never changes during a drag (that would lose the touch); the new order is
 // committed on release. Near the top/bottom edge the drawer list auto-scrolls.
-type ListName = 'pinned' | 'chats'
+type ListName = 'pinned' | DayGroup
 /** cross: dragging past the edge of the list moves the row into the other list (pin / unpin) on release. */
 interface DragOpts {
   onLift?: () => void
@@ -441,7 +441,7 @@ export function SessionList({ query }: { query: string }) {
   const [hover, setHover] = useState<'' | 'pin' | 'unpin'>('')
   const [gap, setGap] = useState<{ list: ListName; at: number } | null>(null)
   const pinnedRef = useRef<HTMLDivElement>(null)
-  const chatsRef = useRef<HTMLDivElement>(null)
+  const sectionRefs = useRef<Partial<Record<DayGroup, HTMLDivElement | null>>>({})
 
   const [hits, setHits] = useState<MessageHit[] | null>(null)
   const q2 = query.trim()
@@ -471,15 +471,16 @@ export function SessionList({ query }: { query: string }) {
     return order.pinned.map(id => byId.get(id)).filter((s): s is SessionListRow => Boolean(s) && match(s!))
   }, [sessions, order.pinned, needle]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const chats = useMemo(() => {
+  const asOf = snap.at || Date.now()
+  const sections = useMemo(() => {
     const others = sessions.filter(s => !order.pinned.includes(s.id) && match(s))
-    // Last activity from the snapshot (or the saved custom order).
-    return orderChats(others, order.manual, activity)
-  }, [sessions, order.pinned, order.manual, needle, activity]) // eslint-disable-line react-hooks/exhaustive-deps
+    // Always grouped by date (Today → Older) by last activity from the snapshot; custom drags stay inside each section.
+    return groupByDate(others, order.manual, activity, asOf)
+  }, [sessions, order.pinned, order.manual, needle, activity, asOf]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const drag = useDrag((list, ids) => {
     if (list === 'pinned') setOrder(o => ({ ...o, pinned: [...ids, ...o.pinned.filter(x => !ids.includes(x))] }))
-    else setOrder(o => ({ ...o, manual: ids }))
+    else setOrder(o => ({ ...o, manual: replaceSectionOrder(o.manual, ids) }))
   }, gap)
 
   useEffect(() => {
@@ -500,7 +501,7 @@ export function SessionList({ query }: { query: string }) {
   }, [archivedOpen, profile, refreshArchived])
 
   const pin = (id: string, on: boolean) => {
-    setOrder(o => ({ ...o, pinned: on ? [id, ...o.pinned.filter(x => x !== id)] : o.pinned.filter(x => x !== id) }))
+    setOrder(o => ({ ...o, pinned: on ? [id, ...o.pinned.filter(x => x !== id)] : o.pinned.filter(x => x !== id), manual: on ? removeManualId(o.manual, id) : o.manual }))
     toast(on ? 'Pinned' : 'Unpinned')
   }
   const archive = (id: string, on: boolean) => {
@@ -522,7 +523,7 @@ export function SessionList({ query }: { query: string }) {
     if (!ok) return
     deleteSession(s.id)
       .then(() => {
-        setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id), manual: o.manual && o.manual.filter(x => x !== s.id) }))
+        setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id), manual: removeManualId(o.manual, s.id) }))
         setArchivedRows(a => a && a.filter(x => x.id !== s.id))
         chatListChanged()
         toast('Deleted')
@@ -536,8 +537,8 @@ export function SessionList({ query }: { query: string }) {
   const showGap = (list: ListName, at: number) => setGap(g => (g && g.list === list && g.at === at ? g : { list, at }))
 
   const startDrag = (list: ListName, id: string, y: number, pointerId: number, rowTop: number, opts?: DragOpts) => {
-    const container = (list === 'pinned' ? pinnedRef : chatsRef).current
-    const ids = (list === 'pinned' ? pinnedRows : chats).map(s => s.id)
+    const container = list === 'pinned' ? pinnedRef.current : sectionRefs.current[list]
+    const ids = (list === 'pinned' ? pinnedRows : sections.find(g => g.group === list)?.rows ?? []).map(s => s.id)
     if (container) drag.begin(list, container, ids, id, y, pointerId, rowTop, opts)
   }
 
@@ -560,24 +561,16 @@ export function SessionList({ query }: { query: string }) {
         onRight={a => archive(s.id, a === 'archive')}
         onDelete={() => remove(s)}
         onLongPress={(y, pid, top) => {
-          // Hold + move = drag to rearrange, straight away: no mode to enter or leave.
+          // Hold + move = drag to rearrange within this section (or drag up into Pinned / down out of Pinned).
           if (!list || !canReorder) return
-          const wasManual = order.manual
           const pinnedBottom = () => pinnedRef.current?.getBoundingClientRect().bottom ?? -1
           startDrag(list, s.id, y, pid, top, {
-            // Chats: merge the date groups into one list while dragging, so a chat can cross days.
             onLift: () => {
-              if (list === 'chats') {
-                setPinZone(true)
-                if (!wasManual) setOrder(o => ({ ...o, manual: chats.map(x => x.id) }))
-              }
-            },
-            onCancel: () => {
-              if (list === 'chats' && !wasManual) setOrder(o => ({ ...o, manual: null }))
+              if (list !== 'pinned') setPinZone(true)
             },
             // Drag a chat up into Pinned to pin it (at the spot you drop it); drag a pinned one down out of Pinned to unpin it.
             cross:
-              list === 'chats'
+              list !== 'pinned'
                 ? {
                     free: 'up',
                     over: y => y < pinnedBottom() - 4,
@@ -591,7 +584,7 @@ export function SessionList({ query }: { query: string }) {
                       setOrder(o => {
                         const rest = o.pinned.filter(x => x !== s.id)
                         rest.splice(Math.min(at, rest.length), 0, s.id)
-                        return { ...o, pinned: rest, manual: wasManual }
+                        return { ...o, pinned: rest, manual: removeManualId(o.manual, s.id) }
                       })
                       toast('Pinned')
                     }
@@ -599,17 +592,13 @@ export function SessionList({ query }: { query: string }) {
                 : {
                     free: 'down',
                     over: y => y > pinnedBottom() + 12,
-                    onHover: (o, y) => {
+                    onHover: o => {
                       setHover(o ? 'unpin' : '')
-                      if (o) showGap('chats', dropIndex(chatsRef.current, y, s.id))
-                      else setGap(null)
+                      setGap(null)
                     },
-                    onDrop: y => {
-                      // Lands where you let go: switch to a custom order with it inserted at that spot.
-                      const at = dropIndex(chatsRef.current, y, s.id)
-                      const ids = chats.map(x => x.id)
-                      ids.splice(Math.min(at, ids.length), 0, s.id)
-                      setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id), manual: ids }))
+                    onDrop: () => {
+                      // Unpinned chat returns naturally to its own date section.
+                      setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id) }))
                       toast('Unpinned')
                     }
                   }
@@ -620,9 +609,9 @@ export function SessionList({ query }: { query: string }) {
     </div>
   )
 
-  // Date headings in the normal view; one flat "Chats" list while rearranging or in custom order.
-  // Headings are siblings of the rows (same parent, stable keys) so rows never remount mid-gesture.
-  const translateDay = (lbl: string) =>
+  // Unpinned chats are always grouped by date (Today → Older); each section has its own container so rows can be
+  // dragged to reorder within their section without ever leaving their section or hiding date headings.
+  const translateDay = (lbl: DayGroup) =>
     lbl === 'Today'
       ? t('drawer.today')
       : lbl === 'Yesterday'
@@ -631,27 +620,7 @@ export function SessionList({ query }: { query: string }) {
           ? t('drawer.thisWeek')
           : lbl === 'This month'
             ? t('drawer.thisMonth')
-            : lbl === 'Older'
-              ? t('drawer.older')
-              : lbl
-  const grouped = !order.manual
-  const chatChildren: React.ReactNode[] = []
-  let lastLabel = ''
-  const asOf = snap.at || Date.now()
-  chats.forEach((s, i) => {
-    if (grouped) {
-      const label = translateDay(dayLabel(activity(s), asOf)) // the day of the snapshot's last activity
-      if (label !== lastLabel) {
-        chatChildren.push(
-          <div key={`h:${label}`} className="group-title" role="heading" aria-level={2}>
-            {label}
-          </div>
-        )
-        lastLabel = label
-      }
-    }
-    chatChildren.push(row(s, 'chats', i))
-  })
+            : t('drawer.older')
 
   return (
     <>
@@ -668,17 +637,21 @@ export function SessionList({ query }: { query: string }) {
           </div>
         </>
       )}
-      {!grouped && chats.length > 0 && (
-        <div className="group-title">
-          {t('drawer.chats')}
-          {order.manual && (
-            <button className="mini" onClick={() => setOrder(o => ({ ...o, manual: recentIds(sessions.filter(x => !o.pinned.includes(x.id)), lastActive) }))}>
-              {t('drawer.sortByRecent')}
-            </button>
-          )}
+      {sections.map(sec => (
+        <div key={`g:${sec.group}`}>
+          <div className="group-title" role="heading" aria-level={2}>
+            {translateDay(sec.group)}
+          </div>
+          <div
+            ref={el => {
+              sectionRefs.current[sec.group] = el
+            }}
+            data-section={sec.group}
+          >
+            {sec.rows.map((s, i) => row(s, sec.group, i))}
+          </div>
         </div>
-      )}
-      <div ref={chatsRef}>{chatChildren}</div>
+      ))}
       {hits && hits.length > 0 && (
         <>
           <div className="group-title">{t('drawer.inMessages')}</div>
