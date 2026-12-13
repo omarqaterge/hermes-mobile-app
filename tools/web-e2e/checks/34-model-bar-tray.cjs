@@ -193,10 +193,34 @@ module.exports = async t => {
     check((await expanded(p)) === 'false', 'tray: a drag down on the handle closes it (animations Off)')
     check((await scroller()) === before, 'tray: a drag on the handle does not scroll the chat')
     await setMotion(p, 'full')
-    await drag(-80)
-    await atRest(p)
+    // While dragging open, the bottom bar's glass surface (::before), handle and tray body move in lockstep.
+    {
+      const r = await handle(p).boundingBox()
+      const x = r.x + r.width / 2, y = r.y + r.height - 6
+      await p.mouse.move(x, y)
+      await p.mouse.down()
+      await p.mouse.move(x, y - 16, { steps: 4 })
+      const mid = await p.evaluate(() => {
+        const bar = document.querySelector('.bar-bottom')
+        const h = document.querySelector('.tray-handle')
+        const b = document.querySelector('.tray-body')
+        return {
+          barBefore: bar ? getComputedStyle(bar, '::before').translate : '',
+          handle: h ? getComputedStyle(h).translate : '',
+          body: b ? getComputedStyle(b).translate : '',
+          barMoving: !!bar?.classList.contains('tray-bar-moving'),
+        }
+      })
+      await p.mouse.move(x, y - 80, { steps: 4 })
+      await p.mouse.up()
+      await atRest(p)
+      check(
+        mid.barMoving && mid.barBefore !== 'none' && mid.barBefore === mid.handle && mid.barBefore === mid.body,
+        `tray: bottom-bar glass moves in lockstep with handle and body while dragging (${JSON.stringify(mid)})`
+      )
+    }
     check((await expanded(p)) === 'true' && (await modelChip(p).isVisible()), 'tray: a drag up opens it (animations Full, it follows the finger)')
-    const placed = await p.evaluate(() => [...document.querySelectorAll('[style]')].filter(e => /translate/.test(e.getAttribute('style'))).length)
+    const placed = await p.evaluate(() => [...document.querySelectorAll('[style]')].filter(e => /translate|--tray-offset/.test(e.getAttribute('style'))).length)
     check(placed === 0, `tray: once settled, nothing keeps a translate (${placed})`)
     await drag(80)
     await atRest(p)

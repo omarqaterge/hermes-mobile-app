@@ -3075,8 +3075,32 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 
 /* The composer's tray (Tray.tsx, tray.ts): the live status line and the model row above the text box, closed by the
    handle on the bar's top edge. Closed, the composer is the input row plus a 10 px band the handle's bar sits in. */
+@property --tray-offset {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
 .composer-wrap.tray-closed {
   padding-top: 10px;
+}
+/* While the tray is moving, keep the open top padding so the bar does not jump by 2 px until the tray unmounts. */
+.bar-bottom.tray-bar-moving > .composer-wrap.tray-closed {
+  padding-top: 8px;
+}
+.bar-bottom.tray-bar-moving > .composer-wrap {
+  border-top-color: transparent;
+}
+/* Move the bottom bar's glass surface (::before) and any banners above the composer in lockstep with the tray and
+   handle (compositor translate only; --tray-offset is non-inheriting so descendants are not restyled). */
+.bar-bottom.tray-bar-moving::before,
+.bar-bottom.tray-bar-moving > .activity-banner,
+.bar-bottom.tray-bar-moving > .statusbar,
+.bar-bottom.tray-bar-moving > .compress-hint,
+.bar-bottom.tray-bar-moving > .tts-player,
+.bar-bottom.tray-bar-moving > .bg-card {
+  --tray-offset: inherit;
+  translate: 0 var(--tray-offset, 0px);
+  will-change: translate;
 }
 .tray {
   position: relative;
@@ -3086,7 +3110,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   overflow: hidden;
 }
 .tray.tray-moving .tray-body,
-.tray.tray-moving .tray-handle {
+.bar-bottom.tray-bar-moving > .tray-handle {
   will-change: translate, opacity;
 }
 .tray-status {
