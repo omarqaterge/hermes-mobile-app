@@ -70,5 +70,31 @@ module.exports = async t => {
   await p.mouse.up()
   await p.clock.fastForward(500)
   check(await sheet.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false), 'sheet drag: a quick flick down closes it')
+
+  // Dragging from the left side of the full-width grip strip works too (no dead zone beside the pill).
+  await open()
+  const box = await p.locator('.sheet.picker .sheet-grip').boundingBox()
+  check(box.width > 200, `sheet drag: grip spans the top strip (${Math.round(box.width)}px)`)
+  const sideX = box.x + 20
+  const sideY = box.y + box.height / 2
+  await p.mouse.move(sideX, sideY)
+  await p.mouse.down()
+  await p.clock.fastForward(1500)
+  await p.mouse.move(sideX, sideY + 180, { steps: 8 })
+  await p.mouse.up()
+  await p.clock.fastForward(500)
+  check(await sheet.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false), 'sheet drag: dragging beside the pill closes the sheet')
+
+  // Dragging down past the close threshold then flicking back up keeps it open.
+  await open()
+  g = await grip()
+  await p.mouse.move(g.x, g.y)
+  await p.mouse.down()
+  await p.clock.fastForward(600)
+  await p.mouse.move(g.x, g.y + 130, { steps: 6 })
+  await p.clock.fastForward(30)
+  await p.mouse.move(g.x, g.y + 80, { steps: 2 })
+  await p.mouse.up()
+  check((await backInPlace()) && (await sheet.count()) === 1, 'sheet drag: reversing upward cancels closing and springs back')
   await p.close()
 }

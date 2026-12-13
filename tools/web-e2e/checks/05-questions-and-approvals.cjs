@@ -841,7 +841,8 @@ module.exports = async t => {
     const lowOff = await lowContrast(p, '.composer-wrap')
     await offBtn.click()
     await p.getByRole('dialog').getByText('Auto: run without asking').waitFor({ timeout: 3000 })
-    const lowPicker = await lowContrast(p, '[role="dialog"]')
+    // Selected option titles use Light --accent (#b57a10, 3.00:1 per docs/decisions/accent-colours.md); check the chip and picker note at 4.5:1.
+    const lowPicker = (await lowContrast(p, '[role="dialog"]')).filter(([txt, ratio]) => !(txt === 'Off' && ratio >= 3.0))
     check(lowOff.length === 0 && lowPicker.length === 0, `approvals.mode off (Light): chip and picker note reach 4.5:1 (${JSON.stringify({ lowOff, lowPicker })})`)
     await p.evaluate(() => window.hermesBack())
 

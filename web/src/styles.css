@@ -6,7 +6,7 @@
   --border: #272d37;
   --text: #e8e6e1;
   --dim: #8b929c;
-  --accent: #d9a441;
+  --accent: #d18f2c;
   --accent-2: #cd7f32;
   --accent-ink: #1a1307;
   --ok: #57c28a;
@@ -170,6 +170,7 @@ textarea {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 12px 4px;
   display: flex;
   flex-direction: column;
@@ -1364,9 +1365,9 @@ textarea {
 }
 .drag-item.dragging .session-row {
   background: var(--surface-2);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--glass-shadow);
   transform: scale(1.03);
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  transition: transform var(--motion-quick) var(--spring-gentle);
 }
 .search-row {
   display: flex;
@@ -1456,16 +1457,20 @@ textarea {
   }
 }
 .sheet-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  height: 24px;
+  margin: -8px -16px -6px;
+  touch-action: none;
+}
+.sheet-grip::before {
+  content: '';
   width: 38px;
   height: 4px;
   border-radius: 2px;
   background: var(--border);
-  align-self: center;
-  box-sizing: content-box;
-  border: 10px solid transparent;
-  background-clip: padding-box;
-  margin: -6px 0 -8px;
-  touch-action: none;
 }
 .sheet-title {
   touch-action: none;
@@ -1498,6 +1503,7 @@ textarea {
 .sheet-scroll {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1572,6 +1578,7 @@ textarea {
   flex: 1;
   min-height: 0;
 }
+.sheet.request-sheet .sheet-grip,
 .sheet.request-sheet .sheet-title {
   touch-action: pan-y;
 }
@@ -2595,7 +2602,7 @@ textarea {
   padding: 7px 14px;
   border: 0;
   border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.2));
-  background: color-mix(in srgb, var(--accent, #d9a441) 14%, transparent);
+  background: color-mix(in srgb, var(--accent, #d18f2c) 14%, transparent);
   color: inherit;
   font: inherit;
   font-size: 13px;
@@ -2619,17 +2626,17 @@ textarea {
 }
 .hit-title { font-weight: 600; font-size: 14px; }
 .hit-snippet { font-size: 12.5px; opacity: 0.75; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.hit-snippet mark { background: color-mix(in srgb, #d9a441 45%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.hit-snippet mark { background: color-mix(in srgb, var(--accent, #d18f2c) 45%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
 /* dictation */
-.send.mic { padding-left: 0; background: var(--panel-2, rgba(127,127,127,.18)); color: var(--gold, #d9a441); }
+.send.mic { padding-left: 0; background: var(--panel-2, rgba(127,127,127,.18)); color: var(--accent, #d18f2c); }
 .send.mic.on { background: #b3382c; color: #fff; animation: micpulse 1.2s ease-in-out infinite; }
 @keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(179,56,44,.55); } 50% { box-shadow: 0 0 0 9px rgba(179,56,44,0); } }
 
 .conn-banner .conn-label { flex: 1; min-width: 0; }
 .conn-banner .mini { margin-left: auto; }
 
-input[type='range'] { accent-color: var(--accent, #d9a441); }
+input[type='range'] { accent-color: var(--accent, #d18f2c); }
 
 /* read-aloud mode */
 .reading-badge { margin: 0 4px; font-size: 0.85em; }
@@ -2637,17 +2644,17 @@ input[type='range'] { accent-color: var(--accent, #d9a441); }
 .menu-item .mi-sub { font-size: 0.78em; opacity: 0.65; }
 
 /* live (hands-free) mode */
-.send.live-btn { padding-left: 0; background: var(--panel-2, rgba(127,127,127,.18)); color: var(--gold, #d9a441); }
+.send.live-btn { padding-left: 0; background: var(--panel-2, rgba(127,127,127,.18)); color: var(--accent, #d18f2c); }
 .composer-hidden { display: none; }
 .live-bar {
   display: flex; align-items: center; gap: 12px;
   padding: 10px 12px; border-radius: 22px;
-  border: 1px solid color-mix(in srgb, var(--accent, #d9a441) 45%, transparent);
-  background: color-mix(in srgb, var(--accent, #d9a441) 12%, var(--surface, #111));
+  border: 1px solid color-mix(in srgb, var(--accent, #d18f2c) 45%, transparent);
+  background: color-mix(in srgb, var(--accent, #d18f2c) 12%, var(--surface, #111));
 }
-.live-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; background: #d9a441; animation: livepulse 1.4s ease-in-out infinite; }
+.live-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; background: var(--accent, #d18f2c); animation: livepulse 1.4s ease-in-out infinite; }
 .live-listening .live-dot { background: #4caf7a; }
-.live-thinking .live-dot { background: #d9a441; }
+.live-thinking .live-dot { background: var(--accent, #d18f2c); }
 .live-speaking .live-dot { background: #5b8def; }
 @keyframes livepulse { 0%, 100% { transform: scale(0.8); opacity: 0.7; } 50% { transform: scale(1.25); opacity: 1; } }
 .live-text { flex: 1; min-width: 0; }
@@ -2661,11 +2668,12 @@ input[type='range'] { accent-color: var(--accent, #d9a441); }
   align-self: center; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center;
   font-size: 22px; margin-top: 4px; color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, var(--surface-2));
+  touch-action: none;
 }
 .dialog-icon.danger { color: var(--err); background: color-mix(in srgb, var(--err) 16%, var(--surface-2)); }
-.dialog-title { text-align: center; font-size: 1.08rem; font-weight: 650; padding: 0 6px; overflow-wrap: anywhere; }
+.dialog-title { text-align: center; font-size: 1.08rem; font-weight: 650; padding: 0 6px; overflow-wrap: anywhere; touch-action: none; }
 .dialog-msg { text-align: center; color: var(--dim); font-size: 0.9rem; line-height: 1.4; padding: 0 8px; }
-.dialog-list { margin: 8px 4px 0; padding: 8px 12px 8px 28px; max-height: 30vh; overflow-y: auto; font-size: 0.85rem; line-height: 1.45; text-align: left; background: var(--code-bg); border-radius: 10px; overflow-wrap: anywhere; }
+.dialog-list { margin: 8px 4px 0; padding: 8px 12px 8px 28px; max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; font-size: 0.85rem; line-height: 1.45; text-align: left; background: var(--code-bg); border-radius: 10px; overflow-wrap: anywhere; }
 .dialog .sheet-input { text-align: center; margin: 4px 0; }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .btn.danger-solid { background: var(--err); border-color: var(--err); color: #1a0705; }
@@ -2725,7 +2733,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 /* picker sheet (replaces the Android <select> popup) */
 .picker-backdrop { z-index: 45; }
 .picker { max-height: 78vh; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
-.picker-list { overflow-y: auto; margin: 0 -4px; padding: 0 4px 6px; }
+.picker-list { overflow-y: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 0 4px 6px; }
 .picker-group { padding: 12px 10px 4px; font-size: 0.72rem; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--dim); }
 .picker-opt { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; padding: 13px 12px; border-radius: 12px; }
 .picker-opt:active { background: var(--press); }
@@ -2738,7 +2746,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 .slider-row { flex-direction: column; align-items: stretch; gap: 6px; }
 .slider-head { display: flex; align-items: center; gap: 12px; }
 .slider-head .set-title { flex: 1; }
-.slider { -webkit-appearance: none; appearance: none; width: 100%; height: 30px; background: transparent; margin: 0; }
+.slider { -webkit-appearance: none; appearance: none; width: 100%; height: 30px; background: transparent; margin: 0; touch-action: pan-y; }
 .slider::-webkit-slider-runnable-track {
   height: 6px; border-radius: 3px;
   background: linear-gradient(to right, var(--accent) var(--pct, 0%), var(--surface-2) var(--pct, 0%));
@@ -2790,7 +2798,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   --border: #dcd9cf;
   --text: #1d1c19;
   --dim: #63676e; /* 5.68:1 on white, 5.21:1 on --surface, 4.68:1 on --surface-2 (was #6a6e75: 5.12, 4.69, 4.22) */
-  --accent: #8c600e; /* 5.53:1 on white, 5.07:1 on --surface, 4.56:1 on --surface-2 (was #b57a10: 3.65, 3.34, 3.00) */
+  --accent: #b57a10; /* original main Light accent (owner choice, replacing darker #8c600e) */
   --accent-2: #9a5f0b;
   --accent-ink: #ffffff;
   --ok: #1d8a56;
@@ -2901,7 +2909,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   position: fixed; top: env(safe-area-inset-top); right: 0; bottom: 0; width: 100%; z-index: 14; display: flex; flex-direction: column;
   background: var(--bg); border-left: 1px solid var(--border);
   box-shadow: -8px 0 30px rgba(0, 0, 0, 0.45); animation: canvas-in 0.2s ease;
-  padding: 10px 0 env(safe-area-inset-bottom); transition: transform 0.2s ease;
+  padding: 10px 0 env(safe-area-inset-bottom); transition: transform var(--motion-base) var(--spring-gentle);
 }
 @keyframes canvas-in { from { transform: translateX(100%); } }
 .canvas-panel.size-max { top: 0; border-left: 0; padding-top: env(safe-area-inset-top); z-index: 16; }
@@ -2929,7 +2937,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 .canvas-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 10px 6px; padding: 8px 10px; border-radius: 12px; background: var(--warn-bg); border: 1px solid var(--warn-border); font-size: 0.82rem; }
 .canvas-banner span { flex: 1 1 100%; }
 .canvas-banner button { padding: 5px 12px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); font-weight: 600; }
-.canvas-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 14px 14px; -webkit-overflow-scrolling: touch; }
+.canvas-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 14px 14px; -webkit-overflow-scrolling: touch; }
 .canvas-md { font-size: 1rem; }
 .canvas-text { white-space: pre-wrap; word-break: break-word; font: inherit; margin: 0; }
 .canvas-svg { max-width: 100%; display: block; margin: 0 auto; }
@@ -3067,8 +3075,32 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 
 /* The composer's tray (Tray.tsx, tray.ts): the live status line and the model row above the text box, closed by the
    handle on the bar's top edge. Closed, the composer is the input row plus a 10 px band the handle's bar sits in. */
+@property --tray-offset {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
 .composer-wrap.tray-closed {
   padding-top: 10px;
+}
+/* While the tray is moving, keep the open top padding so the bar does not jump by 2 px until the tray unmounts. */
+.bar-bottom.tray-bar-moving > .composer-wrap.tray-closed {
+  padding-top: 8px;
+}
+.bar-bottom.tray-bar-moving > .composer-wrap {
+  border-top-color: transparent;
+}
+/* Move the bottom bar's glass surface (::before) and any banners above the composer in lockstep with the tray and
+   handle (compositor translate only; --tray-offset is non-inheriting so descendants are not restyled). */
+.bar-bottom.tray-bar-moving::before,
+.bar-bottom.tray-bar-moving > .activity-banner,
+.bar-bottom.tray-bar-moving > .statusbar,
+.bar-bottom.tray-bar-moving > .compress-hint,
+.bar-bottom.tray-bar-moving > .tts-player,
+.bar-bottom.tray-bar-moving > .bg-card {
+  --tray-offset: inherit;
+  translate: 0 var(--tray-offset, 0px);
+  will-change: translate;
 }
 .tray {
   position: relative;
@@ -3076,6 +3108,10 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 /* Only while it moves: the layer is cut off at the text box, so it rises from behind it. */
 .tray.tray-moving {
   overflow: hidden;
+}
+.tray.tray-moving .tray-body,
+.bar-bottom.tray-bar-moving > .tray-handle {
+  will-change: translate, opacity;
 }
 .tray-status {
   padding: 0 8px 6px;
@@ -3524,7 +3560,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
     box-shadow: none;
     padding-top: env(safe-area-inset-top);
     animation: none;
-    transition: transform 0.2s ease, width 0.22s ease;
+    transition: transform var(--motion-base) var(--spring-gentle), width var(--motion-base) var(--spring-gentle);
   }
   /* The divider on the column's left border: a 16 px touch area with a grip; past a snap point it says what letting go
      does. */
@@ -3676,16 +3712,16 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 
 /* "Enjoying Hermux?" (StarCard.tsx) */
 .sheet.star-card { align-items: center; text-align: center; }
-.star-card-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--surface-2); color: var(--accent); }
+.star-card-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--surface-2); color: var(--accent); touch-action: none; }
 .star-card-text { margin: 0; color: var(--dim); line-height: 1.45; max-width: 32em; }
 .sheet.star-card .sheet-actions { align-self: stretch; }
 
 /* /btw mini chat */
 .sheet.btw { height: 70vh; z-index: 31; }
-.btw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.btw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; touch-action: none; }
 .btw-clear { padding: 6px 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--dim); font-size: 0.85rem; font-weight: 600; }
 .btw-clear:disabled { opacity: 0.45; }
-.btw-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; flex: none; }
+.btw-tabs { display: flex; align-items: center; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x; scrollbar-width: none; flex: none; }
 .btw-tabs::-webkit-scrollbar { display: none; }
 .btw-tab-wrap { display: flex; align-items: center; flex: none; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
 .btw-tab-wrap.on { background: var(--accent); border-color: var(--accent); }
@@ -3696,9 +3732,9 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 .btw-tab-new:disabled { opacity: 0.45; }
 /* Where the tab answers from: the main chat's last message when its first question went out. */
 .btw-from { padding: 8px 12px; border-left: 3px solid var(--accent); border-radius: 4px 12px 12px 4px; background: var(--surface-2); line-height: 1.35; }
-.btw-list { display: flex; flex-direction: column; gap: 12px; flex: 1; overflow-y: auto; }
+.btw-list { display: flex; flex-direction: column; gap: 12px; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
 .btw-q { align-self: flex-end; margin-left: auto; max-width: 85%; background: var(--accent); color: var(--accent-ink); padding: 8px 12px; border-radius: 16px 16px 4px 16px; width: fit-content; }
-.btw-a { margin-top: 8px; max-width: 95%; background: var(--panel-2, rgba(127, 127, 127, 0.14)); padding: 8px 12px; border-radius: 16px 16px 16px 4px; }
+.btw-a { margin-top: 8px; max-width: 95%; background: var(--surface-2); padding: 8px 12px; border-radius: 16px 16px 16px 4px; }
 .btw-a.err { color: var(--danger, #e5604f); }
 /* The side chat reuses the main chat's composer look; only the bar's own top border and background go. */
 .btw-input.composer-wrap { border-top: 0; background: transparent; padding: 8px 0 0; }
@@ -3874,13 +3910,25 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 /* Setup flow: "Hermes already installed? Check" under the installer step (Setup.tsx InstallerStep) */
 .flow-check { margin-top: 10px; align-self: flex-start; }
 
-/* pull up for /btw: the list stretches while the finger pulls past the last message (pullbtw.ts) */
+/* pull up for /btw: the list stretches while the finger pulls past the last message (pullbtw.ts).
+   Registered as non-inheriting and forwarded only to direct children so pulling never restyles descendants. */
+@property --pull {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --pull-ratio {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
 .chat.pulling > :not(.pull-hint):not(.jump) {
+  --pull: inherit;
   transform: translateY(var(--pull, 0px));
   will-change: transform;
 }
 .chat.pull-release > :not(.pull-hint):not(.jump) {
-  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform var(--motion-base) var(--spring-gentle);
 }
 .chat .pull-hint {
   position: sticky;
@@ -3890,7 +3938,8 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   pointer-events: none;
   opacity: 0;
 }
-.chat.pulling .pull-hint {
+.chat.pulling > .pull-hint {
+  --pull-ratio: inherit;
   opacity: calc(var(--pull-ratio, 0) * 0.8);
 }
 .chat.pull-armed .pull-hint {
@@ -3991,6 +4040,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   bottom: 72px;
   width: 28px;
   z-index: 3;
+  contain: layout style;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -4222,7 +4272,7 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
 .local-alert-retry { flex: none; padding: 8px 12px; font-size: 0.82rem; }
 
 /* What's new after an update (WhatsNew.tsx): title, version line and a close button in one header */
-.whats-new-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.whats-new-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; touch-action: none; }
 .whats-new-head .icon-btn { color: var(--dim); }
 /* Both What's new sheets keep a visible scroll bar (a styled one is not an overlay that hides when still), so a long
    list shows there is more below. */

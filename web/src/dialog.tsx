@@ -56,18 +56,18 @@ function Dialog({ req }: { req: Req }) {
   const [text, setText] = useState(req.kind === 'prompt' ? req.value || '' : '')
   const [leaving, setLeaving] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  const done = (v: boolean) => {
+  const done = (v: boolean, immediate = false) => {
     if (leaving) return
     haptic()
     if (req.kind === 'confirm') req.resolve(v)
     else req.resolve(v ? text.trim() : null)
     // The answer counts at once; with Full motion the dialog then sinks away before it leaves the queue (taps pass
-    // through it meanwhile).
-    if (motionLevel() !== 'full') return pop()
+    // through it meanwhile). When dismissed by dragging down, useSheetDrag has already slid it off-screen.
+    if (immediate || motionLevel() !== 'full') return pop()
     setLeaving(true)
     window.setTimeout(pop, LEAVE_MS)
   }
-  const drag = useSheetDrag(() => done(false))
+  const drag = useSheetDrag(() => done(false, true))
   useBackHandler(() => done(false))
   useEffect(() => {
     if (req.kind === 'prompt') setTimeout(() => input.current?.focus(), 250)

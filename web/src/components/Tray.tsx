@@ -23,11 +23,50 @@ const PAST = 0.3
 /** Without Full animations the tray does not follow the finger; a drag this long (px) opens or closes it. */
 const STEP_DRAG = 16
 
-// The two moving layers, shared by the handle (App.tsx) and the body (Composer.tsx).
-const els: { body: HTMLElement | null; handle: HTMLElement | null; h: number } = { body: null, handle: null, h: 0 }
+/** Closed `.composer-wrap.tray-closed` has 10 px top padding vs 8 px open, so the bar's top edge travels `h - 2` px. */
+const CLOSED_PAD_DELTA = 2
+
+// The moving layers, shared by the handle (App.tsx), the body (Composer.tsx) and the bottom bar's glass surface.
+const els: { body: HTMLElement | null; handle: HTMLElement | null; bar: HTMLElement | null; above: HTMLElement[]; h: number; offset: number } = {
+  body: null,
+  handle: null,
+  bar: null,
+  above: [],
+  h: 0,
+  offset: 0,
+}
 /** A drag on the handle that opened the tray: the body, when it mounts, starts where the finger is (`dy`, px). */
 let dragOpening: { dy: number } | null = null
 let settleTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Distance (px) the bar's top edge, handle and tray travel between open (0) and closed. */
+function travelSpan(): number {
+  return els.h > CLOSED_PAD_DELTA ? els.h - CLOSED_PAD_DELTA : els.h
+}
+
+function bottomBar(): HTMLElement | null {
+  const bar = els.body?.closest<HTMLElement>('.bar-bottom') ?? els.handle?.closest<HTMLElement>('.bar-bottom') ?? null
+  if (bar) els.bar = bar
+  return els.bar
+}
+
+function captureAbove(): HTMLElement[] {
+  const trayEl = els.body?.parentElement
+  const out: HTMLElement[] = []
+  if (trayEl) {
+    for (let n = trayEl.previousElementSibling; n; n = n.previousElementSibling) {
+      if (n instanceof HTMLElement && !n.classList.contains('slash-menu')) out.push(n)
+    }
+  }
+  els.above = out
+  return out
+}
+
+function startMoving(): void {
+  els.body?.parentElement?.classList.add('tray-moving')
+  if (motionLevel() === 'full') bottomBar()?.classList.add('tray-bar-moving')
+  captureAbove()
+}
 
 /** Length of the settle in ms: the --motion-settle token of the current level (0 under Off). */
 function settleMs(): number {
@@ -37,15 +76,23 @@ function settleMs(): number {
   return Number.isFinite(n) ? (v.endsWith('s') && !v.endsWith('ms') ? n * 1000 : n) : 0
 }
 
-/** Puts the tray's layer `offset` px below its open place (0 = open, its height = hidden behind the text box). */
+/** Puts the tray's layer, handle and bottom-bar glass `offset` px below open (0 = open, `travelSpan()` = closed). */
 function place(offset: number, fade = true): void {
-  const { body, handle, h } = els
+  const { body, handle, above } = els
+  const span = travelSpan()
+  els.offset = offset
   const travel = motionLevel() === 'full'
   if (body) {
     body.style.translate = travel ? `0 ${offset}px` : ''
-    body.style.opacity = fade && h ? String(Math.max(0, Math.min(1, 1 - offset / h))) : ''
+    body.style.opacity = fade && span ? String(Math.max(0, Math.min(1, 1 - offset / span))) : ''
   }
   if (handle) handle.style.translate = travel ? `0 ${offset}px` : ''
+  for (const row of above) row.style.translate = travel ? `0 ${offset}px` : ''
+  const bar = bottomBar()
+  if (bar) {
+    if (travel) bar.style.setProperty('--tray-offset', `${offset}px`)
+    else bar.style.removeProperty('--tray-offset')
+  }
 }
 
 /** Clears what a movement left: no translate stays behind (a transformed tray would become the frame of the Auto
@@ -53,26 +100,57 @@ function place(offset: number, fade = true): void {
 function rest(): void {
   clearTimeout(settleTimer)
   settleTimer = undefined
+  els.offset = 0
   for (const el of [els.body, els.handle]) {
     if (!el) continue
     el.classList.remove('tray-settle')
     el.style.translate = ''
     el.style.opacity = ''
   }
+  for (const row of els.above) {
+    row.classList.remove('tray-above-settle')
+    row.style.translate = ''
+  }
+  els.above = []
   els.body?.parentElement?.classList.remove('tray-moving')
+  const bar = bottomBar()
+  if (bar) {
+    bar.classList.remove('tray-bar-moving', 'tray-bar-settle')
+    bar.style.removeProperty('--tray-offset')
+  }
 }
 
-/** Moves the layer from where it is now to `to` (0 = open, its height = closed) with the shared spring, then `done`. */
+/** Stops an in-flight settle transition without resetting the current position. */
+function stopSettle(): void {
+  clearTimeout(settleTimer)
+  settleTimer = undefined
+  els.body?.classList.remove('tray-settle')
+  els.handle?.classList.remove('tray-settle')
+  for (const row of els.above) row.classList.remove('tray-above-settle')
+  els.bar?.classList.remove('tray-bar-settle')
+}
+
+/** Moves the layer from where it is now to `to` (0 = open, `travelSpan()` = closed) with the shared spring, then `done`. */
 function settle(to: number, done: () => void): void {
   const ms = settleMs()
   clearTimeout(settleTimer)
-  if (!ms || !els.body) {
+  if (!ms || !els.body || Math.abs(els.offset - to) < 1) {
     done()
     return
   }
-  els.body.parentElement?.classList.add('tray-moving')
+  const bar = bottomBar()
+  const full = motionLevel() === 'full'
+  if (full && bar && !bar.classList.contains('tray-bar-moving')) {
+    startMoving()
+    place(els.offset)
+    void bar.offsetHeight // commit the starting offset on ::before before adding the settle transition
+  } else {
+    startMoving()
+  }
   els.body.classList.add('tray-settle')
   els.handle?.classList.add('tray-settle')
+  for (const row of els.above) row.classList.add('tray-above-settle')
+  if (full) bar?.classList.add('tray-bar-settle')
   place(to)
   settleTimer = setTimeout(done, ms) // one timer per settle, cleared by the next movement
 }
@@ -99,13 +177,14 @@ export function TrayBody({ open, children }: { open: boolean; children: ReactNod
     els.h = el.offsetHeight || els.h
     const jump = takeTrayJump() // another chat came on screen: no movement
     if (open) {
-      // Arrives: laid out at once at its final height, the layer moves up into it.
+      // Arrives: laid out at once at its final height, the layer, handle and bar glass move up into it.
+      const span = travelSpan()
       if (dragOpening) {
         // A drag opened it: it starts where the finger is and follows it (TrayHandle).
         const dy = dragOpening.dy
         dragOpening = null
-        el.parentElement?.classList.add('tray-moving')
-        place(Math.max(0, Math.min(els.h, els.h + dy)))
+        startMoving()
+        place(Math.max(0, Math.min(span, span + dy)))
         return
       }
       if (el.style.translate || el.style.opacity) {
@@ -113,8 +192,8 @@ export function TrayBody({ open, children }: { open: boolean; children: ReactNod
         return
       }
       if (initial || jump || !settleMs()) return // already there: the page opened with it, or another chat did
-      el.parentElement?.classList.add('tray-moving')
-      place(els.h)
+      startMoving()
+      place(span)
       void el.offsetHeight // the start position is drawn before the movement starts
       settle(0, rest)
       return
@@ -125,7 +204,7 @@ export function TrayBody({ open, children }: { open: boolean; children: ReactNod
       setShown(false)
       return
     }
-    settle(els.h, () => setShown(false))
+    settle(travelSpan(), () => setShown(false))
   }, [shown, open])
 
   useLayoutEffect(
@@ -166,7 +245,7 @@ export function TrayHandle() {
     return () => {
       if (els.handle === ref.current) els.handle = null
     }
-  })
+  }, [shown])
   // A touch anywhere takes the hint away.
   useEffect(() => {
     if (!hint) return
@@ -178,8 +257,8 @@ export function TrayHandle() {
   if (!shown) return null
 
   const offsetFor = (dy: number, opening: boolean) => {
-    const h = els.h
-    return Math.max(0, Math.min(h, opening ? h + dy : dy))
+    const span = travelSpan()
+    return Math.max(0, Math.min(span, opening ? span + dy : dy))
   }
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 || press.current) return
@@ -196,20 +275,20 @@ export function TrayHandle() {
     if (!p || p.id !== e.pointerId) return
     const dy = e.clientY - p.y0
     p.trail.push({ y: e.clientY, t: e.timeStamp })
-    if (p.trail.length > 6) p.trail.shift()
+    while (p.trail.length > 2 && e.timeStamp - p.trail[0].t > 100) p.trail.shift()
     if (!p.moved) {
       if (Math.abs(dy) < TAP_SLOP) return
       p.far = true
       if (p.opening ? dy > 0 : dy < 0) return // the wrong way: nothing to drag yet
       p.moved = true
       if (motionLevel() !== 'full') return // no following: the release decides
-      rest()
+      stopSettle()
       if (p.opening) {
         dragOpening = { dy } // the body mounts where the finger is (TrayBody) and follows from here
         setTrayOpen(true)
         return
       }
-      els.body?.parentElement?.classList.add('tray-moving')
+      startMoving()
     }
     if (motionLevel() === 'full' && els.body) place(offsetFor(dy, p.opening))
   }
@@ -234,14 +313,14 @@ export function TrayHandle() {
     swallowClick.current = e.timeStamp + 500
     const dy = e.clientY - p.y0
     const first = p.trail[0]
-    const v = e.timeStamp > first.t ? (e.clientY - first.y) / (e.timeStamp - first.t) : 0
+    const v = e.timeStamp - first.t >= 10 ? (e.clientY - first.y) / (e.timeStamp - first.t) : 0
     if (motionLevel() !== 'full') {
       if (Math.abs(dy) >= STEP_DRAG || Math.abs(v) > FLICK) setTrayOpen(p.opening)
       return
     }
-    const h = els.h || 1
+    const span = travelSpan() || 1
     const offset = offsetFor(dy, p.opening)
-    const toOpen = v < -FLICK ? true : v > FLICK ? false : p.opening ? h - offset > h * PAST : offset < h * PAST
+    const toOpen = v < -FLICK ? true : v > FLICK ? false : p.opening ? span - offset > span * PAST : offset < span * PAST
     if (toOpen) {
       if (!trayState().open) setTrayOpen(true)
       settle(0, rest)

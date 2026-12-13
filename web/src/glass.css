@@ -14,8 +14,8 @@
 
 :root {
   --glass-blur: 20px;
-  --glass-filter: blur(var(--glass-blur)) saturate(170%) brightness(0.52);
-  --glass-tint: rgba(20, 24, 30, 0.66); /* the floor that keeps text readable over a white picture */
+  --glass-filter: blur(var(--glass-blur)) saturate(170%) brightness(0.42);
+  --glass-tint: rgba(18, 22, 28, 0.78); /* the floor that keeps #d18f2c and text readable at 4.5:1 over a white picture */
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01));
   --glass-highlight: radial-gradient(120% 90% at 10% -20%, rgba(255, 255, 255, 0.1), transparent 50%);
   --glass-edge: rgba(255, 255, 255, 0.1); /* the border */
@@ -24,7 +24,7 @@
   --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.36);
   --glass-bar-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
   --glass-dim: #b0b7c0; /* dim text on glass */
-  --glass-accent: #e6b553; /* gold text on glass (the gold of a button stays --accent) */
+  --glass-accent: #d18f2c; /* matches --accent */
   --glass-err: #ff9d93; /* red text on glass */
   --glass-group: rgba(255, 255, 255, 0.05); /* a group inside a glass surface */
   --glass-field: rgba(0, 0, 0, 0.24); /* a text box on glass */
@@ -33,7 +33,7 @@
 :root[data-oled] {
   /* Darker and quieter: no coloured light, no sheen, the black page stays black. */
   --glass-filter: blur(var(--glass-blur)) saturate(120%) brightness(0.5);
-  --glass-tint: rgba(0, 0, 0, 0.68);
+  --glass-tint: rgba(0, 0, 0, 0.72);
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0));
   --glass-highlight: linear-gradient(transparent, transparent);
   --glass-edge: rgba(255, 255, 255, 0.08);
@@ -42,7 +42,7 @@
   --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   --glass-bar-shadow: none;
   --glass-dim: #9ea5af;
-  --glass-accent: #e6b553;
+  --glass-accent: #d18f2c;
   --glass-err: #ff9d93;
   --glass-group: rgba(255, 255, 255, 0.04);
   --glass-field: rgba(255, 255, 255, 0.04);
@@ -252,10 +252,12 @@ html[data-glass='off'] .toast.toast-error {
 }
 .bar-bottom {
   border-radius: 20px 20px 0 0;
+}
+.bar-bottom::before {
   box-shadow: inset 0 1px 0 var(--glass-edge-hi), var(--glass-bar-shadow);
 }
 html[data-glass='off'] .bar-top,
-html[data-glass='off'] .bar-bottom {
+html[data-glass='off'] .bar-bottom::before {
   box-shadow: none;
 }
 .bar-top .topbar {
