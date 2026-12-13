@@ -21,8 +21,14 @@ told nobody anything they act on, while whether the chat is working or finished 
   a drag or a swipe (one asked for then waits until the finger lifts), and never just because a reply landed in another
   chat. Moving rows under the eye makes people tap the wrong chat; a reply landing elsewhere can wait for the next look
   at the list.
-- **A custom order stays as it is.** After a drag the list keeps the person's order exactly as before; "Sort by recent"
-  still sorts it once by activity and keeps it custom. Pinned chats keep their pin order.
+- **Unpinned chats always stay grouped by date and sorted by recent activity (updated 2026-12-13).** The date sections
+  (Today, Yesterday, This week, This month, Older) are always shown and follow each chat's last activity, newest first.
+  There is no flat "Chats" custom-order mode and no "Sort by recent" button; legacy flat custom orders from earlier
+  versions are ignored so date sections always appear.
+- **Only Pinned chats are manual across the whole list; unpinned chats reorder inside each date section.** Pinned chats
+  keep their saved pin order, and dragging a pinned chat down out of Pinned unpins it back into its date section.
+  Long-press-drag inside a date section reorders rows strictly within that section while keeping all date headings
+  visible; new activity in a chat unplaces it so it rises to the top of Today.
 - **The line under a title:** the time since last activity, then a state word when there is one ("Working" while the
   chat runs, "Finished" while it is unread; the title's band of light and the unread dot stay), then the source when
   the chat did not come from this app. A scheduled job's run shows the job's name with a clock instead of the word
