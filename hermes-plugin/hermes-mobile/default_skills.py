@@ -1,17 +1,24 @@
 """Default disabled skills on Android phones.
 
-Hermes ships a few bundled skills that only work on macOS or inside Hermes Desktop
-(Apple Notes/Reminders/Find My/iMessage, desktop GUI automation, Electron DOM inspection).
-On a phone install those skills add prompt tokens and clutter Settings -> Skills without
-being usable. `seed_default_disabled` adds them to `skills.disabled` in the profile's
-`config.yaml` once (guarded by `<HERMES_HOME>/mobile/.default-skills-v1`), so a user who
-later re-enables any skill keeps their choice.
+Hermes ships bundled skills written for macOS, Hermes Desktop, messaging gateways,
+external desktop CLIs, heavy desktop media toolchains, or coding workstations
+(Apple Notes/Reminders/Find My/iMessage, desktop GUI automation, Electron DOM
+inspection, Teams gateway pipeline, Kanban dispatcher, external coding-agent CLIs,
+Manim/LaTeX rendering, TUI/DAP debuggers, and git/code-review dev workflows).
+On a phone install those skills add prompt tokens and clutter Skills and `/`
+autocomplete without being useful by default.
+
+`seed_default_disabled` adds them to `skills.disabled` in a profile's `config.yaml`
+once (guarded by `<HERMES_HOME>/mobile/.default-skills-v2`, with incremental upgrade
+from `.default-skills-v1` so any v1 skill a user already re-enabled stays on), so a
+user who later turns any skill back on in Skills keeps their choice.
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import re
 import stat
 import tempfile
 from pathlib import Path
@@ -24,13 +31,16 @@ except ImportError:  # pragma: no cover - non-POSIX
 
 
 TERMUX_HOME = Path("/data/data/com.termux/files/home")
-MARKER_NAME = ".default-skills-v1"
+V1_MARKER_NAME = ".default-skills-v1"
+MARKER_NAME = ".default-skills-v2"
 LOCK_NAME = ".default-skills-v1.lock"
 MAX_CONFIG_BYTES = 1 << 20  # 1 MiB cap; larger files are left untouched
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_PROFILE_IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
 
-# Bundled Hermes skills that cannot run on Android (macOS AppleScript / Hermes Desktop / desktop GUI).
+# v1: bundled Hermes skills that cannot run on Android (macOS AppleScript / Hermes Desktop / desktop GUI).
 DESKTOP_ONLY_SKILLS: tuple[str, ...] = (
     "apple-notes",
     "apple-reminders",
@@ -38,6 +48,39 @@ DESKTOP_ONLY_SKILLS: tuple[str, ...] = (
     "findmy",
     "imessage",
     "inspecting-hermes-desktop-dom",
+)
+
+# v2: additional bundled Hermes skills that don't make sense on by default on a mobile phone
+# (messaging gateways, Kanban dispatcher, upstream hermes-agent repo authoring, external desktop CLIs,
+# heavy desktop renderers/toolchains, TUI debuggers, and coding-workstation workflows).
+NON_MOBILE_EXTRA_SKILLS: tuple[str, ...] = (
+    "ascii-video",
+    "box",
+    "claude-code",
+    "codebase-inspection",
+    "codex",
+    "dogfood",
+    "github",
+    "hermes-agent-skill-authoring",
+    "himalaya",
+    "manim-video",
+    "node-inspect-debugger",
+    "opencode",
+    "python-debugpy",
+    "requesting-code-review",
+    "sdlc-review",
+    "simplify-code",
+    "songsee",
+    "spike",
+    "systematic-debugging",
+    "teams-meeting-pipeline",
+    "test-driven-development",
+    "xurl",
+)
+
+# Full set disabled by default on fresh Android phone installs (v1 + v2).
+DEFAULT_DISABLED_SKILLS: tuple[str, ...] = tuple(
+    sorted(set(DESKTOP_ONLY_SKILLS) | set(NON_MOBILE_EXTRA_SKILLS))
 )
 
 
@@ -154,11 +197,31 @@ def _import_yaml(yaml_mod=None):
         return None
 
 
+def _write_markers(mobile_dir: Path) -> None:
+    """Record v2 seeding (and v1 if absent, so rolling back to an older plugin keeps user overrides)."""
+    v1 = mobile_dir / V1_MARKER_NAME
+    if not os.path.lexists(v1):
+        _atomic_write_text(v1, "v1\n")
+    _atomic_write_text(mobile_dir / MARKER_NAME, "v2\n")
+
+
+def _default_home() -> Path:
+    return Path(
+        os.environ.get("HERMES_HOME") or os.path.join(os.path.expanduser("~"), ".hermes")
+    )
+
+
 def seed_default_disabled(home: Path, *, yaml_mod=None) -> bool:
-    """Disable desktop-only bundled skills once for this Hermes profile directory.
+    """Disable non-mobile bundled skills once for this Hermes profile directory.
+
+    On a fresh profile (no `.default-skills-v1`), merges all `DEFAULT_DISABLED_SKILLS`.
+    On a profile already seeded by v1 (`.default-skills-v1` present), merges only the
+    newly added `NON_MOBILE_EXTRA_SKILLS` so any v1 skill the user already re-enabled
+    stays enabled. Writes `.default-skills-v2` (and `.default-skills-v1` if missing)
+    so subsequent starts — and rollbacks to older plugins — never overwrite user choices.
 
     Returns True when `config.yaml` was created or updated, False when already seeded,
-    when all desktop-only skills were already disabled, or when `config.yaml` could not
+    when all target skills were already disabled, or when `config.yaml` could not
     be safely parsed/updated.
     """
     home = Path(home)
@@ -172,11 +235,13 @@ def seed_default_disabled(home: Path, *, yaml_mod=None) -> bool:
             return False
 
         cfg_path = home / "config.yaml"
-        defaults = sorted(DESKTOP_ONLY_SKILLS)
+        v1_marker = mobile_dir / V1_MARKER_NAME
+        has_v1 = v1_marker.is_file() and not v1_marker.is_symlink()
+        defaults = sorted(NON_MOBILE_EXTRA_SKILLS if has_v1 else DEFAULT_DISABLED_SKILLS)
 
         if not os.path.lexists(cfg_path):
             _atomic_write_text(cfg_path, _render_fresh_yaml(defaults))
-            _atomic_write_text(marker, "v1\n")
+            _write_markers(mobile_dir)
             return True
 
         loaded = _read_regular_bounded(cfg_path)
@@ -186,7 +251,7 @@ def seed_default_disabled(home: Path, *, yaml_mod=None) -> bool:
 
         if not raw.strip():
             _atomic_write_text(cfg_path, _render_fresh_yaml(defaults), mode=mode)
-            _atomic_write_text(marker, "v1\n")
+            _write_markers(mobile_dir)
             return True
 
         ym = _import_yaml(yaml_mod)
@@ -216,21 +281,54 @@ def seed_default_disabled(home: Path, *, yaml_mod=None) -> bool:
 
         merged = sorted(set(existing) | set(defaults))
         if set(existing) == set(merged):
-            _atomic_write_text(marker, "v1\n")
+            _write_markers(mobile_dir)
             return False
 
         skills_cfg["disabled"] = merged
         dumped = ym.safe_dump(data, sort_keys=False, allow_unicode=True)
         _atomic_write_text(cfg_path, dumped, mode=mode)
-        _atomic_write_text(marker, "v1\n")
+        _write_markers(mobile_dir)
         return True
 
 
 def seed_if_on_phone(home: Optional[Path] = None, *, yaml_mod=None) -> bool:
-    """Seed default disabled skills when running on an Android phone."""
+    """Seed default disabled skills for one profile when running on an Android phone."""
     if not on_phone():
         return False
-    target = home if home is not None else Path(
-        os.environ.get("HERMES_HOME") or os.path.join(os.path.expanduser("~"), ".hermes")
-    )
+    target = home if home is not None else _default_home()
     return seed_default_disabled(target, yaml_mod=yaml_mod)
+
+
+def _is_live_profile_dir(entry: Path) -> bool:
+    """Match shared_providers.profile_dirs: skip symlinks, invalid names, tombstoned profiles, and ghost dirs."""
+    if not entry.is_dir() or entry.is_symlink():
+        return False
+    if not _PROFILE_NAME.fullmatch(entry.name):
+        return False
+    if (entry.parent / ".deleted" / entry.name).exists():
+        return False
+    return any((entry / m).is_file() or (entry / m).is_symlink() for m in _PROFILE_IDENTITY_MARKERS)
+
+
+def seed_all_if_on_phone(root: Optional[Path] = None, *, yaml_mod=None) -> list[Path]:
+    """Seed default disabled skills for the root profile and every live profile under `<root>/profiles/`."""
+    if not on_phone():
+        return []
+    base = Path(root) if root is not None else _default_home()
+    targets: list[Path] = [base]
+    profiles_dir = base / "profiles"
+    if profiles_dir.is_dir() and not profiles_dir.is_symlink():
+        try:
+            for entry in sorted(profiles_dir.iterdir(), key=lambda p: p.name):
+                if _is_live_profile_dir(entry):
+                    targets.append(entry)
+        except OSError:
+            pass
+    updated: list[Path] = []
+    for target in targets:
+        try:
+            if seed_default_disabled(target, yaml_mod=yaml_mod):
+                updated.append(target)
+        except Exception:
+            continue
+    return updated

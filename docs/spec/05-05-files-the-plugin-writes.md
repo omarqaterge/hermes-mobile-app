@@ -17,7 +17,7 @@ Paths are in Debian unless noted. "Root" is `~/.hermes`.
 | `~/.hermes/mobile/app-settings.json` | `app_settings.write_settings` (`PUT /app-settings`) | Mirrored safe non-secret app UI settings (`{"at": ms, "settings": {key: str}}`), global across profiles, mode `0o600`, `O_NOFOLLOW`, atomic replace, 64 KiB max. |
 | `~/.hermes/mobile/bgapps.json` | `phone_app.write_prefs` | `{"allow_sensitive": bool}`. |
 | `~/.hermes/mobile/openui.json` | `openui.set_enabled` | `{"enabled": bool}`. |
-| `<profile>/mobile/.default-skills-v1`, `.default-skills-v1.lock` | `default_skills.seed_default_disabled` | One-time marker (and flock file) recording that desktop-only bundled skills (`DESKTOP_ONLY_SKILLS`) were merged into `<profile>/config.yaml` (`skills.disabled`) on a phone install so subsequent starts never overwrite user changes. |
+| `<profile>/mobile/.default-skills-v1`, `.default-skills-v2`, `.default-skills-v1.lock` | `default_skills.seed_default_disabled` | One-time markers (and shared flock file) recording that non-mobile bundled skills (`DEFAULT_DISABLED_SKILLS`: v1 `DESKTOP_ONLY_SKILLS` plus v2 `NON_MOBILE_EXTRA_SKILLS`) were merged into `<profile>/config.yaml` (`skills.disabled`) on a phone install so subsequent starts and rollbacks never overwrite user changes. |
 | `~/.hermes/mobile/bots.json`, `bots.heartbeat`, `~/.hermes/logs/mobile-gateway.log` | `bots.py` | Bot keeper state (retired, see 6.2). |
 | `~/.hermes/cache/phone_app/screen-*.jpg` | `phone_app.py` | Screenshots for `capture` modes `som`/`vision`; the last 20 are kept. |
 | `~/.hermes/mobile/app-notes/<package>.md` | `phone_app.add_note` | What the model noted about an app (`phone_app` action `note`), shown when it opens the app again; the newest 3000 characters are kept. |

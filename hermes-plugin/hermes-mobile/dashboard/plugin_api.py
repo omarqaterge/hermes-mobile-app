@@ -445,6 +445,20 @@ def _shared_providers_mod():
     return mod
 
 
+def _default_skills_mod():
+    import importlib.util
+
+    mod = sys.modules.get("hm_default_skills")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(
+            "hm_default_skills", Path(__file__).resolve().parent.parent / "default_skills.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["hm_default_skills"] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
 def _root_and_own_profile() -> tuple[Optional[Path], str]:
     """(root_home, process_profile_name); (None, 'default') when Hermes home isn't resolvable."""
     try:
@@ -2447,6 +2461,10 @@ async def profiles_link():
                 _shared_providers_mod().sync_all(root)
             except Exception as e:
                 _log.warning("hermes-mobile: shared provider sync on profiles/link failed: %s", e)
+            try:
+                _default_skills_mod().seed_all_if_on_phone(root)
+            except Exception as e:
+                _log.warning("hermes-mobile: default skills seed on profiles/link failed: %s", e)
         return {"linked": linked}
 
     return await asyncio.to_thread(_run)
@@ -2518,10 +2536,20 @@ def post_sent_counts(body: SentCountsBody, profile: Optional[str] = None):
 
 
 try:  # the dashboard imports this file once at start
-    link_profiles()
+    try:
+        link_profiles()
+    except Exception:
+        pass
     _root_boot, _ = _root_and_own_profile()
     if _root_boot is not None:
-        _shared_providers_mod().sync_all(_root_boot)
+        try:
+            _shared_providers_mod().sync_all(_root_boot)
+        except Exception:
+            pass
+    try:
+        _default_skills_mod().seed_all_if_on_phone(_root_boot)
+    except Exception:
+        pass
 except Exception:
     pass
 
