@@ -304,13 +304,70 @@ public class MainActivity extends Activity {
         android.util.Log.i("hmboot", stage + " +" + (now - bootT0) + "ms (uptime " + now + ")");
     }
 
+    static final String PERM_RUN_COMMAND = "com.termux.permission.RUN_COMMAND";
+    static final int REQ_RUNTIME_START = 7;
+    /** User-triggered permission ask from Setup (Allow button): falls back to Settings if Android shows no dialog. */
+    static final int REQ_RUNTIME_SETUP = 48;
+    /** Below this duration (ms), a denied requestPermissions() with no rationale before/after means Android showed no dialog. */
+    static final long SILENT_PERM_DENY_MS = 350L;
+    private long setupPermAt;
+    private boolean setupPermAskedNotif;
+    private boolean setupPermAskedRun;
+    private boolean setupPermRationaleNotif;
+    private boolean setupPermRationaleRun;
+
+    private boolean permAsked(String key) {
+        return getSharedPreferences("hm", MODE_PRIVATE).getBoolean(key, false);
+    }
+
+    private void markPermAsked(String key) {
+        getSharedPreferences("hm", MODE_PRIVATE).edit().putBoolean(key, true).apply();
+    }
+
+    /** True when a user-triggered permission ask was denied without Android showing a usable dialog (either permanently
+     *  denied on an earlier ask, or denied immediately by Android/OEM without showing a prompt). */
+    static boolean shouldOpenSettingsAfterDeny(
+            boolean granted, boolean askedBefore, boolean rationaleBefore, boolean rationaleAfter, long elapsedMs) {
+        if (granted) return false;
+        if (rationaleBefore || rationaleAfter) return false;
+        return askedBefore || elapsedMs < SILENT_PERM_DENY_MS;
+    }
+
     void requestRuntimePermissions() {
         java.util.ArrayList<String> want = new java.util.ArrayList<>();
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !permAsked("perm_asked_notif"))
             want.add(Manifest.permission.POST_NOTIFICATIONS);
-        if (checkSelfPermission("com.termux.permission.RUN_COMMAND") != PackageManager.PERMISSION_GRANTED)
-            want.add("com.termux.permission.RUN_COMMAND");
-        if (!want.isEmpty()) requestPermissions(want.toArray(new String[0]), 7);
+        if (termuxSupportsRunCommand()
+                && checkSelfPermission(PERM_RUN_COMMAND) != PackageManager.PERMISSION_GRANTED
+                && !permAsked("perm_asked_run"))
+            want.add(PERM_RUN_COMMAND);
+        if (!want.isEmpty()) requestPermissions(want.toArray(new String[0]), REQ_RUNTIME_START);
+    }
+
+    /** User tapped Allow in Setup: ask Android for missing runtime permissions, and if Android shows no dialog (denied
+     *  before with "don't ask again", or the phone suppresses prompts for a third-party permission) open the matching
+     *  system settings page instead of silently doing nothing. */
+    void requestSetupPermissions() {
+        java.util.ArrayList<String> want = new java.util.ArrayList<>();
+        boolean wantNotif = Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
+        boolean wantRun = termuxSupportsRunCommand()
+                && checkSelfPermission(PERM_RUN_COMMAND) != PackageManager.PERMISSION_GRANTED;
+        if (wantNotif) want.add(Manifest.permission.POST_NOTIFICATIONS);
+        if (wantRun) want.add(PERM_RUN_COMMAND);
+        if (want.isEmpty()) {
+            setupChanged();
+            return;
+        }
+        setupPermAt = android.os.SystemClock.elapsedRealtime();
+        setupPermAskedNotif = permAsked("perm_asked_notif");
+        setupPermAskedRun = permAsked("perm_asked_run");
+        setupPermRationaleNotif = wantNotif && Build.VERSION.SDK_INT >= 33
+                && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS);
+        setupPermRationaleRun = wantRun && shouldShowRequestPermissionRationale(PERM_RUN_COMMAND);
+        requestPermissions(want.toArray(new String[0]), REQ_RUNTIME_SETUP);
     }
 
     @Override
@@ -321,6 +378,34 @@ public class MainActivity extends Activity {
         }
         if (code == REQ_PHONE_DATA) {
             phoneDataPermissionResult(results);
+            return;
+        }
+        if (code == REQ_RUNTIME_START || code == REQ_RUNTIME_SETUP) {
+            long elapsed = android.os.SystemClock.elapsedRealtime() - setupPermAt;
+            boolean runSilent = false;
+            boolean notifSilent = false;
+            if (perms != null && results != null && perms.length > 0) {
+                for (int i = 0; i < perms.length && i < results.length; i++) {
+                    boolean granted = results[i] == PackageManager.PERMISSION_GRANTED;
+                    if (PERM_RUN_COMMAND.equals(perms[i])) {
+                        markPermAsked("perm_asked_run");
+                        if (code == REQ_RUNTIME_SETUP) {
+                            boolean after = shouldShowRequestPermissionRationale(PERM_RUN_COMMAND);
+                            runSilent = shouldOpenSettingsAfterDeny(granted, setupPermAskedRun, setupPermRationaleRun, after, elapsed);
+                        }
+                    } else if (Build.VERSION.SDK_INT >= 33 && Manifest.permission.POST_NOTIFICATIONS.equals(perms[i])) {
+                        markPermAsked("perm_asked_notif");
+                        if (code == REQ_RUNTIME_SETUP) {
+                            boolean after = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS);
+                            notifSilent = shouldOpenSettingsAfterDeny(granted, setupPermAskedNotif, setupPermRationaleNotif, after, elapsed);
+                        }
+                    }
+                }
+            }
+            startHermes();
+            setupChanged();
+            if (runSilent) setupFix("app-settings");
+            else if (notifSilent) setupFix("notifications");
             return;
         }
         startHermes();
@@ -452,6 +537,22 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** True when the installed Termux defines RUN_COMMAND and exports RunCommandService.
+     *  Google Play Termux omits both, so Android can never show a prompt for the permission. */
+    boolean termuxSupportsRunCommand() {
+        if (!installed("com.termux")) return false;
+        try {
+            PackageManager pm = getPackageManager();
+            android.content.pm.PermissionInfo pi = pm.getPermissionInfo(PERM_RUN_COMMAND, 0);
+            if (pi == null || !"com.termux".equals(pi.packageName)) return false;
+            Intent i = new Intent("com.termux.RUN_COMMAND").setClassName("com.termux", "com.termux.app.RunCommandService");
+            android.content.pm.ResolveInfo ri = pm.resolveService(i, 0);
+            return ri != null && ri.serviceInfo != null && ri.serviceInfo.exported;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** What the setup check needs to know that only Android can tell. */
     String setupState() {
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
@@ -484,6 +585,7 @@ public class MainActivity extends Activity {
             o.put("termuxBootStopped", stopped(TERMUX_BOOT));
             o.put("termuxSigner", installed("com.termux") ? (FDROID_SIGNER.equals(signer("com.termux")) ? "fdroid" : "other") : "");
             o.put("termuxVersion", versionName("com.termux"));
+            o.put("termuxRunCommand", termuxSupportsRunCommand());
             o.put("canInstall", getPackageManager().canRequestPackageInstalls());
             o.put("installing", helperInFlight()); // a helper app download/prompt in flight
             o.put("devOptions", android.provider.Settings.Global.getInt(getContentResolver(), android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1);
@@ -1024,7 +1126,7 @@ public class MainActivity extends Activity {
             Intent i;
             switch (what) {
                 case "permissions":
-                    requestRuntimePermissions();
+                    requestSetupPermissions();
                     return;
                 case "start":
                     lastStartRequest = 0;
@@ -1110,8 +1212,8 @@ public class MainActivity extends Activity {
             }
             startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception e) {
-            // The direct battery prompt is missing on some ROMs: fall back to the app's own settings page.
-            if (what.equals("battery-app")) setupFix("app-settings");
+            // The direct battery prompt (or app notification page) is missing on some ROMs: fall back to App info.
+            if (what.equals("battery-app") || what.equals("notifications")) setupFix("app-settings");
         }
     }
 

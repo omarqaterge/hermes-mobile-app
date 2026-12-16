@@ -196,7 +196,8 @@ export function setupSteps(n: NativeSetup | null, conn: string, r: Remote | null
   const online = conn === 'open'
   // App-first rows exist only in a shell that can install the helper apps (older builds: skipped, old rows instead).
   const appFirst = Boolean(n && n.canInstall !== undefined)
-  const allApps = Boolean(n?.termux && n.termuxApi && n.termuxBoot && n.shizuku)
+  const noRunCmd = termuxNoRunCommand(n)
+  const allApps = Boolean(n?.termux && n.termuxApi && n.termuxBoot && n.shizuku) && !noRunCmd
   const prog = pre?.progress ?? null
   const probe = pre?.probe ?? null
   const installed = online || Boolean(prog?.done) || probe === 'stopped' || probe === 'running'
@@ -308,12 +309,18 @@ export interface AppsPlan {
   action: 'install' | 'replace-termux' | 'none'
 }
 
+/** True when Termux is installed from a build that omits RUN_COMMAND (such as Google Play Termux). */
+export function termuxNoRunCommand(n: NativeSetup | null): boolean {
+  return Boolean(n?.termux) && n?.termuxRunCommand === false
+}
+
 export function appsPlan(n: NativeSetup): AppsPlan {
   const missing = HELPER_ORDER.filter(id => !helperInstalled(n, id))
   const other = Boolean(n.termux) && n.termuxSigner === 'other'
+  const noRunCmd = termuxNoRunCommand(n)
   const addOnsMissing = missing.includes('termux-api') || missing.includes('termux-boot')
-  const action = other && addOnsMissing ? 'replace-termux' : missing.length ? 'install' : 'none'
-  return { missing, installed: HELPER_ORDER.length - missing.length, action }
+  const action = other && (addOnsMissing || noRunCmd) ? 'replace-termux' : missing.length ? 'install' : 'none'
+  return { missing, installed: HELPER_ORDER.length - missing.length - (noRunCmd ? 1 : 0), action }
 }
 
 /** How long "replace Termux" waits for the user to finish Android's uninstall prompt. */
