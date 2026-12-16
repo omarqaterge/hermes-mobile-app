@@ -9,7 +9,7 @@ import { confirmDialog } from '../dialog'
 import { useBackHandler } from '../backstack'
 import { closeScreen, getState, setState, toast, useStore } from '../store'
 import {
-  FLOW_WATCH_EVERY_MS, SHIZUKU_WATCH_EVERY_MS, appsPlan, flowNav, flowWatchActive, flowPages, nextStep, probeState, progressView, recommendedGaps, replaceDue, setupSteps, shizukuAutoKind, shizukuWatchActive, shouldOpenFlow, type FlowPage, type FlowStep, type PhoneAccess, type PreHermes,
+  FLOW_WATCH_EVERY_MS, SHIZUKU_WATCH_EVERY_MS, appsPlan, flowNav, flowWatchActive, flowPages, nextStep, probeState, progressView, recommendedGaps, replaceDue, setupSteps, shizukuAutoKind, shizukuWatchActive, shouldOpenFlow, termuxNoRunCommand, type FlowPage, type FlowStep, type PhoneAccess, type PreHermes,
   type ProbeRaw, type Progress, type Remote, type StepId, type StepState
 } from '../setupflow'
 import { WelcomeBody, markWelcomeDone, welcomeDone } from './Connect'
@@ -230,10 +230,10 @@ function resumeReplace(n: NativeSetup | null) {
   if (due === 'drop' || due === 'install') setReplaceMark(null)
   if (due === 'install' && n) installApps(appsPlan(n).missing)
 }
-async function replaceTermux() {
+async function replaceTermux(noRunCmd = false) {
   const ok = await confirmDialog({
     title: tr('setup.replaceTermux.title'),
-    message: tr('setup.replaceTermux.msg'),
+    message: tr(noRunCmd ? 'setup.replaceTermux.msgNoRunCmd' : 'setup.replaceTermux.msg'),
     confirmLabel: tr('setup.replaceTermux.confirm'),
     icon: 'warning',
     danger: true
@@ -245,7 +245,7 @@ async function replaceTermux() {
 /** The one primary action of the helper-apps step and of the Setup check row. */
 function installAll(n: NativeSetup) {
   const plan = appsPlan(n)
-  if (plan.action === 'replace-termux') void replaceTermux()
+  if (plan.action === 'replace-termux') void replaceTermux(termuxNoRunCommand(n))
   else if (plan.action === 'install') installApps(plan.missing)
 }
 
@@ -292,10 +292,15 @@ function describe(id: StepId, { n, conn, r, enable, autostartDone, t }: Ctx): Pi
   switch (id) {
     case 'apps': {
       const missing = n ? HELPERS.filter(h => !h.has(n)) : []
+      const noRunCmd = termuxNoRunCommand(n)
       return {
         title: t('setup.row.apps.title'),
-        help: t('setup.row.apps.help', { apps: missing.length ? missing.map(h => h.name).join(', ') : t('setup.row.apps.theseApps') }),
-        fix: n && appsPlan(n).action !== 'none' ? { label: t('setup.apps.installAll'), run: () => installAll(n) } : undefined
+        help: noRunCmd
+          ? t('setup.row.apps.helpNoRunCmd')
+          : t('setup.row.apps.help', { apps: missing.length ? missing.map(h => h.name).join(', ') : t('setup.row.apps.theseApps') }),
+        fix: n && appsPlan(n).action !== 'none'
+          ? { label: t('setup.apps.installAll'), run: () => installAll(n) }
+          : noRunCmd ? { label: t('setup.btn.getTermux'), run: () => setupFix('get-termux') } : undefined
       }
     }
     case 'shizuku-start':
@@ -323,13 +328,25 @@ function describe(id: StepId, { n, conn, r, enable, autostartDone, t }: Ctx): Pi
         help: t('setup.row.termux.help'),
         fix: { label: t('setup.btn.getTermux'), run: () => setupFix('get-termux') }
       }
-    case 'run':
+    case 'run': {
+      if (termuxNoRunCommand(n)) {
+        const canReplace = Boolean(n?.canInstall !== undefined && n.termuxSigner === 'other')
+        return {
+          title: t('setup.row.run.title'),
+          help: t('setup.row.run.helpUnsupported'),
+          fix: canReplace
+            ? { label: t('setup.btn.replaceTermux'), run: () => void replaceTermux(true) }
+            : { label: t('setup.btn.getTermux'), run: () => setupFix('get-termux') },
+          alt: canReplace ? { label: t('setup.btn.getTermux'), run: () => setupFix('get-termux') } : undefined
+        }
+      }
       return {
         title: t('setup.row.run.title'),
         help: t('setup.row.run.help'),
         fix: { label: t('setup.btn.allow'), run: () => setupFix('permissions') },
         alt: { label: t('setup.btn.appSettings'), run: () => setupFix('app-settings') }
       }
+    }
     case 'hermes':
       return {
         title: t('setup.row.hermes.title'),
@@ -1047,8 +1064,9 @@ function AppsStep({ n }: { n: NativeSetup }) {
   const { t } = useLang()
   const { apps: status, queue } = useInstalls()
   const otherTermux = n.termuxSigner === 'other'
+  const noRunCmd = termuxNoRunCommand(n)
   const oldTermux = Boolean(n.termux && n.termuxVersion && /^0\.(\d+)/.test(n.termuxVersion) && Number(n.termuxVersion.split('.')[1]) < 118)
-  const canFix = (h: (typeof HELPERS)[number]) => !(otherTermux && (h.id === 'termux-api' || h.id === 'termux-boot'))
+  const canFix = (h: (typeof HELPERS)[number]) => !(noRunCmd && h.id === 'termux') && !(otherTermux && (h.id === 'termux-api' || h.id === 'termux-boot'))
   const plan = appsPlan(n)
   const working = HELPERS.some(h => status[h.id].state === 'downloading' || status[h.id].state === 'installing')
   // which app the queue installs next (shown while Install all runs or waits for a Retry)
@@ -1062,7 +1080,8 @@ function AppsStep({ n }: { n: NativeSetup }) {
       </div>
       <ul className="setup-list app-list">
         {HELPERS.map(h => {
-          const has = h.has(n)
+          const unsupportedTermux = h.id === 'termux' && noRunCmd
+          const has = h.has(n) && !unsupportedTermux
           const a = status[h.id]
           const what = t(HELPER_WHAT_KEY[h.id])
           return (
@@ -1072,7 +1091,7 @@ function AppsStep({ n }: { n: NativeSetup }) {
               </span>
               <div className="setup-body">
                 <div className="setup-title">{h.name}</div>
-                <div className="dim small">{has ? what : !canFix(h) ? t('setup.apps.cantJoin') : STATUS_TEXT(a, t) || what}</div>
+                <div className="dim small">{has ? what : unsupportedTermux ? t('setup.apps.noRunCmd') : !canFix(h) ? t('setup.apps.cantJoin') : STATUS_TEXT(a, t) || what}</div>
                 {!has && (
                   <button className="app-own-link" onClick={() => { haptic(); openExternal(h.url) }}>
                     {h.id === 'shizuku' ? t('setup.apps.ownGithub') : t('setup.apps.ownFdroid')}
@@ -1096,7 +1115,11 @@ function AppsStep({ n }: { n: NativeSetup }) {
       <div className="setup-help">
         {t('setup.apps.selfInstallNote')}
       </div>
-      {otherTermux && (
+      {noRunCmd ? (
+        <div className="setup-help">
+          {t('setup.apps.noRunCmdNote')}
+        </div>
+      ) : otherTermux && (
         <div className="setup-help">
           {t('setup.apps.otherTermuxNote')}
         </div>
