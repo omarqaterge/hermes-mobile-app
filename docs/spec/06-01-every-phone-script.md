@@ -23,7 +23,8 @@ Runs in Termux with `set -eE -o pipefail`. It reports each line with `say` to th
 Inputs: `HM_DISTRO=chroot` (rooted phones; stored in `~/.hermes-mobile/distro`), `HM_NO_APK=1` (a computer route installs the app and lifted the child-process limit already), `HM_APP_TOKEN` (set by the app's copied command), `HM_IMAGE=0` (skip the ready-made image), `HM_IMAGE_URL`, `HM_IMAGE_MB`.
 
 1. **`model` sub-command** (only when the first argument is `model`): `hermes config set` for each `ENV_NAME=value`, then `model.provider` and `model.default`; restarts a running dashboard (exact PIDs, or `hermes-debian --restart`), waits for port 9119, prints `MODEL SET`. The key is never echoed.
-2. `termux-wake-lock` (released on success and on failure).
+2. **Termux build guard**: if `TERMUX_VERSION` starts with `googleplay.`, stops immediately with `FAIL termux` explaining that Google Play Termux does not support `RUN_COMMAND` and to install Termux from F-Droid instead.
+3. `termux-wake-lock` (released on success and on failure).
 3. **STEP packages**: `apt-get update/upgrade`, then `proot-distro git curl termux-api unzip android-tools` (chroot: `python git curl termux-api unzip android-tools` plus `pip install chroot-distro`). Chroot also has **STEP root**: `su -c id` must say `uid=0` or it fails with a clear message.
 4. **STEP access**: runs `phone-access.sh` (from the clone, or downloaded as `~/hm-phone-access.sh`); never fails.
 5. **STEP android**: on Android 12+ (SDK 31), if Shizuku answers (`rish -c id` gives `uid=2000`), lifts Android's phantom-process limit with `device_config` and `settings` commands; otherwise prints a hint about Developer options → Disable child process restrictions. Skipped when `HM_NO_APK` is set.

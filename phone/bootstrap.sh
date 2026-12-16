@@ -90,6 +90,14 @@ if [ "${1:-}" = model ]; then
   exit 0
 fi
 
+# Google Play Termux omits RUN_COMMAND and RunCommandService, so Hermux can never share its key or start the agent.
+case "${TERMUX_VERSION:-}" in
+  googleplay.*)
+    say "FAIL termux (Google Play Termux does not support RUN_COMMAND; uninstall it and install Termux from F-Droid: https://f-droid.org/packages/com.termux/)"
+    exit 1
+    ;;
+esac
+
 # The finished marker means "this run reached DONE": a run over an earlier install removes the old one first, so the
 # app's probe never reads a run that stopped half-way as finished.
 rm -f "$HOME/.hermes-mobile/installed"
