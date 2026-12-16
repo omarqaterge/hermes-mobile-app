@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { NativeSetup } from './bridge'
-import { appsPlan, flowNav, flowPages, nextStep, probeState, progressView, recommendedGaps, replaceDue, REPLACE_TTL_MS, setupSteps, flowWatchActive, shizukuAutoKind, shizukuWatchActive, shouldOpenFlow, type FlowPage, type FlowStep, type PreHermes, type Remote, type StepId } from './setupflow'
+import { appsPlan, flowNav, flowPages, nextStep, probeState, progressView, recommendedGaps, replaceDue, REPLACE_TTL_MS, setupSteps, flowWatchActive, shizukuAutoKind, shizukuWatchActive, shouldOpenFlow, termuxNoRunCommand, type FlowPage, type FlowStep, type PreHermes, type Remote, type StepId } from './setupflow'
 
 const native: NativeSetup = { termux: true, runCommand: true, notifications: true, batteryApp: true, batteryTermux: true, termuxApi: true, shizuku: true, startError: '', maker: 'google' }
 const remote: Remote = { plugin: true, enabled: true, enabledList: ['hermes-mobile'], phone: { files: true, termux_api: true, shizuku: 'ok' } }
@@ -346,6 +346,20 @@ describe('appsPlan: what Install all does', () => {
   })
   test('Termux from another source with Termux:API and Termux:Boot from the same place → only Shizuku, no replace', () => {
     expect(appsPlan({ ...none, termux: true, termuxSigner: 'other', termuxApi: true, termuxBoot: true })).toEqual({ missing: ['shizuku'], installed: 3, action: 'install' })
+  })
+  test('Termux without RUN_COMMAND (Google Play Termux) → replace Termux even when all four apps are installed', () => {
+    const playAll: NativeSetup = { ...none, termux: true, termuxSigner: 'other', termuxVersion: 'googleplay.2026.10.09', termuxRunCommand: false, termuxApi: true, termuxBoot: true, shizuku: true, canInstall: true }
+    expect(termuxNoRunCommand(playAll)).toBe(true)
+    expect(appsPlan(playAll)).toEqual({ missing: [], installed: 3, action: 'replace-termux' })
+    const steps = setupSteps(playAll, 'closed', null, null, { probe: 'denied', progress: null, shizukuDone: false })
+    expect(st(steps, 'apps')).toBe('bad')
+    expect(nextStep(steps)?.id).toBe('apps')
+  })
+  test('termuxRunCommand undefined (older shell) or true (F-Droid) does not flag termuxNoRunCommand', () => {
+    expect(termuxNoRunCommand({ ...none, termux: true, termuxSigner: 'fdroid', termuxRunCommand: true })).toBe(false)
+    expect(termuxNoRunCommand({ ...none, termux: true, termuxSigner: 'other' })).toBe(false)
+    expect(termuxNoRunCommand({ ...none, termux: false, termuxRunCommand: false })).toBe(false)
+    expect(termuxNoRunCommand(null)).toBe(false)
   })
   test('all four installed → nothing to do', () => {
     expect(appsPlan({ ...none, termux: true, termuxSigner: 'fdroid', termuxApi: true, termuxBoot: true, shizuku: true }).action).toBe('none')

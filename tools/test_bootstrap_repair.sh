@@ -27,5 +27,9 @@ rm -rf "$T/agent"; mkdir -p "$T/agent"
 check "run && [ -z \"\$(run)\" ]" "no git checkout: nothing to do, no error"
 rm -rf "$T/agent"
 check "run" "no Hermes folder at all: no error"
+# Google Play Termux guard: stops immediately with FAIL termux before touching packages or Debian.
+gp_out=$(HOME="$T/gp" TERMUX_VERSION="googleplay.2026.10.09" bash phone/bootstrap.sh 2>&1); gp_rc=$?
+check "[ $gp_rc -ne 0 ]" "googleplay Termux: bootstrap exits non-zero"
+check "[[ \"\$gp_out\" == *'HMSETUP FAIL termux'* && \"\$gp_out\" == *'F-Droid'* ]]" "googleplay Termux: reports FAIL termux with F-Droid instructions"
 echo
 [ $fails -eq 0 ] && echo "ALL PASSED" || { echo "$fails FAILED"; exit 1; }
