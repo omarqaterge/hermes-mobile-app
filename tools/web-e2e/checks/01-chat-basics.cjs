@@ -1,6 +1,6 @@
 // Start-up marks, the model picked before the first message, the context ring, access modes, model picker.
 const fs = require('fs')
-const { WEB, LOG, calls, rpcs, sleep, check, mock, png, settingsPage } = require('../lib.cjs')
+const { WEB, LOG, calls, rpcs, sleep, check, mock, png, settingsPage, expectIdle } = require('../lib.cjs')
 
 module.exports = async t => {
   const { page } = t
@@ -406,6 +406,35 @@ module.exports = async t => {
     } finally {
       await mock({ quickCommands: [] })
       await sp.close()
+    }
+  }
+  // A long recent prompt should not displace either icon or lose text when inserted.
+  {
+    const start = await t.browser.newPage({ viewport: { width: 320, height: 568 } })
+    const recent = 'https://example.org/' + 'a'.repeat(80)
+    try {
+      await start.addInitScript(text => localStorage.setItem('hm.recent.v1.default', JSON.stringify([text])), recent)
+      await start.goto(WEB + '/')
+      const rows = start.locator('.empty .suggestion')
+      await rows.first().waitFor()
+      await expectIdle(start, 'new chat suggestions')
+      check(await rows.evaluateAll(buttons => buttons.length === 4 && buttons.every(b =>
+        b.offsetHeight >= 48 && b.scrollWidth <= b.clientWidth && b.querySelectorAll('svg[aria-hidden="true"]').length === 2)),
+        'new chat: four thumb-sized prompts fit a narrow screen with decorative source and insert icons')
+      // Composer consumes the injected prompt in a React effect, after the click handler returns.
+      const inserted = text => start.waitForFunction(expected => {
+        const box = document.querySelector('.composer textarea')
+        return box && box.value === expected + ' ' && document.activeElement === box
+      }, text, { timeout: 5000 }).then(() => true, () => false)
+      await rows.first().click()
+      check(await inserted(recent), 'new chat: a shortened recent prompt inserts the full editable text and focuses the composer')
+      await start.setViewportSize({ width: 320, height: 360 })
+      const last = rows.last()
+      const label = await last.innerText()
+      await last.click({ timeout: 5000 })
+      check(await inserted(label), 'new chat: the last prompt scrolls clear of the tray handle with the keyboard up')
+    } finally {
+      await start.close()
     }
   }
   await page.evaluate(() => localStorage.clear())

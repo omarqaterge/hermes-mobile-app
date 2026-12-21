@@ -745,3 +745,7 @@ Settings → Appearance → Animations Full, glass on, unless a step says otherw
       Settings.
 - [ ] For a secondary bot (or a bot whose `config.yaml` has an older `fallback_model` entry): tap it to change it,
       reorder it or remove it; the change saves for that bot and persists across a reload.
+
+## New chat suggestions (not yet on a phone)
+
+- [ ] With large text and the keyboard up, scroll to the last suggestion. Tap it and check the complete draft stays editable, without sending. Repeat in Arabic and with a long recent prompt.

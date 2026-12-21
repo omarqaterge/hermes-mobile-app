@@ -504,6 +504,17 @@ three-run medians in ms: startup 705 → 620, open chat 60 → 81, first words 4
 budget; not cleared for adoption. The messages still measure 614 px and 314 px at 360 × 740 with the
 keyboard closed and open respectively. Not tried on a phone.
 
+## New chat suggestions (2026-12-21)
+
+Desktop Chromium, CPU ×4, redesign 715b55b9 → grouped suggestions. `coldstart.cjs` (five loads): composer
+655 → 566 ms. `streamcost.cjs` (three runs, 1,600 characters at 40 ms): 0.90 → 0.75 s of work.
+`uicost.cjs` (three runs, ms): startup 966 → 685, open chat 111 → 49, first words 443 → 419, long chat scroll
+3966 → 3666, list open 244 → 258, list scroll 1717 → 2533. The separate runs varied substantially.
+To isolate the list, seven alternating pairs of the same list steps against both builds on one mock gave
+236 → 232 ms to open and 2517 → 2650 ms to scroll (40 → 44 ms of work). The latter is 5.3% slower, just over
+the budget; unresolved. This path starts in a populated chat, with the new empty screen absent.
+At 360 × 740, visible messages stayed 614 px closed and 314 px with a 300 px keyboard. Not tried on a phone.
+
 ## Adding a measurement
 
 Measure the same way each time, on the phone, with the app build you are testing installed:
