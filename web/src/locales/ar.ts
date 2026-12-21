@@ -573,7 +573,7 @@ export const ar: Messages = {
   'setup.row.termux.title': 'Termux مثبّت',
   'setup.row.termux.help': 'يعمل وكيل Hermux داخل Termux. ثبّته من F-Droid (نسخة Play Store قديمة)، ثم اتبع ملف README.',
   'setup.row.run.title': 'يُسمح لـ Hermux بتشغيل الوكيل',
-  'setup.row.run.help': 'يسأل Android مرة واحدة: «تشغيل الأوامر في بيئة Termux». اسمح بذلك. إذا لم تظهر نافذة أو رفضته سابقاً، افتح إعدادات التطبيق ← الأذونات (أو الأذونات الإضافية) وفعّله.',
+  'setup.row.run.help': 'يسأل Android مرة واحدة: «تشغيل الأوامر في بيئة Termux». اسمح بذلك. إذا لم تظهر نافذة أو رفضته سابقاً، افتح إعدادات التطبيق → الأذونات (أو الأذونات الإضافية) وفعّله.',
   'setup.row.run.helpUnsupported': 'إصدار Termux لديك (مثل نسخة Google Play) لا يتضمّن إذن «تشغيل الأوامر في بيئة Termux»، لذا لن يعرض Android نافذة له أبداً. استبدل Termux بنسخة F-Droid (سيُحذف كل ما داخل Termux).',
   'setup.row.hermes.title': 'Hermux قيد التشغيل',
   'setup.row.hermes.help': 'يشغّل التطبيق Hermux عبر Termux. إذا بقي غير متصل، فقد لا يسمح Termux بذلك بعد: شغّل المثبّت في Termux مجدداً (فهو يفعّل {code})، ثم ارجع.',
