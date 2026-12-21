@@ -41,6 +41,22 @@ module.exports = async t => {
   check(replies.filter(r => r.includes('Streams are')).length === 1, 'no duplicate reply bubble')
   await page.screenshot({ path: path.join(SHOTS, 'hm-shot-inflight.png') })
 
+  // ── opening a multi-step tool turn mid-reply never duplicates earlier commentary or clones the user message ──
+  {
+    await page.evaluate(() => window.hermesOpenSession('s-run-multi'))
+    await page.locator('.msg.assistant', { hasText: 'Phone side stopped.' }).waitFor({ timeout: 5000 })
+    const midUsers = await page.locator('.msg.user .bubble').allInnerTexts()
+    const midReplies = await page.locator('.msg.assistant').allInnerTexts()
+    check(midUsers.length === 1 && midUsers[0].includes('Migrate the bot'), `multi-step inflight: user message appears once (${JSON.stringify(midUsers)})`)
+    check(midReplies.filter(r => r.includes('Loading skills and checking both ends.')).length === 1, 'multi-step inflight: step 1 commentary is not copied at the bottom')
+    check(midReplies.filter(r => r.includes('Pipeline confirmed.')).length === 1, 'multi-step inflight: step 2 commentary is not copied at the bottom')
+    check(midReplies.filter(r => r.includes('Phone side stopped.')).length === 1, 'multi-step inflight: step 3 commentary is not copied at the bottom')
+    await page.locator('.msg.assistant', { hasText: 'Migration complete on the VPS.' }).waitFor({ timeout: 5000 })
+    const endReplies = await page.locator('.msg.assistant').allInnerTexts()
+    check(endReplies.filter(r => r.includes('Loading skills and checking both ends.')).length === 1, 'multi-step inflight: still no duplicate after turn completes')
+    check(endReplies.filter(r => r.includes('Migration complete on the VPS.')).length === 1, 'multi-step inflight: final reply appears once')
+  }
+
   // ── goal line: a chat with a goal shows it under the chat; the sheet pauses it ──
   {
     await page.evaluate(() => window.hermesOpenSession('s-goal'))

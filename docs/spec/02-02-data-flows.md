@@ -178,8 +178,13 @@ Each flow lists the steps in the order the code runs them. "Page" = the WebView 
   right after the resume (it is slow), and a Hermes-version check after 5 s (`hermes-update.ts`). The resume:
   1. The chat to resume is the one on screen, else `hm.lastSession` (only when its profile matches).
   2. `resumeSession(id, {keepItemsIfSame: true, auto: true})`. If the socket replays events this chat missed
-     (`client.sessionReplayBarrier`), the page waits for them first so they aren't applied twice. If the reloaded
-     transcript adds nothing (`addsToScreen`), the items on screen are kept, with the open streaming reply.
+     (`client.sessionReplayBarrier`), the page waits for them first so they aren't applied twice. For a running
+     turn, `applyInflight` (`inflight.ts`) appends only an unpersisted user prompt and genuinely unpersisted
+     trailing reply text, stripping earlier commentary segments across paragraph breaks and respecting paginated
+     tails, attachments, skills and mid-turn steers. Before comparing against the reloaded transcript, buffered
+     stream deltas are flushed and reconciled against the current live items (`mergeReconnectTail`). If the
+     reloaded transcript adds nothing (`addsToScreen`), the items on screen are kept, with the open streaming
+     reply (and if `message.complete` landed while the resume was in flight, the turn stays finished).
   3. "Gone" errors (`not found`, `no such`, `unknown session`, `does not exist`): with no chat on screen,
      `hm.lastSession` is cleared. A chat on screen with nothing sent is a draft Hermes never stored: it is remade
      with the same folder, model, provider and reasoning level (`recreateDraft`), keeps its attachments

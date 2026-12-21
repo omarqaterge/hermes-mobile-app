@@ -46,7 +46,15 @@ These files carry the plumbing every screen uses. Screens are in 3.
   hidden scaffolds), `parseHistoryPage` (validates response shape, enforces the `order === 'latest'` echo guard,
   and derives `hasMore` and `nextOffset` from the sentinel row), `mergePrependedItems` (prepends older pages
   without duplicates while keeping existing item references), and `mergeReconnectTail` (reconciles a fresh tail
-  page on same-chat reconnect without dropping already-loaded earlier pages). Tests in `history-paging.test.ts`.
+  page on same-chat reconnect without dropping already-loaded earlier pages or duplicating un-keyed live items
+  before the overlap anchor). Tests in `history-paging.test.ts`.
+- `inflight.ts` — pure helpers for reconciling Hermes's live `inflight` snapshot and terminal `message.complete`
+  text with already-stored chat items: `InflightOptions`, `stripShownAssistant` (removes already-persisted
+  assistant commentary segments from Hermes's flat `\n\n`-joined `inflight.assistant`, handling DB-ahead prefixes
+  and paginated turns), `applyInflight` (adds only an unpersisted prompt — matching normalized attachments,
+  skills, mid-turn steers and paginated tails — and any remaining unpersisted reply text), and `finalTailForTurn`
+  (prevents `message.complete` without an open streaming item from re-appending already-shown turn text). Tests
+  in `inflight.test.ts`.
 - `store.ts` — the app state (`AppState`) with `getState`, `setState`, `subscribe`, `useStore`, `updateActive`,
   `toast` (one copy per text, at most 3 on screen, 3.5 s), the `ChatItem` kinds (`user`, `assistant`, `tool`,
   `notice`, `subagent`, keeping durable `rowId` on `user`, `assistant` and `notice` items), `ActiveSession`

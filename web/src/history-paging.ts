@@ -273,10 +273,29 @@ export function mergeReconnectTail(
       return { items: prevItems, changed: false, keptEarlier: true }
     }
     const prefix = prevItems.slice(0, overlapPrev)
+    if (!prefix.length) {
+      return { items: freshTail, changed: true, keptEarlier: false }
+    }
+    if (overlapFresh === 0) {
+      return {
+        items: mergePrependedItems(prefix, freshTail),
+        changed: true,
+        keptEarlier: true
+      }
+    }
+    // `freshTail` has items before the first shared durable anchor (typically live-streamed assistant
+    // replies or optimistic user rows that lacked `rowId` in `prevItems`). Never prepend `prefix` in front
+    // of the full `freshTail`, or every un-keyed item before the anchor would appear twice.
+    const prefixHasDurable = prefix.some(it => Boolean(itemKey(it)))
+    const freshBefore = freshTail.slice(0, overlapFresh)
+    const userCount = (arr: ChatItem[]) => arr.filter(i => i.kind === 'user').length
+    if (!prefixHasDurable && userCount(freshBefore) >= userCount(prefix)) {
+      return { items: freshTail, changed: true, keptEarlier: false }
+    }
     return {
-      items: prefix.length ? mergePrependedItems(prefix, freshTail) : freshTail,
+      items: mergePrependedItems(prefix, freshSlice),
       changed: true,
-      keptEarlier: prefix.length > 0
+      keptEarlier: true
     }
   }
 
