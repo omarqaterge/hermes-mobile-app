@@ -440,4 +440,30 @@ module.exports = async t => {
     check(!before && during && !after, `scrubbing: the page marks the time a finger is on the rail, and only then (${[before, during, after]})`)
     await p.close()
   }
+
+  // Both pull directions use the same face. Compare the actual painted layer, not the token declaration.
+  for (const glass of ['1', '0']) {
+    const p = await open({ width: 375, height: 812 }, 's-48', { 'hm.glass': glass })
+    await p.getByText('answer s-48', { exact: true }).waitFor()
+    const surface = async target => {
+      await target.waitFor()
+      await settled(p)
+      return target.evaluate(el => {
+        const s = getComputedStyle(el, '::before')
+        return { face: s.backgroundImage, rim: s.boxShadow, filter: s.backdropFilter, hit: s.pointerEvents }
+      })
+    }
+    await p.getByRole('banner').getByRole('button', { name: 'Chat options' }).click()
+    const sheet = await surface(p.getByRole('dialog'))
+    await p.mouse.click(100, 60)
+    await p.getByRole('dialog').waitFor({ state: 'detached' })
+    await p.getByRole('button', { name: /^Sessions/ }).click()
+    const panel = await surface(p.getByRole('complementary'))
+    const same = sheet.face === panel.face && sheet.rim === panel.rim && sheet.filter === panel.filter
+    check(same && sheet.hit === 'none' && panel.hit === 'none' && (glass === '1'
+      ? sheet.face.includes('radial-gradient') && sheet.rim.includes('inset') && sheet.filter.includes('blur')
+      : sheet.face === 'none' && sheet.rim === 'none' && sheet.filter === 'none'),
+      `glass ${glass}: bottom sheet and floating chat list share a touch-through rim and the same solid fallback`)
+    await p.close()
+  }
 }

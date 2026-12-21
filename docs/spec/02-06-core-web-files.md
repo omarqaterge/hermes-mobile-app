@@ -9,7 +9,10 @@ These files carry the plumbing every screen uses. Screens are in 3.
 - `glass.css` — the glass material (`docs/decisions/glass-and-motion.md`): its tokens per theme (`--glass-filter`,
   `--glass-tint`, `--glass-sheen`, `--glass-highlight`, `--glass-edge`, `--glass-edge-hi`, `--glass-edge-lo`,
   `--glass-shadow`, `--glass-bar-shadow`, `--glass-dim`, `--glass-accent`, `--glass-err`, `--glass-group`,
-  `--glass-field`, `--scrim`, with `--glass-blur` the blur radius), the `.glass` class and the surfaces that carry it
+  `--glass-field`, `--scrim`, with `--glass-blur` the blur radius),
+  the shared `--glass-face` (the `--glass-glint` edge light and softer `--glass-return` at `--glass-leading` and
+  `--glass-trailing`, swapped in RTL), the `--glass-rim` inset shadows using `--glass-lip` and the `--glass-grip`
+  colour for draggable sheets, the `.glass` class and the surfaces that carry it
   (bars, sheets, dialogs, toasts, the slash menu, the scrubber's label), the solid fallback (`html[data-glass='off']`
   and WebViews without `backdrop-filter`), and the chat screen's layout under its bars (3.2, Bars). Details in 3.20,
   Glass.

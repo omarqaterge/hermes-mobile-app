@@ -482,6 +482,18 @@ Repeating animations: at most two in any frame (check 40 counts them). Idle: not
 composer (69 px) never grew in any frame of a turn. Not measured: on a phone, including the battery over ten minutes of
 work (`docs/manual-tests.md`, "Agent motion").
 
+## Reflective glass edges (2026-12-21)
+
+Chromium, CPU ×4, redesign 715b55b9 → review build. `coldstart.cjs` (five loads): composer 721 → 738 ms.
+`streamcost.cjs 1600 --runs 3 --throttle 4`: 0.78 → 0.80 s main-thread work, 7.8 s wall time on both.
+`uicost.cjs --runs 3` medians in ms: startup 705 → 646, open chat 60 → 74 (main thread 67 → 51),
+first words 434 → 426, long chat scroll 3667 → 3650, scrolling finished work 3617 → 3933, open list
+240 → 236, scroll list 2467 → 2533. Opening a chat and scrolling finished work exceeded the 5% elapsed-time
+budget despite lower main-thread work; unresolved, not cleared for adoption. The first pass with an extra
+soft inset shadow took 253 ms to open the list; the review build removes that shadow and limits the two
+corner gradients to 42 and 35 px strips. At 360 × 740, messages stayed 614 px high (314 px with the keyboard).
+Not tried on a phone.
+
 ## Adding a measurement
 
 Measure the same way each time, on the phone, with the app build you are testing installed:
