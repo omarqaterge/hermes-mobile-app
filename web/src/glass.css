@@ -1,5 +1,5 @@
 /* The glass material (docs/decisions/glass-and-motion.md): a translucent surface that blurs and deepens what scrolls
-   behind it, with a narrow reflective lip, crossed corner lights and a soft shadow under it.
+   behind it, with a uniform tint and soft shadow. All colour variation comes from the content, never a painted reflection.
    Only on what floats above the content: the chat's top bar (header, banners, find bar) and bottom bar (activity
    banner, status bar, player, composer), sheets and menus, dialogs, toasts and the scrubber's label. Never on content
    (messages, tool lines, cards, list and settings rows), and never glass on glass: a group inside a glass surface is a
@@ -13,23 +13,13 @@
    solid `--surface` with their border, and the layout is the same. */
 
 :root {
-  --glass-blur: 20px;
-  --glass-filter: blur(var(--glass-blur)) saturate(170%) brightness(0.42);
-  --glass-tint: rgba(18, 22, 28, 0.78); /* the floor that keeps #d18f2c and text readable at 4.5:1 over a white picture */
-  /* Keep the bright part at the edge, away from labels. Fixed-depth lights don't stretch into a
-     dome on tall sheets. All gradients live on the existing blur plane, including during a pull. */
-  --glass-leading: 0%;
-  --glass-trailing: 100%;
-  --glass-sheen: linear-gradient(165deg, rgba(207, 228, 255, 0.045), transparent 46%, rgba(176, 204, 241, 0.026));
-  --glass-glint: rgba(238, 248, 255, 0.64);
-  --glass-return: rgba(191, 222, 255, 0.115);
-  --glass-lip: rgba(214, 234, 255, 0.13);
-  --glass-grip: rgba(220, 233, 249, 0.48);
-  --glass-highlight: radial-gradient(72% 42px at var(--glass-leading) 0%, var(--glass-return), transparent) top / 100% 42px no-repeat,
-    radial-gradient(56% 35px at var(--glass-trailing) 100%, var(--glass-return), transparent) bottom / 100% 35px no-repeat;
-  --glass-edge: rgba(255, 255, 255, 0.1); /* the border */
-  --glass-edge-hi: rgba(240, 248, 255, 0.24); /* the bright top edge */
-  --glass-edge-lo: rgba(195, 221, 255, 0.10); /* the reflected lower edge */
+  /* Keep broad shapes visible. Limit the luminance of the backdrop rather than burying it under
+     opaque paint. The panel filter accounts for the dimmer already behind modal surfaces. */
+  --glass-blur: 8px;
+  --glass-filter: blur(var(--glass-blur)) saturate(155%) brightness(0.25);
+  --glass-panel-filter: blur(var(--glass-blur)) saturate(155%) brightness(0.33);
+  --glass-tint: rgba(23, 28, 36, 0.38); /* the floor that keeps #d18f2c and text readable at 4.5:1 over a white picture */
+  --glass-edge: rgba(255, 255, 255, 0.075); /* the border */
   --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.36);
   --glass-bar-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
   --glass-dim: #b0b7c0; /* dim text on glass */
@@ -37,20 +27,14 @@
   --glass-err: #ff9d93; /* red text on glass */
   --glass-group: rgba(255, 255, 255, 0.05); /* a group inside a glass surface */
   --glass-field: rgba(0, 0, 0, 0.24); /* a text box on glass */
-  --scrim: rgba(0, 0, 0, 0.55); /* behind a sheet or dialog */
+  --scrim: rgba(0, 0, 0, 0.26); /* behind a sheet or dialog */
 }
 :root[data-oled] {
-  /* Darker and quieter: no coloured light, faint sheen, the black page stays black. */
-  --glass-filter: blur(var(--glass-blur)) saturate(120%) brightness(0.5);
-  --glass-tint: rgba(0, 0, 0, 0.72);
-  --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0));
-  --glass-highlight: linear-gradient(transparent, transparent);
-  --glass-glint: rgba(255, 255, 255, 0.36);
-  --glass-lip: rgba(255, 255, 255, 0.06);
-  --glass-grip: rgba(255, 255, 255, 0.38);
+  /* Darker and quieter: no coloured light, no sheen, the black page stays black. */
+  --glass-filter: blur(var(--glass-blur)) saturate(120%) brightness(0.33);
+  --glass-panel-filter: blur(var(--glass-blur)) saturate(120%) brightness(0.46);
+  --glass-tint: rgba(0, 0, 0, 0.47);
   --glass-edge: rgba(255, 255, 255, 0.08);
-  --glass-edge-hi: rgba(255, 255, 255, 0.08);
-  --glass-edge-lo: rgba(255, 255, 255, 0.045);
   --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   --glass-bar-shadow: none;
   --glass-dim: #9ea5af;
@@ -58,40 +42,22 @@
   --glass-err: #ff9d93;
   --glass-group: rgba(255, 255, 255, 0.04);
   --glass-field: rgba(255, 255, 255, 0.04);
-  --scrim: rgba(0, 0, 0, 0.62);
+  --scrim: rgba(0, 0, 0, 0.34);
 }
 :root[data-theme='light'] {
-  --glass-filter: blur(var(--glass-blur)) saturate(180%) brightness(1.08);
-  --glass-tint: rgba(255, 255, 255, 0.74);
-  --glass-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.46), rgba(255, 255, 255, 0.28) 50%, rgba(227, 237, 252, 0.28));
-  --glass-glint: rgba(255, 255, 255, 1);
-  --glass-return: rgba(255, 255, 255, 0.66);
-  --glass-lip: rgba(255, 255, 255, 0.64);
-  --glass-grip: rgba(50, 57, 70, 0.36);
+  --glass-filter: blur(var(--glass-blur)) saturate(140%) contrast(45%) brightness(1.72);
+  --glass-panel-filter: var(--glass-filter);
+  --glass-tint: rgba(255, 255, 255, 0.65);
   --glass-edge: rgba(0, 0, 0, 0.08);
-  --glass-edge-hi: rgba(255, 255, 255, 0.95);
-  --glass-edge-lo: rgba(71, 90, 119, 0.1);
-  --glass-shadow: 0 10px 30px rgba(26, 37, 57, 0.16);
+  --glass-shadow: 0 10px 30px rgba(60, 50, 20, 0.16);
   --glass-bar-shadow: 0 6px 18px rgba(60, 50, 20, 0.08);
   --glass-dim: #50545b;
   --glass-accent: #75500a;
   --glass-err: #9a2018;
-  --glass-group: rgba(255, 255, 255, 0.55);
-  --glass-field: rgba(255, 255, 255, 0.7);
-  --scrim: rgba(20, 18, 12, 0.35);
+  --glass-group: rgba(255, 255, 255, 0.28);
+  --glass-field: rgba(255, 255, 255, 0.42);
+  --scrim: rgba(20, 18, 12, 0.22);
 }
-:root[dir='rtl'] {
-  --glass-leading: 100%;
-  --glass-trailing: 0%;
-}
-:root {
-  --glass-face:
-    radial-gradient(62% 2px at var(--glass-leading) 0%, var(--glass-glint), transparent) top / 100% 2px no-repeat,
-    radial-gradient(48% 2px at var(--glass-trailing) 100%, var(--glass-glint), transparent) bottom / 100% 2px no-repeat,
-    var(--glass-highlight), var(--glass-sheen), var(--glass-tint);
-  --glass-rim: inset 0 1px 0 var(--glass-edge-hi), inset 0 0 0 1px var(--glass-lip);
-}
-
 /* ── the material ──
    Two forms with the same look. Bars and sheets carry the blur on a layer under their content (`::before`), so the
    element itself does not become the frame of the fixed sheets and pickers that open from inside it. Toasts, the
@@ -113,9 +79,13 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-  background: var(--glass-face);
+  background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
+}
+.sheet::before {
+  -webkit-backdrop-filter: var(--glass-panel-filter);
+  backdrop-filter: var(--glass-panel-filter);
 }
 .sheet {
   box-shadow: var(--glass-shadow);
@@ -123,27 +93,11 @@
 .toast,
 .slash-menu,
 .scrub-bubble {
-  background: var(--glass-face);
+  background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   border-color: var(--glass-edge);
-  box-shadow: var(--glass-rim), var(--glass-shadow);
-}
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  /* Only the shell blurs. A narrow catchlight separates the solid controls from its face. */
-  html:not([data-glass='off']) .sheet:not(.menu-solid) .menu-action,
-  html:not([data-glass='off']) .sheet:not(.menu-solid) .picker-card,
-  html:not([data-glass='off']) .sheet:not(.menu-solid) .set-card,
-  html:not([data-glass='off']) .bar-bottom .composer {
-    box-shadow: inset 0 1px 0 var(--glass-lip), inset 0 -1px 0 var(--glass-edge-lo);
-  }
-  html:not([data-glass='off']) .sheet:not(.menu-solid)::before {
-    box-shadow: var(--glass-rim);
-  }
-  html:not([data-glass='off']) .sheet:not(.menu-solid) .sheet-grip::before {
-    background: var(--glass-grip);
-    box-shadow: inset 0 1px 0 var(--glass-lip), 0 1px 1px var(--glass-edge-lo);
-  }
+  box-shadow: var(--glass-shadow);
 }
 /* Text that is dim, gold or red elsewhere is a little stronger on glass, so it reads over anything. */
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .dim,
@@ -266,7 +220,6 @@ html[data-glass='off'] .toast.toast-error {
   .slash-menu,
   .scrub-bubble {
     background: var(--surface-2);
-    box-shadow: var(--glass-shadow);
   }
 }
 
@@ -285,13 +238,13 @@ html[data-glass='off'] .toast.toast-error {
   z-index: 3;
 }
 .bar-top {
-  box-shadow: inset 0 1px 0 var(--glass-edge-hi), inset 0 -1px 0 var(--glass-edge-lo), var(--glass-bar-shadow);
+  box-shadow: var(--glass-bar-shadow);
 }
 .bar-bottom {
   border-radius: 20px 20px 0 0;
 }
 .bar-bottom::before {
-  box-shadow: var(--glass-rim), var(--glass-bar-shadow);
+  box-shadow: var(--glass-bar-shadow);
 }
 html[data-glass='off'] .bar-top,
 html[data-glass='off'] .bar-bottom::before {
@@ -394,8 +347,6 @@ html[data-glass='off'] .bar-bottom .quote-bar {
 /* ── sheets, dialogs, menus ── */
 .sheet {
   border-top: 1px solid var(--glass-edge);
-  border-top-left-radius: 28px;
-  border-top-right-radius: 28px;
   background: transparent;
 }
 .sheet-backdrop {
@@ -483,7 +434,7 @@ html[data-glass='off'] :is(.sheet, .slash-menu) .search {
 .app:has(> .sheet-backdrop) > .stage .glass::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  background: var(--glass-sheen), var(--surface);
+  background: var(--surface);
 }
 html[data-scrubbing] .toast {
   -webkit-backdrop-filter: none;

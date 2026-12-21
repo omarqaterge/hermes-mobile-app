@@ -1,9 +1,9 @@
-# Glass edges and grips
+# Frosted panels
 
-**State:** 2026-12-21. Review version on redesign. The floating panel, bars, sheets and small popups share fixed-depth reflections. Content stays solid. No additional backdrop filters or motion.
+**State:** 2026-12-21. Review build using an even tint and the original sheet shapes and grips. The background shows through the existing blur instead of an illustrated highlight. No extra blur layers or motion.
 
-**Next:** Owner visual review and investigation of the open-chat and finished-work scroll timings before adoption. Compare the short picker and tall menu, especially the corner lighting in Light and OLED black. The glass, tray and drag checks pass. The full run flagged chat closure timing, a missing scrubber, a canvas flick timeout and scroll position during streaming. The scrubber and flick failures also reproduced on unchanged redesign.
+**Next:** Review the amount of frost over a chat and photo, and investigate the open-chat and chat-list scroll timings before adoption.
 
-**Needs a real phone:** Not tried on a phone. Check edge quality during a drag, frame pacing and battery use over pictures.
+**Needs a real phone:** Not tried on a phone. Check the three themes, motion during pulls, readability over pictures and battery use.
 
 **Links:** [Material](../spec/03-20-shared-ui-kit-hard-ui.md), [measurements](../performance-history.md), [manual checks](../manual-tests.md).

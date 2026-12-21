@@ -494,6 +494,16 @@ soft inset shadow took 253 ms to open the list; the review build removes that sh
 corner gradients to 42 and 35 px strips. At 360 × 740, messages stayed 614 px high (314 px with the keyboard).
 Not tried on a phone.
 
+## Matte frost after visual review (2026-12-21)
+
+Same baseline and Chromium CPU ×4 setup as above, now without simulated reflections. Cold composer
+721 → 502 ms (five loads); streaming 1600 characters 0.78 → 0.78 s of work (three runs). `uicost.cjs`
+three-run medians in ms: startup 705 → 620, open chat 60 → 81, first words 434 → 440, long chat scroll
+3667 → 3433, scrolling finished work 3617 → 3633, open list 240 → 198, scroll list 2467 → 2633
+(2400 → 2733 with ten sub-agents). Opening a chat and scrolling the list remain over the 5% wall-time
+budget; not cleared for adoption. The messages still measure 614 px and 314 px at 360 × 740 with the
+keyboard closed and open respectively. Not tried on a phone.
+
 ## Adding a measurement
 
 Measure the same way each time, on the phone, with the app build you are testing installed:

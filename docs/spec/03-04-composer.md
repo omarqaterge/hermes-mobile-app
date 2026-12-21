@@ -54,7 +54,7 @@ they sit in a tray above the text box that can be closed (owner, 2026-11-16;
   61 px while working. Open, it is the layout from before, and while a reply runs 8 px shorter (the status line now sits
   inside the composer, 122 px). Text in the tray never wraps (a wider font cannot grow it).
 - **Movement.** Opening lays the composer out at its final height at once and moves the tray's layer (`.tray-body`),
-  the handle (`.tray-handle`), the bottom bar's glass surface (`.bar-bottom::before`, with its two opposing edge reflections, inset rim and
+  the handle (`.tray-handle`), the bottom bar's glass surface (`.bar-bottom::before`, with its even frosted tint and
   shadow), any banners above the composer and any composer chips above the tray together by `translate` (`--tray-offset`,
   registered non-inheriting so descendants are not restyled), fading the tray body in (`.tray-settle`,
   `.tray-bar-settle`, `.tray-above-settle`, the shared `--motion-settle` spring); closing moves them back together and

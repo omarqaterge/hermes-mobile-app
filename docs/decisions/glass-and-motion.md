@@ -42,3 +42,8 @@ back, a pressed button gives under the finger, a choice settles into place. It m
   12% faster than the full-height drawer did (221 → 196 ms, work 18 → 20 ms; `docs/performance-history.md`). The row
   stagger stays out: a list that shows once can still stagger its rows (`.motion-in` with `stagger()`), the chat list
   opens many times a day.
+
+**Changed 2026-12-21, owner review:** Keep the original panel shapes and plain grips. Glass should be
+see-through and softly frosted, not glossy: no edge reflections, bulging highlight or painted sheen. The colour
+comes from the blurred background, including through the lightly tinted groups inside a panel. This does not
+make transcript cards glass or add a second blur. The exact tint strength is still under review.

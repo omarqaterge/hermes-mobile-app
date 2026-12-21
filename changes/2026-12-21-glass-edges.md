@@ -1,4 +1,4 @@
 ---
 rank: normal
 ---
-- **Frosted menus and panels have softer edges and clearer handles.** Thin reflections follow the corners as you pull a sheet, with a quieter finish in OLED black.
+- **See more of your chat through frosted panels.** Menus and the chat list soften the colours behind them without shiny edges. Turn off Glass effects in Appearance for solid panels.
