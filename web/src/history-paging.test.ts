@@ -187,6 +187,48 @@ describe('history-paging pure helpers', () => {
     expect(updated.items.map(i => ('rowId' in i ? i.rowId : i.id))).toEqual([1, 2, 3, 4, 5, 6])
   })
 
+  test('mergeReconnectTail does not duplicate un-keyed live items before the overlap anchor', () => {
+    // Earlier turn has durable rowIds; live assistant commentary before tool `c1` has no rowId yet.
+    const prevWithEarlier: ChatItem[] = [
+      { kind: 'user', id: 'u1', text: 'q1', rowId: 1 },
+      { kind: 'assistant', id: 'a1', text: 'a1', reasoning: '', streaming: false, rowId: 2 },
+      { kind: 'user', id: 'u2', text: 'q2', rowId: 3 },
+      { kind: 'assistant', id: 'a2-live', text: 'step 1', reasoning: '', streaming: false },
+      { kind: 'tool', id: 'c1', name: 'terminal', status: 'done' }
+    ]
+    // Paginated tail starts at `a2` (with durable rowId 4), so first shared durable key is `c1` (overlapFresh = 1).
+    const freshTail: ChatItem[] = [
+      { kind: 'assistant', id: 'a2-db', text: 'step 1', reasoning: '', streaming: false, rowId: 4 },
+      { kind: 'tool', id: 'c1', name: 'terminal', status: 'done' },
+      { kind: 'tool', id: 'c2', name: 'patch', status: 'done' }
+    ]
+    const merged = mergeReconnectTail(prevWithEarlier, freshTail)
+    expect(merged.changed).toBe(true)
+    expect(merged.keptEarlier).toBe(true)
+    expect(merged.items.filter(i => i.kind === 'assistant').map(i => (i.kind === 'assistant' ? i.text : ''))).toEqual([
+      'a1',
+      'step 1'
+    ])
+    expect(merged.items.filter(i => i.kind === 'tool').map(i => i.id)).toEqual(['c1', 'c2'])
+
+    // Fresh live chat with no durable items before `c1`: adopts full `freshTail` with durable rowIds, no duplicates.
+    const prevFreshChat: ChatItem[] = [
+      { kind: 'user', id: 'u-opt', text: 'first prompt' },
+      { kind: 'assistant', id: 'a-live', text: 'working', reasoning: '', streaming: false },
+      { kind: 'tool', id: 'c1', name: 'terminal', status: 'done' }
+    ]
+    const freshFull: ChatItem[] = [
+      { kind: 'user', id: 'u-db', text: 'first prompt', rowId: 1 },
+      { kind: 'assistant', id: 'a-db', text: 'working', reasoning: '', streaming: false, rowId: 2 },
+      { kind: 'tool', id: 'c1', name: 'terminal', status: 'done' },
+      { kind: 'tool', id: 'c2', name: 'patch', status: 'done' }
+    ]
+    const mergedFresh = mergeReconnectTail(prevFreshChat, freshFull)
+    expect(mergedFresh.changed).toBe(true)
+    expect(mergedFresh.keptEarlier).toBe(false)
+    expect(mergedFresh.items).toEqual(freshFull)
+  })
+
   test('hasExactHit distinguishes verbatim snippet matches from weak term-only matches in newer pages', () => {
     const tailOnly: ChatItem[] = [
       { kind: 'user', id: 'u149', text: 'question 149', rowId: 299 }
