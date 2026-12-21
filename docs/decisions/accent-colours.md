@@ -17,3 +17,8 @@ panels) and the original warm amber (`#b57a10`) on Light.
   than darkening it to `#8c600e`, while `--dim` (`#63676e`) and Light `--glass-accent` (`#75500a`) stay at 4.5:1+.
 - Light-mode contrast checks still enforce 4.5:1 for all non-accent text and check `--accent` against the 3.0:1 UI
   floor instead of requiring `#b57a10` itself to reach 4.5:1.
+
+**2026-12-21, frosted panel review:** The accent colours and contrast targets above still stand. The owner
+wants more of the background visible and no reflected edge. The earlier filter and tint values are therefore
+superseded in the review build: a lighter tint and a brightness limit on the blurred image protect the same
+amber. Sheets and the floating drawer account for the dimmed backdrop separately from the chat bars.

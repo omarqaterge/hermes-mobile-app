@@ -30,10 +30,12 @@ translucent material that blurs what lies behind it: the chat screen's two bars 
 the `.glass` class; 3.2 Bars), every `.sheet` (sheets, menus, pickers, dialogs), toasts, the slash-command menu and the
 scrubber's label. Content never is: messages, cards, the chat list, full screens and anything inside a glass surface
 stay as they were (a group inside a sheet gets a faint solid tint, `--glass-group`, never a second blur). The material
-is painted on the surface's `::before` (blur, tint, sheen and a faint highlight from the tokens of 2.6), with a hairline
-edge and a soft shadow; text keeps at least 4.5:1 contrast over a white or a black picture behind it in all three
+sits on `::before` for bars and sheets and directly on smaller popups. An 8 px backdrop blur softens the chat but
+lets broad shapes and colours show through the even tint. No gradient, inset reflection or raised edge is drawn.
+The panel filter accounts for the dim layer behind the original 20 px top corners and plain grip. The tint and
+blur move with the sheet and never intercept a touch. Text keeps at least 4.5:1 contrast over a white or a black picture behind it in all three
 themes, with stronger glass text tokens (`--glass-dim`, `--glass-accent`, `--glass-err`; Dark and OLED keep
-`--glass-accent` at `#d18f2c` to match `--accent`, `docs/decisions/accent-colours.md`). OLED black is darker and quieter (no highlight); Light is a frosted white. Warnings keep their solid
+`--glass-accent` at `#d18f2c` to match `--accent`, `docs/decisions/accent-colours.md`). OLED black uses a neutral black tint; Light is a frosted white. Warnings keep their solid
 colour. At most three surfaces blur at once: the two bars, and while a sheet covers the chat its bars stop blurring
 (`.app:has(> .sheet-backdrop)`); while a finger is on the scrubber (`<html data-scrubbing>`) a toast is solid. A glass
 surface moves but never fades (a fading element cuts its blur off). With Glass effects off (`html[data-glass='off']`)

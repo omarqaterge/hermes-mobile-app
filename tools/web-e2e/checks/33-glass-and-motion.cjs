@@ -440,4 +440,52 @@ module.exports = async t => {
     check(!before && during && !after, `scrubbing: the page marks the time a finger is on the rail, and only then (${[before, during, after]})`)
     await p.close()
   }
+
+  // A split picture behind a sheet should show through as two soft tones, not a painted rim.
+  for (const glass of ['1', '0']) {
+    const p = await open({ width: 375, height: 812 }, 's-48', { 'hm.glass': glass })
+    await p.getByText('answer s-48', { exact: true }).waitFor()
+    const surface = async target => {
+      await target.waitFor()
+      await settled(p)
+      return target.evaluate(el => {
+        const s = getComputedStyle(el, '::before')
+        return { face: s.backgroundImage, rim: s.boxShadow, filter: s.backdropFilter, hit: s.pointerEvents, tint: s.backgroundColor }
+      })
+    }
+    await p.getByRole('banner').getByRole('button', { name: 'Chat options' }).click()
+    const dialog = p.getByRole('dialog')
+    const sheet = await surface(dialog)
+    const y = await dialog.evaluate(el => {
+      const picture = document.createElement('div')
+      picture.style.cssText = 'position:absolute;inset:0;z-index:10;pointer-events:none;background:linear-gradient(to right,black 50%,white 50%)'
+      document.querySelector('header').parentElement.parentElement.appendChild(picture)
+      for (const child of el.children) child.style.visibility = 'hidden'
+      return el.getBoundingClientRect().top + 80
+    })
+    await frames(p)
+    const shot = (await p.screenshot()).toString('base64')
+    const [left, middle, right] = await p.evaluate(async ([src, y]) => {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + src
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = img.width
+      canvas.height = img.height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      return [0.25, 0.5, 0.75].map(x => ctx.getImageData(Math.floor(x * img.width), Math.round(y * img.height / innerHeight), 1, 1).data[1])
+    }, [shot, y])
+    check(glass === '1' ? right - left >= 25 && left + 5 < middle && middle + 5 < right : left === middle && middle === right,
+      `glass ${glass}: a picture behind a menu is blurred through the tint or fully hidden when off (${left}, ${middle}, ${right})`)
+    await p.mouse.click(100, 60)
+    await dialog.waitFor({ state: 'detached' })
+    await p.getByRole('button', { name: /^Sessions/ }).click()
+    const panel = await surface(p.getByRole('complementary'))
+    const same = sheet.tint === panel.tint && sheet.filter === panel.filter
+    check(same && [sheet, panel].every(s => s.hit === 'none' && s.face === 'none' && s.rim === 'none') &&
+      (glass === '1' ? sheet.filter.includes('blur') : sheet.filter === 'none'),
+      `glass ${glass}: bottom sheet and floating chat list share a uniform tint without reflections or touch interception`)
+    await p.close()
+  }
 }

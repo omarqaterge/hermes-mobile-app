@@ -41,7 +41,7 @@
   border-radius: 24px;
   overflow: hidden;
   background: transparent;
-  box-shadow: inset 0 1px 0 var(--glass-edge-hi), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
   transform: translateX(calc(-100% - 44px)); /* closed: off the screen, shadow and all */
   transition: transform var(--motion-base) var(--spring-gentle);
 }
@@ -56,9 +56,9 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-  background: var(--glass-highlight), var(--glass-sheen), var(--glass-tint);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-panel-filter);
+  backdrop-filter: var(--glass-panel-filter);
 }
 html[data-glass='off'] .drawer {
   --p-dim: var(--dim);
@@ -96,7 +96,7 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
 .app:has(> .drawer.drawer-moving) > .stage .glass::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  background: var(--glass-sheen), var(--surface);
+  background: var(--surface);
 }
 
 .drawer-top {

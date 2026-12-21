@@ -38,7 +38,7 @@ The rows above the messages (test-build strip excepted: header, local authentica
 bar) sit in one bar, `.bar-top`; the rows below them (activity banner, status bar, compress hint, selection bar,
 read-aloud player, background-app card, composer) in another, `.bar-bottom`. Both carry the glass material (`.glass`,
 3.20 Glass) and float over the list: `.stage` holds the two bars and `.chat-wrap`, and the list (`.chat`) reaches under
-both bars, so the glass has the chat behind it. `watchBars` (`barinsets.ts`) measures the bars with a
+both bars, so the glass has the chat behind it. The bars have an even translucent tint with no highlights; the composer field has no second blur. `watchBars` (`barinsets.ts`) measures the bars with a
 `ResizeObserver` and writes their heights as `--bar-top` and `--bar-bottom` (registered with `@property` as not
 inherited, so a bar changing height restyles only the list, the scroll button and the pull hint, never every message);
 the list's padding and `scroll-padding` use them, so the first message starts below the header, the last one ends above
