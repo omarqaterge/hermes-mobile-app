@@ -41,6 +41,8 @@ These files carry the plumbing every screen uses. Screens are in 3.
   writes `--bar-top` / `--bar-bottom` on `.stage`; `barInsets()` gives them to the scroll code and `onBarInsets` tells
   a listener when they change (3.2, Bars). The `Insets` type is `{ top, bottom }`.
 - `library.ts` — which part of the Library page shows (`LibraryPart`: `canvases`, `files`, `projects`), remembered in `hm.libraryPart` (`savedPart`, `savePart`), and `openLibrary(part?)`, which opens the page (3.14).
+- `search.ts` — helpers and API loaders for the unified Search screen (`SearchScope`, `ChatFileItem`, `filterSessions`, `buildFileJump`, `fetchChatFiles`, `fetchGallerySearch`, `openChatFromSearch`) across chats, canvas artifacts and sent/received chat files (3.13). Tests in `search.test.ts`.
+- `SearchScreen.tsx` (in `components/`) — full-screen unified Search page (`screen = 'search'`, 3.13) with scope tabs (All, Chats, Canvases, Files), live chat/message/sub-agent/canvas/file search, in-app canvas & file/document viewers, and Go to chat / Open canvas actions.
 - `panelvalues.ts` — the short values on the side panel's rows (3.13): `refreshPanelValues` reads the jobs and skills lists when the panel opens (docked: at start and when the app returns), at most once a minute per bot (`PANEL_VALUES_TTL_MS`), with no timer; `usePanelValues` gives them to the panel; `scheduledValue` and `nextLabel` turn the jobs list into "next 07:00", "next Mon 09:00", "None yet" or "Paused". Tests in `panelvalues.test.ts`.
 - `schedule.ts` — client-side validation, plain-words summary and response verification for scheduled jobs (3.14): `parseSchedule` mirrors Hermes's `cron/jobs.py` grammar (intervals, `in <duration>` delays, weekday/daily phrases, 5-field cron expressions with calendar-date and `croniter`-matched day-of-week checks, future ISO timestamps requiring a time part before any offset), `jobEditSchedule` extracts an editable schedule string from a stored job (preferring structured `run_at`/`expr`/`minutes` over prose `display`), and `scheduleMismatch` checks whether Hermes's returned job contradicts the requested schedule, `run_at` or `next_run_at`. Tests in `schedule.test.ts`.
 - `Library.tsx` (in `components/`) — the Library page (3.14).
@@ -88,11 +90,14 @@ These files carry the plumbing every screen uses. Screens are in 3.
   messages from `GET /api/sessions/{id}/messages?limit=51&offset=0&order=latest&include_compacted=true`, falling
   back seamlessly to full `session.resume` messages on older Hermes builds or when `/messages` fails),
   `loadEarlierMessages` (on-demand older-page fetch using Hermes's reverse `offset`, stepping past any overlap from
-  newly arrived messages, duplicate-load and chat-switch guards, and inline retry error),
+  newly arrived messages, duplicate-load and chat-switch guards, and inline retry error), `loadEarlierToMark` (loads
+  earlier history up to a picked unloaded scrubber mark using `from_end`-sized pages, serialized with
+  `loadEarlierMessages`), `fetchUserMarksSafe` (non-blocking prefetch of `GET /api/plugins/hermes-mobile/user-marks`),
   send/steer/slash commands, attachments, model and reasoning, access modes, server requests,
   streaming events → chat items, edit/retry, turn stats, compress (2.2.1–2.2.5).
 - `history-paging.ts` — pure helpers for server-side paginated chat history: `HISTORY_PAGE_SIZE` (50 messages per
-  page), `MAX_JUMP_PAGES` (8-page bound for message-search jumps), `HistoryPagination`, `HistoryPageResponse`,
+  page), `MAX_JUMP_PAGES` (8-page bound for message-search jumps), `MAX_SCRUB_PAGE_SIZE` (499), `SCRUB_LOAD_BUFFER`
+  (24), `MAX_SCRUB_PAGES` (20), `scrubPageSize` (sizes an `order=latest` jump fetch from `fromEnd`), `HistoryPagination`, `HistoryPageResponse`,
   `ParsedHistoryPage`, `messagesEndpoint` (builds `/api/sessions/{id}/messages?limit=51&offset=N&order=latest&include_compacted=true`
   overfetching by 1 sentinel row), `normalizeRestMessages` (converts Hermes REST `as_wire_row` / display-projected
   rows and gateway rows into `TranscriptMessage[]`, indexing assistant `tool_calls` for tool rows and filtering
@@ -103,7 +108,7 @@ These files carry the plumbing every screen uses. Screens are in 3.
 - `store.ts` — the app state (`AppState`) with `getState`, `setState`, `subscribe`, `useStore`, `updateActive`,
   `toast` (one copy per text, at most 3 on screen, 3.5 s), the `ChatItem` kinds (`user`, `assistant`, `tool`,
   `notice`, `subagent`, keeping durable `rowId` on `user`, `assistant` and `notice` items), `ActiveSession`
-  (including `historyHasMore`, `historyOffset`, `loadingEarlier` and `earlierError` for paginated history), the
+  (including `historyHasMore`, `historyOffset`, `loadingEarlier`, `earlierError` and `scrubMarks` for paginated history and full-chat scrubbing), the
   `Screen` and `Sheet` types, `hydrate` (stored transcript → items, skipping hidden rows and rows a resume repeats),
   `splitAttachments` (`@file:` / `@image:` back into chips), `addsToScreen` and
   `closeScreen`. The initial state reads `hm.profile`, the text scale (`initialTextScale` from `textscale.ts`:

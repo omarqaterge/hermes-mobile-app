@@ -242,15 +242,24 @@ module.exports = async t => {
     await dl.goto(WEB + '/')
     await dl.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
     await dl.getByRole('button', { name: /^Sessions/ }).click()
-    const search = dl.getByPlaceholder('Search chats')
+    await dl.getByRole('complementary').getByRole('button', { name: 'Search', exact: true }).click()
+    const search = dl.getByPlaceholder('Search chats, canvases, and files…')
     await search.waitFor({ timeout: 3000 })
     await search.fill('Chat 43')
-    const title = dl.getByText('Chat 43', { exact: true })
+    await dl.locator('.search-screen').getByText('Chat 43', { exact: true }).waitFor({ timeout: 3000 })
+    check((await dl.locator('.search-screen').getByText('Chat 44', { exact: true }).count()) === 0, 'chat list: searching shows the matching chat and hides the others')
+    await dl.evaluate(() => window.hermesBack())
+    await dl.waitForFunction(() => !document.querySelector('.screen'), null, { timeout: 3000 })
+    await dl.getByRole('button', { name: /^Sessions/ }).click()
+    const olderBtn = dl.getByRole('button', { name: /Show older chats/ })
+    if (await olderBtn.count()) await olderBtn.first().click()
+    const title = dl.getByRole('complementary').getByText('Chat 43', { exact: true })
     await title.waitFor({ timeout: 3000 })
-    check((await dl.getByText('Chat 44', { exact: true }).count()) === 0, 'chat list: searching shows the matching chat and hides the others')
-    // The row's own menu button: the search leaves this one chat in the list.
+    // The row's own menu button on Chat 43.
     const rowMenu = async () => {
-      await dl.getByRole('complementary').getByRole('button', { name: 'Chat options' }).click()
+      const row = dl.getByRole('complementary').locator('.session-row', { has: dl.getByText('Chat 43', { exact: true }) })
+      await row.scrollIntoViewIfNeeded()
+      await row.getByRole('button', { name: 'Chat options' }).click()
       await dl.getByRole('dialog').filter({ hasText: 'Archive' }).waitFor({ timeout: 3000 })
       return dl.getByRole('dialog').filter({ hasText: 'Archive' })
     }
@@ -343,12 +352,12 @@ module.exports = async t => {
     const working = await c.until(async () => /Working/.test((await c.line('Chat 71')) || ''), 12000)
     const wLine = await c.line('Chat 71')
     const wSpoken = await c.spoken('Chat 71')
-    check(working && /^\d+ (h|d) · Working$/.test(wLine), `state words: a running chat says Working after the time (${JSON.stringify(wLine)})`)
+    check(working && /^\d+ (h|d) · \d+ msgs? · Working$/.test(wLine), `state words: a running chat says Working after the time and message count (${JSON.stringify(wLine)})`)
     check((wSpoken.match(/Working/g) || []).length === 1, `state words: screen readers hear Working once (${JSON.stringify(wSpoken)})`)
     await mock({ activity: [] })
     await c.until(async () => !/Working/.test((await c.line('Chat 71')) || ''), 12000)
     const plain = await c.line('Chat 72')
-    check(/^\d+ (h|d)$/.test(plain), `state words: a chat that is neither running nor unread shows only its time (${JSON.stringify(plain)})`)
+    check(/^\d+ (h|d) · \d+ msgs?$/.test(plain), `state words: a chat that is neither running nor unread shows its time and message count (${JSON.stringify(plain)})`)
 
     // A chat created 70 h ago gets a message: it stays where it is while the panel is open, and is first, under Today,
     // after the panel opens again.
@@ -359,7 +368,7 @@ module.exports = async t => {
     check(arrived && y69 < y70 && y70 < y71 && (await c.group('Chat 70')) === 'This week', `chat order: a new message moves no row while the panel stays open (${arrived}, ${y69} < ${y70} < ${y71}, ${await c.group('Chat 70')})`)
     const fLine = await c.line('Chat 70')
     const fSpoken = await c.spoken('Chat 70')
-    check(/^(now|\d+ min) · Finished$/.test(fLine), `state words: an unread chat says Finished after the time, no message count (${JSON.stringify(fLine)})`)
+    check(/^(now|\d+ min) · 4 msgs · Finished$/.test(fLine), `state words: an unread chat says Finished after the time and updated message count (${JSON.stringify(fLine)})`)
     check((fSpoken.match(/Finished/g) || []).length === 1 && fSpoken.includes('Finished, not opened yet'), `state words: screen readers hear Finished once, from the dot (${JSON.stringify(fSpoken)})`)
     await c.close()
     await c.open()
@@ -367,7 +376,7 @@ module.exports = async t => {
     check((await c.y('Chat 70')) < firstY && (await c.group('Chat 70')) === 'Today', `chat order: after the panel opens again the chat with the new message is first, under Today (${await c.group('Chat 70')})`)
 
     // A snapshot asked for while a finger (here the mouse button) is down on the panel waits until it lifts.
-    const field = await c.panel.getByPlaceholder('Search chats').boundingBox()
+    const field = await c.panel.locator('.drawer-top').boundingBox()
     await cl.mouse.move(field.x + 20, field.y + field.height / 2)
     await cl.mouse.down()
     await mock({ bump: 's-60', newChat: 's-held', complete: 's-60' })

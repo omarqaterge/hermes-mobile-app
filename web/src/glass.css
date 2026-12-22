@@ -130,7 +130,8 @@
 .sheet .usage-refresh-btn,
 .sheet .model-refresh-btn,
 .sheet .model-more-btn,
-.sheet .usage-window-pct.warn {
+.sheet .usage-window-pct.warn,
+.scrub-bubble .scrub-num {
   color: var(--glass-accent);
 }
 :is(.sheet, .toast) .menu-item.danger,
@@ -198,7 +199,8 @@ html[data-glass='off'] .sheet .report-link,
 html[data-glass='off'] .sheet .usage-plan,
 html[data-glass='off'] .sheet .usage-refresh-btn,
 html[data-glass='off'] .sheet .model-refresh-btn,
-html[data-glass='off'] .sheet .model-more-btn {
+html[data-glass='off'] .sheet .model-more-btn,
+html[data-glass='off'] .scrub-bubble .scrub-num {
   color: var(--accent);
 }
 html[data-glass='off'] .sheet .usage-window-pct.warn {
@@ -241,6 +243,8 @@ html[data-glass='off'] .toast.toast-error {
   box-shadow: var(--glass-bar-shadow);
 }
 .bar-bottom {
+  /* Above the chat, jump button, and edge scrollbar/scrubber (z-index 4) when the tucked tray rises over the chat. */
+  z-index: 5;
   border-radius: 20px 20px 0 0;
 }
 .bar-bottom::before {
@@ -288,9 +292,33 @@ html[data-glass='off'] .bar-bottom .composer-wrap {
 }
 .bar-bottom .tts-player,
 .bar-bottom .bg-card,
-.bar-bottom .quote-bar {
+.bar-bottom .quote-bar,
+.bar-bottom .chip {
   background: var(--glass-group);
   border-color: var(--glass-edge);
+}
+.bar-bottom .quote-bar-label {
+  color: var(--glass-dim);
+}
+.bar-bottom .quote-bar:not(.too-long) .quote-bar-mark {
+  background: var(--glass-accent);
+}
+.bar-bottom .quote-bar-btn {
+  border-color: var(--glass-edge);
+}
+.bar-bottom .quote-bar-btn .ico {
+  color: var(--glass-dim);
+}
+.bar-bottom .quote-bar-btn.primary {
+  background: color-mix(in srgb, var(--glass-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--glass-accent) 36%, transparent);
+  color: var(--glass-accent);
+}
+.bar-bottom .quote-bar-btn.primary .ico {
+  color: inherit;
+}
+.bar-bottom .quote-chip > .ico {
+  color: var(--glass-accent);
 }
 html[data-glass='off'] .bar-bottom .composer {
   background: var(--surface-2);
@@ -298,9 +326,28 @@ html[data-glass='off'] .bar-bottom .composer {
 }
 html[data-glass='off'] .bar-bottom .tts-player,
 html[data-glass='off'] .bar-bottom .bg-card,
-html[data-glass='off'] .bar-bottom .quote-bar {
+html[data-glass='off'] .bar-bottom .quote-bar,
+html[data-glass='off'] .bar-bottom .chip {
   background: var(--surface-2);
   border-color: var(--border);
+}
+html[data-glass='off'] .bar-bottom .quote-bar-label,
+html[data-glass='off'] .bar-bottom .quote-bar-btn .ico {
+  color: var(--dim);
+}
+html[data-glass='off'] .bar-bottom .quote-bar:not(.too-long) .quote-bar-mark {
+  background: var(--accent);
+}
+html[data-glass='off'] .bar-bottom .quote-bar-btn {
+  border-color: var(--border);
+}
+html[data-glass='off'] .bar-bottom .quote-bar-btn.primary {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  color: var(--accent);
+}
+html[data-glass='off'] .bar-bottom .quote-chip > .ico {
+  color: var(--accent);
 }
 
 /* The list extends under both bars; its padding keeps the first and the last message clear of them. The bars' heights

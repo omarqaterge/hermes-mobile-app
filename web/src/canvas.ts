@@ -43,6 +43,8 @@ export type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'conflict' | 'er
 interface CanvasState {
   session: string // stored chat id the docs belong to ('' = no chat yet)
   open: boolean
+  /** Bumped on every explicit open so CanvasPanel can cancel a slide-out close if reopened mid-animation. */
+  openSeq: number
   /** side = the panel (a column beside the chat on wide screens), max = fills the whole screen */
   size: CanvasSize
   docs: DocMeta[]
@@ -61,7 +63,7 @@ interface CanvasState {
 }
 
 const P = '/api/plugins/hermes-mobile/canvas'
-let state: CanvasState = { session: '', open: false, size: 'side', docs: [], active: null, loaded: {}, mode: {}, save: 'idle', remote: null, writing: null, loading: false }
+let state: CanvasState = { session: '', open: false, openSeq: 0, size: 'side', docs: [], active: null, loaded: {}, mode: {}, save: 'idle', remote: null, writing: null, loading: false }
 const subs = new Set<() => void>()
 const set = (p: Partial<CanvasState>) => {
   state = { ...state, ...p }
@@ -178,7 +180,7 @@ export async function loadDoc(id: string, force = false): Promise<Doc | null> {
 export function openCanvas(id?: string, size?: CanvasSize): void {
   syncSession()
   if (!state.session) return
-  set({ open: true, size: size ?? state.size, active: id ?? state.active ?? state.docs[0]?.id ?? null })
+  set({ open: true, openSeq: state.openSeq + 1, size: size ?? state.size, active: id ?? state.active ?? state.docs[0]?.id ?? null })
   if (state.active) void loadDoc(state.active)
 }
 export const closeCanvas = (): void => {
@@ -349,7 +351,7 @@ export async function createDoc(title: string, content = '', type: DocType | '' 
   }
   try {
     const d = await call<Doc>('POST', `${P}/doc`, { session: state.session, title, content, type, lang })
-    set({ loaded: { ...state.loaded, [d.id]: d }, docs: [...state.docs, d], active: d.id, open: true })
+    set({ loaded: { ...state.loaded, [d.id]: d }, docs: [...state.docs, d], active: d.id, open: true, openSeq: state.openSeq + 1 })
     return d
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e), 'error')
@@ -401,7 +403,7 @@ export async function openFileInCanvas(path: string): Promise<boolean> {
   }
   try {
     const d = await call<Doc>('POST', `${P}/open-file`, { session: state.session, path })
-    set({ loaded: { ...state.loaded, [d.id]: d }, docs: state.docs.some(m => m.id === d.id) ? state.docs.map(m => (m.id === d.id ? { ...m, ...d } : m)) : [...state.docs, d], active: d.id, open: true })
+    set({ loaded: { ...state.loaded, [d.id]: d }, docs: state.docs.some(m => m.id === d.id) ? state.docs.map(m => (m.id === d.id ? { ...m, ...d } : m)) : [...state.docs, d], active: d.id, open: true, openSeq: state.openSeq + 1 })
     return true
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e), 'error')
@@ -626,7 +628,7 @@ export function canvasToolDone(resultText: string | null | undefined, args: unkn
   void refreshDocs().then(() => {
     if (id && (shown || action === 'write' || action === 'patch')) {
       if (state.open || shown) {
-        set({ active: id, open: true })
+        set({ active: id, open: true, openSeq: state.openSeq + 1 })
         void loadDoc(id, true)
       } else if (!state.open) toast(action === 'create' ? 'Hermux added a document to the canvas' : 'Hermux updated the canvas', 'info')
     }
@@ -643,7 +645,7 @@ export function canvasWritingStarted(): void {
   if (writeTimer) clearTimeout(writeTimer)
   writeTimer = setTimeout(() => {
     writeTimer = null
-    if (state.writing && !state.open) set({ open: true, writing: { ...state.writing, autoOpened: true } })
+    if (state.writing && !state.open) set({ open: true, openSeq: state.openSeq + 1, writing: { ...state.writing, autoOpened: true } })
   }, 1500)
 }
 

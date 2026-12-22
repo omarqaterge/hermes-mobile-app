@@ -75,14 +75,32 @@ module.exports = async t => {
   await page.goto(WEB + '/')
   await page.locator('.msg.assistant', { hasText: 'answer 30' }).waitFor({ timeout: 5000 })
   await page.locator('.scrubber').waitFor({ timeout: 3000 })
-  // s-scrub has 30 turns (60 messages); with 50-message server pagination, load the remaining earlier page first so all 30 ticks are present.
-  await page.locator('.chat').evaluate(el => (el.scrollTop = 0))
-  const earlierBtn = page.getByRole('button', { name: 'Load earlier messages' })
-  await earlierBtn.waitFor({ timeout: 5000 })
-  await earlierBtn.click()
+  await sleep(150)
+  {
+    const idle = await page.evaluate(() => ({
+      vis: document.querySelector('.scrubber')?.classList.contains('visible'),
+      op: parseFloat(getComputedStyle(document.querySelector('.scrub-rail')).opacity),
+    }))
+    check(!idle.vis && idle.op === 0, `scrubber: hidden at rest before scrolling (${JSON.stringify(idle)})`)
+  }
+  // s-scrub has 30 turns (60 messages); the full-chat scrubber spans all 30 ticks on open before scrolling.
   await page.waitForFunction(() => document.querySelectorAll('.scrubber .scrub-tick').length === 30, null, { timeout: 5000 })
+  // Scroll up slightly then back to the end so a real scroll event wakes the scrubber.
+  await page.locator('.chat').evaluate(el => { el.scrollTop = Math.max(0, el.scrollTop - 300) })
   await page.locator('.chat').evaluate(el => (el.scrollTop = el.scrollHeight))
   await page.waitForFunction(() => Number(document.querySelector('.scrubber')?.getAttribute('aria-valuenow')) >= 29, null, { timeout: 5000 })
+  {
+    const shown = await page.waitForFunction(() => {
+      const s = document.querySelector('.scrubber'), r = document.querySelector('.scrub-rail')
+      return Boolean(s?.classList.contains('visible') && r && parseFloat(getComputedStyle(r).opacity) > 0.9)
+    }, null, { timeout: 1500 }).then(() => true, () => false)
+    check(shown, 'scrubber: appears while scrolling')
+    const faded = await page.waitForFunction(() => {
+      const s = document.querySelector('.scrubber'), r = document.querySelector('.scrub-rail')
+      return Boolean(s && !s.classList.contains('visible') && r && parseFloat(getComputedStyle(r).opacity) < 0.05)
+    }, null, { timeout: 3000 }).then(() => true, () => false)
+    check(faded, 'scrubber: fades away after scrolling stops')
+  }
   check((await page.locator('.scrubber .scrub-tick').count()) === 30, 'scrubber: one tick per message you sent')
   check((await page.locator('.scrubber').getAttribute('aria-label')) === 'Jump to a message' && (await page.locator('.scrubber').getAttribute('role')) === 'slider', 'scrubber: slider role and label')
   { const v = Number(await page.locator('.scrubber').getAttribute('aria-valuenow')); check(v >= 29, `scrubber: at the bottom the current tick is one of the last messages (${v})`) }
@@ -97,10 +115,13 @@ module.exports = async t => {
   {
     const rb = await page.locator('.scrubber').boundingBox()
     const x = rb.x + rb.width / 2
+    const scrollBeforeDrag = await page.locator('.chat').evaluate(el => el.scrollTop)
     await page.mouse.move(x, rb.y + rb.height - 1)
     await page.mouse.down()
     await page.mouse.move(x, rb.y + rb.height / 2, { steps: 4 })
     await page.mouse.move(x, rb.y + 1, { steps: 4 })
+    const scrollDuringDrag = await page.locator('.chat').evaluate(el => el.scrollTop)
+    check(Math.abs(scrollDuringDrag - scrollBeforeDrag) < 2, `scrubber: dragging browses previews without scrolling the page (${Math.round(scrollBeforeDrag)} -> ${Math.round(scrollDuringDrag)})`)
     const bub = (await page.locator('.scrub-bubble').textContent()) || ''
     check(bub.includes('question 1') && bub.includes('1 / 30'), `scrubber: the bubble shows the picked message (${bub})`)
     await page.mouse.up()

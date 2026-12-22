@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sqlite3
+import urllib.parse
 from typing import Any, Dict, List
 
 HOME = os.environ.get("HERMES_HOME_ROOT", "/root")
@@ -30,7 +31,8 @@ KINDS = ("image", "video", "audio", "file", "media")
 
 _AT = re.compile(r"@(image|file):(\S+)")
 _MEDIA = re.compile(r"^\s*MEDIA:\s*(.+?)\s*$", re.M)
-_MDIMG = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)")
+_MDIMG = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)")
+_MDLINK = re.compile(r"(?<!!)\[([^\]]*)\]\(\s*<?([^)\s>]+)")
 _IMG_HTML = re.compile(r"<img\b|data:image/", re.I)
 
 TOOL_SCHEMA = {
@@ -70,8 +72,21 @@ def kind_of(path: str) -> str:
     return "file"
 
 
+def _is_local_ref(path: str) -> bool:
+    p = path.strip().strip("`'\"")
+    low = p.lower()
+    return p.startswith("/") or p.startswith("~/") or p.startswith(".hermes/") or low.startswith("file://")
+
+
 def _abs(path: str) -> str:
     path = path.strip().strip("`'\"")
+    low = path.lower()
+    if low.startswith("file://localhost/"):
+        path = urllib.parse.unquote(path[len("file://localhost"):])
+    elif low.startswith("file:///"):
+        path = urllib.parse.unquote(path[len("file://"):])
+    elif low.startswith("file://"):
+        path = urllib.parse.unquote(path[len("file://"):])
     if path.startswith("~/"):
         return os.path.join(HOME, path[2:])
     if path.startswith(".hermes/"):  # file.attach refs are relative to home
@@ -108,7 +123,7 @@ def _items_from_message(role: str, content: str, tool_calls: str) -> List[Dict[s
         for raw in _MEDIA.findall(content):
             path = _abs(raw)
             found.append({"who": "agent", "how": "showed", "kind": kind_of(path), "path": path})
-        for raw in _MDIMG.findall(content):
+        for _, raw in _MDIMG.findall(content):
             found.append({"who": "agent", "how": "showed", "kind": "image", "path": _abs(raw)[:300]})
         if tool_calls and ("vision_analyze" in tool_calls or "text_to_speech" in tool_calls):
             try:
@@ -243,6 +258,170 @@ def search(text: str = "", kind: str = "", who: str = "any", profile: str = "all
             out["note"] = ("unreferenced_uploads are photos whose chat was deleted; the app removes them the next "
                            "time a chat is deleted.")
     return out
+
+
+def _file_name(path: str, label: str = "") -> str:
+    if path.lower().startswith("data:"):
+        return label.strip() or "image"
+    clean = path.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    base = os.path.basename(clean)
+    return base or label.strip() or path
+
+
+def _file_snippet(content: str, words: List[str]) -> str:
+    head = (content or "").split("\n--- Attached Context ---", 1)[0]
+    lines = [ln for ln in head.splitlines() if not _AT.fullmatch(ln.strip()) and not _MEDIA.fullmatch(ln.strip())]
+    cleaned = " ".join(" ".join(lines).split())
+    if not cleaned:
+        cleaned = " ".join(head.split())
+    if not cleaned:
+        return ""
+    if words:
+        return _snippet(cleaned, words)
+    return cleaned[:140] + ("…" if len(cleaned) > 140 else "")
+
+
+def _files_from_message(role: str, content: str, tool_calls: str) -> List[Dict[str, str]]:
+    """Extract files/documents/media references from one message with direction ('sent' vs 'received')."""
+    found: List[Dict[str, str]] = []
+    content = content or ""
+    if role == "user":
+        head = content.split("\n--- Attached Context ---", 1)[0]
+        for tag, raw in _AT.findall(head):
+            path = _abs(raw)
+            if path:
+                found.append({"direction": "sent", "kind": "image" if tag == "image" else kind_of(path),
+                              "path": path, "label": ""})
+        for lbl, raw in _MDLINK.findall(head):
+            if _is_local_ref(raw):
+                path = _abs(raw)
+                if path:
+                    found.append({"direction": "sent", "kind": kind_of(path), "path": path, "label": lbl})
+    elif role in ("assistant", "tool"):
+        for raw in _MEDIA.findall(content):
+            path = _abs(raw)
+            if path:
+                found.append({"direction": "received", "kind": kind_of(path), "path": path, "label": ""})
+        for lbl, raw in _MDIMG.findall(content):
+            path = _abs(raw)[:300]
+            if path:
+                found.append({"direction": "received", "kind": "image", "path": path, "label": lbl})
+        for lbl, raw in _MDLINK.findall(content):
+            if _is_local_ref(raw):
+                path = _abs(raw)
+                if path:
+                    found.append({"direction": "received", "kind": kind_of(path), "path": path, "label": lbl})
+        if role == "assistant" and tool_calls and "vision_analyze" in tool_calls:
+            try:
+                calls = json.loads(tool_calls)
+            except Exception:
+                calls = []
+            for c in calls if isinstance(calls, list) else []:
+                fn = (c.get("function") or c) if isinstance(c, dict) else {}
+                if fn.get("name") != "vision_analyze":
+                    continue
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except Exception:
+                    args = {}
+                src = str(args.get("image_url") or args.get("image_path") or args.get("path") or "").strip()
+                if src:
+                    found.append({"direction": "received", "kind": "image", "path": _abs(src)[:300], "label": ""})
+    return found
+
+
+def list_files(q: str = "", kind: str = "", limit: int = 120) -> Dict[str, Any]:
+    """List every file, document and media item sent or received across chats (all profiles), newest first.
+
+    Deduplicated per (session, path). `q` filters by filename, path, chat title or snippet (every word must match).
+    `kind` optionally filters to image, video, audio, file or media.
+    """
+    words = [w for w in (q or "").lower().split() if w]
+    want_kind = (kind or "").strip().lower()
+    limit = max(1, min(int(limit or 120), 500))
+    items: List[Dict[str, Any]] = []
+    for prof, db in profiles().items():
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        except sqlite3.Error:
+            continue
+        try:
+            con.row_factory = sqlite3.Row
+            meta: Dict[str, Dict[str, Any]] = {}
+            for r in con.execute("SELECT * FROM sessions"):
+                keys = r.keys()
+                hidden = any(k in keys and r[k] for k in ("archived", "hidden"))
+                last_active = (r["last_activity_at"] if "last_activity_at" in keys else None) or (
+                    r["started_at"] if "started_at" in keys else 0
+                )
+                meta[r["id"]] = {
+                    "profile": prof,
+                    "title": (r["title"] if "title" in keys else "") or "",
+                    "archived": bool(hidden),
+                    "last_active": last_active,
+                }
+            cols = {r[1] for r in con.execute("PRAGMA table_info(messages)")}
+            ts_col = "timestamp" if "timestamp" in cols else "NULL AS timestamp"
+            rows = con.execute(
+                f"SELECT id, session_id, role, content, tool_calls, {ts_col} FROM messages WHERE "
+                "role IN ('user','assistant','tool') AND ("
+                "instr(content,'@image:')>0 OR instr(content,'@file:')>0 OR instr(content,'MEDIA:')>0 OR "
+                "instr(content,'![')>0 OR instr(content,'](')>0 OR instr(tool_calls,'vision_analyze')>0"
+                ") ORDER BY id DESC"
+            )
+            seen: set = set()
+            for r in rows:
+                sid = r["session_id"]
+                if sid not in meta:
+                    continue
+                chat = meta[sid]
+                content = r["content"] or ""
+                raw_ts = r["timestamp"]
+                ts = float(raw_ts) if isinstance(raw_ts, (int, float)) and raw_ts else float(chat.get("last_active") or 0)
+                for it in _files_from_message(r["role"], content, r["tool_calls"] or ""):
+                    path = it["path"]
+                    dk = (sid, path)
+                    if dk in seen:
+                        continue
+                    seen.add(dk)
+                    name = _file_name(path, it.get("label", ""))
+                    snip = _file_snippet(content, words)
+                    if words:
+                        hay = f"{name} {path} {chat['title']} {snip}".lower()
+                        if not all(w in hay for w in words):
+                            continue
+                    items.append({
+                        "key": f"{prof}:{sid}:{path}",
+                        "name": name,
+                        "path": path,
+                        "kind": it["kind"],
+                        "direction": it["direction"],
+                        "exists": _exists(path),
+                        "session": sid,
+                        "timestamp": ts,
+                        "_mid": r["id"],
+                        "snippet": snip,
+                        "chat": {
+                            "profile": chat["profile"],
+                            "title": chat["title"],
+                            "archived": chat["archived"],
+                            "last_active": chat["last_active"],
+                        },
+                    })
+        except sqlite3.Error:
+            pass
+        finally:
+            con.close()
+    items.sort(key=lambda x: (x.get("timestamp") or 0, x.get("_mid") or 0), reverse=True)
+    counts = {k: 0 for k in ("file", "image", "video", "audio")}
+    for it in items:
+        counts[it["kind"]] = counts.get(it["kind"], 0) + 1
+    if want_kind == "media":
+        items = [it for it in items if it["kind"] in ("image", "video", "audio")]
+    elif want_kind in ("image", "video", "audio", "file"):
+        items = [it for it in items if it["kind"] == want_kind]
+    out_items = [{k: v for k, v in it.items() if k != "_mid"} for it in items[:limit]]
+    return {"items": out_items, "total": len(items), "kinds": {k: v for k, v in counts.items() if v}}
 
 
 KEEP_NEW_S = 15 * 60  # never touch fresh uploads: another client may have one attached but not sent yet

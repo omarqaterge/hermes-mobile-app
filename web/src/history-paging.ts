@@ -11,6 +11,23 @@ export const HISTORY_PAGE_SIZE = 50
 /** Upper bound on older pages fetched automatically when jumping to a global message-search hit. */
 export const MAX_JUMP_PAGES = 8
 
+/** Maximum rows requested in a single page when jumping via the scrubber (leaves 1 slot for the +1 sentinel under Hermes's 500-row cap). */
+export const MAX_SCRUB_PAGE_SIZE = 499
+
+/** Extra rows loaded above an unloaded scrubber target so surrounding turns are present and the top sentinel stays off-screen. */
+export const SCRUB_LOAD_BUFFER = 24
+
+/** Upper bound on pages fetched automatically when jumping to an unloaded scrubber mark. */
+export const MAX_SCRUB_PAGES = 20
+
+/** Row count to request in the next `order=latest` page to reach an unloaded scrubber mark at `fromEnd`. */
+export function scrubPageSize(currentOffset: number, fromEnd?: number, minPageSize = HISTORY_PAGE_SIZE): number {
+  const min = Math.min(MAX_SCRUB_PAGE_SIZE, Math.max(1, Math.floor(minPageSize)))
+  if (typeof fromEnd !== 'number' || !Number.isFinite(fromEnd) || fromEnd <= 0) return min
+  const needed = Math.ceil(fromEnd) + SCRUB_LOAD_BUFFER - Math.max(0, Math.floor(currentOffset))
+  return Math.min(MAX_SCRUB_PAGE_SIZE, Math.max(min, needed))
+}
+
 export interface HistoryPagination {
   limit?: number
   offset?: number

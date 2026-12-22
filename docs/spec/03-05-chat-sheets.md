@@ -49,7 +49,7 @@ How picking works (`setModel` in `gateway.ts`):
 #### Chat menu sheet
 **Opens from:** the header Chat options button (the header title opens the Backend status sheet, 3.2). **Closes with:** most items (Rename's Save, a quick action, Undo last turn, Archive, Delete), tap outside, drag down, Back. Read replies aloud flips in place and keeps the menu open; File checkpoints and Chat details swap it for their sheet. **Source:** `web/src/components/ChatMenu.tsx` `ChatMenuSheet`, built from the menu parts of 3.20 (`MenuSheet`, `MenuHeader`, `MenuActions`, `MenuGroup`, `MenuRow`); Pin, Archive and Delete through `web/src/chatactions.ts`, the same code the chat list's row menu uses (3.13).
 
-One menu for one chat: the header's menu and a row's menu in the chat list share the header and the look; this one adds what needs the chat to be open. It is a glass sheet (`aria-label` "Chat options") over the chat, which dims and (Full animations) steps back.
+One menu for one chat: the header's menu and a row's menu in the chat list share the header and the look; this one adds what needs the chat to be open. It is a glass sheet (`aria-label` "Chat options") over the chat, which stays full size and dims behind it.
 
 **Layout, top to bottom:**
 

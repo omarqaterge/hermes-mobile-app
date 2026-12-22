@@ -51,7 +51,8 @@ import { noteArrived } from './waiting'
 import { chatReadState, idsReadState, isTaintedItems } from './phone-data-taint'
 import { onChatOpen, runChatOpen } from './chatopen'
 import { viewSettled } from './chatview'
-import { mergePrependedItems, mergeReconnectTail, messagesEndpoint, parseHistoryPage, type HistoryPageResponse, type ParsedHistoryPage } from './history-paging'
+import { HISTORY_PAGE_SIZE, MAX_SCRUB_PAGES, mergePrependedItems, mergeReconnectTail, messagesEndpoint, parseHistoryPage, scrubPageSize, type HistoryPageResponse, type ParsedHistoryPage } from './history-paging'
+import { parseUserMarksResponse, type ScrubMark } from './scrub'
 import { t } from './i18n'
 import { ctxFromStatText, stripCtxStat } from './ctxring'
 import { appInBackground, cancelNotification, chatSeen, lastTokenTimedOut, notify, setLastChat, startHermes, watchHermes, wsUrl } from './bridge'
@@ -594,7 +595,8 @@ async function closeActiveIfIdle(): Promise<void> {
 function baseActive(
   r: SessionCreateResult | SessionResumeResult,
   storedId: string,
-  page?: ParsedHistoryPage | null
+  page?: ParsedHistoryPage | null,
+  scrubMarks?: ScrubMark[] | null
 ): ActiveSession {
   const resumed = r as SessionResumeResult
   const running = Boolean(resumed.running ?? r.info?.running)
@@ -621,18 +623,37 @@ function baseActive(
     historyHasMore: page ? page.hasMore : false,
     historyOffset: page ? page.nextOffset : null,
     loadingEarlier: false,
-    earlierError: null
+    earlierError: null,
+    scrubMarks: page?.hasMore && scrubMarks?.length ? scrubMarks : undefined
   }
 }
 
-async function fetchHistoryPage(storedId: string, profile: string, offset = 0): Promise<ParsedHistoryPage> {
-  const res = await api<HistoryPageResponse>(
+const USER_MARKS_API = '/api/plugins/hermes-mobile/user-marks'
+
+function fetchUserMarksSafe(storedId: string, profile: string): Promise<ScrubMark[] | null> {
+  return api<unknown>(
     'GET',
-    `${messagesEndpoint(storedId, offset)}&profile=${encodeURIComponent(profile)}`,
+    `${USER_MARKS_API}?session=${encodeURIComponent(storedId)}&profile=${encodeURIComponent(profile)}`,
     undefined,
     { profile: false }
   )
-  const parsed = parseHistoryPage(res, offset)
+    .then(parseUserMarksResponse)
+    .catch(() => null)
+}
+
+async function fetchHistoryPage(
+  storedId: string,
+  profile: string,
+  offset = 0,
+  pageSize = HISTORY_PAGE_SIZE
+): Promise<ParsedHistoryPage> {
+  const res = await api<HistoryPageResponse>(
+    'GET',
+    `${messagesEndpoint(storedId, offset, pageSize)}&profile=${encodeURIComponent(profile)}`,
+    undefined,
+    { profile: false }
+  )
+  const parsed = parseHistoryPage(res, offset, pageSize)
   if (!parsed) throw new Error('Invalid history page response')
   return parsed
 }
@@ -641,17 +662,34 @@ function fetchLatestPageSafe(storedId: string, profile: string): Promise<ParsedH
   return fetchHistoryPage(storedId, profile, 0).catch(() => null)
 }
 
+interface ResumeHistoryResult {
+  r: SessionResumeResult
+  page: ParsedHistoryPage | null
+  scrubMarks: ScrubMark[] | null
+  scrubMarksPromise: Promise<ScrubMark[] | null> | null
+}
+
 /** Resume a session using `omit_messages: true` + the latest REST `/messages` page, falling back seamlessly
- *  to full `session.resume` messages on older Hermes builds or if `/messages` fails. */
+ *  to full `session.resume` messages on older Hermes builds or if `/messages` fails. Also prefetches the
+ *  lightweight full-chat user-message index (`GET /user-marks`) in parallel without ever blocking chat open. */
 async function resumeWithHistory(
   storedId: string,
   profile: string,
   timeoutMs: number
-): Promise<{ r: SessionResumeResult; page: ParsedHistoryPage | null }> {
+): Promise<ResumeHistoryResult> {
+  const knownCount = getState().sessions.find(s => s.id === storedId)?.message_count
+  const shouldPrefetchMarks = typeof knownCount !== 'number' || knownCount > HISTORY_PAGE_SIZE
+  let prefetchedMarks: ScrubMark[] | null | undefined
+  const prefetchedPromise = shouldPrefetchMarks
+    ? fetchUserMarksSafe(storedId, profile).then(m => {
+        prefetchedMarks = m
+        return m
+      })
+    : null
   const pagePromise = fetchLatestPageSafe(storedId, profile)
   const r = await rpc<SessionResumeResult>('session.resume', { session_id: storedId, source: 'mobile', omit_messages: true }, timeoutMs)
   if (r.messages_omitted !== true) {
-    return { r, page: null }
+    return { r, page: null, scrubMarks: null, scrubMarksPromise: null }
   }
   const resolvedId = r.stored_session_id || r.resumed || storedId
   const resolvedProfile = typeof r.info?.profile === 'string' && r.info.profile ? r.info.profile : profile
@@ -661,10 +699,21 @@ async function resumeWithHistory(
   } else {
     page = await pagePromise
   }
-  if (page) return { r, page }
+  if (page) {
+    if (!page.hasMore) return { r, page, scrubMarks: null, scrubMarksPromise: null }
+    if (resolvedId === storedId && resolvedProfile === profile && prefetchedPromise) {
+      return {
+        r,
+        page,
+        scrubMarks: prefetchedMarks ?? null,
+        scrubMarksPromise: prefetchedMarks === undefined ? prefetchedPromise : null
+      }
+    }
+    return { r, page, scrubMarks: null, scrubMarksPromise: fetchUserMarksSafe(resolvedId, resolvedProfile) }
+  }
   // Fallback when Hermes omitted messages on resume but REST /messages failed: fetch full transcript over RPC.
   const full = await rpc<SessionResumeResult>('session.resume', { session_id: storedId, source: 'mobile' }, timeoutMs)
-  return { r: full, page: null }
+  return { r: full, page: null, scrubMarks: null, scrubMarksPromise: null }
 }
 
 /** Opening a chat while Hermes is still answering: the stored transcript lacks the live turn, so add
@@ -774,10 +823,14 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   const resumeProfile = getState().profile
   let r: SessionResumeResult
   let page: ParsedHistoryPage | null = null
+  let scrubMarks: ScrubMark[] | null = null
+  let scrubMarksPromise: Promise<ScrubMark[] | null> | null = null
   try {
     const res = await resumeWithHistory(storedId, resumeProfile, 60_000)
     r = res.r
     page = res.page
+    scrubMarks = res.scrubMarks
+    scrubMarksPromise = res.scrubMarksPromise
   } catch (err) {
     if (seq === openSeq) setState({ opening: null, preview: null })
     throw err
@@ -786,10 +839,10 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   agents.trackBuild(r.session_id) // a fresh resume builds its agent in the background too
   if (opts.auto && openSeq !== seq) {
     // The user went elsewhere while this was loading: the live session it opened goes warm (or kept), like any chat left.
-    if (getState().active?.runtimeId !== r.session_id) retire(baseActive(r, storedId, page))
+    if (getState().active?.runtimeId !== r.session_id) retire(baseActive(r, storedId, page, scrubMarks))
     return
   }
-  const next = baseActive(r, storedId, page)
+  const next = baseActive(r, storedId, page, scrubMarks)
   // the id asked for, the one Hermes resumed and the stored one are the same chat; its live id joins them (lineage.ts)
   noteLineage([storedId, r.resumed, r.stored_session_id, r.info?.stored_session_id], next.runtimeId)
   next.items = applySavedStats(next.items, next.storedId)
@@ -808,6 +861,7 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
       next.historyHasMore = prev.historyHasMore
       next.historyOffset = prev.historyOffset
     }
+    if (next.historyHasMore && !next.scrubMarks && prev.scrubMarks?.length) next.scrubMarks = prev.scrubMarks
   }
   const title = next.title || getState().sessions.find(s => s.id === storedId)?.title || ''
   // Photos/files waiting in the composer stay with the chat across a reconnect.
@@ -818,6 +872,18 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
     return
   }
   setState({ active: { ...next, title }, opening: null, preview: null, drawer: false, ...closeSubSheetIf(next.storedId) })
+  if (next.historyHasMore && scrubMarksPromise) {
+    const targetStored = next.storedId
+    const targetRuntime = next.runtimeId
+    void scrubMarksPromise.then(marks => {
+      if (!marks?.length) return
+      updateActive(x =>
+        x.storedId === targetStored && x.runtimeId === targetRuntime && x.historyHasMore
+          ? { scrubMarks: marks }
+          : null
+      )
+    })
+  }
   void syncSubAgents()
   if (opts.auto) bootMark('chat-live')
   if (prev && !sameChat(prev.storedId, next.storedId)) retire(prev)
@@ -829,58 +895,140 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   runChatOpen({ chat: next, kind: 'resume' }) // goal, access mode, context fill… (each feature's own step)
 }
 
+let earlierInFlight: Promise<boolean> | null = null
+
 /** Fetch the next older page of messages from Hermes (`order=latest&offset=...`) and prepend them to the active chat.
  *  Returns true when a page was loaded, false when skipped (already loading, exhausted, switched chat, or failed). */
 export async function loadEarlierMessages(): Promise<boolean> {
   const a = getState().active
-  if (!a || !a.historyHasMore || typeof a.historyOffset !== 'number' || a.historyOffset <= 0 || a.loadingEarlier) return false
+  if (!a || !a.historyHasMore || typeof a.historyOffset !== 'number' || a.historyOffset <= 0 || a.loadingEarlier || earlierInFlight) return false
   const { storedId, runtimeId, profile } = a
   let offset = a.historyOffset
-  updateActive(x =>
-    x.storedId === storedId && x.runtimeId === runtimeId
-      ? { loadingEarlier: true, earlierError: null }
-      : null
-  )
-  try {
-    // If many new rows arrived since the chat opened, the first offset page may overlap already-shown items;
-    // step backward up to 5 pages until older items appear or history is exhausted.
-    let older: ChatItem[] = []
-    let nextOffset: number | null = null
-    let hasMore = false
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const page = await fetchHistoryPage(storedId, profile, offset)
-      const cur = getState().active
-      if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
-      const hydrated = applySavedStats(hydrate(page.messages), storedId)
-      older = older.length ? mergePrependedItems(hydrated, older) : hydrated
-      hasMore = Boolean(page.hasMore && typeof page.nextOffset === 'number' && page.nextOffset > offset)
-      nextOffset = hasMore ? page.nextOffset : null
-      const preview = mergePrependedItems(older, cur.items)
-      if (preview.length > cur.items.length || !hasMore || nextOffset == null) break
-      offset = nextOffset
-    }
-    const cur = getState().active
-    if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
-    updateActive(x => {
-      if (x.storedId !== storedId || x.runtimeId !== runtimeId) return null
-      return {
-        items: mergePrependedItems(older, x.items),
-        historyHasMore: hasMore,
-        historyOffset: nextOffset,
-        loadingEarlier: false,
-        earlierError: null
-      }
-    })
-    return true
-  } catch {
-    const errMsg = t('chat.loadEarlierError')
+  const run = (async () => {
     updateActive(x =>
       x.storedId === storedId && x.runtimeId === runtimeId
-        ? { loadingEarlier: false, earlierError: errMsg }
+        ? { loadingEarlier: true, earlierError: null }
         : null
     )
-    toast(errMsg, 'error')
-    return false
+    try {
+      // If many new rows arrived since the chat opened, the first offset page may overlap already-shown items;
+      // step backward up to 5 pages until older items appear or history is exhausted.
+      let older: ChatItem[] = []
+      let nextOffset: number | null = null
+      let hasMore = false
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const page = await fetchHistoryPage(storedId, profile, offset)
+        const cur = getState().active
+        if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
+        const hydrated = applySavedStats(hydrate(page.messages), storedId)
+        older = older.length ? mergePrependedItems(hydrated, older) : hydrated
+        hasMore = Boolean(page.hasMore && typeof page.nextOffset === 'number' && page.nextOffset > offset)
+        nextOffset = hasMore ? page.nextOffset : null
+        const preview = mergePrependedItems(older, cur.items)
+        if (preview.length > cur.items.length || !hasMore || nextOffset == null) break
+        offset = nextOffset
+      }
+      const cur = getState().active
+      if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
+      updateActive(x => {
+        if (x.storedId !== storedId || x.runtimeId !== runtimeId) return null
+        return {
+          items: mergePrependedItems(older, x.items),
+          historyHasMore: hasMore,
+          historyOffset: nextOffset,
+          loadingEarlier: false,
+          earlierError: null,
+          ...(!hasMore ? { scrubMarks: undefined } : {})
+        }
+      })
+      return true
+    } catch {
+      const errMsg = t('chat.loadEarlierError')
+      updateActive(x =>
+        x.storedId === storedId && x.runtimeId === runtimeId
+          ? { loadingEarlier: false, earlierError: errMsg }
+          : null
+      )
+      toast(errMsg, 'error')
+      return false
+    }
+  })()
+  earlierInFlight = run
+  try {
+    return await run
+  } finally {
+    if (earlierInFlight === run) earlierInFlight = null
+  }
+}
+
+/** Load earlier history pages from Hermes until `targetRowId` is present (or history is exhausted),
+ *  sizing each chunk with `fromEnd` so most scrubber jumps land in a single REST request. */
+export async function loadEarlierToMark(targetRowId: number, fromEnd?: number): Promise<boolean> {
+  const hasRow = (list: ChatItem[]) => list.some(it => 'rowId' in it && it.rowId === targetRowId)
+  while (earlierInFlight) await earlierInFlight
+  const a = getState().active
+  if (!a) return false
+  if (hasRow(a.items)) return true
+  if (!a.historyHasMore || typeof a.historyOffset !== 'number' || a.historyOffset <= 0) return false
+  const { storedId, runtimeId, profile } = a
+  let offset = a.historyOffset
+  const run = (async () => {
+    updateActive(x =>
+      x.storedId === storedId && x.runtimeId === runtimeId
+        ? { loadingEarlier: true, earlierError: null }
+        : null
+    )
+    let older: ChatItem[] = []
+    let nextOffset: number | null = offset
+    let hasMore = true
+    try {
+      for (let attempt = 0; attempt < MAX_SCRUB_PAGES; attempt++) {
+        const pageSize = scrubPageSize(offset, fromEnd)
+        const page = await fetchHistoryPage(storedId, profile, offset, pageSize)
+        const cur = getState().active
+        if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
+        const hydrated = applySavedStats(hydrate(page.messages), storedId)
+        older = older.length ? mergePrependedItems(hydrated, older) : hydrated
+        hasMore = Boolean(page.hasMore && typeof page.nextOffset === 'number' && page.nextOffset > offset)
+        nextOffset = hasMore ? page.nextOffset : null
+        const preview = mergePrependedItems(older, cur.items)
+        if (hasRow(preview) || !hasMore || nextOffset == null) break
+        offset = nextOffset
+      }
+      const cur = getState().active
+      if (!cur || cur.storedId !== storedId || cur.runtimeId !== runtimeId || cur.profile !== profile) return false
+      updateActive(x => {
+        if (x.storedId !== storedId || x.runtimeId !== runtimeId) return null
+        return {
+          items: mergePrependedItems(older, x.items),
+          historyHasMore: hasMore,
+          historyOffset: nextOffset,
+          loadingEarlier: false,
+          earlierError: null,
+          ...(!hasMore ? { scrubMarks: undefined } : {})
+        }
+      })
+      return true
+    } catch {
+      const errMsg = t('chat.loadEarlierError')
+      updateActive(x =>
+        x.storedId === storedId && x.runtimeId === runtimeId
+          ? {
+              ...(older.length ? { items: mergePrependedItems(older, x.items), historyHasMore: hasMore, historyOffset: nextOffset } : {}),
+              loadingEarlier: false,
+              earlierError: errMsg
+            }
+          : null
+      )
+      toast(errMsg, 'error')
+      return false
+    }
+  })()
+  earlierInFlight = run
+  try {
+    return await run
+  } finally {
+    if (earlierInFlight === run) earlierInFlight = null
   }
 }
 
@@ -2071,12 +2219,12 @@ async function syncRunning(): Promise<void> {
   const a = getState().active
   if (!a || !a.running || getState().conn !== 'open') return
   try {
-    const { r, page } = await resumeWithHistory(a.storedId, a.profile, 20_000)
+    const { r, page, scrubMarks, scrubMarksPromise } = await resumeWithHistory(a.storedId, a.profile, 20_000)
     const cur = getState().active
     if (!cur || cur.storedId !== a.storedId || !cur.running) return
     if (Boolean(r.running ?? r.info?.running)) return
     // Finished while we weren't listening: take the stored transcript and stop the spinner.
-    const next = baseActive(r, a.storedId, page)
+    const next = baseActive(r, a.storedId, page, scrubMarks)
     next.items = applySavedStats(next.items, next.storedId)
     const merged = mergeReconnectTail(cur.items, next.items)
     if (merged.keptEarlier) {
@@ -2084,7 +2232,20 @@ async function syncRunning(): Promise<void> {
       next.historyHasMore = cur.historyHasMore
       next.historyOffset = cur.historyOffset
     }
+    if (next.historyHasMore && !next.scrubMarks && cur.scrubMarks?.length) next.scrubMarks = cur.scrubMarks
     setState({ active: { ...next, title: next.title || cur.title, goal: cur.goal } })
+    if (next.historyHasMore && scrubMarksPromise) {
+      const targetStored = next.storedId
+      const targetRuntime = next.runtimeId
+      void scrubMarksPromise.then(marks => {
+        if (!marks?.length) return
+        updateActive(x =>
+          x.storedId === targetStored && x.runtimeId === targetRuntime && x.historyHasMore
+            ? { scrubMarks: marks }
+            : null
+        )
+      })
+    }
     if (next.runtimeId !== cur.runtimeId) {
       chatClosed(cur.runtimeId) // replaced by a new live session: no longer followed
       setChatOfRuntime(next.runtimeId, next.storedId) // approvals from the new one name this chat
@@ -2460,6 +2621,7 @@ export async function resendFrom(itemId: string, text: string, images?: MsgImage
   const pics = imgs.length ? { images: imgs.map(x => x.name), imagePaths: imgs.map(x => x.path), imageUrls: imgs.some(x => x.url) ? imgs.map(x => x.url || '') : undefined } : {}
   updateActive(x => ({
     items: [...x.items.slice(0, cut), { kind: 'user', id: uid, text: trimmed, at: Date.now(), ...pics, ...(fls.length ? { files: fls.map(f => f.name), fileRefs: fls.map(f => f.ref) } : {}) }],
+    ...(x.scrubMarks ? { scrubMarks: x.scrubMarks.filter(m => m.rowId < rowId) } : {}),
     ...turnSent()
   }))
   const queued: MsgImage[] = []

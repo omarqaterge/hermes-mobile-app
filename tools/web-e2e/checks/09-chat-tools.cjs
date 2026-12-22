@@ -74,7 +74,8 @@ module.exports = async t => {
 
   // ── #18 message search opens the chat at the hit ──
   await page.getByRole('button', { name: /^Sessions/ }).click()
-  await page.getByPlaceholder('Search chats').fill('question 17')
+  await page.getByRole('complementary').getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByPlaceholder('Search chats, canvases, and files…').fill('question 17')
   await page.locator('.hit-row', { hasText: 'Long chat' }).click({ timeout: 5000 })
   const hitMsg = page.locator('.msg.user').filter({ has: page.locator('.bubble', { hasText: /^question 17$/ }) })
   await hitMsg.waitFor({ timeout: 5000 }).catch(() => {})
@@ -83,9 +84,6 @@ module.exports = async t => {
   check(inView, 'the hit (far above the drawn window) is scrolled into view')
   check(await hitMsg.evaluate(el => el.classList.contains('hit-flash')).catch(() => false), 'and flashes')
   check(await page.evaluate(() => CSS.highlights && CSS.highlights.has('hm-hit')), 'its words are highlighted')
-  await page.getByRole('button', { name: /^Sessions/ }).click()
-  await page.getByPlaceholder('Search chats').fill('')
-  await page.evaluate(() => window.hermesBack())
 
   // ── #20 file checkpoints: every folder the chat edited, diff, restore (folder or one file) ──
   await page.locator('header.topbar').getByRole('button', { name: 'Chat options' }).click()
@@ -120,11 +118,11 @@ module.exports = async t => {
     await mp.addInitScript(() => localStorage.setItem('hm.lastSession', JSON.stringify({ id: 's-scrub', profile: 'default' })))
     await mp.goto(WEB + '/')
     await mp.getByText('answer 30', { exact: true }).waitFor({ timeout: 8000 })
-    // s-scrub has 30 turns (60 messages); load its earlier page first so in-chat search spans all 30 turns.
-    await mp.locator('.chat').evaluate(el => (el.scrollTop = 0))
-    const earlierBtn = mp.getByRole('button', { name: 'Load earlier messages' })
-    await earlierBtn.waitFor({ timeout: 5000 })
-    await earlierBtn.click()
+    // s-scrub has 30 turns (60 messages); scroll up so dynamic paging loads its earlier page and in-chat search spans all 30 turns.
+    for (let k = 0; k < 4 && (await mp.getByText('question 1', { exact: true }).count()) === 0; k++) {
+      await mp.locator('.chat').evaluate(el => (el.scrollTop = 0))
+      await mp.waitForTimeout(250)
+    }
     await mp.getByText('question 1', { exact: true }).waitFor({ timeout: 5000 })
     const header = mp.getByRole('banner')
     const menu = async () => {

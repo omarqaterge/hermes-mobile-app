@@ -7,6 +7,7 @@ import { setSideHidden, useSidePanel } from '../sidepanel'
 import { refreshPanelValues as refreshValues, usePanelValues } from '../panelvalues'
 import { loadNestedCounts } from '../subagents'
 import { lessMotion } from '../motion'
+import { HERMUX_MARK } from './hermux-mark'
 import { Icon, type IconName } from './icons'
 import { Sheet } from './Screens'
 import { Row, Section } from './ui'
@@ -14,8 +15,9 @@ import { openLibrary } from '../library'
 import { useLang } from '../i18n'
 
 // The side panel: a glass sheet that lies over the chat (8 px in from the left, top and bottom edges), or, on a wide
-// screen, the docked column. Top, pinned: the search field. Then, scrolling with the list: three rows (Scheduled,
-// Skills, Library) and the chats. Bottom, pinned: the bot, Settings and New chat. Spec 3.13.
+// screen, the docked column. Top, pinned: the Hermux brand header and a circular search button that opens the Search
+// screen. Then, scrolling with the list: three rows (Scheduled, Skills, Library) and the chats. Bottom, pinned: the
+// bot, Settings and New chat. Spec 3.13.
 
 const botName = (p?: { display_name?: string | null; name?: string }, fallback = '') => p?.display_name || p?.name || fallback
 
@@ -30,7 +32,6 @@ export function Drawer() {
   const open = useStore(s => s.drawer)
   const profiles = useStore(s => s.profiles)
   const profile = useStore(s => s.profile)
-  const [q, setQ] = useState('')
   const [botSheet, setBotSheet] = useState(false)
   const [wide, hidden] = useSidePanel()
   const docked = wide && !hidden
@@ -79,15 +80,27 @@ export function Drawer() {
       <div className={`drawer-backdrop${open ? ' show' : ''}`} onClick={() => setState({ drawer: false })} />
       <aside ref={aside} className={`drawer${open ? ' open' : ''}`} aria-label={t('drawer.chats')}>
         <div className="drawer-top">
-          <input className="search" aria-label={t('drawer.searchChats')} placeholder={t('drawer.searchChats')} value={q} onChange={e => setQ(e.target.value)} />
-          {/* Only shown while the list is docked on a wide screen (styles.css): hides it, also from Settings and other pages. */}
-          <button className="icon-btn side-hide" aria-label={t('drawer.hideChatList')} onClick={() => { haptic(); setSideHidden(true) }}>
-            <Icon n="panelClose" />
-          </button>
+          <div className="drawer-brand">
+            <svg className="drawer-logo" viewBox="0 0 100 100" aria-hidden="true" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
+            <span className="drawer-brand-name">Hermux</span>
+          </div>
+          <div className="drawer-top-actions">
+            <button
+              className="icon-btn drawer-search-btn"
+              aria-label={t('drawer.search')}
+              onClick={() => go('search')}
+            >
+              <Icon n="search" />
+            </button>
+            {/* Only shown while the list is docked on a wide screen (styles.css): hides it, also from Settings and other pages. */}
+            <button className="icon-btn side-hide" aria-label={t('drawer.hideChatList')} onClick={() => { haptic(); setSideHidden(true) }}>
+              <Icon n="panelClose" />
+            </button>
+          </div>
         </div>
         <div className="drawer-list">
-          {!q.trim() && <PanelRows go={go} />}
-          <SessionList query={q} />
+          <PanelRows go={go} />
+          <SessionList />
         </div>
         <div className="drawer-bar">
           <button className="bot-btn" aria-label={`Bot: ${name}`} onClick={openBotSheet}>

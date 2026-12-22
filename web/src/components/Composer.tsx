@@ -393,7 +393,8 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
         <div className="attach-row quote-row">
           {quotes.map((q, i) => (
             <span key={`${i}-${q.slice(0, 20)}`} className="chip quote-chip">
-              <span className="quote-chip-text"><Icon n="quote" /> {q.replace(/\s+/g, ' ').slice(0, 60)}{q.length > 60 ? '…' : ''}</span>
+              <Icon n="quote" size={13} />
+              <span className="quote-chip-text">{q.replace(/\s+/g, ' ').slice(0, 60)}{q.length > 60 ? '…' : ''}</span>
               <button className="attach-x" aria-label="Remove quote" onClick={() => { haptic(); removeQuote(i) }}>
                 <Icon n="close" />
               </button>
@@ -485,7 +486,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
         // The tray (Tray.tsx): the live status line and, under it, the model Hermes reports for this chat
         // (session.info), or the profile default before a chat exists, with the Auto button, the last reply's speed and
         // the context ring. Closed, nothing in it is rendered.
-        <TrayBody open={tray.open}>
+        <TrayBody open={tray.open} tucked={tray.mode === 'tucked'}>
           <StatusLine />
           {!showMenu && (
             <div className="model-row">

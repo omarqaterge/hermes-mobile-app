@@ -3,18 +3,17 @@ import { motionLevel } from './motion'
 import { panelOpenGestureEnded, panelOpenGestureStarted } from './chatsnapshot'
 
 // The side panel (the sheet over the chat) follows the finger (swipe.ts): a swipe inward pulls it in from the edge,
-// a swipe outward on the open panel or its backdrop pushes it back. While the finger is down the panel, the backdrop
-// and (Full motion) the chat stepping back are moved by inline styles (transform and opacity only, no React render per
-// frame); on release it always finishes opening or closing, never stays half open: it goes the way the finger was
-// flicking, or, without a clear flick, to whichever side is nearer. The sheet sits 8 px from the edge (panel.css), so
-// a drag travels its width plus those 8 px.
+// a swipe outward on the open panel or its backdrop pushes it back. While the finger is down the panel and its
+// backdrop are moved by inline styles (transform and opacity only, no React render per frame) while the chat behind
+// stays full size; on release it always finishes opening or closing, never stays half open: it goes the way the
+// finger was flicking, or, without a clear flick, to whichever side is nearer. The sheet sits 8 px from the edge
+// (panel.css), so a drag travels its width plus those 8 px.
 
 const FLICK = 0.3 // px/ms: faster than this decides the direction on its own
-const SNAP_MS = 420 // longer than --motion-settle (400 ms, motion.css) so .stage finishes its spring before styles drop
+const SNAP_MS = 260 // longer than --motion-base (220 ms, motion.css) so the panel finishes its slide before styles drop
 const GAP = 8 // the sheet's distance from the screen edge (panel.css)
-const STEP_BACK = 0.965 // how far the chat steps back behind the open panel (panel.css)
 
-type Els = { drawer: HTMLElement; backdrop: HTMLElement; stage: HTMLElement | null }
+type Els = { drawer: HTMLElement; backdrop: HTMLElement }
 type Drag = {
   els: Els
   x0: number
@@ -35,7 +34,7 @@ function els(): Els | null {
   const backdrop = document.querySelector<HTMLElement>('.drawer-backdrop')
   // A docked chat list (wide screens) has no backdrop and never slides.
   if (!drawer || !backdrop || getComputedStyle(backdrop).display === 'none') return null
-  return { drawer, backdrop, stage: motionLevel() === 'full' ? document.querySelector<HTMLElement>('.stage') : null }
+  return { drawer, backdrop }
 }
 
 function closedTransform(rtl: boolean): string {
@@ -47,7 +46,6 @@ function paint(e: Els, p: number, off: number, rtl: boolean) {
   const tx = rtl ? off - p : p - off
   e.drawer.style.transform = `translateX(${tx}px)`
   e.backdrop.style.opacity = String(p / off)
-  if (e.stage) e.stage.style.scale = String(1 - (1 - STEP_BACK) * (p / off))
 }
 
 function clearInline(e: Els) {
@@ -55,10 +53,6 @@ function clearInline(e: Els) {
   e.drawer.style.transform = ''
   e.drawer.style.willChange = ''
   e.backdrop.style.opacity = ''
-  if (e.stage) {
-    e.stage.style.scale = ''
-    e.stage.style.willChange = ''
-  }
 }
 
 /** Whether the drawer can slide over the chat (phones, or a hidden chat list on wide screens). */
@@ -95,10 +89,6 @@ export function drawerDragStart(x: number, open: boolean): void {
   e.drawer.style.transition = 'none'
   e.drawer.style.willChange = 'transform'
   e.backdrop.style.transition = 'none'
-  if (e.stage) {
-    e.stage.style.transition = 'none'
-    e.stage.style.willChange = 'transform'
-  }
   drag = { els: e, x0: x, p0, w, p: p0, rtl, sign, samples: [{ x, t: performance.now() }] }
 }
 
@@ -123,13 +113,11 @@ export function drawerDragEnd(cancelled = false): void {
   const off = motionLevel() === 'off'
   e.drawer.style.transition = ''
   e.backdrop.style.transition = ''
-  if (e.stage) e.stage.style.transition = ''
   if (off) {
     clearInline(e)
   } else {
     e.drawer.style.transform = open ? 'none' : closedTransform(rtl)
     e.backdrop.style.opacity = open ? '1' : '0'
-    if (e.stage) e.stage.style.scale = open ? String(STEP_BACK) : '1'
     settling = e
     clearTimer = window.setTimeout(() => {
       clearTimer = 0

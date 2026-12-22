@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { haptic } from '../bridge'
-import { nearestMark, type Mark } from '../scrub'
+import { nearestMark, SCRUB_MAX_TICKS, type Mark } from '../scrub'
 
 /**
- * The rail on the right edge of a long chat: one tick per message you sent, and an orange thumb that follows the scroll
- * (it melts into a tick when that message is at the top, and slides through the gap while you read the reply). Drag
- * along it to pick a message (a bubble shows it), let go to jump there; a tap jumps to the nearest tick. Drag logic uses pointer events (they also fire for
- * touch because the rail has `touch-action: none`); the touch handlers only keep the swipe/pull gestures and the
- * list's own scrolling away from it.
+ * The rail on the right edge of a long chat: quiet evenly-spaced micro-dashes (capped at SCRUB_MAX_TICKS so long chats
+ * stay airy) and an amber thumb that follows the scroll (a sleek dash on a message, morphing into a pill between
+ * messages). Drag along it to browse through messages via the 2-line frosted preview card with a proximity index wave
+ * without scrolling the page, then lift your finger to jump there; a tap jumps to the nearest message. Drag logic uses
+ * pointer events (they also fire for touch because the rail has `touch-action: none`); the touch handlers only keep the
+ * swipe/pull gestures and the list's own scrolling away from it.
  */
 export function Scrubber({
   marks,
@@ -15,6 +16,8 @@ export function Scrubber({
   rail,
   pos,
   onPick,
+  onWake,
+  onHoverChange,
 }: {
   marks: Mark[]
   current: number
@@ -23,6 +26,10 @@ export function Scrubber({
   /** Where the screen is, counted in marks (`railPosition`). */
   pos: RefObject<number>
   onPick: (markIndex: number) => void
+  /** Keeps the rail visible briefly after a drag/tap or keyboard move before fading away. */
+  onWake?: () => void
+  /** Tracks desktop mouse hover over the rail so an already-visible bar does not fade under the pointer. */
+  onHoverChange?: (hovering: boolean) => void
 }) {
   const [picked, setPicked] = useState<number | null>(null)
   const pickedRef = useRef<number | null>(null)
@@ -69,11 +76,14 @@ export function Scrubber({
     pointerIdRef.current = null
     rectRef.current = null
     setPicked(null)
+    onWake?.()
     if (commit && k !== null) onPick(Math.min(k, marks.length - 1))
   }
 
   const shown = picked ?? current
   const at = (k: number) => (n > 1 ? (k / (n - 1)) * 100 : 0)
+  const tickCount = Math.min(n, SCRUB_MAX_TICKS)
+  const activeTick = picked !== null && tickCount > 1 ? Math.round((picked / Math.max(1, n - 1)) * (tickCount - 1)) : 0
   const mark = marks[Math.min(shown, n - 1)]
   return (
     <div
@@ -89,6 +99,12 @@ export function Scrubber({
       aria-valuetext={mark?.text}
       onTouchStart={e => e.stopPropagation()}
       onTouchEnd={e => e.stopPropagation()}
+      onPointerEnter={e => {
+        if (e.pointerType === 'mouse') onHoverChange?.(true)
+      }}
+      onPointerLeave={e => {
+        if (e.pointerType === 'mouse') onHoverChange?.(false)
+      }}
       onPointerDown={e => {
         if (e.button !== 0 || pointerIdRef.current !== null) return
         e.stopPropagation()
@@ -120,22 +136,30 @@ export function Scrubber({
       onKeyDown={e => {
         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
         e.preventDefault()
+        onWake?.()
         // Part way through a reply, ArrowUp goes back to the start of that message first.
         const back = (pos.current ?? 0) - current > 0.02 ? 0 : -1
         const k = Math.min(n - 1, Math.max(0, current + (e.key === 'ArrowUp' ? back : 1)))
         if (k !== current || back === 0) onPick(k)
       }}
     >
-      {marks.map((m, k) => (
-        <span key={m.idx} className="scrub-tick" style={{ top: `${at(k)}%` }} aria-hidden="true" />
-      ))}
-      <span className="scrub-thumb" aria-hidden="true" />
+      <div className="scrub-rail" aria-hidden="true">
+        {Array.from({ length: tickCount }, (_, i) => {
+          const top = tickCount > 1 ? (i / (tickCount - 1)) * 100 : 0
+          const dist = picked !== null ? Math.abs(i - activeTick) : -1
+          const wave = dist >= 0 && dist <= 3 ? ` wave-${dist}` : ''
+          return <span key={i} className={`scrub-tick${wave}`} style={{ top: `${top}%` }} />
+        })}
+        <span className="scrub-thumb" />
+      </div>
       {picked !== null && mark && (
-        <div className="scrub-bubble" style={{ top: `clamp(18px, ${at(picked)}%, calc(100% - 18px))` }} aria-hidden="true">
-          <span className="scrub-num">
-            {picked + 1} / {n}
-          </span>
-          <span className="scrub-text">{mark.text}</span>
+        <div className="scrub-bubble" style={{ top: `clamp(38px, ${at(picked)}%, calc(100% - 38px))` }} aria-hidden="true">
+          <div className="scrub-head">
+            <span className="scrub-num">
+              {picked + 1} / {n}
+            </span>
+          </div>
+          <div className="scrub-text">{mark.text}</div>
         </div>
       )}
     </div>

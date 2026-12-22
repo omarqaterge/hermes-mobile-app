@@ -2,7 +2,7 @@
 // The look's two settings and the motion helpers (motion.ts) and the bars' heights (barinsets.ts).
 import { afterEach, expect, test, vi } from 'vitest'
 import { applyLook, defaultGlass, defaultMotion, glassChoice, motionChoice, motionLevel, pauseWhenHidden, setAppAway, setGlass, setMotionLevel, stagger } from './motion'
-import { barInsets, onBarInsets, watchBars } from './barinsets'
+import { barInsets, onBarInsets, refreshBarInsets, watchBars } from './barinsets'
 
 afterEach(() => {
   localStorage.clear()
@@ -99,6 +99,16 @@ test('bars: their heights become the list padding and listeners hear a change', 
   expect(barInsets()).toEqual({ top: 57, bottom: 130 })
   fire() // no change: nobody is told again
   expect(heard).toEqual([102, 130])
+  // Tucked tray overlap (`--tray-overlap`) rises over the chat without changing the bottom inset.
+  h = { top: 57, bottom: 162 }
+  bottom.style.setProperty('--tray-overlap', '32px')
+  fire()
+  expect(barInsets()).toEqual({ top: 57, bottom: 130 })
+  expect(heard).toEqual([102, 130])
+  bottom.style.removeProperty('--tray-overlap')
+  refreshBarInsets()
+  expect(barInsets()).toEqual({ top: 57, bottom: 162 })
+  expect(heard).toEqual([102, 130, 162])
   off()
   stop()
 })

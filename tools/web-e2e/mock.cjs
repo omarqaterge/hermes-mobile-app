@@ -261,6 +261,7 @@ function poolList() {
 }
 
 const FILE_TEXT = {
+  'meeting-notes.md': '# Q4 Meeting Notes\n\nAction items from the review.\n',
   'table.csv': 'a,b\n1,2',
   'page.html': '<h1>Hi</h1>',
   'code.py': 'print("x")',
@@ -652,6 +653,21 @@ const server = http.createServer((req, res) => {
       // Messages the user sent (plugin /sent-counts): half of message_count here, each turn being a message and a reply.
       const ids = JSON.parse(body || '{}').ids || []
       return send({ counts: Object.fromEntries(ids.map(id => [id, Math.ceil((allSessions.find(x => x.id === id)?.message_count || 0) / 2)])) })
+    }
+    if (p === '/api/plugins/hermes-mobile/user-marks') {
+      const id = url.searchParams.get('session') || ''
+      if (!id || goneDraft(id)) return send({ marks: [], total_rows: 0 })
+      const all = id in nested.messages ? nested.messages[id] : sessionMessagesFor(id)
+      const marks = []
+      all.forEach((m, i) => {
+        if (!m || m.role !== 'user' || m.display_kind === 'hidden') return
+        const raw = typeof m.display_content === 'string' ? m.display_content : (typeof m.text === 'string' ? m.text : (typeof m.content === 'string' ? m.content : ''))
+        const text = raw.replace(/\s+/g, ' ').trim()
+        if (!text) return
+        const rowId = typeof m.row_id === 'number' ? m.row_id : (typeof m.id === 'number' ? m.id : i + 1)
+        marks.push({ row_id: rowId, text: text.length > 180 ? text.slice(0, 179).trimEnd() + '\u2026' : text, from_end: all.length - i })
+      })
+      return send({ marks, total_rows: all.length })
     }
     if (p === '/api/plugins/hermes-mobile/diag') {
       // The diagnostic log on Hermes's side (plugin diag.py). The token is planted: the app's scrubber must catch it.
@@ -1071,6 +1087,66 @@ const server = http.createServer((req, res) => {
       const categories = {}
       for (const k of Object.values(KIND)) for (const i of items) if (i.category === k) categories[k] = (categories[k] || 0) + 1
       return send({ items, categories })
+    }
+    // Every file, document and media item sent or received across chats (plugin chat_search.py:list_files).
+    if (p === '/api/plugins/hermes-mobile/chat-files' && emptyLists) return send({ items: [], total: 0, kinds: {} })
+    if (p === '/api/plugins/hermes-mobile/chat-files') {
+      const now = Math.floor(Date.now() / 1000)
+      const chatOf = sid => {
+        const s = allSessions.find(x => x.id === sid)
+        return s ? { profile: 'default', title: s.title, archived: false, last_active: s.started_at } : null
+      }
+      const allFiles = [
+        {
+          key: 'default:s-4:/root/.hermes/attachments/meeting-notes.md',
+          name: 'meeting-notes.md',
+          path: '/root/.hermes/attachments/meeting-notes.md',
+          kind: 'file',
+          direction: 'sent',
+          exists: true,
+          session: 's-4',
+          timestamp: now - 60,
+          snippet: 'Please review meeting-notes.md before the meeting',
+          chat: chatOf('s-4')
+        },
+        {
+          key: 'default:s-5:/root/.hermes/attachments/table.csv',
+          name: 'table.csv',
+          path: '/root/.hermes/attachments/table.csv',
+          kind: 'file',
+          direction: 'received',
+          exists: true,
+          session: 's-5',
+          timestamp: now - 120,
+          snippet: 'Exported quarterly metrics to table.csv',
+          chat: chatOf('s-5')
+        },
+        {
+          key: 'default:s-3:/root/ws/code.py',
+          name: 'code.py',
+          path: '/root/ws/code.py',
+          kind: 'file',
+          direction: 'received',
+          exists: true,
+          session: 's-3',
+          timestamp: now - 180,
+          snippet: 'Updated helper script code.py',
+          chat: chatOf('s-3')
+        }
+      ]
+      const words = (url.searchParams.get('q') || '').toLowerCase().split(/\s+/).filter(Boolean)
+      const wantKind = (url.searchParams.get('kind') || '').trim().toLowerCase()
+      const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') || 120), 500))
+      let items = allFiles.filter(it => {
+        if (!words.length) return true
+        const hay = `${it.name} ${it.path} ${it.chat?.title || ''} ${it.snippet}`.toLowerCase()
+        return words.every(w => hay.includes(w))
+      })
+      const kinds = {}
+      for (const it of items) kinds[it.kind] = (kinds[it.kind] || 0) + 1
+      if (wantKind === 'media') items = items.filter(it => ['image', 'video', 'audio'].includes(it.kind))
+      else if (wantKind) items = items.filter(it => it.kind === wantKind)
+      return send({ items: items.slice(0, limit), total: items.length, kinds })
     }
     if (p === '/api/plugins/hermes-mobile/canvas') {
       const s = url.searchParams.get('session')

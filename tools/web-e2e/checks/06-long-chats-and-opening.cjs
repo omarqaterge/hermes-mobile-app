@@ -22,8 +22,6 @@ module.exports = async t => {
   check(Math.abs(topAfter - topBefore) < 4, `the message that was first stays where it was (${Math.round(topBefore)} → ${Math.round(topAfter)})`)
   for (let k = 0; k < 10 && (await page.locator('.msg.user', { hasText: 'question 0' }).count()) === 0; k++) {
     await page.locator('.chat').evaluate(el => (el.scrollTop = 0))
-    const loadBtn = page.locator('.chat-earlier button')
-    if (await loadBtn.count()) await loadBtn.click()
     await sleep(400)
   }
   check((await page.locator('.msg.user .bubble').filter({ hasText: /^question 0$/ }).count()) === 1, `scrolling to the very top reaches the first turn (${firstSeen.slice(0, 20)}…)`)
@@ -80,7 +78,7 @@ module.exports = async t => {
   await page.getByPlaceholder('Message Hermux').waitFor({ timeout: 5000 })
   check((await options.isEnabled()) && (await auto.isEnabled()), 'once the chat is open its menu and Auto button work again')
 
-  // ── Scroll to the newest message: shows once the chat is scrolled up, and brings the end back ──
+  // ── Scroll to the newest message: shows while scrolling up, fades with the scroll bar, and brings the end back ──
   {
     const { WEB } = require('../lib.cjs')
     const jp = await t.browser.newPage({ viewport: { width: 375, height: 812 } })
@@ -91,16 +89,65 @@ module.exports = async t => {
     await jp.mouse.move(187, 400)
     for (let i = 0; i < 12; i++) await jp.mouse.wheel(0, -1500)
     const jump = jp.getByRole('button', { name: 'Scroll to the newest message' })
-    const shown = await jump.waitFor({ timeout: 3000 }).then(() => true, () => false)
-    if (shown) await jump.click()
+    const shown = await jp.waitForFunction(() => {
+      const b = document.querySelector('.jump')
+      const s = document.querySelector('.scrubber')
+      const r = document.querySelector('.scrub-rail')
+      return Boolean(
+        b?.classList.contains('visible') &&
+          parseFloat(getComputedStyle(b).opacity) > 0.9 &&
+          getComputedStyle(b).pointerEvents !== 'none' &&
+          s?.classList.contains('visible') &&
+          r &&
+          parseFloat(getComputedStyle(r).opacity) > 0.9,
+      )
+    }, null, { timeout: 2000 }).then(() => true, () => false)
+    const faded = await jp.waitForFunction(() => {
+      const b = document.querySelector('.jump')
+      const s = document.querySelector('.scrubber')
+      const r = document.querySelector('.scrub-rail')
+      return Boolean(
+        b &&
+          !b.classList.contains('visible') &&
+          parseFloat(getComputedStyle(b).opacity) < 0.05 &&
+          getComputedStyle(b).pointerEvents === 'none' &&
+          b.getAttribute('aria-hidden') === 'true' &&
+          b.tabIndex === -1 &&
+          s &&
+          !s.classList.contains('visible') &&
+          r &&
+          parseFloat(getComputedStyle(r).opacity) < 0.05,
+      )
+    }, null, { timeout: 3000 }).then(() => true, () => false)
+    check(shown && faded, `chat: Scroll to the newest message appears while scrolling and fades out with the scroll bar (${shown}, ${faded})`)
+    await jp.mouse.wheel(0, 120)
+    const woke = await jump.waitFor({ timeout: 2000 }).then(() => true, () => false)
+    let stayedOnHover = false
+    if (woke) {
+      await jump.hover()
+      await jp.waitForTimeout(1100)
+      stayedOnHover = await jp.evaluate(() => {
+        const b = document.querySelector('.jump')
+        return Boolean(b?.classList.contains('visible') && parseFloat(getComputedStyle(b).opacity) > 0.9)
+      })
+      await jump.click()
+    }
     const atEnd = await jp.waitForFunction(() => {
       // the scrolling box that holds the replies, found from a reply, not by a class name
       let el = [...document.querySelectorAll('p')].find(e => e.textContent === 'answer 30')
       while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement
       return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 80
     }, null, { timeout: 4000 }).then(() => true, () => false)
-    await jump.waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
-    check(shown && atEnd && (await jump.count()) === 0, `chat: Scroll to the newest message shows when scrolled up and brings the end back (${shown}, ${atEnd})`)
+    await jp.locator('.jump').waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+    const barFadedAfterClick = await jp.waitForFunction(() => {
+      const s = document.querySelector('.scrubber')
+      const r = document.querySelector('.scrub-rail')
+      return Boolean(s && !s.classList.contains('visible') && r && parseFloat(getComputedStyle(r).opacity) < 0.05)
+    }, null, { timeout: 3000 }).then(() => true, () => false)
+    check(
+      woke && stayedOnHover && atEnd && (await jp.locator('.jump').count()) === 0 && barFadedAfterClick,
+      `chat: Scroll to the newest message stays clickable on hover, brings the end back, and lets the scroll bar fade (${woke}, ${stayedOnHover}, ${atEnd}, ${barFadedAfterClick})`,
+    )
     await jp.close()
   }
 
@@ -140,17 +187,18 @@ module.exports = async t => {
     await wp.getByText('worked answer 59', { exact: true }).waitFor({ timeout: 5000 })
     await lines.first().waitFor({ timeout: 3000 }).catch(() => {})
     check((await wp.getByRole('button', { name: /^Worked /, expanded: true }).count()) === 0 && (await lines.count()) >= 5, 'turn fold: opened again, every finished turn is closed')
-    // The scrubber still lands on the message picked.
+    // The scrubber spans all 60 turns of s-work (even while paged), loads earlier history on lift, and lands on task 0.
     const rail = wp.getByRole('slider', { name: 'Jump to a message' })
     if (await rail.count()) {
+      await wp.waitForFunction(() => document.querySelector('.scrubber')?.getAttribute('aria-valuemax') === '60', null, { timeout: 4000 }).catch(() => {})
       const rb = await rail.boundingBox()
       await wp.mouse.click(rb.x + rb.width / 2, rb.y + 2)
-      const first = wp.locator('.msg.user').filter({ has: wp.locator('.bubble', { hasText: /^task 5[12]$/ }) }).first()
+      const first = wp.locator('.msg.user').filter({ has: wp.locator('.bubble', { hasText: /^task 0$/ }) }).first()
       const cb = await wp.locator('.chat').boundingBox()
-      // Wait for the jump to land (earlier turns are drawn first), then measure.
-      await wp.waitForFunction(top => [...document.querySelectorAll('.msg.user .bubble')].some(b => /^task 5[12]$/.test(b.textContent.trim()) && Math.abs(b.getBoundingClientRect().top - top) < 160), cb.y, { timeout: 4000 }).catch(() => {})
+      // Wait for the jump to land (earlier pages + turns are loaded first), then measure.
+      await wp.waitForFunction(top => [...document.querySelectorAll('.msg.user .bubble')].some(b => /^task 0$/.test(b.textContent.trim()) && Math.abs(b.getBoundingClientRect().top - top) < 160), cb.y, { timeout: 5000 }).catch(() => {})
       const qb = await first.boundingBox().catch(() => null)
-      check(!!qb && qb.y >= cb.y - 2 && qb.y <= cb.y + 140, `turn fold: the scrubber lands on an early message (${qb && Math.round(qb.y - cb.y)} px below the top)`)
+      check(!!qb && qb.y >= cb.y - 2 && qb.y <= cb.y + 140, `turn fold: the scrubber loads earlier history and lands on task 0 (${qb && Math.round(qb.y - cb.y)} px below the top)`)
     } else check(false, 'turn fold: the scrubber shows on a long chat of work')
     await wp.close()
   }
@@ -161,7 +209,8 @@ module.exports = async t => {
     await sp.goto(WEB + '/')
     await sp.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
     await sp.getByRole('button', { name: /^Sessions/ }).click()
-    await sp.getByPlaceholder('Search chats').fill('needle')
+    await sp.getByRole('complementary').getByRole('button', { name: 'Search', exact: true }).click()
+    await sp.getByPlaceholder('Search chats, canvases, and files…').fill('needle')
     await sp.locator('.hit-row', { hasText: 'Chat of work' }).click({ timeout: 5000 })
     const hit = sp.getByRole('button', { name: /^Searched needle 41/ })
     const shown = await hit.waitFor({ timeout: 6000 }).then(() => hit.evaluate(el => {

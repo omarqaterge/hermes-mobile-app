@@ -123,6 +123,47 @@ check("keeps used, fresh and canvas-referenced files and new canvas folders",
                                       os.path.join(H, "mobile", "canvas", "deleted_new"), os.path.join(H, "mobile", "canvas", "s_canvas"))))
 check("second run finds nothing", cs.cleanup(dry_run=True)["removed"] == [])
 
+# ── list_files: every file/document/media sent or received across chats ──
+open(os.path.join(H, "attachments", "report.md"), "w").write("# Q4 Report")
+open(os.path.join(H, "attachments", "notes.txt"), "w").write("hello")
+make_db(
+    os.path.join(H, "profiles", "work", "state.db"),
+    [("w1", "Quarterly review", 10, 120)],
+    [
+        ("w1", "user", f"Please check [draft](file://{H}/attachments/report.md) and https://example.com/nope", None),
+        ("w1", "assistant", "Updated [notes](~/.hermes/attachments/notes.txt) and [web](https://example.com/a.pdf)", None),
+        ("w1", "assistant", f"Also see [draft again]({H}/attachments/report.md)", None),
+        ("w1", "tool", f"MEDIA:{H}/attachments/report.md\nMEDIA:/sdcard/Download/clip.mp4", None),
+    ],
+)
+lf = cs.list_files()
+check("list_files returns items sorted newest first", len(lf["items"]) >= 5 and lf["items"][0]["session"] == "w1", lf["items"][:3])
+w1_items = [it for it in lf["items"] if it["session"] == "w1"]
+w1_names = [it["name"] for it in w1_items]
+check("list_files captures file://, ~/ and tool MEDIA links, ignores https links, dedupes per (session, path)",
+      set(w1_names) == {"report.md", "notes.txt", "clip.mp4"} and len(w1_items) == 3, w1_items)
+by_name = {(it["session"], it["name"]): it for it in lf["items"]}
+check("list_files marks user @file/@image as sent and assistant MEDIA/markdown as received",
+      by_name[("s_pdf", "paper.pdf")]["direction"] == "sent"
+      and by_name[("s_photo", "upload_1.jpg")]["direction"] == "sent"
+      and by_name[("s_shown", "My pic.jpg")]["direction"] == "received"
+      and by_name[("w1", "notes.txt")]["direction"] == "received",
+      {k: v["direction"] for k, v in by_name.items()})
+check("list_files records exists and chat metadata",
+      by_name[("w1", "notes.txt")]["exists"] is True
+      and by_name[("w1", "clip.mp4")]["exists"] is False
+      and by_name[("w1", "notes.txt")]["chat"]["profile"] == "work"
+      and by_name[("w1", "notes.txt")]["chat"]["title"] == "Quarterly review",
+      by_name[("w1", "notes.txt")])
+check("list_files filters by query (filename, chat title, snippet)",
+      [it["name"] for it in cs.list_files(q="quarterly notes")["items"]] == ["notes.txt"]
+      and [it["name"] for it in cs.list_files(q="paper")["items"]] == ["paper.pdf"],
+      cs.list_files(q="quarterly notes")["items"])
+check("list_files filters by kind",
+      [it["name"] for it in cs.list_files(kind="video")["items"]] == ["clip.mp4"]
+      and all(it["kind"] == "image" for it in cs.list_files(kind="image")["items"]),
+      cs.list_files(kind="video")["items"])
+
 # The plugin must register the tool (a missing import once made it fail silently on the phone).
 spec = importlib.util.spec_from_file_location("hm_plugin", os.path.join(HERE, "..", "hermes-plugin", "hermes-mobile", "__init__.py"))
 plugin = importlib.util.module_from_spec(spec)

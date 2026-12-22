@@ -47,3 +47,7 @@ back, a pressed button gives under the finger, a choice settles into place. It m
 see-through and softly frosted, not glossy: no edge reflections, bulging highlight or painted sheen. The colour
 comes from the blurred background, including through the lightly tinted groups inside a panel. This does not
 make transcript cards glass or add a second blur. The exact tint strength is still under review.
+
+**Changed 2026-12-22, owner review:** Removed the background minimization (`scale: 0.965` on `.stage`) everywhere —
+the side panel, bottom sheets (context, model, chat options, status, sub-agents, etc.), dialogs, cards, and full-screen
+pages all slide directly over the full-size dimmed chat without shrinking the background.

@@ -199,9 +199,9 @@ module.exports = async t => {
   await page.getByRole('button', { name: /^Sessions/ }).click()
   const row9 = page.locator('.session-row').filter({ has: page.locator('.session-title', { hasText: /^Chat 9$/ }) })
   check((await row9.locator('.unread-dot').count()) === 1, 'the chat with the new reply has a dot')
-  // The line under the title: when it changed, then the state word (the message count it showed before is gone).
-  check(/^now · Finished$/.test((await row9.locator('.dim.small').textContent()) || ''), `row shows when it changed (${await row9.locator('.dim.small').textContent()})`)
-  check(/^\d+ h$/.test((await page.locator('.session-row').filter({ has: page.locator('.session-title', { hasText: /^Chat 12$/ }) }).locator('.dim.small').textContent()) || ''), 'older chats show hours ago')
+  // The line under the title: when it changed, its message count, then the state word.
+  check(/^now · 4 msgs · Finished$/.test((await row9.locator('.dim.small').textContent()) || ''), `row shows when it changed and its message count (${await row9.locator('.dim.small').textContent()})`)
+  check(/^\d+ h · 2 msgs$/.test((await page.locator('.session-row').filter({ has: page.locator('.session-title', { hasText: /^Chat 12$/ }) }).locator('.dim.small').textContent()) || ''), 'older chats show hours ago and message count')
   // The panel opened after the reply and the new chat: the new chat is on top, then the chat that got the reply (the
   // order is last activity, read when the panel opens; 04 checks that nothing moves while it stays open).
   const titles = async () => page.locator('.drawer .session-row .session-title').allInnerTexts()

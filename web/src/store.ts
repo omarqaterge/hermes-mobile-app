@@ -11,6 +11,7 @@ import type { ConnectionState } from '@hermes/shared/json-rpc-gateway'
 import type { ServerRequest } from '@hermes/shared/json-rpc-channel'
 import { cachedChat } from './chatcache'
 import { initialTextScale } from './textscale'
+import type { ScrubMark } from './scrub'
 
 export interface ActivityItem {
   session: string
@@ -135,8 +136,10 @@ export interface ActiveSession {
   historyOffset?: number | null
   /** True while `loadEarlierMessages()` is fetching an older page from Hermes. */
   loadingEarlier?: boolean
-  /** Inline error text shown beside the "Load earlier messages" button if the last fetch failed. */
+  /** Inline retry error text shown in the top sentinel if the last dynamic history fetch failed. */
   earlierError?: string | null
+  /** Full-chat user-message index from the plugin's `GET /user-marks` so the scrubber spans unloaded earlier pages. */
+  scrubMarks?: ScrubMark[]
 }
 
 export interface Ctx {
@@ -147,7 +150,7 @@ export interface Ctx {
 
 export type Sheet = null | 'model' | 'commands' | 'session-actions' | 'chat-menu' | 'draft-menu' | 'status' | 'rollback' | 'context' | 'subagent'
 
-export type Screen = null | 'skills' | 'memory' | 'cron' | 'library' | 'settings' | 'bots' | 'setup' | 'welcome'
+export type Screen = null | 'search' | 'skills' | 'memory' | 'cron' | 'library' | 'settings' | 'bots' | 'setup' | 'welcome'
 
 export interface Toast {
   id: number

@@ -2208,6 +2208,12 @@ def _chat_search():
     return mod
 
 
+@router.get("/chat-files")
+def chat_files_list(q: str = "", kind: str = "", limit: int = 120):
+    """Every file, document and media item sent or received across chats (all profiles)."""
+    return _chat_search().list_files(q=q, kind=kind, limit=limit)
+
+
 class CleanupBody(BaseModel):
     keep: list[str] = []
 
@@ -2515,6 +2521,186 @@ def post_sent_counts(body: SentCountsBody, profile: Optional[str] = None):
     """How many messages the user sent in each listed chat, for the drawer's "N msgs" (session.list's
     message_count also counts replies and tool calls)."""
     return {"counts": sent_counts(_home(profile) / "state.db", body.ids)}
+
+
+USER_MARKS_MAX = 5000
+_SCRUB_MAX_TEXT = 180
+_IMAGE_PART_KINDS = frozenset({"image_url", "input_image", "image"})
+_TEXT_PART_KINDS = frozenset({"text", "input_text", "output_text"})
+
+
+def _scrub_preview(raw: str) -> str:
+    """Whitespace-collapsed 180-char preview of a user row for the chat scrubber, matching web/src/scrub.ts."""
+    import json
+    import re
+
+    text = raw
+    has_image_part = False
+    stripped = raw.lstrip()
+    if stripped.startswith("["):
+        try:
+            parts = json.loads(raw)
+        except Exception:
+            parts = None
+        if isinstance(parts, list):
+            chunks = []
+            for part in parts:
+                if isinstance(part, str):
+                    chunks.append(part)
+                elif isinstance(part, dict):
+                    kind = part.get("type") if isinstance(part.get("type"), str) else ""
+                    if isinstance(part.get("text"), str):
+                        chunks.append(part["text"])
+                    elif kind in _TEXT_PART_KINDS and isinstance(part.get("content"), str):
+                        chunks.append(part["content"])
+                    elif kind in _IMAGE_PART_KINDS:
+                        has_image_part = True
+            text = " ".join(chunks)
+    first_file = ""
+    first_img = ""
+    kept_lines = []
+    for line in text.splitlines():
+        m = re.match(r"^@(file|image):(.+)$", line)
+        if m:
+            kind, path = m.group(1), m.group(2).strip()
+            name = re.split(r"[\\/]", path)[-1] or path
+            if kind == "file" and not first_file:
+                first_file = name
+            elif kind == "image" and not first_img:
+                first_img = name
+        else:
+            kept_lines.append(line)
+    collapsed = " ".join("\n".join(kept_lines).split())
+    if not collapsed:
+        collapsed = first_file or first_img or ("Photo" if has_image_part else "")
+    if len(collapsed) > _SCRUB_MAX_TEXT:
+        collapsed = collapsed[: _SCRUB_MAX_TEXT - 1].rstrip() + "…"
+    return collapsed
+
+
+def _lineage_segments(con, session: str) -> list:
+    """Every segment of a chat's compression lineage, oldest first (walking both backward and forward)."""
+    scols = {r[1] for r in con.execute("PRAGMA table_info(sessions)").fetchall()}
+    has_cfg = "model_config" in scols
+    ancestors = [session]
+    if "parent_session_id" in scols and "end_reason" in scols:
+        for _ in range(16):
+            if has_cfg:
+                row = con.execute(
+                    "SELECT p.id, c.model_config FROM sessions c JOIN sessions p ON p.id = c.parent_session_id "
+                    "WHERE c.id = ? AND p.end_reason = 'compression' "
+                    "AND length(CAST(p.id AS BLOB)) <= ? "
+                    "AND COALESCE(length(CAST(c.model_config AS BLOB)), 0) <= ?",
+                    (ancestors[-1], NESTED_ID_MAX, NESTED_CONFIG_MAX),
+                ).fetchone()
+                if not row or not _is_text(row[0]) or len(row[0]) > NESTED_ID_MAX or not _is_continuation(row[1]) or row[0] in ancestors:
+                    break
+                ancestors.append(row[0])
+            else:
+                row = con.execute(
+                    "SELECT p.id FROM sessions c JOIN sessions p ON p.id = c.parent_session_id "
+                    "WHERE c.id = ? AND p.end_reason = 'compression' "
+                    "AND length(CAST(p.id AS BLOB)) <= ?",
+                    (ancestors[-1], NESTED_ID_MAX),
+                ).fetchone()
+                if not row or not _is_text(row[0]) or len(row[0]) > NESTED_ID_MAX or row[0] in ancestors:
+                    break
+                ancestors.append(row[0])
+    ordered = list(reversed(ancestors))
+    seen = set(ordered)
+    if "parent_session_id" in scols and "end_reason" in scols:
+        for _ in range(16):
+            if has_cfg:
+                rows = con.execute(
+                    "SELECT c.id, c.model_config FROM sessions p JOIN sessions c ON c.parent_session_id = p.id "
+                    "WHERE p.id = ? AND p.end_reason = 'compression' "
+                    "AND length(CAST(c.id AS BLOB)) <= ? "
+                    "AND COALESCE(length(CAST(c.model_config AS BLOB)), 0) <= ?",
+                    (ordered[-1], NESTED_ID_MAX, NESTED_CONFIG_MAX),
+                ).fetchall()
+                nxt = next(
+                    (r[0] for r in rows if _is_text(r[0]) and len(r[0]) <= NESTED_ID_MAX and r[0] not in seen and _is_continuation(r[1])),
+                    None,
+                )
+            else:
+                rows = con.execute(
+                    "SELECT c.id FROM sessions p JOIN sessions c ON c.parent_session_id = p.id "
+                    "WHERE p.id = ? AND p.end_reason = 'compression' "
+                    "AND length(CAST(c.id AS BLOB)) <= ?",
+                    (ordered[-1], NESTED_ID_MAX),
+                ).fetchall()
+                nxt = next((r[0] for r in rows if _is_text(r[0]) and len(r[0]) <= NESTED_ID_MAX and r[0] not in seen), None)
+            if not nxt:
+                break
+            seen.add(nxt)
+            ordered.append(nxt)
+    return ordered
+
+
+def user_marks(db_path: Path, session: str) -> dict:
+    """All user messages across a chat's compression lineage ({marks: [{row_id, text, from_end}], total_rows})."""
+    import sqlite3
+    from urllib.parse import quote
+
+    if not (_is_text(session) and session and len(session) <= NESTED_ID_MAX) or not db_path.exists():
+        return {"marks": [], "total_rows": 0}
+    con = None
+    try:
+        con = sqlite3.connect(f"file:{quote(str(db_path), safe='/')}?mode=ro", uri=True, timeout=5)
+        segments = _lineage_segments(con, session)
+        mcols = {r[1] for r in con.execute("PRAGMA table_info(messages)").fetchall()}
+        dk_expr = "COALESCE(m.display_kind, '')" if "display_kind" in mcols else "''"
+        dc_expr = "substr(m.display_content, 1, 2000)" if "display_content" in mcols else "NULL"
+        seg_vals = ",".join("(?, ?)" for _ in segments)
+        seg_params = []
+        for ord_i, sid in enumerate(segments):
+            seg_params.extend([sid, ord_i])
+        kinds = ",".join("?" * len(_NOT_TYPED_KINDS))
+        total_row = con.execute(
+            f"WITH segs(sid, ord) AS (VALUES {seg_vals}) "
+            "SELECT COUNT(*) FROM segs JOIN messages m ON m.session_id = segs.sid",
+            seg_params,
+        ).fetchone()
+        total_rows = int(total_row[0]) if total_row and total_row[0] else 0
+        if total_rows == 0:
+            return {"marks": [], "total_rows": 0}
+        rows = con.execute(
+            f"WITH segs(sid, ord) AS (VALUES {seg_vals}), "
+            "numbered AS ("
+            f"  SELECT m.id AS row_id, m.role AS role, {dk_expr} AS display_kind, "
+            "    ROW_NUMBER() OVER (ORDER BY segs.ord, m.id) AS pos "
+            "  FROM segs JOIN messages m ON m.session_id = segs.sid"
+            ") "
+            f"SELECT n.row_id, n.pos, substr(m.content, 1, 2000), {dc_expr}, n.display_kind "
+            "FROM numbered n JOIN messages m ON m.id = n.row_id "
+            f"WHERE n.role = 'user' AND n.display_kind NOT IN ({kinds}) "
+            "ORDER BY n.pos ASC",
+            (*seg_params, *_NOT_TYPED_KINDS),
+        ).fetchall()
+    except sqlite3.Error:
+        return {"marks": [], "total_rows": 0}
+    finally:
+        if con is not None:
+            con.close()
+    marks = []
+    for row_id, pos, content, display_content, _dk in rows:
+        raw = display_content if isinstance(display_content, str) else (content if isinstance(content, str) else "")
+        if raw.lstrip().startswith(_NOT_TYPED_PREFIXES):
+            continue
+        text = _scrub_preview(raw)
+        if not text:
+            continue
+        marks.append({"row_id": int(row_id), "text": text, "from_end": int(total_rows - pos + 1)})
+    if len(marks) > USER_MARKS_MAX:
+        marks = marks[-USER_MARKS_MAX:]
+    return {"marks": marks, "total_rows": total_rows}
+
+
+@router.get("/user-marks")
+def get_user_marks(session: str, profile: Optional[str] = None):
+    """All user messages across a chat's compression lineage (row_id, preview text, reverse row offset) for the
+    full-chat scrubber so the rail covers unloaded earlier turns without loading the whole transcript."""
+    return user_marks(_home(profile) / "state.db", session)
 
 
 try:  # the dashboard imports this file once at start

@@ -399,7 +399,7 @@ module.exports = async t => {
     const seen = {}
     seen.chat = await outside('body')
     await p.getByRole('button', { name: /^Sessions/ }).click()
-    await p.getByRole('textbox', { name: 'Search chats' }).waitFor({ timeout: 5000 })
+    await p.getByRole('complementary').getByRole('button', { name: 'Search', exact: true }).waitFor({ timeout: 5000 })
     seen.panel = await outside('.drawer')
     await p.getByRole('button', { name: 'Settings', exact: true }).click()
     await p.getByRole('textbox', { name: 'Search settings' }).waitFor({ timeout: 5000 })
@@ -459,7 +459,7 @@ module.exports = async t => {
     }
     await both('chat', '.app > :not(.drawer):not(.drawer-backdrop)')
     await p.getByRole('button', { name: /^Sessions/ }).click()
-    await p.getByRole('textbox', { name: 'Search chats' }).waitFor({ timeout: 5000 })
+    await p.getByRole('complementary').getByRole('button', { name: 'Search', exact: true }).waitFor({ timeout: 5000 })
     await both('panel', '.drawer')
     await p.getByRole('button', { name: 'Settings', exact: true }).click()
     await p.getByRole('textbox', { name: 'Search settings' }).waitFor({ timeout: 5000 })
