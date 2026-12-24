@@ -612,10 +612,10 @@ textarea {
 
 /* reasoning */
 .reasoning {
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 10px;
   margin-bottom: 8px;
-  background: var(--surface);
+  background: transparent;
   overflow: hidden;
 }
 .reasoning-head {
@@ -623,20 +623,23 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 7px 2px;
   font-size: 0.8rem;
   color: var(--dim);
 }
 .reasoning-head .chev {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .reasoning-dot {
-  color: var(--accent);
+  color: var(--dim);
   display: inline-flex;
+}
+.reasoning-dot.settled {
+  color: var(--dim);
 }
 .reasoning-body,
 .reasoning-peek {
-  padding: 0 12px 10px;
+  padding: 0 2px 10px;
   font-size: 0.8rem;
   color: var(--dim);
   white-space: pre-wrap;
@@ -664,7 +667,7 @@ textarea {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-align: left;
+  text-align: start;
 }
 .reasoning-line::before {
   content: '· ';
@@ -681,11 +684,12 @@ textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px;
+  padding: 8px 2px;
   min-height: 44px;
-  text-align: left;
-  border: 1px solid var(--border);
+  text-align: start;
+  border: 0;
   border-radius: 10px;
+  background: transparent;
   color: var(--dim);
   font-size: 0.85rem;
 }
@@ -744,20 +748,17 @@ textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px;
+  padding: 8px 2px;
   min-height: 44px;
-  text-align: left;
-  border: 1px dashed var(--border);
+  text-align: start;
+  border: 0;
   border-radius: 10px;
+  background: transparent;
   color: var(--dim);
   font-size: 0.85rem;
 }
 .tool-run:active {
   background: var(--press);
-}
-.tool-run.running {
-  border-style: solid;
-  border-color: var(--accent);
 }
 .tool-run-icons {
   display: inline-flex;
@@ -786,9 +787,9 @@ textarea {
   color: var(--err);
 }
 .tool {
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 10px;
-  background: var(--surface);
+  background: transparent;
   overflow: hidden;
   font-size: 0.85rem;
 }
@@ -797,18 +798,26 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
-  text-align: left;
+  padding: 8px 2px;
+  text-align: start;
   min-height: 40px;
 }
 .tool-icon {
   width: 20px;
-  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
   flex: none;
+  color: var(--dim);
+}
+.tool-running .tool-icon,
+.tool-generating .tool-icon,
+.tool-run.running .tool-icon {
+  color: var(--accent);
 }
 .tool-name {
-  font-weight: 600;
-  color: var(--accent);
+  font-weight: 500;
+  color: var(--text);
   flex: none;
   max-width: 55%;
   white-space: nowrap;
@@ -837,14 +846,29 @@ textarea {
   color: var(--ok);
 }
 .tool-error {
-  border-color: var(--err-border);
+  border: 1px solid var(--err-border);
+  background: var(--surface);
 }
 .tool-risk {
-  border-color: var(--warn-border);
+  border: 1px solid var(--warn-border);
+  background: var(--surface);
+}
+.tool-error .tool-head,
+.tool-risk .tool-head {
+  padding: 8px 10px;
 }
 .tool-body {
-  border-top: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
   padding: 8px 10px 10px;
+}
+.tool-error .tool-body,
+.tool-risk .tool-body {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
 }
 .tool-section {
   display: flex;
