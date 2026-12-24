@@ -174,7 +174,7 @@ module.exports = async t => {
     const card = c.locator('.card', { hasText: 'Morning brief' })
     await card.waitFor({ timeout: 5000 })
     const lines = (await card.innerText()).split('\n').map(x => x.trim()).filter(Boolean)
-    check(lines[2] === 'No next run planned' && lines[3] === 'Hasn’t run yet' && lines[4] === '0 9 * * *', `Scheduled: the card leads with the next run and the last result, then the schedule (${JSON.stringify(lines.slice(0, 5))})`)
+    check(lines[2] === 'No next run planned' && lines[3] === 'Hasn’t run yet' && lines[4] === 'Every day at 09:00', `Scheduled: the card leads with the next run and the last result, then the schedule in words (${JSON.stringify(lines.slice(0, 5))})`)
     // Touch targets on the page: the card's buttons and the top bar's.
     const small = []
     for (const b of await card.getByRole('button').all()) {
