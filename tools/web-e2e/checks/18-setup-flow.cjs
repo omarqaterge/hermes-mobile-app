@@ -538,4 +538,59 @@ module.exports = async t => {
     check(/held for testing or newer/.test(await row.innerText()), 'phone scripts, held or newer plugin: says why')
     await fh.close()
   }
+
+  // i. Google Play Termux (termuxRunCommand: false): even with all four apps installed, Setup stays on Get the helper
+  // apps with Termux marked ✕, explains why no Android permission prompt appears, and offers Replace Termux (and the
+  // Setup check's run row offers Replace Termux / Get Termux instead of a silent Allow button).
+  await mock({ configured: true, pluginEnabled: true, drop: 600000 })
+  {
+    const PLAY = {
+      ...OK,
+      termux: true,
+      runCommand: false,
+      termuxApi: true,
+      termuxBoot: true,
+      termuxBootStopped: false,
+      shizuku: true,
+      shizukuRunning: true,
+      canInstall: true,
+      termuxSigner: 'other',
+      termuxVersion: 'googleplay.2026.10.09',
+      termuxRunCommand: false,
+      probe: true,
+      maker: 'samsung'
+    }
+    const fp = await flowPage(PLAY)
+    await fp.goto(WEB + '/')
+    await fp.getByText('Get the helper apps', { exact: true }).first().waitFor({ timeout: 8000 })
+      .then(() => check(true, 'play Termux: all four installed but no RUN_COMMAND → stays on Get the helper apps'), () => check(false, 'play Termux: all four installed but no RUN_COMMAND → stays on Get the helper apps'))
+    const termuxRow = fp.locator('.app-list .setup-item.bad', { hasText: 'Termux' }).first()
+    check((await termuxRow.count()) === 1, 'play Termux: Termux row is marked ✕ even though com.termux is installed')
+    check(/doesn’t allow other apps to run commands/.test((await termuxRow.textContent()) || ''), 'play Termux: Termux row explains why it cannot be used')
+    await fp.getByRole('button', { name: 'Install all' }).click()
+    const dlg = fp.locator('.dialog', { hasText: 'Replace Termux?' })
+    await dlg.waitFor({ timeout: 3000 })
+      .then(() => check(true, 'play Termux: Install all opens the Replace Termux dialog'), () => check(false, 'play Termux: Install all opens the Replace Termux dialog'))
+    check(/Google Play/.test((await dlg.textContent()) || ''), 'play Termux: dialog explains Google Play removes the permission')
+    await dlg.getByRole('button', { name: 'Uninstall Termux' }).click()
+    check((await fp.evaluate(() => window.__fixes || [])).includes('replace-termux'), 'play Termux: confirming triggers replace-termux')
+    await fp.close()
+  }
+  await mock({ configured: true, pluginEnabled: true, up: true })
+  {
+    const fp2 = await flowPage({ ...OK, runCommand: false, termuxApi: true, termuxBoot: true, shizuku: true, canInstall: true, termuxSigner: 'other', termuxVersion: 'googleplay.2026.10.09', termuxRunCommand: false, probe: true })
+    await fp2.addInitScript(() => { localStorage.setItem('hm.setupFlowDone', '1'); localStorage.setItem('hm.welcomeDone', '1') })
+    await fp2.goto(WEB + '/')
+    await fp2.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
+    await fp2.locator('.conn-dot').click()
+    await fp2.getByRole('button', { name: 'Setup check' }).click()
+    const runRow = fp2.locator('.setup-item.bad', { hasText: 'Hermux may start the agent' })
+    await runRow.waitFor({ timeout: 6000 })
+      .then(() => check(true, 'play Termux (Setup check): run row is ✕'), () => check(false, 'play Termux (Setup check): run row is ✕'))
+    check((await runRow.getByRole('button', { name: 'Allow' }).count()) === 0, 'play Termux (Setup check): no silent Allow button')
+    check((await runRow.getByRole('button', { name: 'Replace Termux' }).count()) === 1, 'play Termux (Setup check): offers Replace Termux')
+    check((await runRow.getByRole('button', { name: 'Get Termux' }).count()) === 1, 'play Termux (Setup check): offers Get Termux')
+    check(/never show a prompt/.test((await runRow.textContent()) || ''), 'play Termux (Setup check): explains why no prompt appears')
+    await fp2.close()
+  }
 }

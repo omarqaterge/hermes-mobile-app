@@ -340,6 +340,8 @@ export interface NativeSetup {
   /** Who signed Termux: 'fdroid', 'other' (GitHub/Play builds can't mix with F-Droid's add-ons) or '' (not installed). */
   termuxSigner?: string
   termuxVersion?: string
+  /** True when the installed Termux defines RUN_COMMAND and exports RunCommandService (Google Play Termux omits both; older shells: undefined). */
+  termuxRunCommand?: boolean
   canInstall?: boolean
   /** The helper app whose download or Android "Install" prompt is in flight ('' = none; missing on older shells). */
   installing?: string
