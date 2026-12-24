@@ -53,6 +53,7 @@ import { onChatOpen, runChatOpen } from './chatopen'
 import { viewSettled } from './chatview'
 import { HISTORY_PAGE_SIZE, MAX_SCRUB_PAGES, mergePrependedItems, mergeReconnectTail, messagesEndpoint, parseHistoryPage, scrubPageSize, type HistoryPageResponse, type ParsedHistoryPage } from './history-paging'
 import { parseUserMarksResponse, type ScrubMark } from './scrub'
+import { applyInflight, finalTailForTurn } from './inflight'
 import { t } from './i18n'
 import { ctxFromStatText, stripCtxStat } from './ctxring'
 import { appInBackground, cancelNotification, chatSeen, lastTokenTimedOut, notify, setLastChat, startHermes, watchHermes, wsUrl } from './bridge'
@@ -601,7 +602,7 @@ function baseActive(
   const resumed = r as SessionResumeResult
   const running = Boolean(resumed.running ?? r.info?.running)
   const items = hydrate(page ? page.messages : (r.messages ?? []))
-  const openAssistantId = running ? addInflight(items, resumed.inflight) : null
+  const openAssistantId = running ? applyInflight(items, resumed.inflight, { historyHasMore: Boolean(page?.hasMore) }) : null
   return {
     runtimeId: r.session_id,
     storedId: r.stored_session_id || storedId,
@@ -716,33 +717,6 @@ async function resumeWithHistory(
   return { r: full, page: null, scrubMarks: null, scrubMarksPromise: null }
 }
 
-/** Opening a chat while Hermes is still answering: the stored transcript lacks the live turn, so add
- * the question (if it isn't stored yet) and the reply so far from the resume's `inflight` snapshot.
- * Returns the reply's item id when its text is still streaming, so the next deltas continue it. */
-function addInflight(items: ChatItem[], live: SessionResumeResult['inflight']): string | null {
-  if (!live) return null
-  const q = (live.user || '').trim()
-  let lastUser = -1
-  for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === 'user') { lastUser = i; break }
-  const storedQ = lastUser >= 0 ? (items[lastUser] as { text: string }).text.trim() : ''
-  if (q && storedQ !== q) {
-    items.push({ kind: 'user', id: newId('u'), text: q })
-    lastUser = items.length - 1
-  }
-  // Parts of this turn's reply that are already stored (text before a tool call) aren't shown twice.
-  const shown = items
-    .slice(lastUser + 1)
-    .map(i => (i.kind === 'assistant' ? i.text : ''))
-    .join('')
-  let partial = live.assistant || ''
-  if (shown && partial.startsWith(shown)) partial = partial.slice(shown.length)
-  else if (shown.trim() && shown.includes(partial.trim())) partial = ''
-  if (!partial.trim()) return null
-  const id = newId('a')
-  items.push({ kind: 'assistant', id, text: partial, reasoning: '', streaming: Boolean(live.streaming) })
-  return live.streaming ? id : null
-}
-
 /** Folder a chat was started in on purpose (project chats), by runtime id: an empty chat replaced for a model pick keeps it. */
 const chosenCwd = new Map<string, string>()
 
@@ -846,31 +820,46 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   // the id asked for, the one Hermes resumed and the stored one are the same chat; its live id joins them (lineage.ts)
   noteLineage([storedId, r.resumed, r.stored_session_id, r.info?.stored_session_id], next.runtimeId)
   next.items = applySavedStats(next.items, next.storedId)
-  if (opts.keepItemsIfSame && prev && prev.storedId === next.storedId) {
-    const merged = mergeReconnectTail(prev.items, next.items)
-    if (!merged.changed) {
-      next.items = prev.items
-      // Keep streaming into the reply that was open before the reconnect.
-      next.openAssistantId = next.running ? prev.openAssistantId : null
-      if (prev.historyOffset !== undefined) {
-        next.historyHasMore = prev.historyHasMore
-        next.historyOffset = prev.historyOffset
-      }
-    } else if (merged.keptEarlier) {
-      next.items = merged.items
-      next.historyHasMore = prev.historyHasMore
-      next.historyOffset = prev.historyOffset
-    }
-    if (next.historyHasMore && !next.scrubMarks && prev.scrubMarks?.length) next.scrubMarks = prev.scrubMarks
-  }
   const title = next.title || getState().sessions.find(s => s.id === storedId)?.title || ''
   // Photos/files waiting in the composer stay with the chat across a reconnect.
-  if (prev && prev.storedId === next.storedId && prev.attachments.length) next.attachments = await carryAttachments(prev.attachments, prev.runtimeId, next.runtimeId)
+  const attSrc = getState().active
+  if (attSrc && attSrc.storedId === next.storedId && attSrc.attachments.length) {
+    next.attachments = await carryAttachments(attSrc.attachments, attSrc.runtimeId, next.runtimeId)
+  }
   // Another chat was opened while this one loaded: that one wins, this one just goes warm.
   if (seq !== openSeq) {
     retire({ ...next, title })
     return
   }
+  // Flush any buffered deltas and compare against the live state (not pre-await `prev`), so events
+  // delivered by replay or live streaming while `resumeWithHistory` ran are never rolled back or duplicated.
+  flushDeltas()
+  const cur = getState().active
+  if (opts.keepItemsIfSame && cur && cur.storedId === next.storedId) {
+    const merged = mergeReconnectTail(cur.items, next.items)
+    if (!merged.changed) {
+      next.items = cur.items
+      if (prev?.running && cur.runtimeId === next.runtimeId && !cur.running && next.running) {
+        next.running = false
+        next.openAssistantId = null
+        next.turnStart = null
+        next.status = ''
+      } else {
+        // Keep streaming into the reply that was open before the reconnect.
+        next.openAssistantId = next.running ? cur.openAssistantId : null
+      }
+      if (cur.historyOffset !== undefined) {
+        next.historyHasMore = cur.historyHasMore
+        next.historyOffset = cur.historyOffset
+      }
+    } else if (merged.keptEarlier) {
+      next.items = merged.items
+      next.historyHasMore = cur.historyHasMore
+      next.historyOffset = cur.historyOffset
+    }
+    if (next.historyHasMore && !next.scrubMarks && cur.scrubMarks?.length) next.scrubMarks = cur.scrubMarks
+  }
+  if (next.openAssistantId !== cur?.openAssistantId) pending = { id: '', text: '', reasoning: '' }
   setState({ active: { ...next, title }, opening: null, preview: null, drawer: false, ...closeSubSheetIf(next.storedId) })
   if (next.historyHasMore && scrubMarksPromise) {
     const targetStored = next.storedId
@@ -2464,7 +2453,12 @@ client.onEvent((ev: GatewayEvent) => {
           it.kind === 'assistant' ? { ...it, text: fullReply(openId, it.text, finalText), warning: p.warning || undefined } : it
         )
       } else if (typeof p.text === 'string' && p.text.trim()) {
-        pushItem({ kind: 'assistant', id: newId('a'), text: p.text, reasoning: p.reasoning || '', streaming: false })
+        const rest = finalTailForTurn(
+          getState().active?.items ?? [],
+          p.text,
+          Boolean((p as { response_previewed?: unknown }).response_previewed)
+        )
+        if (rest) pushItem({ kind: 'assistant', id: newId('a'), text: rest, reasoning: p.reasoning || '', streaming: false })
       }
       const lastId = lastAssistantId()
       closeAssistant()

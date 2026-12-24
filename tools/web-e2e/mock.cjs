@@ -276,6 +276,17 @@ function sessionMessagesFor(sid) {
       { role: 'assistant', text: 'First answer', row_id: 2 }
     ]
   }
+  if (sid === 's-run-multi') {
+    return [
+      { role: 'user', text: '@file:ws/plan.md\n\nMigrate the bot', row_id: 1 },
+      { role: 'assistant', text: 'Loading skills and checking both ends.', row_id: 2 },
+      { role: 'tool', name: 'terminal', tool_call_id: 'call_rm1', context: 'check state', args: { command: 'status' } },
+      { role: 'assistant', text: 'Pipeline confirmed. Pausing phone jobs.', row_id: 3 },
+      { role: 'tool', name: 'terminal', tool_call_id: 'call_rm2', context: 'stop jobs', args: { command: 'stop' } },
+      { role: 'assistant', text: 'Phone side stopped. Copying state to VPS.', row_id: 4 },
+      { role: 'tool', name: 'patch', tool_call_id: 'call_rm3', context: 'config.yaml', args: { path: 'config.yaml' } }
+    ]
+  }
   if (sid === 's-goal') {
     return [
       { role: 'user', text: 'work on it', row_id: 1 },
@@ -1398,6 +1409,27 @@ wss.on('connection', ws => {
           })
           later(700, () => event('message.delta', 'rt-run', { text: ' values over time.' }))
           later(1200, () => event('message.complete', 'rt-run', { text: 'Streams are a sequence of values over time.' }))
+          return
+        }
+        if (sid === 's-run-multi') {
+          finish({
+            session_id: 'rt-run-multi',
+            resumed: 's-run-multi',
+            session_key: 's-run-multi',
+            running: true,
+            info: { model: 'mock-model' },
+            messages,
+            turn_started_at: Date.now() / 1000 - 250,
+            inflight: {
+              user: '@file:ws/plan.md\n\nMigrate the bot',
+              assistant: 'Loading skills and checking both ends.\n\nPipeline confirmed. Pausing phone jobs.\n\nPhone side stopped. Copying state to VPS.',
+              streaming: true
+            }
+          })
+          later(350, () => event('tool.start', 'rt-run-multi', { tool_id: 'call_rm4', name: 'terminal', context: 'scp state', args: { command: 'scp state vps:' } }))
+          later(650, () => event('tool.complete', 'rt-run-multi', { tool_id: 'call_rm4', name: 'terminal', duration_s: 0.3, result_text: 'ok' }))
+          later(850, () => event('message.delta', 'rt-run-multi', { text: 'Migration complete on the VPS.' }))
+          later(1100, () => event('message.complete', 'rt-run-multi', { text: 'Migration complete on the VPS.' }))
           return
         }
         if (sid === 's-goal') {
