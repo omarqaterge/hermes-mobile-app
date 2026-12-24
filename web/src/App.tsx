@@ -63,7 +63,6 @@ import { refreshPanelValues } from './panelvalues'
 import { onAppResume } from './chatsnapshot'
 import { sideHidden } from './sidepanel'
 import { Spinner } from './components/Spinner'
-import { WorkGlow } from './components/AgentMotion'
 import { liveStep, turnTick } from './agentmotion'
 import { BgApp } from './components/BgApp'
 import { LocalAlertBanner } from './components/LocalAlertBanner'
@@ -1387,7 +1386,6 @@ export function App() {
       {/* The chat screen: two glass bars with the message list reaching under both (glass.css, barinsets.ts). Sheets,
           dialogs, pages and the side panel slide over the full-size stage without scaling it (motion.css). */}
       <div className="stage" ref={stage}>
-        <WorkGlow />
         <div className="bar-top glass" ref={barTop}>
           <Header />
           <LocalAlertBanner />

@@ -1,7 +1,6 @@
 // The shared pieces of the agent's animations (agentmotion.ts holds the states, agent-motion.css the movement):
-// the travelling light round an edge, the still glow behind a working chat, the thinking orb and the drawn marks.
+// the travelling light round an edge, the thinking orb and the drawn marks.
 import { useEffect, useRef } from 'react'
-import { useStore } from '../store'
 import { pauseWhenHidden } from '../motion'
 import { stepEnd, type Light, type StepEnd } from '../agentmotion'
 
@@ -20,13 +19,6 @@ export function EdgeLight({ state, still = false }: { state: Light; still?: bool
       <i className="edge-light-layer" />
     </span>
   )
-}
-
-/** A soft, still gold glow far behind the chat while Hermux works on it: a gradient laid out once that only fades in
- *  and out (no movement, no blur). OLED black has none (agent-motion.css). */
-export function WorkGlow() {
-  const on = useStore(s => Boolean(s.active?.running) && s.requests.length === 0)
-  return <div className={`work-glow${on ? ' on' : ''}`} aria-hidden="true" />
 }
 
 /** The small orb beside "Thinking…": it turns and breathes while the thought streams (Full only), and stands still in

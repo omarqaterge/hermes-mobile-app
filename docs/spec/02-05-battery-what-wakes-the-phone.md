@@ -40,7 +40,7 @@ holds the CPU only while there is work (measurements: `docs/battery.md`, `docs/b
   chat list shows a chat that needs you), stepped to about 24 frames a second, a transform or an opacity of a layer that
   already exists, and stands still while the app is away or its element is off screen. Two repeating animations at
   most: the text box's light and the newest live thing (a reply's orb or caret, a running step, a sub-agent group's line
-  or lanes); while Hermux waits for the person, none. The step's ring is the spinners' shared 8 Hz tick, as before. The glow behind a working chat is still: it only fades.
+  or lanes); while Hermux waits for the person, none. The step's ring is the spinners' shared 8 Hz tick, as before.
 - **Termux loops:** the app-keeper probes 9121 every 300 s, verifies it with a `hm-local hello` (one Python start;
   `HM_KEEPER_HELLO_EVERY` makes it every Nth round), and only starts a Java VM (`am`) when the service is down or
   doesn't verify; memory sync runs only if its script exists.

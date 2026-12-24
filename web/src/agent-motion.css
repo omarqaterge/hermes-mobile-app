@@ -83,28 +83,6 @@ html:not([data-motion='full']) .edge-light.working > .edge-light-layer {
   opacity: 0.7;
 }
 
-/* 2. the soft, still gold glow far behind a working chat (AgentMotion.tsx WorkGlow): laid out once, it only fades.
-   OLED black has none. */
-.work-glow {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  background:
-    radial-gradient(70% 45% at 0% 78%, var(--accent), transparent 72%),
-    radial-gradient(60% 40% at 100% 26%, var(--accent), transparent 72%);
-  transition: opacity var(--motion-settle) var(--ease-fade);
-}
-.work-glow.on {
-  opacity: 0.1;
-}
-html[data-theme='light'] .work-glow.on {
-  opacity: 0.07;
-}
-html[data-theme='oled'] .work-glow {
-  display: none;
-}
-
 /* 2. Send turns into Stop with a turn and a spring; Stop turns back the same way. Every face of the round button
    (Send, Dictate, Live) arrives with the bounce spring. */
 .send > svg {
