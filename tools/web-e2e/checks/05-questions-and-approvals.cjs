@@ -146,7 +146,7 @@ module.exports = async t => {
     const shown = (await sheet.innerText()) || ''
     check(shown.includes('Read up to 5 contacts whose name has Ann from your address book'), `phone data: the sheet shows the app's own wording (${shown.slice(0, 120)})`)
     check(!shown.includes('phone_data') && !shown.includes(hex('{"limit"')), 'phone data: the raw text is not shown')
-    check(JSON.stringify(await buttons()) === JSON.stringify(['Allow once', 'Deny']), `phone data: only Allow once and Deny (${JSON.stringify(await buttons())})`)
+    check(JSON.stringify(await buttons()) === JSON.stringify(['Deny', 'Allow once']), `phone data: only Deny and Allow once (${JSON.stringify(await buttons())})`)
     await sheet.getByRole('button', { name: 'Allow once' }).click()
     await sleep(300)
     let g = await grants()

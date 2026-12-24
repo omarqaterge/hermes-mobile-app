@@ -1601,12 +1601,14 @@ textarea {
   color: var(--text);
 }
 .sheet-code {
+  color: var(--text);
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 10px;
+  padding: 14px;
   font-family: var(--mono);
-  font-size: 0.78rem;
+  font-size: 0.92rem;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 30vh;
@@ -1680,10 +1682,56 @@ textarea {
 .sheet-actions.col {
   flex-direction: column;
 }
+.sheet-actions.approval-actions {
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.approval-row1 {
+  display: grid;
+  grid-template-columns: 36fr 64fr;
+  gap: 8px;
+}
+.approval-row1.solo {
+  grid-template-columns: 1fr;
+}
+.approval-row1 > .btn {
+  min-height: 50px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.approval-row2 {
+  display: flex;
+  gap: 8px;
+}
+.approval-minor {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.approval-minor:active {
+  background: var(--press);
+}
 /* Request sheet body: in portrait, `.sheet-scroll` scrolls while buttons stay pinned; on short viewports (landscape,
    keyboard open, split screen), the sheet grows to `100dvh - 8px`, keeps `.sheet::before` fixed behind it, caps the
-   description and command heights, and lays action buttons out in two columns so the start of the command and Deny are
-   both visible and tappable on first paint before any scroll. */
+   description and command heights, and shrinks row 1 buttons to 44 px so the description, the start of the command
+   and Deny are visible and tappable on first paint before any scroll. */
 .request-sheet-body {
   display: flex;
   flex-direction: column;
@@ -1720,19 +1768,31 @@ textarea {
     min-height: 88px;
   }
   .sheet.request-sheet .command-scroll .sheet-desc {
-    max-height: min(56px, 16vh);
+    max-height: min(48px, 14vh);
     overflow-y: auto;
     flex-shrink: 0;
   }
   .sheet.request-sheet .sheet-code {
     min-height: 44px;
-    max-height: min(96px, 27vh);
+    max-height: min(84px, 24vh);
+    padding: 8px 10px;
     overflow-y: auto;
     flex-shrink: 0;
   }
   .sheet.request-sheet .sheet-actions {
     flex-shrink: 0;
     gap: 6px;
+  }
+  .sheet.request-sheet .approval-actions {
+    gap: 4px;
+  }
+  .sheet.request-sheet .approval-row1 > .btn {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+  .sheet.request-sheet .approval-minor {
+    min-height: 44px;
+    padding: 4px 6px;
   }
   .sheet.request-sheet .sheet-actions.col {
     display: grid;
