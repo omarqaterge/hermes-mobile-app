@@ -395,8 +395,9 @@ covered), `31-fixed-points.cjs` green.
 
 - The browser checks run on every pull request whatever its base (`ci.yml` has `pull_request:` with no branch filter),
   and the slow groups are chosen from the PR's own file list (`gh pr diff`), so a PR against `redesign` is checked like
-  one against `main`. Two differences: a push to `redesign` itself runs nothing (CI runs on pushes to `main` only, so
-  merge only PRs whose checks passed), and `redesign` has no ruleset, so the required checks are not enforced there.
+  one against `main`. One difference: a push to `redesign` itself runs nothing (CI runs on pushes to `main` only),
+  while PRs against `redesign` are gated by the `redesign: PRs with passing CI` ruleset (matching `main`), so auto-merge
+  waits for required checks before merging.
   `tools/check.sh` (no argument) and `tools/check-attribution.sh` compare with `origin/main`: on a branch from
   `redesign` they also take in what `redesign` already changed, which only makes them check more. A release can't come
   from `redesign`: `tools/release-gate.sh` needs the tagged commit on `main`.

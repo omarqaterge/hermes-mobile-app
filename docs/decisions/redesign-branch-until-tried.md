@@ -13,8 +13,8 @@ to the released app.
   `main` keeps getting ordinary fixes; they are brought into `redesign` before each task.
 - Nothing of the redesign reaches `main` until the owner has tried a test build of it on a phone and says so. No `v*`
   tag and no release from `redesign` (the release gate refuses a tag off `main` anyway).
-- `redesign` has no branch protection: don't turn on auto-merge for its PRs (it would merge before CI ends); merge
-  only with CI green.
+- `redesign` has its own ruleset (`redesign: PRs with passing CI`) matching `main`: open PRs against `redesign` and
+  turn on auto-merge (`gh pr merge --auto --merge`) so they merge automatically once CI passes.
 - A redesign change alters how things look and where they sit, not what they do. Stored data stays readable by the
   released app: no `localStorage` key, file or setting is renamed, removed or given a new meaning (new ones go beside
   them), and the plugin only gains routes and fields, so the released app still works with it after going back. How to
