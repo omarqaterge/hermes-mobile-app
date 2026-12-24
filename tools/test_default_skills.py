@@ -43,10 +43,12 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 
 print("default_skills.py (stdlib)")
-expected = sorted(ds.DESKTOP_ONLY_SKILLS)
+expected_v1 = sorted(ds.DESKTOP_ONLY_SKILLS)
+expected_v2_extra = sorted(ds.NON_MOBILE_EXTRA_SKILLS)
+expected = sorted(ds.DEFAULT_DISABLED_SKILLS)
 check(
-    "desktop-only list contains the 6 macOS/desktop skills",
-    expected == [
+    "v1 desktop-only list contains the 6 macOS/desktop skills",
+    expected_v1 == [
         "apple-notes",
         "apple-reminders",
         "computer-use",
@@ -54,9 +56,56 @@ check(
         "imessage",
         "inspecting-hermes-desktop-dom",
     ],
-    str(expected),
+    str(expected_v1),
 )
-check("essential/phone skills are not disabled", "hermes-agent" not in expected and "openui" not in expected)
+check(
+    "v2 extra non-mobile list contains the 22 additional non-mobile skills",
+    expected_v2_extra == [
+        "ascii-video",
+        "box",
+        "claude-code",
+        "codebase-inspection",
+        "codex",
+        "dogfood",
+        "github",
+        "hermes-agent-skill-authoring",
+        "himalaya",
+        "manim-video",
+        "node-inspect-debugger",
+        "opencode",
+        "python-debugpy",
+        "requesting-code-review",
+        "sdlc-review",
+        "simplify-code",
+        "songsee",
+        "spike",
+        "systematic-debugging",
+        "teams-meeting-pipeline",
+        "test-driven-development",
+        "xurl",
+    ],
+    str(expected_v2_extra),
+)
+check("v1 and v2 extra sets are disjoint", not (set(expected_v1) & set(expected_v2_extra)))
+check("default disabled list is the 28-skill union", len(expected) == 28 and expected == sorted(expected_v1 + expected_v2_extra))
+check(
+    "essential, mobile, and kept design skills are not disabled",
+    all(
+        k not in expected
+        for k in (
+            "hermes-agent",
+            "openui",
+            "design-md",
+            "google-workspace",
+            "maps",
+            "pdf",
+            "claude-design",
+            "popular-web-designs",
+            "p5js",
+            "architecture-diagram",
+        )
+    ),
+)
 
 # 1. Fresh home (no config.yaml, no PyYAML needed)
 h1 = _home / "fresh"
@@ -65,12 +114,13 @@ cfg1 = (h1 / "config.yaml").read_text(encoding="utf-8") if (h1 / "config.yaml").
 check("fresh home creates config.yaml and returns True", res is True and "skills:\n  disabled:\n" in cfg1, cfg1)
 for sk in expected:
     check(f"fresh config.yaml lists {sk}", f"    - {sk}\n" in cfg1)
-check("fresh home writes marker file", (h1 / "mobile" / ds.MARKER_NAME).is_file())
+check("fresh home writes v2 marker file", (h1 / "mobile" / ds.MARKER_NAME).is_file())
+check("fresh home also writes v1 marker file for rollback safety", (h1 / "mobile" / ds.V1_MARKER_NAME).is_file())
 
 # 2. Idempotency: user re-enables a skill and edits config.yaml; second run respects it
 (h1 / "config.yaml").write_text("skills:\n  disabled:\n    - apple-notes\n", encoding="utf-8")
-check("second run returns False after marker exists", ds.seed_default_disabled(h1) is False)
-check("user edit is never overwritten after marker exists",
+check("second run returns False after v2 marker exists", ds.seed_default_disabled(h1) is False)
+check("user edit is never overwritten after v2 marker exists",
       (h1 / "config.yaml").read_text(encoding="utf-8") == "skills:\n  disabled:\n    - apple-notes\n")
 
 # 3. Empty config.yaml preserves permissions
@@ -111,6 +161,28 @@ check("bare string skills.disabled normalized and merged", ds.seed_default_disab
 m4 = json.loads((h4 / "config.yaml").read_text(encoding="utf-8"))
 check("bare string value kept alongside defaults",
       m4["skills"]["disabled"] == sorted(["my-skill"] + expected))
+
+# 5b. Incremental v1 -> v2 upgrade preserves any v1 skill the user re-enabled
+hv1 = _home / "upgrade-v1"
+(hv1 / "mobile").mkdir(parents=True)
+(hv1 / "mobile" / ds.V1_MARKER_NAME).write_text("v1\n", encoding="utf-8")
+# User kept apple-notes disabled, added custom-disabled, and explicitly re-enabled computer-use/imessage/etc.
+(hv1 / "config.yaml").write_text(json.dumps({
+    "model": {"default": "gpt-5"},
+    "skills": {"disabled": ["apple-notes", "custom-disabled"]},
+}), encoding="utf-8")
+check("v1 -> v2 upgrade updates config.yaml and returns True",
+      ds.seed_default_disabled(hv1, yaml_mod=fake_yaml) is True)
+mv1 = json.loads((hv1 / "config.yaml").read_text(encoding="utf-8"))
+check(
+    "v1 -> v2 upgrade adds only the 22 new skills and keeps user-re-enabled v1 skills on",
+    mv1["skills"]["disabled"] == sorted(["apple-notes", "custom-disabled"] + expected_v2_extra)
+    and "computer-use" not in mv1["skills"]["disabled"]
+    and "imessage" not in mv1["skills"]["disabled"],
+    str(mv1["skills"]["disabled"]),
+)
+check("v1 -> v2 upgrade writes v2 marker", (hv1 / "mobile" / ds.MARKER_NAME).is_file())
+check("v1 -> v2 upgrade is idempotent on repeat run", ds.seed_default_disabled(hv1, yaml_mod=fake_yaml) is False)
 
 # 6. Already all disabled -> writes marker, skips rewriting config.yaml
 h5 = _home / "already"
@@ -178,6 +250,49 @@ try:
     check("on phone: on_phone() is True", ds.on_phone() is True)
     check("on phone: seed_if_on_phone seeds target",
           ds.seed_if_on_phone(h_on) is True and (h_on / "mobile" / ds.MARKER_NAME).is_file())
+
+    # 9b. Multi-profile seed_all_if_on_phone
+    multi_root = _home / "multi-root"
+    (multi_root / "profiles" / "work").mkdir(parents=True)
+    (multi_root / "profiles" / "work" / "profile.yaml").write_text("name: work\n", encoding="utf-8")
+    (multi_root / "profiles" / "personal").mkdir(parents=True)
+    (multi_root / "profiles" / "personal" / "SOUL.md").write_text("hello\n", encoding="utf-8")
+    # Already-bad YAML in one live profile must not block other profiles
+    (multi_root / "profiles" / "broken").mkdir(parents=True)
+    (multi_root / "profiles" / "broken" / "config.yaml").write_text("{broken", encoding="utf-8")
+    # Ghost dir (no identity markers), tombstoned deleted profile, .deleted dir, invalid name, plain file, and symlink must be skipped
+    (multi_root / "profiles" / "ghost").mkdir(parents=True)
+    (multi_root / "profiles" / "gone").mkdir(parents=True)
+    (multi_root / "profiles" / "gone" / "profile.yaml").write_text("name: gone\n", encoding="utf-8")
+    (multi_root / "profiles" / ".deleted").mkdir(parents=True)
+    (multi_root / "profiles" / ".deleted" / "gone").write_text("", encoding="utf-8")
+    (multi_root / "profiles" / "Upper").mkdir(parents=True)
+    (multi_root / "profiles" / "Upper" / "profile.yaml").write_text("name: Upper\n", encoding="utf-8")
+    (multi_root / "profiles" / "README.txt").write_text("ignore\n", encoding="utf-8")
+    ext_prof = _home / "external-profile"
+    ext_prof.mkdir()
+    (ext_prof / "profile.yaml").write_text("name: ext\n", encoding="utf-8")
+    os.symlink(ext_prof, multi_root / "profiles" / "linked-bot")
+
+    seeded = ds.seed_all_if_on_phone(multi_root, yaml_mod=fake_yaml)
+    check(
+        "seed_all_if_on_phone seeds root and live profile dirs, skips broken/ghost/deleted/invalid/file/symlink",
+        seeded == [multi_root, multi_root / "profiles" / "personal", multi_root / "profiles" / "work"],
+        str(seeded),
+    )
+    check("ghost dir was not touched", not (multi_root / "profiles" / "ghost" / "config.yaml").exists())
+    check("tombstoned deleted profile was not touched", not (multi_root / "profiles" / "gone" / "config.yaml").exists())
+    check(".deleted dir was not touched", not (multi_root / "profiles" / ".deleted" / "config.yaml").exists())
+    check("invalid profile name dir was not touched", not (multi_root / "profiles" / "Upper" / "config.yaml").exists())
+    check("symlinked profile was not touched", not (ext_prof / "config.yaml").exists())
+    check("repeat seed_all_if_on_phone returns empty list", ds.seed_all_if_on_phone(multi_root, yaml_mod=fake_yaml) == [])
+
+    # Off phone: seed_all_if_on_phone does nothing
+    ds.TERMUX_HOME = _home / "no-such-termux-home"
+    multi_off = _home / "multi-off"
+    (multi_off / "profiles" / "bot").mkdir(parents=True)
+    check("off phone: seed_all_if_on_phone returns [] and touches nothing",
+          ds.seed_all_if_on_phone(multi_off, yaml_mod=fake_yaml) == [] and not (multi_off / "config.yaml").exists())
 finally:
     ds.TERMUX_HOME = orig_termux
 
@@ -258,6 +373,19 @@ if real_yaml is not None:
     check("PyYAML: existing keys preserved", parsed2["model"] == {"default": "gpt-5"} and parsed2["approvals"] == {"mode": "manual"})
     check("PyYAML: skills.disabled merged", parsed2["skills"]["disabled"] == sorted(["my-custom-skill"] + expected))
 
+    hy_v1 = _home / "pyyaml-v1-upgrade"
+    (hy_v1 / "mobile").mkdir(parents=True)
+    (hy_v1 / "mobile" / ds.V1_MARKER_NAME).write_text("v1\n", encoding="utf-8")
+    (hy_v1 / "config.yaml").write_text(
+        "model:\n  default: gpt-5\nskills:\n  disabled:\n    - apple-notes\n",
+        encoding="utf-8",
+    )
+    check("PyYAML: v1 -> v2 upgrade succeeds", ds.seed_default_disabled(hy_v1) is True)
+    parsed_v1 = real_yaml.safe_load((hy_v1 / "config.yaml").read_text(encoding="utf-8"))
+    check("PyYAML: v1 -> v2 preserves user re-enabled v1 skill and adds v2 skills",
+          parsed_v1["skills"]["disabled"] == sorted(["apple-notes"] + expected_v2_extra)
+          and "computer-use" not in parsed_v1["skills"]["disabled"])
+
     hy3 = _home / "pyyaml-broken"
     hy3.mkdir(parents=True)
     bad_yaml = "skills:\n  disabled: [unterminated\n"
@@ -268,6 +396,54 @@ if real_yaml is not None:
           and not (hy3 / "mobile" / ds.MARKER_NAME).exists())
 else:
     print("default_skills.py (real PyYAML skipped: PyYAML not installed in this python)")
+
+# Part 3: dashboard/plugin_api.py wiring (when FastAPI is installed)
+try:
+    import fastapi  # noqa: F401
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+except ImportError:
+    fastapi = None
+
+if fastapi is not None:
+    print("dashboard/plugin_api.py wiring")
+    dash_root = _home / "dash-root"
+    (dash_root / "profiles" / "alpha").mkdir(parents=True)
+    (dash_root / "profiles" / "alpha" / "profile.yaml").write_text("name: alpha\n", encoding="utf-8")
+    os.environ["HERMES_HOME"] = str(dash_root)
+    fake_t2 = _home / "dash-termux"
+    fake_t2.mkdir()
+    orig_t2 = ds_mod.TERMUX_HOME
+    prev_hc = sys.modules.get("hermes_constants")
+    sys.modules["hermes_constants"] = types.SimpleNamespace(get_hermes_home=lambda: dash_root)
+    ds_mod.TERMUX_HOME = fake_t2
+    try:
+        # Import plugin_api while on_phone() is True: startup hook seeds root + existing profiles
+        api_mod = load("hm_plugin_api_default_skills_test", PLUGIN / "dashboard" / "plugin_api.py")
+        check("plugin_api startup seeds root config.yaml",
+              (dash_root / "config.yaml").is_file() and (dash_root / "mobile" / ds.MARKER_NAME).is_file())
+        check("plugin_api startup seeds existing profile alpha",
+              (dash_root / "profiles" / "alpha" / "config.yaml").is_file()
+              and (dash_root / "profiles" / "alpha" / "mobile" / ds.MARKER_NAME).is_file())
+
+        # Adding a new live profile later and calling POST /profiles/link seeds the new profile too
+        (dash_root / "profiles" / "beta").mkdir(parents=True)
+        (dash_root / "profiles" / "beta" / "profile.yaml").write_text("name: beta\n", encoding="utf-8")
+        app = FastAPI()
+        app.include_router(api_mod.router, prefix="/api/plugins/hermes-mobile")
+        resp = TestClient(app).post("/api/plugins/hermes-mobile/profiles/link")
+        check("POST /profiles/link succeeds", resp.status_code == 200, resp.text)
+        check("POST /profiles/link seeds newly created profile beta",
+              (dash_root / "profiles" / "beta" / "config.yaml").is_file()
+              and (dash_root / "profiles" / "beta" / "mobile" / ds.MARKER_NAME).is_file())
+    finally:
+        ds_mod.TERMUX_HOME = orig_t2
+        if prev_hc is None:
+            sys.modules.pop("hermes_constants", None)
+        else:
+            sys.modules["hermes_constants"] = prev_hc
+else:
+    print("dashboard/plugin_api.py wiring skipped: fastapi not installed in this python")
 
 print(f"\n{'ALL PASSED' if fails == 0 else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)
