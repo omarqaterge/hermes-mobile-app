@@ -5,6 +5,7 @@
   --surface-2: #1d222a;
   --raised: #303742;
   --border: #272d37;
+  --rail: rgba(139, 146, 156, 0.28);
   --text: #e8e6e1;
   --dim: #8b929c;
   --accent: #d18f2c;
@@ -33,6 +34,7 @@
   --surface-2: #101012;
   --raised: #2a2c32;
   --border: #24262b;
+  --rail: rgba(139, 146, 156, 0.30);
   --user: #1a1b1f;
 }
 
@@ -636,7 +638,16 @@ textarea {
   border-radius: 10px;
   margin-bottom: 8px;
   background: transparent;
-  overflow: hidden;
+  overflow: visible;
+}
+.reasoning.rail-row {
+  margin-bottom: 0;
+}
+.reasoning.rail-row.reasoning-above-reply {
+  margin-bottom: 14px;
+}
+.msg.assistant > .reasoning.rail-row {
+  margin-inline-start: -2px;
 }
 .reasoning-head {
   width: 100%;
@@ -697,7 +708,7 @@ textarea {
 .turn-work-wrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
 }
 .turn-work {
   width: 100%;
@@ -726,6 +737,159 @@ textarea {
 }
 .turn-work-err {
   color: var(--err);
+}
+
+/* Vertical process rail: connects thinking and tool calls along an inline-start timeline, stopping cleanly before the reply.
+   Static geometry and colours live here; progress animations and transitions live in agent-motion.css (motion.test.ts). */
+.rail-join {
+  margin-top: -10px;
+}
+.rail-pad {
+  margin-bottom: 6px;
+}
+.rail-row {
+  position: relative;
+  --rail-y: 20px;
+}
+.reasoning.rail-row {
+  --rail-y: 17px;
+  padding-inline-start: 20px;
+}
+.reasoning.rail-row .reasoning-head {
+  padding-inline-start: 0;
+}
+.reasoning.rail-row .reasoning-body,
+.reasoning.rail-row .reasoning-peek {
+  padding-inline-start: 0;
+}
+.tool.rail-row:not(.tool-error):not(.tool-risk) .tool-head {
+  padding-inline-start: 20px;
+}
+.tool.rail-row:not(.tool-error):not(.tool-risk) .tool-body {
+  margin-inline-start: 20px;
+}
+.tool-run.rail-row,
+.turn-work.rail-row {
+  --rail-y: 22px;
+  padding-inline-start: 20px;
+}
+.tool.rail-row.tool-error,
+.tool.rail-row.tool-risk {
+  margin-inline-start: 20px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+.tool.rail-row.tool-error.rail-join,
+.tool.rail-row.tool-risk.rail-join {
+  margin-top: -8px;
+}
+.tool.rail-row.tool-error.rail-pad,
+.tool.rail-row.tool-risk.rail-pad {
+  margin-bottom: 6px;
+}
+/* Vertical rail line (`::before`) and step node (`::after`), anchored on x = 7px from the inline-start chat edge. */
+.rail-row::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 6.25px;
+  width: 1.5px;
+  border-radius: 1px;
+  background: var(--rail);
+  pointer-events: none;
+}
+.rail-row[data-rail='start']::before {
+  top: var(--rail-y);
+  bottom: 0;
+}
+.rail-row[data-rail='mid']::before {
+  top: 0;
+  bottom: 0;
+}
+.rail-row[data-rail='end']::before {
+  top: 0;
+  height: var(--rail-y);
+}
+.rail-row[data-rail='solo']::before {
+  top: calc(var(--rail-y) - 9px);
+  height: 18px;
+}
+.rail-row::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 3.5px;
+  top: calc(var(--rail-y) - 3.5px);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1.5px solid var(--dim);
+  pointer-events: none;
+}
+/* Thinking rows use a softer filled dot on the rail while keeping the brain icon / ThinkOrb beside it. */
+.reasoning.rail-row::after {
+  inset-inline-start: 4px;
+  top: calc(var(--rail-y) - 3px);
+  width: 6px;
+  height: 6px;
+  border-width: 0;
+  background: var(--dim);
+  opacity: 0.72;
+}
+/* Error and risk boxes sit at +20px inline-start with a 1px border (padding box at +21px), so pull their rail line and node back to the shared x = 7px track. */
+.tool.rail-row.tool-error::before,
+.tool.rail-row.tool-risk::before {
+  inset-inline-start: -14.75px;
+}
+.tool.rail-row.tool-error[data-rail='mid']::before,
+.tool.rail-row.tool-risk[data-rail='mid']::before {
+  top: -4px;
+  bottom: -4px;
+}
+.tool.rail-row.tool-error[data-rail='start']::before,
+.tool.rail-row.tool-risk[data-rail='start']::before {
+  bottom: -4px;
+}
+.tool.rail-row.tool-error[data-rail='end']::before,
+.tool.rail-row.tool-risk[data-rail='end']::before {
+  top: -4px;
+  height: calc(var(--rail-y) + 4px);
+}
+.tool.rail-row.tool-error::after,
+.tool.rail-row.tool-risk::after {
+  inset-inline-start: -17.5px;
+}
+.tool.rail-row.tool-error::after {
+  background: var(--err);
+  border-color: var(--err);
+}
+.tool.rail-row.tool-risk::after {
+  background: var(--warn);
+  border-color: var(--warn);
+}
+/* Active orange/gold indicator philosophy: anything in movement or action lights up in --accent (or --warn while waiting). */
+.rail-row.rail-active::before,
+.rail-row.rail-down::before {
+  background: var(--accent);
+}
+.rail-row.rail-active::after {
+  background: var(--accent);
+  border-color: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.rail-row.rail-wait::before {
+  background: var(--warn);
+}
+.rail-row.rail-wait.rail-active::after {
+  background: var(--warn);
+  border-color: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent);
+}
+.tool-run.sub-group.rail-active > svg {
+  color: var(--accent);
+}
+.tool-run.sub-group.rail-wait > svg {
+  color: var(--warn);
 }
 
 /* tool cards */
@@ -761,7 +925,7 @@ textarea {
 .tool-run-wrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
 }
 .tool-run {
   width: 100%;
@@ -810,7 +974,7 @@ textarea {
   border: 0;
   border-radius: 10px;
   background: transparent;
-  overflow: hidden;
+  overflow: visible;
   font-size: 0.85rem;
 }
 .tool-head {
@@ -2982,6 +3146,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   --surface-2: #ebe9e2;
   --raised: #ffffff;
   --border: #dcd9cf;
+  --rail: rgba(99, 103, 110, 0.28);
   --text: #1d1c19;
   --dim: #63676e; /* 5.68:1 on white, 5.21:1 on --surface, 4.68:1 on --surface-2 (was #6a6e75: 5.12, 4.69, 4.22) */
   --accent: #b57a10; /* original main Light accent (owner choice, replacing darker #8c600e) */

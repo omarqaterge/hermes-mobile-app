@@ -141,6 +141,9 @@ module.exports = async t => {
     const ticks = await p.evaluate(() => [...document.querySelectorAll('.tool-state .drawn-mark.done')].map(s => getComputedStyle(s).color))
     const ok = await colour(p, '--ok')
     check(ticks.length === 3 && ticks.every(c => c === ok), `agent motion: each finished step shows a green tick (${JSON.stringify(ticks)}, green ${ok})`)
+    // Vertical process rail links the expanded run, its 3 steps, and the thought above the reply, stopping before the reply.
+    const rail = await p.evaluate(() => [...document.querySelectorAll('[data-rail]')].map(e => ({ cls: e.className.split(' ')[0], pos: e.getAttribute('data-rail'), active: e.classList.contains('rail-active') })))
+    check(rail.length === 5 && rail[0].pos === 'start' && rail[4].pos === 'end' && rail.every(r => !r.active), `agent motion: the vertical process rail links finished work steps and settles calmly (${JSON.stringify(rail)})`)
     await expectIdle(p, 'agent motion, a second after a turn of steps')
     // Reopened, the same steps are still ticked, and nothing draws itself: history never animates.
     await p.reload()
@@ -263,9 +266,9 @@ module.exports = async t => {
     const waiting = await seen(q)
     const step = await q.evaluate(() => {
       const t = document.querySelector('.tool.tool-running')
-      return t ? { live: t.classList.contains('step-live'), moving: t.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getTiming().iterations === Infinity) } : null
+      return t ? { live: t.classList.contains('step-live'), waitRail: t.classList.contains('rail-wait'), moving: t.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getTiming().iterations === Infinity) } : null
     })
-    check(step && !step.live && !step.moving && waiting.max === 0, `agent motion: while Hermux waits for an approval its running step stands still and nothing repeats (step ${JSON.stringify(step)}, ${waiting.max}: ${waiting.at.join(', ')})`)
+    check(step && !step.live && step.waitRail && !step.moving && waiting.max === 0, `agent motion: while Hermux waits for an approval its running step stands still in amber on the rail and nothing repeats (step ${JSON.stringify(step)}, ${waiting.max}: ${waiting.at.join(', ')})`)
     await q.close()
   }
 

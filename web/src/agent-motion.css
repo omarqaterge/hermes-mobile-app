@@ -154,7 +154,40 @@ html:not([data-motion='full']) .think-orb,
 }
 
 /* ── 5. a step starts: its line slides in, its words shimmer (the running step only), its ring turns (Spinner.tsx's
-   shared tick) ── */
+   shared tick), and its vertical process rail draws downward in orange/gold as progress moves step to step ── */
+.rail-row::before {
+  transition: background-color var(--motion-settle) var(--ease-fade);
+}
+.rail-row::after {
+  transition:
+    background-color var(--motion-settle) var(--ease-fade),
+    border-color var(--motion-settle) var(--ease-fade),
+    box-shadow var(--motion-settle) var(--ease-fade),
+    opacity var(--motion-settle) var(--ease-fade);
+}
+.rail-row.rail-active::before {
+  transform-origin: top center;
+  animation: rail-grow var(--motion-settle) var(--spring-gentle) backwards;
+}
+.rail-row.rail-down::before {
+  transform-origin: top center;
+  animation: rail-grow var(--motion-base) var(--spring-gentle) backwards;
+}
+.rail-row.rail-active::after {
+  animation: rail-node-in var(--motion-bounce) var(--spring-bounce) backwards;
+}
+@keyframes rail-grow {
+  from {
+    scale: 1 calc(1 - var(--motion-move));
+    opacity: 0;
+  }
+}
+@keyframes rail-node-in {
+  from {
+    scale: calc(1 - var(--motion-move) * 0.6);
+    opacity: 0;
+  }
+}
 .tool.tool-running,
 .tool.tool-generating {
   animation: agent-step-in var(--motion-base) var(--spring-settle) backwards;

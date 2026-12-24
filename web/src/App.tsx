@@ -63,7 +63,7 @@ import { refreshPanelValues } from './panelvalues'
 import { onAppResume } from './chatsnapshot'
 import { sideHidden } from './sidepanel'
 import { Spinner } from './components/Spinner'
-import { liveStep, turnTick } from './agentmotion'
+import { liveStep, turnTick, workRail } from './agentmotion'
 import { BgApp } from './components/BgApp'
 import { LocalAlertBanner } from './components/LocalAlertBanner'
 import { refreshBg } from './bgapp'
@@ -603,6 +603,11 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   // reply's orb or caret, a running tool card (or the folded run that holds it), a running group's line or lanes;
   // nothing while Hermux waits. Two repeating animations at most.
   const liveAt = useMemo(() => (waiting ? -1 : liveStep(items ?? [], i => runningGroupOf.get(i) ?? -1)), [items, runningGroupOf, waiting])
+  // Vertical process rail linking contiguous thinking & tool steps and stopping cleanly before the reply.
+  const railMap = useMemo(
+    () => workRail(items ?? [], { turns: turnFolds, folds, subs: subFolds, waiting, breakAt: dividerIdx >= 0 ? dividerIdx : undefined }),
+    [items, turnFolds, folds, subFolds, waiting, dividerIdx]
+  )
   const [openSubs, setOpenSubs] = useState<ReadonlySet<string>>(() => new Set())
   const toggleSubs = useCallback((id: string) => {
     if (lockView()) return askUnlock('Unlock the phone to see this')
@@ -1158,34 +1163,85 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     )
   if (!items || items.length === 0) return <Empty onPick={onPick} />
   /** One item as it draws outside a closed turn fold (inside an open one too: exactly what it showed before). */
-  const drawItem = (it: ChatItem, g: number, mark: ReactNode, opened: boolean): ReactNode => {
+  const drawItem = (it: ChatItem, g: number, mark: ReactNode, opened: boolean, insideTurn = false): ReactNode => {
     const reveal = opened ? ' turn-reveal' : ''
+    const r = railMap.get(g)
+    const join = !insideTurn && Boolean(r?.joinTop)
+    const pad = !insideTurn && Boolean(r?.padBottom)
+    const wrapRail = `${join ? ' rail-join' : ''}${pad ? ' rail-pad' : ''}`
     const sub = subFolds.get(g)
     if (sub) {
       if (!('head' in sub)) return <div key={it.id} className="folded" />
       const open = openSubs.has(it.id)
       return (
-        <div key={it.id} className={`tool-run-wrap${reveal}`}>
+        <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`}>
           {mark}
-          <SubGroupHead id={it.id} {...groupProps(sub.head)} shimmer={g === liveAt && !open} open={open} onToggle={toggleSubs} />
+          <SubGroupHead
+            id={it.id}
+            {...groupProps(sub.head)}
+            shimmer={g === liveAt && !open}
+            open={open}
+            onToggle={toggleSubs}
+            rail={r?.item}
+            railActive={Boolean(r?.active)}
+            railDown={Boolean(r?.activeDown)}
+            railWait={Boolean(r?.wait)}
+          />
           {open && <SubGroupRows chat={subChat} keys={sub.head.keys} items={sub.head.members.map(m => items[m] as SubItem)} still={g !== liveAt} />}
         </div>
       )
     }
     const f = folds.get(g)
     const card = changes.get(g)
-    const view = <ItemView key={it.id} item={it} actions={!previewing && hasActions(items, g)} busy={running || previewing} quiet={turnFolds.quiet.has(g)} live={g === liveAt} />
+    const directItem = !f && !card && !opened && !mark
+    const view = (
+      <ItemView
+        key={it.id}
+        item={it}
+        actions={!previewing && hasActions(items, g)}
+        busy={running || previewing}
+        quiet={turnFolds.quiet.has(g)}
+        live={g === liveAt}
+        rail={r?.item}
+        railActive={Boolean(r?.active)}
+        railDown={Boolean(r?.activeDown)}
+        railWait={Boolean(r?.wait)}
+        joinTop={directItem && join}
+        padBottom={directItem && pad}
+      />
+    )
     if (!f) {
-      if (card) return <div key={it.id} className={`turn-end${reveal}`}>{mark}{view}<TurnChangesCard changes={card} /></div>
-      if (opened) return <div key={it.id} className="turn-reveal">{view}</div>
-      return mark ? <div key={it.id} className="visit-wrap">{mark}{view}</div> : view
+      if (card) return <div key={it.id} className={`turn-end${reveal}${wrapRail}`}>{mark}{view}<TurnChangesCard changes={card} /></div>
+      if (opened) return <div key={it.id} className={`turn-reveal${wrapRail}`}>{view}</div>
+      return mark ? <div key={it.id} className={`visit-wrap${wrapRail}`}>{mark}{view}</div> : view
     }
     if (!('head' in f)) return <div key={it.id} className={card ? 'turn-end' : 'folded'}>{mark}{card && <TurnChangesCard changes={card} />}</div>
     return (
-      <div key={it.id} className={`tool-run-wrap${reveal}`}>
+      <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`}>
         {mark}
-        <ToolRunHead id={it.id} run={f.head} open={f.open} onToggle={toggleRun} live={f.head.running && liveAt >= f.head.start && liveAt < f.head.end && Boolean(folds.get(liveAt)?.hidden)} />
-        {!f.hidden && <ItemView item={it} actions={false} busy={running || previewing} live={g === liveAt} />}
+        <ToolRunHead
+          id={it.id}
+          run={f.head}
+          open={f.open}
+          onToggle={toggleRun}
+          live={f.head.running && liveAt >= f.head.start && liveAt < f.head.end && Boolean(folds.get(liveAt)?.hidden)}
+          rail={f.open ? r?.runHead : r?.item}
+          railActive={Boolean(f.open ? r?.runActive : r?.active)}
+          railDown={Boolean(f.open ? r?.runActiveDown : r?.activeDown)}
+          railWait={Boolean(r?.wait)}
+        />
+        {!f.hidden && (
+          <ItemView
+            item={it}
+            actions={false}
+            busy={running || previewing}
+            live={g === liveAt}
+            rail={r?.item}
+            railActive={Boolean(r?.active)}
+            railDown={Boolean(r?.activeDown)}
+            railWait={Boolean(r?.wait)}
+          />
+        )}
         {card && <TurnChangesCard changes={card} />}
       </div>
     )
@@ -1245,15 +1301,26 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
         const mark = g === dividerIdx ? <div className="visit-divider" role="separator">New Messages</div> : null
         const card = changes.get(g)
         const turn = turnFolds.heads.get(g)
-        if (turn)
+        if (turn) {
+          const r = railMap.get(g)
+          const wrapRail = `${r?.joinTop ? ' rail-join' : ''}${r?.padBottom ? ' rail-pad' : ''}`
           return (
-            <div key={it.id} className="turn-work-wrap">
+            <div key={it.id} className={`turn-work-wrap${wrapRail}`}>
               {mark}
-              <TurnWorkHead work={turn.work} open={turn.open} onToggle={toggleTurn} arrive={turn.work.key === arrived.current} />
-              {turn.open && drawItem(it, g, null, revealed.current.has(turn.work.key))}
+              <TurnWorkHead
+                work={turn.work}
+                open={turn.open}
+                onToggle={toggleTurn}
+                arrive={turn.work.key === arrived.current}
+                rail={turn.open ? r?.turnHead : r?.item}
+                railDown={Boolean(turn.open ? r?.turnActiveDown : r?.activeDown)}
+                railWait={Boolean(r?.wait)}
+              />
+              {turn.open && drawItem(it, g, null, revealed.current.has(turn.work.key), true)}
               {!turn.open && card && <TurnChangesCard changes={card} />}
             </div>
           )
+        }
         const w = turnFolds.byIndex.get(g)
         const opened = Boolean(w && g !== w.final && revealed.current.has(w.key) && turnFolds.heads.get(w.head)?.open)
         if (turnFolds.hidden.has(g)) return <div key={it.id} className={card || mark ? 'turn-end' : 'folded'}>{mark}{card && <TurnChangesCard changes={card} />}</div>

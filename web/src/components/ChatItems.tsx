@@ -20,7 +20,7 @@ import { Linked } from './Linked'
 import { VideoEmbeds } from './VideoEmbed'
 import { Icon, type IconName } from './icons'
 import { lessMotion, pauseWhenHidden } from '../motion'
-import { justSent, toolLive } from '../agentmotion'
+import { justSent, toolLive, type RailPos } from '../agentmotion'
 import { DrawnMark, ThinkOrb, useStepEnd } from './AgentMotion'
 
 // Stored outputs fetched for cards restored from history (resumed transcripts omit them).
@@ -58,8 +58,31 @@ function argsPreview(args?: Record<string, unknown> | null): string {
   return typeof first === 'string' ? first : ''
 }
 
+function railCls(rail?: RailPos, active?: boolean, down?: boolean, wait?: boolean, joinTop?: boolean, padBottom?: boolean): string {
+  if (!rail) return ''
+  return ` rail-row${active ? ' rail-active' : ''}${down ? ' rail-down' : ''}${wait ? ' rail-wait' : ''}${joinTop ? ' rail-join' : ''}${padBottom ? ' rail-pad' : ''}`
+}
+
 /** `live`: this is the one running step whose words shimmer (agentmotion.ts liveStep). */
-export const ToolCard = memo(function ToolCard({ item, live = false }: { item: Extract<ChatItem, { kind: 'tool' }>; live?: boolean }) {
+export const ToolCard = memo(function ToolCard({
+  item,
+  live = false,
+  rail,
+  railActive = false,
+  railDown = false,
+  railWait = false,
+  joinTop = false,
+  padBottom = false
+}: {
+  item: Extract<ChatItem, { kind: 'tool' }>
+  live?: boolean
+  rail?: RailPos
+  railActive?: boolean
+  railDown?: boolean
+  railWait?: boolean
+  joinTop?: boolean
+  padBottom?: boolean
+}) {
   const [open, setOpen] = useState(false)
   // A step seen running that ends draws its tick or its cross once (agent-motion.css); one read from history does not.
   const ended = useStepEnd(toolLive(item.status), item.status === 'error')
@@ -98,7 +121,11 @@ export const ToolCard = memo(function ToolCard({ item, live = false }: { item: E
   const args = steps ? null : item.args && hasDiff ? Object.fromEntries(Object.entries(item.args).filter(([k]) => !DIFF_DUP_ARGS.has(k))) : item.args
   const icon = TOOL_ICONS[item.name] || 'tool'
   return (
-    <div ref={root} className={`tool tool-${item.status}${item.risk ? ' tool-risk' : ''}${live ? ' step-live' : ''}${ended === 'failed' ? ' step-failed' : ''}`}>
+    <div
+      ref={root}
+      className={`tool tool-${item.status}${item.risk ? ' tool-risk' : ''}${live ? ' step-live' : ''}${ended === 'failed' ? ' step-failed' : ''}${railCls(rail, railActive, railDown, railWait, joinTop, padBottom)}`}
+      data-rail={rail}
+    >
       <button className="tool-head" onClick={() => setOpen(o => !o)} aria-expanded={open}>
         <span className="tool-icon"><Icon n={icon} /></span>
         <span className="tool-name" title={item.name}>{title}</span>
@@ -185,11 +212,37 @@ export const ToolCard = memo(function ToolCard({ item, live = false }: { item: E
 })
 
 /** The line a folded run of tool calls shows: icons of the tools used, "Ran 2 commands and read 3 files · 42s", a chevron. */
-export const ToolRunHead = memo(function ToolRunHead({ id, run, open, onToggle, live = false }: { id: string; run: ToolRun; open: boolean; onToggle: (id: string) => void; live?: boolean }) {
+export const ToolRunHead = memo(function ToolRunHead({
+  id,
+  run,
+  open,
+  onToggle,
+  live = false,
+  rail,
+  railActive = false,
+  railDown = false,
+  railWait = false
+}: {
+  id: string
+  run: ToolRun
+  open: boolean
+  onToggle: (id: string) => void
+  live?: boolean
+  rail?: RailPos
+  railActive?: boolean
+  railDown?: boolean
+  railWait?: boolean
+}) {
   const ref = useRef<HTMLButtonElement>(null)
   useEffect(() => (live && ref.current ? pauseWhenHidden(ref.current) : undefined), [live])
   return (
-    <button ref={ref} className={`tool-run${run.running ? ' running' : ''}${live ? ' step-live' : ''}`} aria-expanded={open} onClick={() => { haptic(); onToggle(id) }}>
+    <button
+      ref={ref}
+      className={`tool-run${run.running ? ' running' : ''}${live ? ' step-live' : ''}${railCls(rail, railActive, railDown, railWait)}`}
+      data-rail={rail}
+      aria-expanded={open}
+      onClick={() => { haptic(); onToggle(id) }}
+    >
       <span className="tool-run-icons" aria-hidden="true">
         {run.names.slice(0, 4).map(n => (
           <span key={n} className="tool-icon"><Icon n={TOOL_ICONS[n] || 'tool'} /></span>
@@ -208,9 +261,30 @@ export const ToolRunHead = memo(function ToolRunHead({ id, run, open, onToggle, 
 
 /** The line a finished turn's work folds into (turnfold.ts): the tools' icons, "Worked 1m 20s · 14 steps", " · 1 failed"
  *  in the error colour, a chevron. A tap opens the turn to exactly what it showed before; another closes it. */
-export const TurnWorkHead = memo(function TurnWorkHead({ work, open, onToggle, arrive = false }: { work: TurnWork; open: boolean; onToggle: (w: TurnWork, wasOpen: boolean) => void; arrive?: boolean }) {
+export const TurnWorkHead = memo(function TurnWorkHead({
+  work,
+  open,
+  onToggle,
+  arrive = false,
+  rail,
+  railDown = false,
+  railWait = false
+}: {
+  work: TurnWork
+  open: boolean
+  onToggle: (w: TurnWork, wasOpen: boolean) => void
+  arrive?: boolean
+  rail?: RailPos
+  railDown?: boolean
+  railWait?: boolean
+}) {
   return (
-    <button className={`turn-work${arrive ? ' arrive' : ''}`} aria-expanded={open} onClick={() => { haptic(); onToggle(work, open) }}>
+    <button
+      className={`turn-work${arrive ? ' arrive' : ''}${railCls(rail, false, railDown, railWait)}`}
+      data-rail={rail}
+      aria-expanded={open}
+      onClick={() => { haptic(); onToggle(work, open) }}
+    >
       <span className="tool-run-icons" aria-hidden="true">
         {work.names.slice(0, 4).map(n => (
           <span key={n} className="tool-icon"><Icon n={TOOL_ICONS[n] || 'tool'} /></span>
@@ -225,17 +299,41 @@ export const TurnWorkHead = memo(function TurnWorkHead({ work, open, onToggle, a
   )
 }, (a, b) =>
   // The turns are worked out again on every streamed batch: a line whose words did not change is not drawn again.
-  a.open === b.open && a.arrive === b.arrive && a.onToggle === b.onToggle && a.work.key === b.work.key && a.work.head === b.work.head && a.work.firstFailed === b.work.firstFailed &&
+  a.open === b.open && a.arrive === b.arrive && a.onToggle === b.onToggle && a.rail === b.rail && a.railDown === b.railDown && a.railWait === b.railWait &&
+  a.work.key === b.work.key && a.work.head === b.work.head && a.work.firstFailed === b.work.firstFailed &&
   workLabel(a.work) === workLabel(b.work) && a.work.failed === b.work.failed && a.work.names.join() === b.work.names.join())
 
 /** A reply's thought. Live: "Thinking…" and a peek at its latest line. Finished and closed: "Thought for 12s" (when the
  *  page watched it stream, else "Thoughts") with its first line after it on the same row while there is room. */
-function Reasoning({ text, live, secs, still = false }: { text: string; live: boolean; secs?: number; still?: boolean }) {
+function Reasoning({
+  text,
+  live,
+  secs,
+  still = false,
+  rail,
+  railActive = false,
+  railDown = false,
+  railWait = false,
+  withReply = false
+}: {
+  text: string
+  live: boolean
+  secs?: number
+  still?: boolean
+  rail?: RailPos
+  railActive?: boolean
+  railDown?: boolean
+  railWait?: boolean
+  withReply?: boolean
+}) {
   const [open, setOpen] = useState(false)
   const settled = useStepEnd(live, false) // the thought ended on screen: the orb gives way to the brain mark softly
   if (!text.trim()) return null
   return (
-    <div className={`reasoning${open ? ' open' : ''}`}>
+    <div
+      className={`reasoning${open ? ' open' : ''}${withReply ? ' reasoning-above-reply' : ''}${railCls(rail, railActive, railDown, railWait)}`}
+      data-rail={rail}
+    >
       <button className="reasoning-head" onClick={() => setOpen(o => !o)}>
         <span className={`reasoning-dot${settled ? ' settled' : ''}`}>{live ? <ThinkOrb still={still} /> : <Icon n="brain" size={16} />}</span>
         <span className="reasoning-title">{live ? 'Thinking…' : secs !== undefined ? `Thought for ${wholeTime(secs)}` : 'Thoughts'}</span>
@@ -495,14 +593,38 @@ function SpeakBtn({ id, text }: { id: string; text: string }) {
 }
 
 /** `quiet`: the reply's thought is folded into its turn's line (turnfold.ts), so it is not drawn. */
-export const ItemView = memo(function ItemView({ item, actions = false, busy = false, quiet = false, live = false }: { item: ChatItem; actions?: boolean; busy?: boolean; quiet?: boolean; live?: boolean }) {
+export const ItemView = memo(function ItemView({
+  item,
+  actions = false,
+  busy = false,
+  quiet = false,
+  live = false,
+  rail,
+  railActive = false,
+  railDown = false,
+  railWait = false,
+  joinTop = false,
+  padBottom = false
+}: {
+  item: ChatItem
+  actions?: boolean
+  busy?: boolean
+  quiet?: boolean
+  live?: boolean
+  rail?: RailPos
+  railActive?: boolean
+  railDown?: boolean
+  railWait?: boolean
+  joinTop?: boolean
+  padBottom?: boolean
+}) {
   switch (item.kind) {
     case 'user':
       return <UserMsg item={item} actions={actions} busy={busy} />
     case 'assistant':
-      return <AssistantMsg item={item} actions={actions} busy={busy} quiet={quiet} live={live} />
+      return <AssistantMsg item={item} actions={actions} busy={busy} quiet={quiet} live={live} rail={rail} railActive={railActive} railDown={railDown} railWait={railWait} joinTop={joinTop} padBottom={padBottom} />
     case 'tool':
-      return <ToolCard item={item} live={live} />
+      return <ToolCard item={item} live={live} rail={rail} railActive={railActive} railDown={railDown} railWait={railWait} joinTop={joinTop} padBottom={padBottom} />
     case 'subagent':
       return null // drawn by its group (App.tsx, SubAgents.tsx)
     case 'notice':
@@ -516,7 +638,31 @@ export const ItemView = memo(function ItemView({ item, actions = false, busy = f
 
 /** `live`: this reply is the one thing that moves besides the text box's light (its orb or its caret); otherwise both
  *  stand still (agentmotion.ts liveStep). */
-function AssistantMsg({ item, actions, busy, quiet, live }: { item: Extract<ChatItem, { kind: 'assistant' }>; actions: boolean; busy: boolean; quiet: boolean; live: boolean }) {
+function AssistantMsg({
+  item,
+  actions,
+  busy,
+  quiet,
+  live,
+  rail,
+  railActive,
+  railDown,
+  railWait,
+  joinTop,
+  padBottom
+}: {
+  item: Extract<ChatItem, { kind: 'assistant' }>
+  actions: boolean
+  busy: boolean
+  quiet: boolean
+  live: boolean
+  rail?: RailPos
+  railActive: boolean
+  railDown: boolean
+  railWait: boolean
+  joinTop: boolean
+  padBottom: boolean
+}) {
   const time = useTimeTap(item.streaming ? undefined : item.at)
   const tainted = useTainted() // the chat has read phone data: remote media waits for a tap, addresses are checked first
   const locked = useLocked() // over the lock screen there is no Retry (it starts a turn)
@@ -524,8 +670,20 @@ function AssistantMsg({ item, actions, busy, quiet, live }: { item: Extract<Chat
   // (agent-motion.css). One read from history does not.
   const settled = useStepEnd(item.streaming, false)
   return (
-        <div className={`msg assistant${item.streaming ? ' streaming' : settled ? ' settled' : ''}`} onClick={time.toggle}>
-          {!quiet && <Reasoning text={item.reasoning} live={item.streaming && !item.text} still={!live} secs={thoughtSecs(item.id)} />}
+        <div className={`msg assistant${item.streaming ? ' streaming' : settled ? ' settled' : ''}${joinTop ? ' rail-join' : ''}${padBottom ? ' rail-pad' : ''}`} onClick={time.toggle}>
+          {!quiet && (
+            <Reasoning
+              text={item.reasoning}
+              live={item.streaming && !item.text}
+              still={!live}
+              secs={thoughtSecs(item.id)}
+              rail={rail}
+              railActive={railActive}
+              railDown={railDown}
+              railWait={railWait}
+              withReply={Boolean(item.text)}
+            />
+          )}
           {item.text && <Markdown text={item.text} streaming={item.streaming} interactive guard={tainted} />}
           {item.streaming && item.text && <span className={`caret${live ? '' : ' still'}`} />}
           {item.warning && <div className="warn-line"><Icon n="warning" /> {item.warning}</div>}
