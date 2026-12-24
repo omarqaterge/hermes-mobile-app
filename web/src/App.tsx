@@ -71,7 +71,7 @@ import { refreshBg } from './bgapp'
 import { bootMark } from './boot'
 import { UninstallResume } from './components/Uninstall'
 import { toggleSide, useSidePanel } from './sidepanel'
-import { Icon } from './components/icons'
+import { Icon, type IconName } from './components/icons'
 import { barInsets, onBarInsets, watchBars } from './barinsets'
 import { lessMotion, motionLevel, setAppAway } from './motion'
 import { cancelSettingsMirror, syncSettingsOnConnect } from './settings-sync'
@@ -370,26 +370,28 @@ function StatusBar() {
   )
 }
 
-const SUGGESTION_KEYS = [
-  'empty.suggestion.calendar',
-  'empty.suggestion.email',
-  'empty.suggestion.quiz',
-  'empty.suggestion.downloads'
+const STARTERS = [
+  ['empty.suggestion.calendar', 'calendar'],
+  ['empty.suggestion.email', 'mail'],
+  ['empty.suggestion.quiz', 'brain'],
+  ['empty.suggestion.downloads', 'folder']
 ] as const
 
+type Suggestion = { text: string; label: string; icon: IconName }
+
 /** Up to four: what you asked lately, then a couple of your skills, then the defaults. */
-function suggestions(skills: CommandEntry[] | null, defaults: string[]): { text: string; label: string }[] {
-  const out: { text: string; label: string }[] = []
+function suggestions(skills: CommandEntry[] | null, defaults: Pick<Suggestion, 'text' | 'icon'>[]): Suggestion[] {
+  const out: Suggestion[] = []
   const seen = new Set<string>()
-  const add = (text: string, label = text) => {
+  const add = (icon: IconName, text: string, label = text) => {
     if (out.length < 4 && !seen.has(text.toLowerCase())) {
       seen.add(text.toLowerCase())
-      out.push({ text, label })
+      out.push({ text, label, icon })
     }
   }
-  for (const p of recentPrompts().slice(0, 3)) add(p, p.length > 70 ? p.slice(0, 68) + '…' : p)
-  for (const c of (skills ?? []).filter(c => c.kind === 'skill').slice(0, 2)) add(`/${bare(c.name)} `, `/${bare(c.name)} · ${c.desc || 'skill'}`.slice(0, 70))
-  for (const s of defaults) add(s)
+  for (const p of recentPrompts().slice(0, 3)) add('clock', p, p.length > 70 ? p.slice(0, 68) + '…' : p)
+  for (const c of (skills ?? []).filter(c => c.kind === 'skill').slice(0, 2)) add('terminal', `/${bare(c.name)} `, `/${bare(c.name)} · ${c.desc || 'skill'}`.slice(0, 70))
+  for (const s of defaults) add(s.icon, s.text)
   return out
 }
 
@@ -397,13 +399,15 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
   const { locale, t } = useLang()
   const profile = useStore(s => s.profile)
   const catalog = useCommandCatalog()
-  const picks = useMemo(() => suggestions(catalog, SUGGESTION_KEYS.map(k => t(k))), [catalog, profile, locale, t])
+  const picks = useMemo(() => suggestions(catalog, STARTERS.map(([key, icon]) => ({ text: t(key), icon }))), [catalog, profile, locale, t])
   // The bot can't think yet: a notice under the mark (which keeps its place: `.has-notice` adds the notice's height above
   // as well, so the centred column doesn't move), with the way to Add a provider. Asked once per bot (model-ready.ts).
   const noModel = useModelReady() === false
   return (
     <div className={noModel ? 'empty has-notice' : 'empty'}>
-      <svg className="logo" viewBox="0 0 100 100" role="img" aria-label="Hermux" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
+      <div className="empty-mark">
+        <svg className="logo" viewBox="0 0 100 100" role="img" aria-label="Hermux" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
+      </div>
       <div className="empty-title">Hermux</div>
       <div className="dim">{profile === 'default' ? t('empty.tagline') : t('empty.profile', { profile })}</div>
       {noModel && (
@@ -417,7 +421,9 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
       <div className="suggestions">
         {picks.map(s => (
           <button key={s.text} className="suggestion" dir="auto" onClick={() => onPick(s.text)}>
-            {s.label}
+            <Icon n={s.icon} size={19} strokeWidth={1.8} />
+            <span>{s.label}</span>
+            <Icon n="arrowDown" size={16} className="suggestion-insert" />
           </button>
         ))}
       </div>
