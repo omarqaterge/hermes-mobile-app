@@ -154,7 +154,8 @@ html[data-glass='off'] .drawer::before {
   touch-action: pan-y;
   padding: 0 8px 12px;
 }
-.drawer .dim {
+.drawer .dim,
+.drawer .group-title:not(.needs-title) {
   color: var(--p-dim);
 }
 

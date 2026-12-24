@@ -262,14 +262,11 @@
 }
 
 /* ── Light theme contrast on the pages ── */
-:root[data-theme='light'] :is(.screen, .sheet) .btn.primary,
-:root[data-theme='light'] :is(.screen, .sheet) .pill.on,
-:root[data-theme='light'] .screen .seg button.on {
+:root[data-theme='light'] :is(.screen, .sheet) .btn.primary {
   background: var(--accent-2);
   border-color: var(--accent-2);
   color: var(--accent-ink);
 }
-:root[data-theme='light'] .screen .card-actions button:not(.danger),
 :root[data-theme='light'] .screen .mini {
   color: var(--glass-accent);
 }
@@ -284,15 +281,14 @@
 :root[data-theme='light'] .screen .set-count {
   color: var(--glass-dim);
 }
-:root[data-theme='light'] .screen :is(.group-title, .gallery-cat, .conn-setup) {
+:root[data-theme='light'] .screen .conn-setup {
   color: var(--glass-accent);
 }
 :root[data-theme='light'] .screen .conn-connected {
   color: color-mix(in srgb, var(--ok) 70%, var(--text));
 }
 /* Small words on these pages: never under 12 px. */
-.screen .conn-state,
-.screen .group-title {
+.screen .conn-state {
   font-size: 0.75rem;
 }
 
@@ -382,8 +378,8 @@
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
-  color: var(--accent);
+  background: var(--surface-2);
+  color: var(--dim);
 }
 .search-dir-badge {
   display: inline-block;
