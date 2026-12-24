@@ -1,16 +1,34 @@
 // Chat scrubber (components/Scrubber.tsx): one tick per message the user sent, positioned by message order.
 import type { ChatItem } from './store'
 
+/** Lightweight index entry for a user message from the plugin's `GET /user-marks` endpoint (covers unloaded pages). */
+export interface ScrubMark {
+  /** Durable SQLite message row id in Hermes's state.db. */
+  rowId: number
+  /** Whitespace-collapsed preview of the message (max 180 chars), or the first attachment's name. */
+  text: string
+  /** 1-based distance from the end of the session's stored rows (reverse offset hint for loading). */
+  fromEnd: number
+}
+
 export interface Mark {
-  /** Index in the chat's items. */
-  idx: number
-  /** First line of the message (max 80 chars), or the first attachment's name. */
+  /** Index in the currently loaded chat's `items`, or `null` when the message is in an unloaded earlier page. */
+  idx: number | null
+  /** Durable SQLite row id when known (used to match unloaded marks once their page loads). */
+  rowId?: number
+  /** Reverse row distance hint from the end of the session when unloaded. */
+  fromEnd?: number
+  /** Whitespace-collapsed preview of the message (max 180 chars), or the first attachment's name. */
   text: string
 }
 
 /** The rail shows from this many user messages. */
 export const SCRUB_MIN = 6
-const MAX_TEXT = 80
+/** Maximum visual dashes drawn along the rail so very long chats stay airy while still scrubbing every message. */
+export const SCRUB_MAX_TICKS = 30
+/** How long the scroll bar stays visible after scrolling stops before fading away (ms). */
+export const SCROLL_FADE_MS = 900
+const MAX_TEXT = 180
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() || p
 
@@ -19,7 +37,7 @@ export function userMarks(items: ChatItem[]): Mark[] {
   const out: Mark[] = []
   items.forEach((it, idx) => {
     if (it.kind !== 'user') return
-    let text = (it.text || '').split('\n').map(l => l.trim()).find(Boolean) || ''
+    let text = (it.text || '').replace(/\s+/g, ' ').trim()
     if (!text) {
       const file = it.files?.[0]
       const img = it.imagePaths?.[0]
@@ -28,8 +46,56 @@ export function userMarks(items: ChatItem[]): Mark[] {
       else if (it.images?.length || it.imageUrls?.length) text = 'Photo'
     }
     if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT - 1).trimEnd() + '…'
-    out.push({ idx, text })
+    out.push(it.rowId != null ? { idx, rowId: it.rowId, text } : { idx, text })
   })
+  return out
+}
+
+/** Combine the full-chat user-message index from Hermes with the currently loaded tail `items`.
+ *  Marks before the loaded tail stay unloaded (`idx: null`, carrying `rowId` and `fromEnd` so lifting the finger
+ *  loads that part of the chat), while loaded items stay authoritative for the tail (live sends, edits, retries). */
+export function mergeScrubMarks(remote: ScrubMark[] | undefined, items: ChatItem[], historyHasMore: boolean): Mark[] {
+  const loaded = userMarks(items)
+  if (!historyHasMore || !remote || !remote.length) return loaded
+  const loadedRowIds = new Set<number>()
+  for (const m of loaded) if (m.rowId != null) loadedRowIds.add(m.rowId)
+  let cut = loadedRowIds.size > 0 ? remote.findIndex(r => loadedRowIds.has(r.rowId)) : -1
+  if (cut < 0) {
+    let minRowId = Infinity
+    for (const it of items) {
+      if ('rowId' in it && typeof it.rowId === 'number' && it.rowId < minRowId) minRowId = it.rowId
+    }
+    if (Number.isFinite(minRowId)) {
+      cut = remote.findIndex(r => r.rowId >= minRowId)
+      if (cut < 0) cut = remote.length
+    } else {
+      cut = remote.length
+    }
+  }
+  if (cut <= 0) return loaded
+  const prefix: Mark[] = remote.slice(0, cut).map(r => ({
+    idx: null,
+    rowId: r.rowId,
+    fromEnd: r.fromEnd,
+    text: r.text
+  }))
+  return [...prefix, ...loaded]
+}
+
+/** Validate and parse a `GET /api/plugins/hermes-mobile/user-marks` JSON response. */
+export function parseUserMarksResponse(res: unknown): ScrubMark[] | null {
+  if (!res || typeof res !== 'object') return null
+  const raw = (res as { marks?: unknown }).marks
+  if (!Array.isArray(raw)) return null
+  const out: ScrubMark[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const r = entry as { row_id?: unknown; text?: unknown; from_end?: unknown }
+    if (typeof r.row_id !== 'number' || !Number.isFinite(r.row_id)) continue
+    const text = typeof r.text === 'string' ? r.text : ''
+    const fromEnd = typeof r.from_end === 'number' && Number.isFinite(r.from_end) && r.from_end > 0 ? Math.floor(r.from_end) : 0
+    out.push({ rowId: r.row_id, text, fromEnd })
+  }
   return out
 }
 

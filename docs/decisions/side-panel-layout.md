@@ -13,8 +13,9 @@ should not feel like leaving the chat.
 - **A sheet over the chat.** On a phone the panel is a floating sheet of the glass material
   ([glass-and-motion.md](glass-and-motion.md)): 8 px in from the left edge, 8 px below the top safe area and 8 px above the
   bottom safe area, `min(80vw, 330px)` wide (so a strip of the chat shows on the right on every phone, 256 px on a
-  320 px one), corners 24 px. It never fills the screen. The chat stays where it is, dims (the scrim) and, with Full
-  animations, steps back a little behind it; it is not blurred as a whole and not hidden. It opens and closes as
+  320 px one), corners 24 px. It never fills the screen. The chat stays where it is at full size and dims (the scrim)
+  while the panel slides over it (updated 2026-12-22: removed the background scale/step-back effect on the side panel);
+  it is not blurred as a whole and not hidden. It opens and closes as
   before: the menu button, a swipe right on the chat (the sheet follows the finger and settles with the shared
   spring), a tap or a swipe left beside it or on it, Android Back; opening a chat from it closes it.
 - **No glass on glass.** The sheet is the one glass surface; the search field and the bottom bar inside it are faint

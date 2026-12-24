@@ -30,6 +30,7 @@ vi.mock('./lockview', async () => {
 })
 
 import { ApiError } from './api'
+import { backTop } from './backstack'
 import {
   canvasState,
   closeCanvas,
@@ -39,10 +40,12 @@ import {
   openCanvas,
   refreshDocs,
   selectDoc,
+  setCanvasSize,
   startCanvasSync,
   unsavedFor,
   type Doc
 } from './canvas'
+import { DOCK } from './splitview'
 import { CanvasPanel, exportCopy, exportFileName } from './components/Canvas'
 import { DocView } from './components/DocView'
 import { Markdown } from './components/Markdown'
@@ -749,5 +752,230 @@ describe('DocView code/json Canvas button suppression', () => {
     const link = host.querySelector('td a.auto-link') as HTMLAnchorElement | null
     expect(link?.getAttribute('href')).toBe('https://example.com/csv-cell')
     expect(link?.textContent).toBe('https://example.com/csv-cell')
+  })
+})
+
+describe('CanvasPanel slide-out close', () => {
+  let host: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    mocks.api.mockReset()
+    const doc = mkDoc({ id: 'slide-1', title: 'Slide note', rev: 1, content: 'hello' })
+    mocks.api.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path.includes('/canvas?')) return { docs: [doc] }
+      if (method === 'GET' && path.includes('id=slide-1')) return doc
+      return {}
+    })
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    document.documentElement.dataset.motion = 'full'
+    setState({ conn: 'open', profile: 'default', active: chat('s-slide'), opening: null, toasts: [] })
+  })
+
+  afterEach(async () => {
+    await act(async () => {
+      closeCanvas()
+      setCanvasSize('side')
+      root.unmount()
+    })
+    host.remove()
+    delete document.documentElement.dataset.motion
+    delete document.documentElement.dataset.canvas
+    setState({ active: null, opening: null, toasts: [] })
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  async function mountOpen() {
+    await act(async () => {
+      root.render(<CanvasPanel />)
+    })
+    await act(async () => {
+      openCanvas('slide-1', 'side')
+      await refreshDocs()
+      await loadDoc('slide-1', true)
+    })
+    return host.querySelector('.canvas-panel') as HTMLDivElement
+  }
+
+  it('slides right on X click and closes on transitionend (or fallback timer), ignoring double-clicks', async () => {
+    const panel = await mountOpen()
+    const xBtn = host.querySelector('.canvas-x') as HTMLButtonElement
+    expect(panel).toBeTruthy()
+
+    await act(async () => {
+      xBtn.click()
+      xBtn.click()
+    })
+    expect(canvasState().open).toBe(true)
+    expect(panel.style.transform).toBe('translateX(100%)')
+    expect(panel.style.pointerEvents).toBe('none')
+    expect(panel.style.animation).toBe('none')
+    expect(panel.getAttribute('aria-hidden')).toBe('true')
+
+    // Unrelated transitionend (different property) does not close prematurely.
+    await act(async () => {
+      const other = new Event('transitionend', { bubbles: true })
+      Object.defineProperty(other, 'propertyName', { value: 'opacity' })
+      panel.dispatchEvent(other)
+    })
+    expect(canvasState().open).toBe(true)
+
+    // Transform transitionend completes the close.
+    await act(async () => {
+      const done = new Event('transitionend', { bubbles: true })
+      Object.defineProperty(done, 'propertyName', { value: 'transform' })
+      panel.dispatchEvent(done)
+    })
+    expect(canvasState().open).toBe(false)
+    expect(host.querySelector('.canvas-panel')).toBeNull()
+  })
+
+  it('falls back to timer close if transitionend does not fire', async () => {
+    await mountOpen()
+    const xBtn = host.querySelector('.canvas-x') as HTMLButtonElement
+    await act(async () => {
+      xBtn.click()
+    })
+    expect(canvasState().open).toBe(true)
+    await act(async () => {
+      vi.advanceTimersByTime(280)
+    })
+    expect(canvasState().open).toBe(false)
+    expect(host.querySelector('.canvas-panel')).toBeNull()
+  })
+
+  it('reopening while slide-out is pending cancels the close and restores styles', async () => {
+    const panel = await mountOpen()
+    const xBtn = host.querySelector('.canvas-x') as HTMLButtonElement
+    await act(async () => {
+      xBtn.click()
+    })
+    expect(panel.style.transform).toBe('translateX(100%)')
+    expect(panel.style.pointerEvents).toBe('none')
+
+    await act(async () => {
+      openCanvas('slide-1')
+    })
+    expect(canvasState().open).toBe(true)
+    expect(panel.style.transform).toBe('')
+    expect(panel.style.pointerEvents).toBe('')
+    expect(panel.getAttribute('aria-hidden')).toBeNull()
+    expect(document.documentElement.dataset.canvas).toBe('side')
+
+    // Pending timer was cancelled so advancing time keeps the canvas open.
+    await act(async () => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(canvasState().open).toBe(true)
+    expect(host.querySelector('.canvas-panel')).toBeTruthy()
+  })
+
+  it('closes immediately without sliding when Animations is Off', async () => {
+    document.documentElement.dataset.motion = 'off'
+    await mountOpen()
+    const xBtn = host.querySelector('.canvas-x') as HTMLButtonElement
+    await act(async () => {
+      xBtn.click()
+    })
+    expect(canvasState().open).toBe(false)
+    expect(host.querySelector('.canvas-panel')).toBeNull()
+  })
+
+  it('slides out on Back from side size and returns to side from max size', async () => {
+    const panel = await mountOpen()
+    await act(async () => {
+      setCanvasSize('max')
+    })
+    await act(async () => {
+      expect(backTop()).toBe(true)
+    })
+    expect(canvasState().open).toBe(true)
+    expect(canvasState().size).toBe('side')
+
+    await act(async () => {
+      expect(backTop()).toBe(true)
+    })
+    expect(canvasState().open).toBe(true)
+    expect(panel.style.transform).toBe('translateX(100%)')
+
+    await act(async () => {
+      vi.advanceTimersByTime(280)
+    })
+    expect(canvasState().open).toBe(false)
+  })
+
+  it('captures live mid-animation transform before clearing animation: none when X is clicked during canvas-in', async () => {
+    const panel = await mountOpen()
+    const origGetCS = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element, pseudo?: string | null) => {
+      const base = origGetCS(el, pseudo)
+      if (el !== panel) return base
+      return new Proxy(base, {
+        get(target, prop, receiver) {
+          if (prop === 'transform') return panel.style.animation === 'none' ? 'none' : 'matrix(1, 0, 0, 1, 180, 0)'
+          return Reflect.get(target, prop, receiver)
+        }
+      })
+    })
+    let committedAtReflow: { animation: string; transition: string; transform: string } | null = null
+    Object.defineProperty(panel, 'offsetWidth', {
+      configurable: true,
+      get() {
+        committedAtReflow = {
+          animation: panel.style.animation,
+          transition: panel.style.transition,
+          transform: panel.style.transform
+        }
+        return 375
+      }
+    })
+    const xBtn = host.querySelector('.canvas-x') as HTMLButtonElement
+    await act(async () => {
+      xBtn.click()
+    })
+    expect(committedAtReflow).toEqual({
+      animation: 'none',
+      transition: 'none',
+      transform: 'matrix(1, 0, 0, 1, 180, 0)'
+    })
+    expect(panel.style.transition).toBe('')
+    expect(panel.style.transform).toBe('translateX(100%)')
+    await act(async () => {
+      vi.advanceTimersByTime(280)
+    })
+    expect(canvasState().open).toBe(false)
+  })
+
+  it('pins docked width and releases html[data-canvas] immediately on wide screens while sliding out', async () => {
+    const origMatches = Object.getOwnPropertyDescriptor(DOCK, 'matches')
+    Object.defineProperty(DOCK, 'matches', { configurable: true, get: () => true })
+    try {
+      const panel = await mountOpen()
+      panel.getBoundingClientRect = () => ({ left: 680, right: 1100, top: 0, bottom: 800, width: 420, height: 800, x: 680, y: 0, toJSON: () => ({}) })
+      expect(document.documentElement.dataset.canvas).toBe('side')
+
+      const xBtn = host.querySelector('.canvas-x') as HTMLButtonElement
+      await act(async () => {
+        xBtn.click()
+      })
+      expect(canvasState().open).toBe(true)
+      expect(document.documentElement.dataset.canvas).toBe('')
+      expect(panel.style.width).toBe('420px')
+      expect(panel.style.top).toBe('0px')
+      expect(panel.style.boxShadow).toBe('none')
+      expect(panel.style.transform).toBe('translateX(100%)')
+
+      await act(async () => {
+        vi.advanceTimersByTime(280)
+      })
+      expect(canvasState().open).toBe(false)
+    } finally {
+      if (origMatches) Object.defineProperty(DOCK, 'matches', origMatches)
+      else delete (DOCK as { matches?: boolean }).matches
+    }
   })
 })

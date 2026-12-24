@@ -295,3 +295,125 @@
 .screen .group-title {
   font-size: 0.75rem;
 }
+
+/* ── Unified Search screen (components/SearchScreen.tsx) ── */
+.search-field-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.search-field-icon {
+  position: absolute;
+  inset-inline-start: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--glass-dim, var(--dim));
+  pointer-events: none;
+}
+.search-page-input {
+  min-height: 46px;
+  border-radius: 999px;
+  padding-inline-start: 42px;
+  padding-inline-end: 46px;
+}
+.search-field-clear {
+  position: absolute;
+  inset-inline-end: 2px;
+  width: 42px;
+  height: 42px;
+  color: var(--glass-dim, var(--dim));
+}
+.search-scopes {
+  margin: 10px 0 4px;
+}
+.search-section {
+  margin-top: 14px;
+}
+.search-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.search-section-head .group-title {
+  margin: 0;
+}
+.search-see-all {
+  min-height: 36px;
+  padding: 0 8px;
+}
+.search-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.search-chat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.search-chat-row,
+.search-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: inherit;
+  text-align: left;
+}
+.search-chat-row:active,
+.search-file-row:active {
+  background: var(--press);
+}
+[dir='rtl'] .search-chat-row,
+[dir='rtl'] .search-file-row {
+  text-align: right;
+}
+.search-item-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+  color: var(--accent);
+}
+.search-dir-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--dim);
+}
+.search-file-snip {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--glass-dim, var(--dim));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+.search-viewer-path {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.search-viewer-note {
+  padding: 20px 12px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.search-viewer-snip {
+  overflow-wrap: anywhere;
+}

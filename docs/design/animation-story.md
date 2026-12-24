@@ -11,7 +11,7 @@ Every animation in Hermux — across the web interface (`web/src/motion.css`, `w
 Think of Hermux as a **quiet frosted-glass instrument resting over your conversation**:
 
 - **Glass is structure; content is solid.** Floating controls (top and bottom bars, sheets, menus, pickers, dialogs, toasts, the side panel) are translucent frosted glass (`web/src/glass.css`) so the chat reads as one continuous surface underneath. Messages, cards, and full-screen pages stay solid, and glass never stacks on glass ([glass-and-motion.md](../decisions/glass-and-motion.md)).
-- **Springs are physical mass.** Surfaces enter from where they live, settle with real damped-spring weight, step the background stage back (`scale: 0.965`) to establish depth, and yield immediately to a finger drag or flick.
+- **Springs are physical mass.** Surfaces enter from where they live, settle with real damped-spring weight, slide cleanly over the full-size dimmed chat without shrinking the background, and yield immediately to a finger drag or flick.
 - **Light is live agent energy.** Motion and warm gold light exist *only* while the agent is actively working. Colour encodes state everywhere:
   - **Gold (`--accent`)** — working (thinking, running a tool, speaking, driving a background app)
   - **Still amber (`--warn`)** — waiting for you (approval, question, phone-data review)
@@ -64,7 +64,7 @@ Both platforms speak the same physical language rather than ad-hoc durations or 
 
 | Role | Web token (`motion.css`) | Curve / Physics | Native Android (`IslandMotion.java`) |
 |---|---|---|---|
-| **Arrive with weight** (sheets, pages, sent message, stage step-back) | `--spring-settle` (`400ms`) | Damped spring (`ζ = 0.86`, 0.5% overshoot) via CSS `linear()` | `OPEN_WIDTH` (`k = 520, ζ = 0.82`), `OPEN_HEIGHT` (`k = 360, ζ = 0.80`), `RESIZE` (`k = 420, ζ = 0.86`) |
+| **Arrive with weight** (sheets, pages, sent message) | `--spring-settle` (`400ms`) | Damped spring (`ζ = 0.86`, 0.5% overshoot) via CSS `linear()` | `OPEN_WIDTH` (`k = 520, ζ = 0.82`), `OPEN_HEIGHT` (`k = 360, ζ = 0.80`), `RESIZE` (`k = 420, ζ = 0.86`) |
 | **Tactile feedback** (switches, button release, dialogs, toasts, tick pop) | `--spring-bounce` (`480ms`) | Damped spring (`ζ = 0.62`, 8% overshoot) via CSS `linear()` | `BACK` (`cubic-bezier(0.3, 1.5, 0.5, 1)`) |
 | **Directed fill** (context ring, sub-agent lane fill, drawn stroke) | `--spring-gentle` (`400ms`) | Critically damped (`ζ ≈ 1`, zero overshoot) via CSS `linear()` | `STANDARD` (`cubic-bezier(0.4, 0, 0.2, 1)`) |
 | **Magnetic return** (sheet drag snap-back, Island drag release) | `--spring-settle` / inline spring | Driven directly by pointer velocity (`useSheetDrag.ts`) | `SNAP` (`k = 600, ζ = 0.90`) |
@@ -83,7 +83,7 @@ Motion is treated as a first-class performance and accessibility contract ([rede
 3. **Automatic sleep when unseen:** `pauseWhenHidden()` (`IntersectionObserver`) pauses any repeating animation the instant it scrolls off-screen, and `setAppAway()` (`<html data-app-away>`) pauses *every* CSS animation whenever Android backgrounds the app. The Android Island frame ticker stops completely when the window closes.
 4. **Measured against a 5% budget:** Every motion addition is benchmarked under 4× CPU throttling ([performance-history.md](../performance-history.md)). Animations that fail the budget are cut — for example, a chat-list row stagger was removed because it doubled main-thread work on an everyday gesture, and a streaming tail fade was cut because it added 3–4% main-thread work during long replies. Building the side panel as a sheet with stage step-back actually made opening **12% faster** (`221 ms → 196 ms`).
 5. **Three honest motion levels (`hm.motion`):**
-   - **Full** — springs with weight, stage step-back, and budgeted live lights.
+   - **Full** — springs with weight and budgeted live lights (all sheets, dialogs, pages and the side panel slide over the full-size chat).
    - **Reduced** — `--motion-move: 0` (travel collapses to short fades), zero stagger, all repeating lights become still solid marks.
    - **Off** — all durations set to `0ms` via explicit per-selector rules (never `*`, which adds ~30% restyle cost on scroll), enforced by `web/src/motion.test.ts`.
    - Follows Android's system *"Remove animations"* (`prefers-reduced-motion: reduce`) automatically until overridden in **Settings → Appearance → Effects**.

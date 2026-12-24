@@ -69,5 +69,53 @@ check("chats with nothing sent, or not in the database, answer 0", c.get("empty"
 check("no ids, no query", api.sent_counts(db, []) == {})
 check("no database answers nothing", api.sent_counts(db.parent / "none.db", ["a"]) == {})
 
+# ── user_marks / GET /user-marks (full-chat scrubber index) ──
+um_a = api.user_marks(db, "a2")
+check("user_marks walks compression lineage oldest-first with preview text", [m["text"] for m in um_a["marks"]] == ["hello", "[Pasted text #1: 3 lines] look at this", "and now?"], str(um_a))
+check("user_marks returns total_rows and accurate from_end offsets", um_a["total_rows"] == 10 and um_a["marks"][0]["from_end"] == 10 and um_a["marks"][-1]["from_end"] == 3, str(um_a))
+um_from_root = api.user_marks(db, "a")
+check("user_marks resolves the same lineage when queried by the older segment id", um_from_root == um_a, str(um_from_root))
+um_b = api.user_marks(db, "b")
+check("user_marks keeps steers and excludes sub-agent child sessions", [m["text"] for m in um_b["marks"]] == ["one", "keep going"] and um_b["total_rows"] == 2, str(um_b))
+check("user_marks handles empty, missing, and invalid session ids", api.user_marks(db, "empty") == {"marks": [], "total_rows": 0} and api.user_marks(db, "missing") == {"marks": [], "total_rows": 0} and api.user_marks(db, "") == {"marks": [], "total_rows": 0})
+check("user_marks handles missing database", api.user_marks(db.parent / "none.db", "a2") == {"marks": [], "total_rows": 0})
+
+# Schema with display_content, model_config, attachments, multimodal JSON and long previews
+db2 = Path(tempfile.mkdtemp()) / "state.db"
+con2 = sqlite3.connect(db2)
+con2.executescript("""
+CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, end_reason TEXT, model_config TEXT);
+CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, display_content TEXT, display_kind TEXT);
+""")
+con2.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?)", [
+    ("c1", None, "compression", "{}"),
+    ("c2", "c1", None, "{}"),
+    ("c1-branch", "c1", None, '{"_branched_from": "c1"}'),
+    ("c1-sub", "c1", None, '{"_delegate_from": "c1"}'),
+])
+con2.executemany(
+    "INSERT INTO messages (session_id, role, content, display_content, display_kind) VALUES (?, ?, ?, ?, ?)",
+    [
+        ("c1", "user", "raw prompt", "shown prompt", None),
+        ("c1", "assistant", "reply 1", None, None),
+        ("c1", "user", "@image:/tmp/pic.jpg", None, None),
+        ("c1", "user", "@file:/tmp/notes.txt\n", None, None),
+        ("c1", "user", '[{"type":"image_url","image_url":{"url":"x"}}]', None, None),
+        ("c1", "user", "x" * 240, None, None),
+        ("c1-branch", "user", "branched question", None, None),
+        ("c1-sub", "user", "subagent goal", None, None),
+        ("c2", "user", "[CONTEXT COMPACTION] summary", None, None),
+        ("c2", "user", "after compression\nsecond line", None, None),
+        ("c2", "assistant", "reply 2", None, None),
+    ],
+)
+con2.commit()
+con2.close()
+um_c = api.user_marks(db2, "c2")
+check("user_marks uses display_content, attachment basenames, Photo fallback, 180-char truncation and skips branches/subagents",
+      [m["text"] for m in um_c["marks"]] == ["shown prompt", "pic.jpg", "notes.txt", "Photo", "x" * 179 + "…", "after compression second line"]
+      and um_c["total_rows"] == 9,
+      str(um_c))
+
 print("FAIL" if fails else "OK")
 sys.exit(1 if fails else 0)

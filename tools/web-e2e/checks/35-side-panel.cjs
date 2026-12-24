@@ -134,15 +134,32 @@ module.exports = async t => {
     await p.close()
   }
 
-  // ── the three zones: pinned search, three rows that scroll with the list, pinned bar ──
+  // ── the three zones: pinned Hermux header + search button, three rows that scroll with the list, pinned bar ──
   {
     const p = await open({ width: 360, height: 740 })
     await openPanel(p)
     const pos = async () => p.evaluate(() => {
       const r = s => { const e = document.querySelector(s); return e ? e.getBoundingClientRect() : null }
       const row = [...document.querySelectorAll('.panel-row')].find(e => e.textContent.startsWith('Scheduled'))
-      return { search: r('.drawer .search')?.top, bar: r('.drawer-bar')?.top, row: row?.getBoundingClientRect().top, list: r('.drawer-list')?.top }
+      return { top: r('.drawer-top')?.top, bar: r('.drawer-bar')?.top, row: row?.getBoundingClientRect().top, list: r('.drawer-list')?.top }
     })
+    const head = await p.evaluate(() => {
+      const brand = document.querySelector('.drawer-brand')
+      const logo = document.querySelector('.drawer-logo')
+      const btn = document.querySelector('.drawer-search-btn')
+      const br = brand?.getBoundingClientRect()
+      const sr = btn?.getBoundingClientRect()
+      return {
+        text: brand?.textContent?.trim(),
+        paths: logo?.querySelectorAll('path').length || 0,
+        aria: btn?.getAttribute('aria-label'),
+        btnW: Math.round(sr?.width || 0),
+        btnH: Math.round(sr?.height || 0),
+        rightOfBrand: Boolean(br && sr && sr.left > br.right),
+        hasInlineInput: Boolean(document.querySelector('.drawer .search'))
+      }
+    })
+    check(head.text === 'Hermux' && head.paths >= 1 && head.aria === 'Search' && head.btnW >= 44 && head.btnH >= 44 && head.rightOfBrand && !head.hasInlineInput, `side panel: top bar has Hermux mark + brand on the left and a 44 px circular Search button on the right (${JSON.stringify(head)})`)
     const names = await p.locator('.panel-row').evaluateAll(els => els.map(e => e.querySelector('.panel-row-name').textContent))
     check(JSON.stringify(names) === JSON.stringify(['Scheduled', 'Skills', 'Library']), `side panel: three rows at the top of the list: ${names.join(', ')}`)
     const first = await p.evaluate(() => { const l = document.querySelector('.drawer-list'); return l.firstElementChild.className })
@@ -152,15 +169,10 @@ module.exports = async t => {
     await sleep(150)
     const after = await pos()
     check(before.row >= before.list && after.row < after.list, `side panel: the rows scroll away with the list (row top ${round(before.row)} then ${round(after.row)}, list top ${round(after.list)})`)
-    check(Math.abs(after.search - before.search) < 1 && Math.abs(after.bar - before.bar) < 1, `side panel: the search field and the bottom bar stay where they are (search ${round(before.search)} → ${round(after.search)}, bar ${round(before.bar)} → ${round(after.bar)})`)
+    check(Math.abs(after.top - before.top) < 1 && Math.abs(after.bar - before.bar) < 1, `side panel: the top header and the bottom bar stay where they are (top ${round(before.top)} → ${round(after.top)}, bar ${round(before.bar)} → ${round(after.bar)})`)
     await p.locator('.drawer-list').evaluate(el => { el.scrollTop = 0 })
-    await p.getByPlaceholder('Search chats').fill('Chat 4')
-    await sleep(200)
-    check((await p.locator('.panel-row').count()) === 0, 'side panel: while the search field has text the three rows are hidden, so results start at the top')
-    await p.getByPlaceholder('Search chats').fill('')
-    check((await p.locator('.panel-row').count()) === 3, 'side panel: the three rows come back when the search is cleared')
-    const dim = await p.evaluate(() => ({ s: document.querySelector('.drawer .search').placeholder, b: [...document.querySelectorAll('.drawer-bar button')].map(b => b.getAttribute('aria-label')) }))
-    check(dim.s === 'Search chats' && JSON.stringify(dim.b) === JSON.stringify(['Bot: default', 'Settings', 'New chat']), `side panel: the bar holds the bot, Settings and New chat (${JSON.stringify(dim)})`)
+    const dim = await p.evaluate(() => ({ b: [...document.querySelectorAll('.drawer-bar button')].map(b => b.getAttribute('aria-label')) }))
+    check(JSON.stringify(dim.b) === JSON.stringify(['Bot: default', 'Settings', 'New chat']), `side panel: the bar holds the bot, Settings and New chat (${JSON.stringify(dim)})`)
     const bar = await p.evaluate(() => [...document.querySelectorAll('.drawer-bar button')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] }))
     check(bar.every(([w, h]) => w >= 44 && h >= 44), `side panel: each button in the bar is at least 44 px (${JSON.stringify(bar)})`)
 
@@ -298,11 +310,11 @@ module.exports = async t => {
     await n.close()
   }
 
-  // ── with the search field focused the sheet sits 8 px above the keyboard and the list still scrolls ──
+  // ── with the keyboard up the sheet sits 8 px above it and the list still scrolls ──
   {
     const p = await open({ width: 360, height: 740 })
     await openPanel(p)
-    await p.getByPlaceholder('Search chats').focus()
+    await p.getByRole('complementary').getByRole('button', { name: 'Search', exact: true }).focus()
     await p.setViewportSize({ width: 360, height: 440 }) // the keyboard takes the lower part of the window
     await sleep(200)
     const b = await panel(p).boundingBox()
@@ -311,34 +323,43 @@ module.exports = async t => {
     await p.close()
   }
 
-  // ── the chat behind it: dims, steps back with Full animations, stays put otherwise ──
+  // ── the chat behind it: dims and stays full size while the panel slides over it (Full, Reduced and Off) ──
   {
     const p = await open({ width: 360, height: 740 }, { 'hm.motion': 'full' })
     const scaleOf = () => p.evaluate(() => getComputedStyle(document.querySelector('.stage')).scale)
+    const headerW = () => p.evaluate(() => document.querySelector('header.topbar')?.getBoundingClientRect().width || 0)
+    const w0 = await headerW()
     check((await scaleOf()) === 'none' || (await scaleOf()) === '1', `chat behind the panel: full size while it is closed (${await scaleOf()})`)
     await openPanel(p)
-    await p.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.stage')).scale) < 0.97, null, { timeout: 3000 }).then(() => check(true, `chat behind the panel: Full animations step it back while the panel is open (${'0.965'})`), async () => check(false, `chat behind the panel: Full animations step it back while the panel is open (${await scaleOf()})`))
+    await sleep(300)
+    const fullScale = await scaleOf()
+    const fullW = await headerW()
+    check((fullScale === 'none' || fullScale === '1') && Math.abs(fullW - w0) <= 1, `chat behind the panel: stays full size while the panel is open with Full animations (scale ${fullScale}, header ${round(w0)} → ${round(fullW)})`)
     const dim = await p.evaluate(() => getComputedStyle(document.querySelector('.drawer-backdrop')).opacity)
     check(Number(dim) > 0.9, `chat behind the panel: it is dimmed (backdrop opacity ${dim})`)
     check(await p.evaluate(() => !!document.querySelector('header.topbar') && document.querySelector('header.topbar').getBoundingClientRect().width > 100), 'chat behind the panel: the header is still in the page')
     await expectIdle(p, 'side panel open')
     await p.evaluate(() => window.hermesBack())
-    await p.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.stage')).scale || '1') > 0.999 || getComputedStyle(document.querySelector('.stage')).scale === 'none', null, { timeout: 3000 })
+    await p.waitForFunction(() => !document.querySelector('.drawer.open'), null, { timeout: 3000 })
     await expectIdle(p, 'side panel closed')
     for (const level of ['reduced', 'off']) {
       await setMotion(p, level)
       await openPanel(p)
       await sleep(300)
       const s = await scaleOf()
-      check(s === 'none' || s === '1', `chat behind the panel: with Animations ${level} the chat does not step back, the scrim alone dims it (${s})`)
+      check(s === 'none' || s === '1', `chat behind the panel: with Animations ${level} the chat stays full size and the scrim alone dims it (${s})`)
       await p.evaluate(() => window.hermesBack())
       await p.waitForFunction(() => !document.querySelector('.drawer.open'), null, { timeout: 3000 })
     }
-    // A swipe follows the finger with the chat stepping back by the same amount (transform only).
+    // A swipe slides the panel over the full-size chat: the backdrop follows the finger and .stage does not shrink.
     await setMotion(p, 'full')
     await touch(p, '.msg.assistant, .empty', [40, 90, 140], { end: false, gap: 0 })
-    const mid = await p.evaluate(() => ({ scale: Number(document.querySelector('.stage').style.scale), op: Number(document.querySelector('.drawer-backdrop').style.opacity) }))
-    check(mid.scale < 1 && mid.scale > 0.965 && mid.op > 0 && mid.op < 1, `chat behind the panel: following a swipe it steps back with the finger (scale ${mid.scale}, scrim ${mid.op})`)
+    const mid = await p.evaluate(() => ({
+      inlineScale: document.querySelector('.stage').style.scale,
+      scale: getComputedStyle(document.querySelector('.stage')).scale,
+      op: Number(document.querySelector('.drawer-backdrop').style.opacity),
+    }))
+    check(!mid.inlineScale && (mid.scale === 'none' || mid.scale === '1') && mid.op > 0 && mid.op < 1, `chat behind the panel: following a swipe the chat stays full size while the scrim follows the finger (scale ${mid.scale}, scrim ${mid.op})`)
     await p.evaluate(() => window.__end())
     await p.close()
   }
@@ -489,5 +510,57 @@ module.exports = async t => {
     await p.locator('.drawer-list .session-row').nth(1).getByRole('button', { name: 'Chat options' }).click()
     check((await p.getByRole('dialog').filter({ hasText: 'Archive' }).count()) === 1 && (await isOpen(p)), 'chat rows in the sheet: a row’s ⋮ menu opens over the sheet')
     await p.close()
+  }
+
+  // ── chat-row subtitle: message count sits next to the relative time on one line (narrow LTR + Arabic RTL) ──
+  {
+    const p = await open({ width: 320, height: 740 })
+    await openPanel(p)
+    const subOf = async title => {
+      const row = panel(p).locator('.session-row').filter({ has: p.locator('.session-title', { hasText: new RegExp(`^${title}$`) }) }).first()
+      await row.scrollIntoViewIfNeeded()
+      return row.locator('.session-sub').evaluate(el => {
+        const cs = getComputedStyle(el)
+        const r = el.getBoundingClientRect()
+        return { text: (el.textContent || '').trim(), h: r.height, lh: parseFloat(cs.lineHeight) || 20, ws: cs.whiteSpace, ov: cs.overflow, to: cs.textOverflow }
+      })
+    }
+    const s50 = await subOf('Chat 50')
+    const sStale = await subOf('Stale edit chat')
+    const sRun = await subOf('Running chat')
+    check(/^2 d · 2 msgs$/.test(s50.text), `side panel rows: days-old chat shows message count next to days (${JSON.stringify(s50.text)})`)
+    check(/^(now|\d+ min) · 4 msgs$/.test(sStale.text) && /^(now|\d+ min) · 3 msgs/.test(sRun.text), `side panel rows: recent chats show message counts next to age (${JSON.stringify([sStale.text, sRun.text])})`)
+    check(s50.ws === 'nowrap' && s50.ov === 'hidden' && s50.to === 'ellipsis' && s50.h <= s50.lh * 1.4, `side panel rows: subtitle stays on one line with ellipsis at 320 px (${JSON.stringify(s50)})`)
+    await p.close()
+
+    // Arabic RTL docked side panel: age and message count stay localised and single-line.
+    const ar = await browser.newPage({ viewport: { width: 1000, height: 740 } })
+    ar.on('pageerror', e => {
+      console.log('PAGEERROR (side panel RTL)', e.message)
+      check(false, `side panel (RTL): no page error (${e.message})`)
+    })
+    await ar.addInitScript(() => {
+      try {
+        if (!sessionStorage.getItem('opened')) {
+          sessionStorage.setItem('opened', '1')
+          localStorage.setItem('hm.glass', '1')
+          localStorage.setItem('hm.motion', 'off')
+          localStorage.setItem('hm.lang', 'ar')
+          localStorage.removeItem('hm.sideHidden')
+        }
+        localStorage.setItem('hm.connectedOnce', '1')
+      } catch { /* */ }
+    })
+    await ar.goto(WEB + '/')
+    const arRow = ar.locator('.drawer-list .session-row').filter({ has: ar.locator('.session-title', { hasText: /^Chat 50$/ }) }).first()
+    await arRow.waitFor({ timeout: 15000 })
+    await arRow.scrollIntoViewIfNeeded()
+    const dir = await ar.evaluate(() => document.documentElement.dir)
+    const arSub = await arRow.locator('.session-sub').evaluate(el => ({
+      text: (el.textContent || '').trim(),
+      ws: getComputedStyle(el).whiteSpace
+    }))
+    check(dir === 'rtl' && /^2 ي · 2 رسالة$/.test(arSub.text) && arSub.ws === 'nowrap', `side panel rows (RTL): Arabic shows age and message count on one line (${JSON.stringify({ dir, ...arSub })})`)
+    await ar.close()
   }
 }

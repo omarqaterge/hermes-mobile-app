@@ -17,7 +17,7 @@
   /* Durations: every one-off movement is under half a second. */
   --motion-quick: 140ms; /* a press, a fade */
   --motion-base: 220ms; /* small things: a row, a toast, a value; the chat list's slide */
-  --motion-settle: 400ms; /* sheets, pages, the screen stepping back */
+  --motion-settle: 400ms; /* sheets, pages */
   --motion-bounce: 480ms; /* the bounce spring's full length */
   --motion-stagger: 28ms; /* between rows arriving in a list */
   /* How far things travel (1 = all the way); Reduced sets no travel, so what remains of an arrival is its fade. */
@@ -90,7 +90,9 @@ html[data-motion='off'] .canvas-split-grip,
 html[data-motion='off'] .canvas-pull-grip,
 html[data-motion='off'] .flow-progress-bar > span,
 html[data-motion='off'] .chat.pull-release > :not(.pull-hint):not(.jump),
-html[data-motion='off'] .scrubber::before,
+html[data-motion='off'] .jump,
+html[data-motion='off'] .scrub-rail,
+html[data-motion='off'] .scrub-tick,
 html[data-motion='off'] .chevron,
 html[data-motion='off'] .seg button,
 html[data-motion='off'] .usage-bar-fill {
@@ -188,25 +190,16 @@ html[data-paused] .usage-refresh-bar,
   }
 }
 
-/* ── the screen behind steps back while a sheet over it is open (Full only: Reduced and Off leave it where it is, the
-   scrim alone dims it). Behind the side panel it steps back too (panel.css, same scale): it is a transform of the
-   chat's layer, laid out once, and measured within 5% of the build without it (docs/performance-history.md). ── */
-html[data-motion='full'] .stage {
-  transition: scale var(--motion-settle) var(--spring-settle);
-  transform-origin: 50% 40%;
-}
-html[data-motion='full'] .app:has(> .sheet-backdrop) > .stage {
-  scale: 0.965;
-}
+/* ── sheets, dialogs, pages and the side panel slide directly over the full-size chat: the scrim alone dims it
+   without scaling or shrinking `.stage`. ── */
 
-/* ── the side panel and full-screen pages slide with a little depth ── */
+/* ── full-screen pages slide cleanly over ── */
 .screen {
   animation: motion-page var(--motion-settle) var(--spring-settle) backwards;
 }
 @keyframes motion-page {
   from {
     translate: calc(var(--motion-move) * var(--motion-dir) * 9%) 0;
-    scale: calc(1 - var(--motion-move) * 0.02);
     opacity: 0;
   }
 }
@@ -322,7 +315,8 @@ html[data-motion='full'] .todos-head:active:not(:disabled) {
 .activity-banner,
 .findbar,
 .tts-player,
-.compress-hint {
+.compress-hint,
+.quote-bar {
   animation: motion-fade var(--motion-base) var(--ease-fade) backwards;
 }
 /* Something on its way out never takes a touch. */

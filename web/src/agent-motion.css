@@ -417,9 +417,6 @@ html[data-motion='full'] .send.mic.on::after {
     opacity: 0;
   }
 }
-.chat > .jump {
-  animation: agent-appear var(--motion-base) var(--spring-bounce) backwards;
-}
 .model-chip-name,
 .model-chip-effort,
 .tray .auto-btn,

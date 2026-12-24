@@ -2,8 +2,8 @@
    edges and min(80vw, 330px) wide, so a strip of the chat shows on the right on every phone and the chat shows round
    the other edges too. It is the one glass surface while it is open: the search field and the bottom bar inside it are
    faint solid tints with a hairline (never a second blur), and the rows are plain. It is laid out once and moves by
-   transform; its blur never changes size. The chat behind dims (the scrim) and steps back (motion.css-style spring,
-   transform only). Without glass (Appearance, or a WebView without backdrop blur) it is solid `--surface` in the same
+   transform; its blur never changes size. The chat behind stays full size and dims (the scrim). Without glass
+   (Appearance, or a WebView without backdrop blur) it is solid `--surface` in the same
    place and size. On a wide screen the same element is the docked column (not floating) unless the person hid it
    (web/src/sidepanel.ts); a hidden column opens as this same sheet. Spec 3.13. */
 
@@ -85,13 +85,8 @@ html[data-glass='off'] .drawer::before {
   }
 }
 
-/* The chat behind it stays in view, dims (the scrim) and steps back a little (Full motion only; transform only, the
-   chat is laid out once). While the panel is open the bars behind it stop blurring, so it is the one blurred surface
-   being drawn fresh. */
-html[data-motion='full'] .app:has(> .drawer.open) > .stage {
-  scale: 0.965;
-  will-change: transform;
-}
+/* The chat behind it stays full size and dims (the scrim) while the panel slides over it. While the panel is open
+   the bars behind it stop blurring, so it is the one blurred surface being drawn fresh. */
 .app:has(> .drawer.open) > .stage .glass::before,
 .app:has(> .drawer.drawer-moving) > .stage .glass::before {
   -webkit-backdrop-filter: none;
@@ -103,19 +98,48 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 12px 12px 8px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 8px 16px;
 }
-.drawer .drawer-top .search {
-  flex: 1;
+.drawer-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
-  min-height: 44px;
+}
+.drawer-logo {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--accent);
+}
+.drawer-brand-name {
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drawer-top-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.drawer-search-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
   background: var(--p-field);
   border: 1px solid var(--p-edge);
+  color: var(--text);
 }
-.drawer .search::placeholder {
-  color: var(--p-dim);
-  opacity: 1;
+.drawer-search-btn:active {
+  background: var(--p-group);
 }
 /* « hides the docked chat list: wide screens only (below). */
 .side-hide {
@@ -184,6 +208,9 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
 }
 .drawer .session-row.moving {
   background: var(--surface);
+}
+.drawer .session-sub {
+  font-variant-numeric: tabular-nums;
 }
 
 /* The bottom bar: the bot, Settings and New chat. A faint solid tint with a hairline. */
@@ -336,6 +363,9 @@ html[data-motion='full'] .app:has(> .drawer.open) > .stage {
 }
 [dir='rtl'] .drawer.open {
   transform: none;
+}
+[dir='rtl'] .drawer-top {
+  padding: 12px 16px 8px 12px;
 }
 [dir='rtl'] .panel-row,
 [dir='rtl'] .bot-btn,

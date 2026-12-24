@@ -18,7 +18,7 @@ import { ChatMenuHeader } from './ChatMenu'
 import { Icon } from './icons'
 import { NestedRows, NestedToggle } from './SubAgentsCore'
 import { forgetChat, noteStored, searchNested, useChatsWithAgents, useNested, useRunningChats, type NestedHit } from '../subagents'
-import { useLang } from '../i18n'
+import { t, useLang } from '../i18n'
 import { motionLevel } from '../motion'
 
 /** A scheduled job's run (source "cron"): a clock and the job's name. */
@@ -62,6 +62,14 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
     st => (st.active?.storedId === s.id && !!st.active?.running) || st.activity.some(a => a.session === s.id && !a.review)
   ) || agentsRun) && !need
   const unread = useStore(st => !active && st.unread.includes(s.id)) && !working && !need
+  const liveMsgs = useStore(st => {
+    if (!active || !st.active || st.active.storedId !== s.id || st.active.historyHasMore) return 0
+    let n = 0
+    for (const it of st.active.items) {
+      if (it.kind === 'user' || (it.kind === 'assistant' && (!it.error || it.text))) n++
+    }
+    return n
+  })
   const ref = useRef<HTMLDivElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const g = useRef({
@@ -226,7 +234,7 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
             {pinned && <span className="pin-dot"><Icon n="pin" /> </span>}
             {s.title ? <Title text={s.title} /> : s.preview || t('drawer.untitled')}
           </span>
-          {need ? <NeedLine need={need} /> : hasAgents ? <AgentsRowLine s={s} state={working ? 'Working' : unread ? 'Finished' : ''} /> : <RowLine s={s} state={working ? 'Working' : unread ? 'Finished' : ''} />}
+          {need ? <NeedLine need={need} /> : hasAgents ? <AgentsRowLine s={s} state={working ? 'Working' : unread ? 'Finished' : ''} liveMsgs={liveMsgs} /> : <RowLine s={s} state={working ? 'Working' : unread ? 'Finished' : ''} liveMsgs={liveMsgs} />}
         </span>
         {hasAgents && <NestedToggle chat={s.id} />}
         <button
@@ -246,17 +254,45 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
   )
 }
 
-/** The line under a row's title: the time since its last activity, the state word ("Working" while it runs, "Finished"
- *  while it is unread), then where it came from when not from this app (a scheduled run: the job's name with a clock).
- *  The state word is text, so it does not rest on the dot's colour; screen readers already hear the state before the
- *  title (the dot's label, the hidden "Working"), so the word is hidden from them and they hear it once. One line: it
- *  never wraps, a long source is cut with an ellipsis. */
-function RowLine({ s, state, agents = 0 }: { s: SessionListRow; state: '' | 'Working' | 'Finished'; agents?: number }) {
-  const { t } = useLang()
+/** Effective message count for a chat row: `session.list`'s `message_count`, raised to the open chat's loaded
+ *  user+assistant count when the full history is on screen so newly sent or received messages appear immediately. */
+export function resolveMessageCount(listed: number | null | undefined, liveActiveCount = 0): number | undefined {
+  const base = typeof listed === 'number' && Number.isFinite(listed) && listed >= 0 ? Math.floor(listed) : undefined
+  const live = Number.isFinite(liveActiveCount) && liveActiveCount > 0 ? Math.floor(liveActiveCount) : 0
+  if (live > 0) return base !== undefined ? Math.max(base, live) : live
+  return base
+}
+
+/** Compact localised message-count label ("1 msg", "14 msgs", "0 msgs"), or empty when unknown. */
+export function formatMessageCount(count: number | null | undefined, translate: typeof t = t): string {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) return ''
+  const n = Math.floor(count)
+  return translate(n === 1 ? 'drawer.msgsCountOne' : 'drawer.msgsCount', { count: n })
+}
+
+/** The line under a row's title: the time since its last activity, the message count, the state word ("Working" while
+ *  it runs, "Finished" while it is unread), any sub-agent count, then where it came from when not from this app (a
+ *  scheduled run: the job's name with a clock). The state word is text, so it does not rest on the dot's colour; screen
+ *  readers already hear the state before the title (the dot's label, the hidden "Working"), so the word is hidden from
+ *  them and they hear it once. One line: it never wraps, a long source is cut with an ellipsis. */
+export function RowLine({
+  s,
+  state,
+  agents = 0,
+  liveMsgs = 0
+}: {
+  s: SessionListRow
+  state: '' | 'Working' | 'Finished'
+  agents?: number
+  liveMsgs?: number
+}) {
+  const { t: tr } = useLang()
   const parts: React.ReactNode[] = []
   const when = ago(lastActive(s))
   if (when) parts.push(when)
-  if (state) parts.push(<span key="state" className="session-state" aria-hidden="true">{state === 'Working' ? t('drawer.working') : t('drawer.finished')}</span>)
+  const msgs = formatMessageCount(resolveMessageCount(s.message_count, liveMsgs), tr)
+  if (msgs) parts.push(msgs)
+  if (state) parts.push(<span key="state" className="session-state" aria-hidden="true">{state === 'Working' ? tr('drawer.working') : tr('drawer.finished')}</span>)
   if (agents) parts.push(`${agents} sub-agent${agents === 1 ? '' : 's'}`)
   if (s.source === 'cron') parts.push(<RunSource key="run" s={s} />)
   else if (s.source && s.source !== 'mobile') parts.push(s.source)
@@ -268,8 +304,8 @@ function RowLine({ s, state, agents = 0 }: { s: SessionListRow; state: '' | 'Wor
 }
 
 /** The same line for a chat with sub-agents: it says how many. */
-function AgentsRowLine({ s, state }: { s: SessionListRow; state: '' | 'Working' | 'Finished' }) {
-  return <RowLine s={s} state={state} agents={useNested(s.id).total} />
+function AgentsRowLine({ s, state, liveMsgs = 0 }: { s: SessionListRow; state: '' | 'Working' | 'Finished'; liveMsgs?: number }) {
+  return <RowLine s={s} state={state} agents={useNested(s.id).total} liveMsgs={liveMsgs} />
 }
 
 /** What a chat waits for. A sub-agent's goal stands in its own <bdi>, so its text direction can't reorder the app's words. */
@@ -544,7 +580,7 @@ function NeedsGroup({ children }: { children: ReactNode }) {
   )
 }
 
-export function SessionList({ query }: { query: string }) {
+export function SessionList({ query = '' }: { query?: string }) {
   const sessions = useStore(s => s.sessions)
   const loading = useStore(s => s.sessionsLoading)
   const profile = useStore(s => s.profile)

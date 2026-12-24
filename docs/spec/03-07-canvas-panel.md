@@ -26,9 +26,9 @@ The canvas is a set of documents that belong to one chat. Hermux writes them wit
 
 #### Ways to close it
 
-- Button ✕ (aria-label Close canvas).
-- Android Back (`useBackHandler`): if the panel is full screen it first goes back to the side size; otherwise it closes. While one of the panel's own sheets is open, Back closes that sheet first.
-- Swipe right on the top bar (`.canvas-head`, phones only, below 700 px). The panel follows the finger. It closes when you let go past 30 % of its width, or with a flick faster than 0.5 px/ms (slides out in 200 ms); otherwise it slides back. The drag starts only after 10 px of travel, mostly rightwards. A swipe that begins while the tab row is scrolled away from its start is left to the tab row. Leftwards or mostly vertical movement is not a close swipe.
+- Button ✕ (aria-label Close canvas): slides the panel out to the right (`translateX(100%)` over `--motion-base`, with pointer events off while leaving) before calling `closeCanvas()`. On wide screens (`html[data-canvas='side']`), the panel keeps its docked width while sliding out so the chat expands in sync without snapping. With Animations Off it closes immediately; reopening the canvas while the slide is in progress cancels the close and slides the panel back in.
+- Android Back (`useBackHandler`): if the panel is full screen it first goes back to the side size; otherwise it slides out to the right and closes (immediately with Animations Off). While one of the panel's own sheets is open, Back closes that sheet first.
+- Swipe right on the top bar (`.canvas-head`, phones only, below 700 px). The panel follows the finger. It closes when you let go past 30 % of its width, or with a flick faster than 0.5 px/ms (slides out over `--motion-base`, immediately with Animations Off); otherwise it slides back. The drag starts only after 10 px of travel, mostly rightwards. A swipe that begins while the tab row is scrolled away from its start is left to the tab row. Leftwards or mostly vertical movement is not a close swipe.
 - Wide screens: drag the divider to under 20 % of the room and let go (see below).
 - Closing saves a pending edit first (`flushSave`).
 
@@ -48,7 +48,7 @@ The canvas is a set of documents that belong to one chat. Hermux writes them wit
 | Element | Looks like | Tap | Long-press / swipe | States |
 |---|---|---|---|---|
 | Tab row | One chip per document: type icon + title; the active one is highlighted. A last chip "＋" (aria-label New document). | Tab: `selectDoc` (saves a pending edit, clears a conflict flag, loads the document). ＋: opens the New document sheet. | Scrolls sideways; opening the panel, switching tabs, or first rendering an added active tab scrolls it into view (aligning the left edge if the tab is wider than the strip; background refreshes and autosaves do not move a user-scrolled strip). Swipe right at its start closes the panel. | Not shown in full-screen size. |
-| ✕ | Round close button, aria-label Close canvas | Closes the panel | Swipe right on the bar closes | |
+| ✕ | Round close button, aria-label Close canvas | Slides the panel out to the right and closes it (immediately with Animations Off) | Swipe right on the bar closes | |
 | Writing state | Replaces the body while Hermes writes a document that is not on a tab yet: spinner, "Hermux is writing a document…" (or "Saving “Title”…" once the call has text), a seconds counter, and the text so far in a box (cut at 40,000 characters) or grey skeleton lines | | | Shown only while the model streams a `canvas` call |
 | Loading | Spinner and "Loading the canvas…" | | | While the chat's document list has not arrived (chat still opening, or Hermes unreachable) |
 | Empty | 🗒, "Your canvas is empty", "Ask Hermux to write something here, or start your own." and a button New document | New document opens the New document sheet | | No documents |

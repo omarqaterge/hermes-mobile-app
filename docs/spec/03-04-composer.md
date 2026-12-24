@@ -51,23 +51,29 @@ they sit in a tray above the text box that can be closed (owner, 2026-11-16;
   has no handle and is the layout from before the tray. `useTray()` gives `{ mode, open, hint }`; `trayState()` reads it.
 - **Height.** Closed, the composer area is the input row plus a 10 px band for the handle's bar (`.composer-wrap.tray-closed`):
   69 px at 360 × 740 instead of 101, and the same while a reply runs (130 before), so the messages gain 33 px idle and
-  61 px while working. Open, it is the layout from before, and while a reply runs 8 px shorter (the status line now sits
-  inside the composer, 122 px). Text in the tray never wraps (a wider font cannot grow it).
-- **Movement.** Opening lays the composer out at its final height at once and moves the tray's layer (`.tray-body`),
-  the handle (`.tray-handle`), the bottom bar's glass surface (`.bar-bottom::before`, with its even frosted tint and
-  shadow), any banners above the composer and any composer chips above the tray together by `translate` (`--tray-offset`,
-  registered non-inheriting so descendants are not restyled), fading the tray body in (`.tray-settle`,
-  `.tray-bar-settle`, `.tray-above-settle`, the shared `--motion-settle` spring); closing moves them back together and
-  removes the tray at the end, so the chat's size changes once per open or close. During a drag all of those layers
-  follow the finger in lockstep (inline `translate`, `--tray-offset` and `opacity`, nothing laid out per frame;
-  `.tray-moving` cuts the tray layer off at the text box and `.tray-bar-moving` holds the open top padding until unmount
-  so there is no 2 px jump) and settle on release: past 30 % of the tray's travel, or after a flick faster than
-  0.3 px/ms, it goes the finger's way. With Animations Reduced or Off the tray does not follow the finger: a drag of
-  16 px or more (or a flick) opens or closes it, with a short fade (Reduced) or at once (Off). Nothing keeps a
-  `translate` or `--tray-offset` once settled (a transformed tray would become the frame of the Auto picker and the
-  sheets that open from it).
-- **The reader's place.** At the end of the chat the last message stays in view above the composer when the tray opens
-  or closes (`onBarInsets`, 3.2); scrolled up, the text does not move.
+  61 px while working. Open, it stays attached directly above the text box inside `.bar-bottom` (101 px idle, 122 px
+  while a reply runs), and in "Tucked away" mode `.bar-bottom` overlaps upward over the chat via negative `margin-top`
+  (`--tray-overlap`, `barinsets.ts` adds it to the bottom inset) at `z-index: 5` (above the chat, jump button, and
+  edge scrollbar/scrubber at `z-index: 4`) instead of shrinking `.chat-wrap` or pushing messages
+  upward. Text in the tray never wraps (a wider font cannot grow it). "Always open" keeps `--tray-overlap` at zero,
+  preserving the layout from before the tray.
+- **Movement.** Opening lays the composer out at its final height at once with `--tray-overlap` so the chat stays still
+  and moves the tray's layer (`.tray-body`), the handle (`.tray-handle`), the bottom bar's glass surface
+  (`.bar-bottom::before`, with its even frosted tint and shadow), any banners above the composer and any composer chips
+  above the tray together by `translate` (`--tray-offset`, registered non-inheriting so descendants are not restyled),
+  fading the tray body in (`.tray-settle`, `.tray-bar-settle`, `.tray-above-settle`, the shared `--motion-settle`
+  spring); closing moves them back together and removes the tray and `--tray-overlap` in the same frame at the end.
+  Both the handle (up to open, down to close) and the open tray body itself (down to close) can be dragged vertically;
+  during a drag all of those layers follow the finger in lockstep (inline `translate`, `--tray-offset` and `opacity`,
+  nothing laid out per frame; `.tray-moving` cuts the tray layer off at the text box and `.tray-bar-moving` holds the
+  open top padding until unmount so there is no 2 px jump) and settle on release: past 30 % of the tray's travel, or
+  after a flick faster than 0.3 px/ms, it goes the finger's way. With Animations Reduced or Off the tray does not
+  follow the finger: a drag of 16 px or more (or a flick) opens or closes it, with a short fade (Reduced) or at once
+  (Off). Nothing keeps a `translate` or `--tray-offset` once settled (a transformed tray would become the frame of the
+  Auto picker and the sheets that open from it).
+- **The reader's place.** In "Tucked away" mode, opening or closing the tray overlaps upward over the chat without
+  changing `--bar-bottom` or scrolling the list, so neither messages at the end of the chat nor scrolled-up messages
+  are pushed upward.
 - **Cost.** Closed, nothing in the tray is rendered, so nothing in it updates: no elapsed-time ticks (`useElapsed`
   runs only while the status line is on screen), no speed updates, no ring redraws; opening shows the current values at
   once. The handle has no repeating movement: it is shown only with the composer, whose light moves while a reply runs,

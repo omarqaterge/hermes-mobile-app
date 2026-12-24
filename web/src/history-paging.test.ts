@@ -2,11 +2,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   HISTORY_PAGE_SIZE,
+  MAX_SCRUB_PAGE_SIZE,
   mergePrependedItems,
   mergeReconnectTail,
   messagesEndpoint,
   normalizeRestMessages,
-  parseHistoryPage
+  parseHistoryPage,
+  scrubPageSize
 } from './history-paging'
 import { hasExactHit } from './jump'
 import type { ChatItem } from './store'
@@ -511,5 +513,83 @@ describe('gateway paginated resume & loadEarlierMessages', () => {
     expect(store.getState().active?.items).toHaveLength(60)
     expect(store.getState().active?.earlierError).toBeNull()
     expect(store.getState().active?.historyHasMore).toBe(false)
+  })
+
+  test('scrubPageSize sizes one-shot fetches from fromEnd and respects Hermes 500-row cap', () => {
+    expect(scrubPageSize(50, undefined)).toBe(HISTORY_PAGE_SIZE)
+    expect(scrubPageSize(50, 60)).toBe(HISTORY_PAGE_SIZE)
+    expect(scrubPageSize(50, 200)).toBe(174)
+    expect(scrubPageSize(50, 2000)).toBe(MAX_SCRUB_PAGE_SIZE)
+  })
+
+  test('resumeSession loads scrubMarks from GET /user-marks and loadEarlierToMark fetches up to the picked rowId', async () => {
+    const gateway = await import('./gateway')
+    const store = await import('./store')
+
+    vi.spyOn(gateway.client, 'request').mockImplementation(async method => {
+      if (method === 'session.resume') {
+        return {
+          session_id: 'rt-scrub',
+          resumed: 's-scrub-test',
+          stored_session_id: 's-scrub-test',
+          messages: [],
+          messages_omitted: true,
+          info: { model: 'mock-model' }
+        }
+      }
+      return {}
+    })
+
+    const allRows = makePage(0, 200)
+    const requestedPaths: string[] = []
+    apiMock.api.mockImplementation(async (_method: string, path: string) => {
+      requestedPaths.push(path)
+      if (path.startsWith('/api/plugins/hermes-mobile/user-marks')) {
+        return {
+          marks: allRows
+            .map((m, i) => ({ m, i }))
+            .filter(({ m }) => m.role === 'user')
+            .map(({ m, i }) => ({ row_id: m.row_id, text: m.text, from_end: allRows.length - i })),
+          total_rows: allRows.length
+        }
+      }
+      if (path.includes('/api/sessions/s-scrub-test/messages')) {
+        const u = new URL('http://x' + path)
+        const limit = Number(u.searchParams.get('limit') || 51)
+        const offset = Number(u.searchParams.get('offset') || 0)
+        const slice = allRows.slice(Math.max(0, allRows.length - offset - limit), Math.max(0, allRows.length - offset))
+        return {
+          session_id: 's-scrub-test',
+          profile: 'default',
+          messages: slice,
+          pagination: { limit, offset, order: 'latest', returned: slice.length }
+        }
+      }
+      return {}
+    })
+
+    await gateway.resumeSession('s-scrub-test')
+    await Promise.resolve()
+    const opened = store.getState().active!
+    expect(opened.items).toHaveLength(50)
+    expect(opened.historyHasMore).toBe(true)
+    expect(opened.scrubMarks).toHaveLength(100)
+    expect(opened.scrubMarks![0]).toEqual({ rowId: 1, text: 'q 0', fromEnd: 200 })
+
+    // Jump to an unloaded middle message (row_id 81, from_end 120): fetches in a single sized request and leaves earlier turns unloaded.
+    const beforeJump = requestedPaths.length
+    expect(await gateway.loadEarlierToMark(81, 120)).toBe(true)
+    const jumpFetches = requestedPaths.slice(beforeJump).filter(p => p.includes('/messages'))
+    expect(jumpFetches).toHaveLength(1)
+    const afterMid = store.getState().active!
+    expect(afterMid.items.some(it => 'rowId' in it && it.rowId === 81)).toBe(true)
+    expect(afterMid.historyHasMore).toBe(true)
+
+    // Jump to the very first message (row_id 1, from_end 200): loads the remaining prefix and exhausts historyHasMore.
+    expect(await gateway.loadEarlierToMark(1, 200)).toBe(true)
+    const afterTop = store.getState().active!
+    expect(afterTop.items).toHaveLength(200)
+    expect(afterTop.historyHasMore).toBe(false)
+    expect(afterTop.scrubMarks).toBeUndefined()
   })
 })

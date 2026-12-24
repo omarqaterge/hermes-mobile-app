@@ -79,7 +79,6 @@ export const en = {
   'header.closeSearch': 'Close search',
   'header.compress': 'Compress',
   'chat.earlierMessages': 'Earlier messages…',
-  'chat.loadEarlier': 'Load earlier messages',
   'chat.loadingEarlier': 'Loading earlier messages…',
   'chat.loadEarlierError': 'Couldn’t load earlier messages. Tap to try again.',
   'drawer.mainProfile': 'Main profile',
@@ -110,6 +109,7 @@ export const en = {
   'drawer.thisWeek': 'This week',
   'drawer.thisMonth': 'This month',
   'drawer.older': 'Older',
+  'drawer.msgsCountOne': '{count} msg',
   'drawer.msgsCount': '{count} msgs',
   'drawer.untitled': 'Untitled',
   'drawer.archive': 'Archive',
@@ -680,7 +680,34 @@ export const en = {
   'providers.addEndpoint': 'Add an OpenAI-compatible endpoint',
   'providers.addEndpointSub': 'Its address, and a key if it needs one',
   'providers.claudeSignedIn': 'Signed in to Claude',
-  'providers.claudeNotSignedIn': 'Claude is not signed in. If Termux showed an error, try again.'
+  'providers.claudeNotSignedIn': 'Claude is not signed in. If Termux showed an error, try again.',
+
+  // Drawer search button & unified Search page
+  'drawer.search': 'Search',
+  'search.title': 'Search',
+  'search.placeholder': 'Search chats, canvases, and files…',
+  'search.clear': 'Clear search',
+  'search.all': 'All',
+  'search.chats': 'Chats',
+  'search.inMessages': 'In messages',
+  'search.canvases': 'Canvases',
+  'search.files': 'Files',
+  'search.seeAll': 'See all ({count})',
+  'search.sent': 'Sent',
+  'search.received': 'Received',
+  'search.fromChat': 'from {chat}',
+  'search.savedCopy': 'Saved copy',
+  'search.chatDeleted': 'Chat deleted',
+  'search.chatGone': 'The chat this came from no longer exists',
+  'search.openCanvas': 'Open canvas',
+  'search.goToChat': 'Go to chat',
+  'search.openWith': 'Open with…',
+  'search.openPhoneOnly': 'Opening in another app only works on the phone',
+  'search.fileMissing': 'File is no longer on the device.',
+  'search.noPreview': 'No preview for this file type.',
+  'search.noMatches': 'Nothing matched “{query}”.',
+  'search.emptyTitle': 'Search everything',
+  'search.emptyText': 'Chats, messages, canvases, and files sent or received across your chats show up here.'
 } as const
 
 export type MessageKey = keyof typeof en

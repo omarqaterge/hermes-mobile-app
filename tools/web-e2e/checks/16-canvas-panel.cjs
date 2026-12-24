@@ -1,6 +1,6 @@
 // The canvas panel: swipes, Back, wide screens.
 const path = require('path')
-const { WEB, sleep, check, fail, nativeShell, settingsPage } = require('../lib.cjs')
+const { WEB, sleep, check, fail, nativeShell, settingsPage, setMotion } = require('../lib.cjs')
 
 module.exports = async t => {
   const { browser, page } = t
@@ -62,6 +62,38 @@ module.exports = async t => {
     check(await cvp.locator('.canvas-panel').evaluate(el => !el.style.transform || el.style.transform === 'translateX(0px)'), 'and it snaps back')
     await cswipe('.canvas-head', 60, 200)
     await cvp.locator('.canvas-panel').waitFor({ state: 'detached', timeout: 2000 }).then(() => check(true, 'swipe right on the panel header closes it'), () => check(false, 'swipe right on the panel header closes it'))
+  }
+  // Clicking the X button slides the panel out to the right instead of disappearing abruptly; with Animations Off it closes immediately.
+  {
+    await setMotion(cvp, 'full')
+    await cvp.locator('.canvas-btn').click()
+    await cvp.locator('.canvas-panel').waitFor({ timeout: 2000 })
+    await cvp.waitForFunction(() => { const b = document.querySelector('.canvas-panel')?.getBoundingClientRect(); return !!b && Math.abs(b.x) <= 1 }, null, { timeout: 2000 }).catch(() => {})
+    const slideState = await cvp.evaluate(() => {
+      const btn = document.querySelector('.canvas-x')
+      const el = document.querySelector('.canvas-panel')
+      if (!btn || !el) return null
+      btn.click()
+      return {
+        stillMounted: document.contains(el),
+        transform: el.style.transform,
+        pointerEvents: el.style.pointerEvents,
+        ariaHidden: el.getAttribute('aria-hidden')
+      }
+    })
+    check(!!slideState && slideState.stillMounted && slideState.transform === 'translateX(100%)' && slideState.pointerEvents === 'none' && slideState.ariaHidden === 'true', `clicking X slides the canvas panel out to the right (${JSON.stringify(slideState)})`)
+    await cvp.locator('.canvas-panel').waitFor({ state: 'detached', timeout: 2000 }).then(() => check(true, 'clicking X finishes closing the canvas panel'), () => check(false, 'clicking X finishes closing the canvas panel'))
+    await setMotion(cvp, 'off')
+    await cvp.locator('.canvas-btn').click()
+    await cvp.locator('.canvas-panel').waitFor({ timeout: 2000 })
+    const offState = await cvp.evaluate(() => {
+      const btn = document.querySelector('.canvas-x')
+      const el = document.querySelector('.canvas-panel')
+      btn && btn.click()
+      return { removed: !document.querySelector('.canvas-panel'), transform: el ? el.style.transform : '' }
+    })
+    await cvp.locator('.canvas-panel').waitFor({ state: 'detached', timeout: 2000 }).catch(() => {})
+    check((offState.removed || (await cvp.locator('.canvas-panel').count()) === 0) && offState.transform === '', `with Animations Off, clicking X closes the canvas panel immediately without sliding (${JSON.stringify(offState)})`)
   }
   // Back closes it; from fill-the-screen Back goes back to the panel first.
   await cswipe('.msg.assistant p', 300, -220)
@@ -327,11 +359,32 @@ module.exports = async t => {
     const kept = await width()
     await ep.getByRole('button', { name: 'Close canvas' }).click()
     await ep.locator('.canvas-panel').waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
-    await finger(1095, 300, -120, 4, 16)
+    // First move crosses gesture slop to start edgePullStart; second move jumps -124 px (total width 145 px < 20 % of 780 px room) so velocity stays past -0.5 px/ms even under ~200 ms headless CDP latency.
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 1095, y: 300, id: 1 }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 1079, y: 300, id: 1 }] })
+    await sleep(16)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 955, y: 300, id: 1 }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await ep.locator('.canvas-panel').waitFor({ timeout: 3000 }).catch(() => {})
-    check((await ep.locator('.canvas-panel').count()) === 1 && Math.abs((await width()) - kept) <= 3, `wide screen: a flick from the right edge opens the canvas at its last width (${await width()} vs ${kept})`)
-    await ep.getByRole('button', { name: 'Close canvas' }).click()
+    const flickW = (await ep.locator('.canvas-panel').count()) === 1 ? await width() : 0
+    check(flickW > 0 && Math.abs(flickW - kept) <= 3, `wide screen: a flick from the right edge opens the canvas at its last width (${flickW} vs ${kept})`)
+    await setMotion(ep, 'full')
+    const wideSlide = await ep.evaluate(() => {
+      const el = document.querySelector('.canvas-panel')
+      const btn = document.querySelector('.canvas-x')
+      if (!el || !btn) return null
+      const beforeW = Math.round(el.getBoundingClientRect().width)
+      btn.click()
+      return {
+        beforeW,
+        pinnedW: Math.round(parseFloat(el.style.width) || 0),
+        dataCanvas: document.documentElement.dataset.canvas || '',
+        transform: el.style.transform
+      }
+    })
+    check(!!wideSlide && Math.abs(wideSlide.pinnedW - wideSlide.beforeW) <= 1 && wideSlide.dataCanvas === '' && wideSlide.transform === 'translateX(100%)', `wide screen: clicking X slides the docked panel out at its current width (${JSON.stringify(wideSlide)})`)
     await ep.locator('.canvas-panel').waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+    await setMotion(ep, 'off')
     await finger(1095, 300, -60, 12, 40)
     // Negative check: confirm a short slow pull from the edge leaves the canvas closed.
     await sleep(300)

@@ -464,10 +464,12 @@ module.exports = async t => {
     await panel.getByRole('button', { name: 'Show sub-agents' }).first().click()
     await panel.getByRole('group', { name: 'Sub-agents of this chat' }).getByRole('button', { name: /Nested goal 3/ }).waitFor({ timeout: 3000 })
     check(true, 'chat list: the chevron opens them, read at that moment')
-    await p.getByRole('textbox', { name: 'Search chats' }).or(p.getByPlaceholder('Search chats')).first().fill('Nested goal 5')
-    const found = panel.getByRole('group', { name: 'Sub-agents of this chat' }).getByRole('button', { name: /Nested goal 5/ })
+    await panel.getByRole('button', { name: 'Search', exact: true }).click()
+    const searchScreen = p.locator('.search-screen')
+    await searchScreen.getByPlaceholder('Search chats, canvases, and files…').fill('Nested goal 5')
+    const found = searchScreen.getByRole('group', { name: 'Sub-agents of this chat' }).getByRole('button', { name: /Nested goal 5/ })
     await found.waitFor({ timeout: 3000 })
-    check((await panel.getByText('Chat 2', { exact: true }).count()) === 1 && (await panel.getByRole('group', { name: 'Sub-agents of this chat' }).getByRole('button', { name: /^Sub-agent:/ }).count()) === 1, 'chat list: search finds a sub-agent under its chat')
+    check((await searchScreen.getByText('Chat 2', { exact: true }).count()) === 1 && (await searchScreen.getByRole('group', { name: 'Sub-agents of this chat' }).getByRole('button', { name: /^Sub-agent:/ }).count()) === 1, 'chat list: search finds a sub-agent under its chat')
     await p.close()
   }
   {

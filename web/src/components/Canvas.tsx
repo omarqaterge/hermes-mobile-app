@@ -595,8 +595,17 @@ export function CanvasPull() {
   )
 }
 
+/** A motion token's length in ms (motion.css; 0 when Animations is Off). */
+function tokenMs(name: string, fallback: number): number {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  const n = parseFloat(v)
+  if (!Number.isFinite(n)) return fallback
+  return v.endsWith('ms') ? n : v.endsWith('s') ? n * 1000 : n
+}
+
 export function CanvasPanel() {
   const open = useCanvas(s => s.open)
+  const openSeq = useCanvas(s => s.openSeq)
   useAgoTick(open)
   const size = useCanvas(s => s.size)
   const docs = useCanvas(s => s.docs)
@@ -617,8 +626,107 @@ export function CanvasPanel() {
   const wasOpen = useRef(false)
   const drag = useRef<{ x: number; x0: number; y: number; dx: number; id: number; dir: number; lastX: number; lastT: number; v: number; on: boolean } | null>(null)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const closeClean = useRef<(() => void) | null>(null)
+  const closing = useRef(false)
+  const lastOpenSeq = useRef(openSeq)
   const panel = useRef<HTMLDivElement>(null)
-  useEffect(() => () => clearTimeout(closeTimer.current), [])
+
+  const clearCloseStyles = (el: HTMLDivElement, keepNoAnim = false) => {
+    el.style.transition = ''
+    el.style.transform = ''
+    el.style.willChange = ''
+    el.style.pointerEvents = ''
+    el.style.width = ''
+    el.style.top = ''
+    el.style.paddingTop = ''
+    el.style.boxShadow = ''
+    el.style.animation = keepNoAnim ? 'none' : ''
+    el.removeAttribute('aria-hidden')
+  }
+
+  const cancelClose = (restore = false) => {
+    clearTimeout(closeTimer.current)
+    closeTimer.current = undefined
+    closeClean.current?.()
+    closeClean.current = null
+    if (!closing.current) return
+    closing.current = false
+    if (restore) {
+      document.documentElement.dataset.canvas = open ? size : ''
+      if (panel.current) clearCloseStyles(panel.current, true)
+    }
+  }
+
+  /** Slide the panel out to the right using its CSS motion transition, then unmount via closeCanvas(). */
+  const slideClose = ({ dir = 1, fromDrag = false }: { dir?: number; fromDrag?: boolean } = {}) => {
+    if (closing.current) return
+    const el = panel.current
+    const level = motionLevel()
+    if (level === 'off' || !el) {
+      cancelClose()
+      if (el) clearCloseStyles(el)
+      closeCanvas()
+      return
+    }
+    const ms = tokenMs('--motion-base', level === 'reduced' ? 140 : 220)
+    if (ms <= 0) {
+      cancelClose()
+      clearCloseStyles(el)
+      closeCanvas()
+      return
+    }
+    closing.current = true
+    drag.current = null
+    void flushSave()
+    const cs = getComputedStyle(el)
+    // Read live computed values before mutating inline styles (e.g. animation: none would reset a mid-canvas-in transform).
+    const cur = cs.transform
+    const padTop = cs.paddingTop
+    const docked = DOCK.matches && size === 'side'
+    if (docked) {
+      // Keep the docked column's exact geometry while html[data-canvas] clears so the chat expands in sync without snapping.
+      const w = el.getBoundingClientRect().width
+      if (w > 0) el.style.width = `${w}px`
+      el.style.top = '0px'
+      if (padTop) el.style.paddingTop = padTop
+      el.style.boxShadow = 'none'
+    }
+    el.style.animation = 'none'
+    if (!fromDrag) {
+      el.style.transition = 'none'
+      el.style.transform = cur && cur !== 'none' ? cur : 'translateX(0px)'
+    }
+    // Commit the starting transform (and pinned docked box) before enabling the transition and releasing html[data-canvas].
+    void el.offsetWidth
+    if (docked) document.documentElement.dataset.canvas = ''
+    el.style.willChange = 'transform'
+    el.style.pointerEvents = 'none'
+    el.setAttribute('aria-hidden', 'true')
+    el.style.transition = ''
+    el.style.transform = `translateX(${dir * 100}%)`
+
+    const finish = (e?: TransitionEvent) => {
+      if (e && (e.target !== el || e.propertyName !== 'transform')) return
+      clearTimeout(closeTimer.current)
+      closeTimer.current = undefined
+      closeClean.current?.()
+      closeClean.current = null
+      if (!closing.current) return
+      closing.current = false
+      closeCanvas()
+    }
+    el.addEventListener('transitionend', finish)
+    closeClean.current = () => el.removeEventListener('transitionend', finish)
+    closeTimer.current = setTimeout(() => finish(), ms + 60)
+  }
+
+  useEffect(() => () => {
+    clearTimeout(closeTimer.current)
+    closeTimer.current = undefined
+    closeClean.current?.()
+    closeClean.current = null
+    closing.current = false
+  }, [])
 
   const meta: DocMeta | undefined = docs.find(d => d.id === activeId)
   const hasActiveTab = Boolean(meta)
@@ -626,10 +734,22 @@ export function CanvasPanel() {
   const mode = (activeId && modes[activeId]) || 'view'
 
   // Wide screens put the open canvas in a column beside the chat (styles.css, html[data-canvas]).
+  // Reopening while a close slide is pending cancels the close and slides the panel back into place.
   useEffect(() => {
-    document.documentElement.dataset.canvas = open ? size : ''
-  }, [open, size])
-  useBackHandler(() => (size === 'max' ? setCanvasSize('side') : closeCanvas()), open && menu === null)
+    const reopened = openSeq !== lastOpenSeq.current
+    lastOpenSeq.current = openSeq
+    if (!open) {
+      cancelClose()
+      document.documentElement.dataset.canvas = ''
+      return
+    }
+    if (reopened && closing.current) {
+      cancelClose(true)
+      return
+    }
+    if (!closing.current) document.documentElement.dataset.canvas = size
+  }, [open, openSeq, size])
+  useBackHandler(() => (size === 'max' ? setCanvasSize('side') : slideClose()), open && menu === null)
   useEffect(() => {
     if (open && activeId && !loaded[activeId]) void loadDoc(activeId)
   }, [open, activeId, loaded])
@@ -696,8 +816,8 @@ export function CanvasPanel() {
   }
   const swipeProps = {
     onTouchStart: (e: React.TouchEvent<HTMLElement>) => {
+      if (closing.current) return
       drag.current = null
-      clearTimeout(closeTimer.current)
       if (DOCK.matches || e.touches.length !== 1 || !panel.current) return
       const tabs = (e.target as Element).closest('.canvas-tabs')
       if (tabs && Math.abs(tabs.scrollLeft) > 1) return
@@ -744,22 +864,18 @@ export function CanvasPanel() {
       drag.current = null
       const el = panel.current
       if (!d.on || !el) return
-      el.style.transition = ''
-      el.style.willChange = ''
       const shouldClose = d.v >= -0.5 && (d.dx > el.offsetWidth * 0.3 || d.v > 0.5)
       if (shouldClose) {
-        if (motionLevel() === 'off') {
-          el.style.transform = ''
-          closeCanvas()
-        } else {
-          el.style.transform = `translateX(${d.dir * 100}%)`
-          closeTimer.current = setTimeout(() => closeCanvas(), 220)
-        }
-      } else el.style.transform = ''
+        slideClose({ dir: d.dir, fromDrag: true })
+      } else {
+        el.style.transition = ''
+        el.style.willChange = ''
+        el.style.transform = ''
+      }
     },
     onTouchCancel: () => {
       drag.current = null
-      if (panel.current) {
+      if (!closing.current && panel.current) {
         panel.current.style.transition = ''
         panel.current.style.transform = ''
         panel.current.style.willChange = ''
@@ -783,7 +899,7 @@ export function CanvasPanel() {
               <Icon n="plus" />
             </button>
           </div>
-          <button className="canvas-x" aria-label="Close canvas" onClick={() => closeCanvas()}>
+          <button className="canvas-x" aria-label="Close canvas" onClick={() => slideClose()}>
             <Icon n="close" />
           </button>
         </div>

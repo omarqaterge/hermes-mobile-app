@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { nearestMark, railPosition, readLine, userMarks } from './scrub'
+import { mergeScrubMarks, nearestMark, parseUserMarksResponse, railPosition, readLine, userMarks } from './scrub'
 import type { ChatItem } from './store'
 
 const u = (id: string, text: string, extra: Record<string, unknown> = {}) => ({ kind: 'user', id, text, ...extra }) as ChatItem
@@ -10,10 +10,10 @@ test('userMarks keeps only user items, with their item index', () => {
   expect(m).toEqual([{ idx: 0, text: 'one' }, { idx: 2, text: 'three' }])
 })
 
-test('userMarks uses the first non-empty line and shortens to 80 characters', () => {
-  const m = userMarks([u('1', '\n  first line  \nsecond'), u('2', 'x'.repeat(200))])
-  expect(m[0].text).toBe('first line')
-  expect(m[1].text.length).toBe(80)
+test('userMarks collapses line breaks for 2-line previews and shortens to 180 characters', () => {
+  const m = userMarks([u('1', '\n  first line  \nsecond line'), u('2', 'x'.repeat(240))])
+  expect(m[0].text).toBe('first line second line')
+  expect(m[1].text.length).toBe(180)
   expect(m[1].text.endsWith('…')).toBe(true)
 })
 
@@ -52,4 +52,64 @@ test('readLine sits under the top, then slides to the end over the last screenfu
   expect(readLine(5000, 800, 10000)).toBe(5010)
   expect(readLine(9200, 800, 10000)).toBe(10000)
   expect(readLine(8800, 800, 10000)).toBe(8800 + 10 + 0.5 * 790)
+})
+
+test('mergeScrubMarks prepends unloaded marks before the loaded tail and keeps live tail authoritative', () => {
+  const remote = [
+    { rowId: 1, text: 'q1', fromEnd: 8 },
+    { rowId: 3, text: 'q2', fromEnd: 6 },
+    { rowId: 5, text: 'q3', fromEnd: 4 },
+    { rowId: 7, text: 'q4', fromEnd: 2 }
+  ]
+  const items = [
+    u('u3', 'q3', { rowId: 5 }),
+    a('a3'),
+    u('u4', 'q4', { rowId: 7 }),
+    a('a4'),
+    u('u5', 'live q5')
+  ]
+  expect(mergeScrubMarks(remote, items, true)).toEqual([
+    { idx: null, rowId: 1, fromEnd: 8, text: 'q1' },
+    { idx: null, rowId: 3, fromEnd: 6, text: 'q2' },
+    { idx: 0, rowId: 5, text: 'q3' },
+    { idx: 2, rowId: 7, text: 'q4' },
+    { idx: 4, text: 'live q5' }
+  ])
+  // Once all history is loaded, loaded items alone drive the marks.
+  expect(mergeScrubMarks(remote, items, false)).toEqual([
+    { idx: 0, rowId: 5, text: 'q3' },
+    { idx: 2, rowId: 7, text: 'q4' },
+    { idx: 4, text: 'live q5' }
+  ])
+})
+
+test('mergeScrubMarks still exposes earlier marks when loaded tail has no user messages (long tool run)', () => {
+  const remote = [
+    { rowId: 1, text: 'q1', fromEnd: 60 },
+    { rowId: 3, text: 'q2', fromEnd: 55 }
+  ]
+  const items = [
+    { kind: 'assistant', id: 'a1', text: 'working', reasoning: '', streaming: false, rowId: 10 } as ChatItem
+  ]
+  expect(mergeScrubMarks(remote, items, true)).toEqual([
+    { idx: null, rowId: 1, fromEnd: 60, text: 'q1' },
+    { idx: null, rowId: 3, fromEnd: 55, text: 'q2' }
+  ])
+})
+
+test('parseUserMarksResponse validates wire entries and rejects malformed payloads', () => {
+  expect(parseUserMarksResponse(null)).toBeNull()
+  expect(parseUserMarksResponse({})).toBeNull()
+  expect(
+    parseUserMarksResponse({
+      marks: [
+        { row_id: 1, text: 'first', from_end: 10 },
+        { row_id: 'bad', text: 'skip' },
+        { row_id: 5, text: 'second', from_end: 2 }
+      ]
+    })
+  ).toEqual([
+    { rowId: 1, text: 'first', fromEnd: 10 },
+    { rowId: 5, text: 'second', fromEnd: 2 }
+  ])
 })

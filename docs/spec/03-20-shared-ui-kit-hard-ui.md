@@ -47,8 +47,8 @@ behind a sheet is a plain dim (`--scrim`), never a full-screen blur.
 - sheets and menus spring up from the bottom (`motion-rise`), dialogs rise with a small bounce (`motion-pop`) and sink
   away when answered (`motion-sink`, `LEAVE_MS` 240 ms in `dialog.tsx`); the scrim fades in and out (`motion-fade`,
   `motion-fade-out`); the slash menu lifts (`motion-lift`);
-- the chat screen steps back a little (`scale` 0.965) while a sheet is over it;
-- the chat list slides in on the gentle spring (220 ms); full-screen pages slide in with a little depth (`motion-page`);
+- the chat screen stays full size while sheets, dialogs, pages and the side panel slide over it (only the scrim dims it; no background scaling);
+- the chat list slides in on the gentle spring (220 ms); full-screen pages slide cleanly over (`motion-page`);
 - buttons and rows press in under the finger (`scale` 0.92 for buttons, 0.98 for rows) and spring back;
 - switches move with a bounce; the chosen segment and a picker's check settle in (`motion-choose`);
 - toasts drop in with a bounce and leave softly (`motion-toast`, `motion-toast-out`; `Toasts` in `App.tsx` keeps a

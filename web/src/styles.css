@@ -182,8 +182,11 @@ textarea {
   width: 4px;
 }
 .chat::-webkit-scrollbar-thumb {
-  background: var(--border);
+  background: transparent;
   border-radius: 2px;
+}
+.chat.scrolling::-webkit-scrollbar-thumb {
+  background: var(--border);
 }
 /* The scrubber's thumb is the scroll bar when the rail shows. */
 .chat.railed {
@@ -377,28 +380,23 @@ textarea {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 14px 0;
-  font-size: 13px;
-}
-.chat-earlier-more {
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 16px 14px;
-}
-.chat-earlier-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 6px 16px;
-  border-radius: 999px;
+  padding: 14px 16px;
   font-size: 13px;
 }
 .chat-earlier-err {
+  appearance: none;
+  background: none;
+  border: 0;
   color: var(--err);
+  font: inherit;
   font-size: 12px;
   text-align: center;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.chat-earlier-err:active {
+  opacity: 0.75;
 }
 .chat-pad {
   height: 8px;
@@ -987,6 +985,25 @@ textarea {
   background: var(--surface-2);
   border: 1px solid var(--border);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--jump-fade, var(--motion-settle)) var(--ease-fade);
+}
+.jump.visible,
+.jump:focus-visible {
+  --jump-fade: var(--motion-quick);
+  opacity: 1;
+  pointer-events: auto;
+}
+@starting-style {
+  .jump.visible {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jump {
+    transition: none;
+  }
 }
 
 /* empty state */
@@ -2130,10 +2147,7 @@ textarea {
   min-height: 140px;
 }
 
-/* slash-command autocomplete above the composer */
-.composer-wrap {
-  position: relative;
-}
+/* slash-command autocomplete above the composer (anchored to .bar-bottom so banners stay unobstructed) */
 .slash-menu {
   position: absolute;
   left: 8px;
@@ -3073,12 +3087,22 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 
 .md svg:not(.katex svg) { max-width: 100%; }
 
-/* The composer's tray (Tray.tsx, tray.ts): the live status line and the model row above the text box, closed by the
-   handle on the bar's top edge. Closed, the composer is the input row plus a 10 px band the handle's bar sits in. */
+/* The composer's tray (Tray.tsx, tray.ts): the live status line and the model row attached above the text box, closed
+   by the handle on the bar's top edge. Closed, the composer is the input row plus a 10 px band the handle's bar sits
+   in. In Tucked away mode, opening sets `--tray-overlap` on `.bar-bottom` so the bar rises over the chat without
+   shrinking `.chat-wrap` or pushing messages upward. */
 @property --tray-offset {
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
+}
+@property --tray-overlap {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+.bar-bottom {
+  margin-top: calc(-1 * var(--tray-overlap, 0px));
 }
 .composer-wrap.tray-closed {
   padding-top: 10px;
@@ -3104,6 +3128,9 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 }
 .tray {
   position: relative;
+}
+.tray.tray-tucked .tray-body {
+  touch-action: none;
 }
 /* Only while it moves: the layer is cut off at the text box, so it rises from behind it. */
 .tray.tray-moving {
@@ -3967,12 +3994,80 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
     transition: none;
   }
 }
-.quote-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--border); background: var(--surface); }
-.quote-bar-label { flex: 1; min-width: 0; font-size: 0.72rem; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; }
-.quote-bar-btn { flex: none; padding: 7px 14px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 15%, var(--surface-2)); border: 1px solid var(--accent); font-weight: 600; font-size: 0.85rem; }
+::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.quote-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  padding: 5px 5px 5px 12px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.quote-bar-mark {
+  flex: none;
+  width: 2px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.quote-bar.too-long .quote-bar-mark {
+  background: var(--warn);
+}
+.quote-bar-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8rem;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quote-bar-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.quote-bar-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.quote-bar-btn:active {
+  background: var(--press);
+}
+.quote-bar-btn .ico {
+  color: var(--dim);
+}
+.quote-bar-btn.primary {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  color: var(--accent);
+}
+.quote-bar-btn.primary .ico {
+  color: inherit;
+}
+.quote-bar-btn.primary:active {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
 .quote-bar-btn:disabled { opacity: 0.4; }
-.quote-row { padding: 0 12px; }
-.quote-chip { max-width: 100%; display: inline-flex; align-items: center; gap: 6px; }
+.quote-row { padding: 0 2px; }
+.quote-chip { max-width: 100%; display: inline-flex; align-items: center; gap: 6px; padding-right: 3px; }
+.quote-chip > .ico { flex: none; color: var(--accent); }
 .quote-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .msg-quote { margin: 0 0 6px; padding: 2px 0 2px 8px; border-left: 3px solid var(--accent); color: var(--dim); font-size: 0.92em; }
 
@@ -4032,12 +4127,12 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   color: var(--accent-ink);
 }
 
-/* chat scrubber: the rail on the right edge of a long chat (components/Scrubber.tsx) */
+/* chat scrubber: dynamic index wave rail on the right edge of a long chat (components/Scrubber.tsx) */
 .scrubber {
   position: absolute;
   right: 0;
-  top: 12px;
-  bottom: 72px;
+  top: 14px;
+  bottom: 14px;
   width: 28px;
   z-index: 3;
   contain: layout style;
@@ -4046,76 +4141,116 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   -webkit-user-select: none;
   outline: none;
 }
-.scrubber::before {
-  content: '';
+/* The ticks and thumb live in .scrub-rail (a sibling of the glass .scrub-bubble, never its ancestor so the fade never
+   cuts off the bubble's backdrop-filter). Hidden at rest; fades in quickly while scrolling/scrubbing and melts away
+   after scrolling stops. */
+.scrub-rail {
   position: absolute;
-  right: 3px;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--dim);
-  opacity: 0.25;
-  transition: width 0.12s;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--scrub-fade, var(--motion-settle)) var(--ease-fade);
 }
-.scrubber.active::before,
-.scrubber:focus-visible::before {
-  width: 6px;
+.scrubber.visible .scrub-rail,
+.scrubber.active .scrub-rail,
+.scrubber:focus-visible .scrub-rail {
+  --scrub-fade: var(--motion-quick);
+  opacity: 1;
 }
 .scrub-tick {
   position: absolute;
-  right: 3px;
-  width: 5px;
+  right: 6px;
+  width: 4px;
   height: 2px;
   margin-top: -1px;
-  border-radius: 1px;
+  border-radius: 99px;
   background: var(--dim);
-  opacity: 0.6;
+  opacity: 0.34;
+  transition: width 0.12s ease, opacity 0.12s ease;
   pointer-events: none;
 }
+.scrubber.active .scrub-tick {
+  opacity: 0.28;
+}
+.scrubber.active .scrub-tick.wave-3 {
+  width: 6.5px;
+  opacity: 0.46;
+}
+.scrubber.active .scrub-tick.wave-2 {
+  width: 9px;
+  opacity: 0.66;
+}
+.scrubber.active .scrub-tick.wave-1 {
+  width: 11.5px;
+  opacity: 0.85;
+}
+.scrubber.active .scrub-tick.wave-0 {
+  opacity: 0;
+}
 .scrub-thumb {
-  /* Set on every scroll frame by paintRail: --thumb is the position, --merge 1 on a tick (the thumb takes the tick's
-     shape) down to 0 half way between two (a full pill). */
+  /* Set on every scroll frame by paintRail: --thumb is the position, --merge 1 on a message (takes the dash
+     shape) down to 0 half way between two (a sleek pill). While scrubbing it widens into the wave peak. */
   --m: var(--merge, 1);
   position: absolute;
   top: var(--thumb, 0%);
-  right: calc(3px - 1px * (1 - var(--m)));
-  width: calc(5px + 7px * var(--m));
-  height: calc(2px + 14px * (1 - var(--m)));
-  border-radius: 3px;
+  right: 6px;
+  width: calc(3.5px + 8.5px * var(--m));
+  height: calc(2.5px + 12.5px * (1 - var(--m)));
+  border-radius: 99px;
   transform: translateY(-50%);
   background: var(--accent);
   pointer-events: none;
 }
+.scrubber.active .scrub-thumb {
+  width: 15px;
+  height: 3px;
+}
+.scrubber:focus-visible .scrub-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
 .scrub-bubble {
   position: absolute;
-  right: 36px;
+  right: 30px;
   transform: translateY(-50%);
-  max-width: min(70vw, 320px);
+  width: min(calc(100vw - 56px), 288px);
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 7px 11px;
-  border-radius: 12px;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 12px;
+  border-radius: 16px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
   font-size: 13px;
   pointer-events: none;
 }
+.scrub-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .scrub-num {
   flex: none;
   color: var(--accent);
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
 }
 .scrub-text {
   min-width: 0;
+  font-size: 13px;
+  line-height: 1.38;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: reduce) {
-  .scrubber::before {
+  .scrub-rail,
+  .scrub-tick {
     transition: none;
   }
 }

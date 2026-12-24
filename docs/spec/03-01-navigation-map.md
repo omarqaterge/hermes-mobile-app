@@ -14,6 +14,7 @@ The chat is never unmounted. Screens, the drawer and sheets are drawn on top of 
 flowchart TD
   Chat["Chat (screen = null)<br/>Header, banners, messages, Composer"]
   Drawer["Sessions drawer"]
+  Search["search: Unified search"]
   Skills["skills"]
   Memory["memory"]
   Cron["cron: Scheduled jobs"]
@@ -28,6 +29,8 @@ flowchart TD
 
   Chat -->|"menu button, swipe right"| Drawer
   Drawer -->|"New chat, a session"| Chat
+  Drawer -->|"Search button"| Search
+  Search -->|"Open chat, Go to chat, Open canvas"| Chat
   Drawer -->|"Scheduled row"| Cron
   Drawer -->|"Skills row"| Skills
   Drawer -->|"Library row"| Library
@@ -69,6 +72,7 @@ flowchart TD
 | Value | What it is | Opened from | Closes with | Described in |
 |---|---|---|---|---|
 | `null` | The chat (no page on top). | Start-up; Back from any screen. | Not closable. | 3.2 to 3.6 |
+| `search` | Unified Search across chats, messages, sub-agents, canvas artifacts, and sent/received chat files & documents, with in-app viewers and Go to chat / Open canvas actions. | Side panel header Search button (`drawer-search-btn`). | Back: chat (closes an open viewer sheet first). Opening any result or tapping Go to chat / Open canvas returns to that chat. | 3.13 |
 | `skills` | Skills list and viewer. | Side panel row Skills. | Back: chat. The button "Use in chat" fills the composer with `/<skill> ` and returns to the chat. | 3.14 |
 | `memory` | Hermux's memory notes. | The bot sheet's row "What <bot> remembers" (side panel, bot at the bottom). | Back: chat. | 3.14 |
 | `cron` | Scheduled jobs. | Side panel row Scheduled. | Back: chat. | 3.14 |
@@ -120,7 +124,7 @@ The Android shell calls `window.hermesBack` (`App.tsx`). It returns `true` when 
 
 `web/src/swipe.ts` `installSwipeToDrawer` listens on the whole document (started once by `App`):
 
-- Swipe inward (right in left-to-right, left in right-to-left): pulls the drawer in under the finger. As soon as the finger has moved more than 10 px inward, and more than 1.5 times as far across as down, `web/src/drawerdrag.ts` takes over (`drawerDragStart`, `drawerDragTo`, `drawerDragEnd`): the panel follows the finger, measured from where the touch began, vertical scroll is prevented while dragging, the backdrop darkens with it, and `.drawer-moving` pauses bar blurs behind it until settle finishes. The panel is a sheet 8 px from the edge (`.drawer`, `web/src/panel.css`), so "closed" is its width plus 8 px off that edge (left in LTR, right in RTL); with Full animations the chat behind (`.stage`) steps back by the same share (`scale` from 1 to 0.965), nothing but transform and opacity moves. While the finger is down the drawer and backdrop are moved by inline styles, with no React render per frame; catching the drawer mid-settle starts from its current transform. On release the drawer never stays half open: a flick faster than 0.3 px/ms (over the last 100 ms) goes the way it was flicking, and a slower release goes to whichever side is nearer (past half the drawer's width opens). The drawer then animates the rest of the way with its usual transition (instant when Animations are Off), the `drawer` flag is set to match, and the inline styles are dropped once it has settled. A second finger or a cancelled touch (`touchcancel`) returns it to where it started. `drawerSlides` is false while the chat list is docked (wide screens, 840 px and up, column not hidden), so inward swipes leave `drawer` untouched there.
+- Swipe inward (right in left-to-right, left in right-to-left): pulls the drawer in under the finger. As soon as the finger has moved more than 10 px inward, and more than 1.5 times as far across as down, `web/src/drawerdrag.ts` takes over (`drawerDragStart`, `drawerDragTo`, `drawerDragEnd`): the panel follows the finger, measured from where the touch began, vertical scroll is prevented while dragging, the backdrop darkens with it, and `.drawer-moving` pauses bar blurs behind it until settle finishes. The panel is a sheet 8 px from the edge (`.drawer`, `web/src/panel.css`), so "closed" is its width plus 8 px off that edge (left in LTR, right in RTL); the chat behind stays full size while the panel slides over it (nothing but transform and opacity moves). While the finger is down the drawer and backdrop are moved by inline styles, with no React render per frame; catching the drawer mid-settle starts from its current transform. On release the drawer never stays half open: a flick faster than 0.3 px/ms (over the last 100 ms) goes the way it was flicking, and a slower release goes to whichever side is nearer (past half the drawer's width opens). The drawer then animates the rest of the way with its usual transition (instant when Animations are Off), the `drawer` flag is set to match, and the inline styles are dropped once it has settled. A second finger or a cancelled touch (`touchcancel`) returns it to where it started. `drawerSlides` is false while the chat list is docked (wide screens, 840 px and up, column not hidden), so inward swipes leave `drawer` untouched there.
 - Swipe outward on the open drawer or on its backdrop: pushes the drawer back the same way (`drawerDragging` tells the listener a drag is under way), with the same rules on release. It does not start on the chat rows (they have their own swipes: archive and delete, 3.13), text fields, dialogs or sliders, and a mostly vertical move there scrolls the chat list instead. A tap on the backdrop still closes the drawer.
 - Swipe outward on the chat (finger moves more than 70 px, and more than twice as far across as down): opens the chat's canvas when it is closed, through `openChatCanvas` like the header canvas button: on the empty new-chat screen that starts the chat first, so a swipe there opens a canvas for notes or a draft.
 - A move that goes more than 40 px down or up before it qualifies counts as scrolling and cancels the gesture.

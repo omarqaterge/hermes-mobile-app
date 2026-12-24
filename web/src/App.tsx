@@ -4,7 +4,7 @@ import { useModelReady } from './model-ready'
 import { appVersion, haptic, isDevtoolsBuild } from './bridge'
 import { remoteDebugStrip, useRemoteDebug } from './remotedebug'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { afterChatOpens, compressChat, connect, errText, loadEarlierMessages, openSessionFromNotification, reconnectNow, requestChat, switchProfile } from './gateway'
+import { afterChatOpens, compressChat, connect, errText, loadEarlierMessages, loadEarlierToMark, openSessionFromNotification, reconnectNow, requestChat, switchProfile } from './gateway'
 import { MAX_JUMP_PAGES } from './history-paging'
 import { closeScreen, getState, setState, toast, useStore, type ChatItem, type Toast, type Todo } from './store'
 import { ItemView, ToolRunHead, TurnWorkHead } from './components/ChatItems'
@@ -22,7 +22,7 @@ import { Composer } from './components/Composer'
 import { TrayHandle } from './components/Tray'
 import { QueuedRows } from './components/Queued'
 import { Scrubber, paintRail } from './components/Scrubber'
-import { SCRUB_MIN, railPosition, readLine, userMarks } from './scrub'
+import { SCROLL_FADE_MS, SCRUB_MIN, mergeScrubMarks, railPosition, readLine } from './scrub'
 import { TtsPlayer } from './components/TtsPlayer'
 import { Drawer } from './components/Drawer'
 import { RequestSheet } from './components/RequestSheet'
@@ -58,6 +58,7 @@ import { ReportHost } from './components/Report'
 import { BotsScreen } from './components/Bots'
 import { CronScreen, MemoryScreen, SkillsScreen } from './components/Screens'
 import { LibraryScreen } from './components/Library'
+import { SearchScreen } from './components/SearchScreen'
 import { refreshPanelValues } from './panelvalues'
 import { onAppResume } from './chatsnapshot'
 import { sideHidden } from './sidepanel'
@@ -477,6 +478,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const historyHasMore = useStore(s => s.active?.historyHasMore ?? false)
   const loadingEarlier = useStore(s => s.active?.loadingEarlier ?? false)
   const earlierError = useStore(s => s.active?.earlierError ?? null)
+  const scrubMarks = useStore(s => s.active?.scrubMarks)
   const sessionKey = useStore(shownKey)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -634,37 +636,75 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     }
     return false
   }
+  // Message search: scroll to the hit (fetching earlier pages up to MAX_JUMP_PAGES and drawing earlier turns if above the window) and flash it.
+  const jump = useStore(s => s.jump)
   const topSentinel = useRef<HTMLDivElement>(null)
   const anchor = useRef<{ node: Element; top: number; firstId: string | undefined; start: number } | null>(null)
+  const fetchingEarlier = useRef(false)
+  const fetchEarlierSeq = useRef(0)
   const itemsFirstId = items?.[0]?.id
+  const anchorNode = useCallback((el: HTMLElement | null): Element | null => {
+    if (!el) return null
+    const viewTop = el.getBoundingClientRect().top + barInsets().top
+    let fallback: Element | null = null
+    for (let i = firstOffset; i < el.children.length; i++) {
+      const child = el.children[i]
+      if (child.classList.contains('folded') || child.classList.contains('chat-earlier') || child.classList.contains('pull-hint')) continue
+      if (!fallback) fallback = child
+      const r = child.getBoundingClientRect()
+      if (r.height > 0 && r.bottom > viewTop) return child
+    }
+    return fallback ?? el.children[firstOffset] ?? null
+  }, [firstOffset])
+  const loadEarlier = useCallback(async () => {
+    if (fetchingEarlier.current) return
+    const el = scroller.current
+    const first = anchorNode(el)
+    const seq = ++fetchEarlierSeq.current
+    fetchingEarlier.current = true
+    if (first && !anchor.current) {
+      stick.current = false
+      anchor.current = { node: first, top: first.getBoundingClientRect().top, firstId: itemsFirstId, start }
+    }
+    try {
+      const loaded = await loadEarlierMessages()
+      if (!loaded || getState().active?.items[0]?.id === itemsFirstId) anchor.current = null
+    } finally {
+      if (fetchEarlierSeq.current === seq) fetchingEarlier.current = false
+    }
+  }, [anchorNode, itemsFirstId, start])
+  const scrubPendingRef = useRef(false)
+  const triggerEarlier = useCallback(() => {
+    const el = scroller.current
+    const s = topSentinel.current
+    if (!el || !s || anchor.current || fetchingEarlier.current || scrubPendingRef.current) return
+    if (start > 0) {
+      const first = anchorNode(el) ?? s.nextElementSibling
+      if (!first) return
+      anchor.current = { node: first, top: first.getBoundingClientRect().top, firstId: itemsFirstId, start }
+      setWin(w => ({ ...w, start: Math.max(0, w.start - WINDOW) }))
+      return
+    }
+    if (previewing || !historyHasMore || loadingEarlier || earlierError || jump) return
+    void loadEarlier()
+  }, [anchorNode, start, itemsFirstId, previewing, historyHasMore, loadingEarlier, earlierError, jump, loadEarlier])
   useEffect(() => {
     const el = scroller.current
     const s = topSentinel.current
-    if (!el || !s || start === 0) return
+    if (!el || !s || !hasEarlierRow || scrubPendingRef.current) return
+    if (start === 0 && (previewing || !historyHasMore || loadingEarlier || earlierError || jump)) return
     const io = new IntersectionObserver(
       es => {
-        const first = s.nextElementSibling
-        if (!es.some(e => e.isIntersecting) || anchor.current || !first) return
-        anchor.current = { node: first, top: first.getBoundingClientRect().top, firstId: itemsFirstId, start }
-        setWin(w => ({ ...w, start: Math.max(0, w.start - WINDOW) }))
+        if (!es.some(e => e.isIntersecting)) return
+        // Don't expand or fetch older pages on initial open while sitting at the bottom of a scrollable chat.
+        if (stick.current && el.scrollHeight > el.clientHeight + 80) return
+        triggerEarlier()
       },
       { root: el, rootMargin: '800px 0px 0px 0px' }
     )
     io.observe(s)
     return () => io.disconnect()
-  }, [start, sessionKey, itemsFirstId])
-  const loadEarlier = useCallback(async () => {
-    const el = scroller.current
-    const first = el?.children[firstOffset]
-    if (first) {
-      stick.current = false
-      anchor.current = { node: first, top: first.getBoundingClientRect().top, firstId: itemsFirstId, start }
-    }
-    const loaded = await loadEarlierMessages()
-    if (!loaded) anchor.current = null
-  }, [firstOffset, itemsFirstId, start])
-  // Message search: scroll to the hit (fetching earlier pages up to MAX_JUMP_PAGES and drawing earlier turns if above the window) and flash it.
-  const jump = useStore(s => s.jump)
+  }, [hasEarlierRow, start, sessionKey, itemsFirstId, previewing, historyHasMore, loadingEarlier, earlierError, jump, triggerEarlier])
   const jumpPages = useRef<{ jump: typeof jump; count: number }>({ jump: null, count: 0 })
   useEffect(() => {
     const el = scroller.current
@@ -743,6 +783,78 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     }
   }, [find, items, sessionKey, start, folds, turnFolds, firstOffset]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const rail = useRef<HTMLDivElement>(null)
+  const jumpBtn = useRef<HTMLButtonElement>(null)
+  const scrollFadeTimer = useRef(0)
+  const scrollVisible = useRef(false)
+  const [scrollShown, setScrollShown] = useState(false)
+  const hoveringRail = useRef(false)
+  const hoveringJump = useRef(false)
+  const focusedJump = useRef(false)
+  const silentScrollTop = useRef<number | null>(null)
+  const setScrollSilent = (el: HTMLElement, next: number) => {
+    const before = el.scrollTop
+    el.scrollTop = next
+    if (Math.abs(el.scrollTop - before) > 0.5) silentScrollTop.current = el.scrollTop
+  }
+  const hideScroll = () => {
+    scrollFadeTimer.current = 0
+    if ((hoveringRail.current || hoveringJump.current || focusedJump.current) && scrollVisible.current) return
+    if (rail.current?.classList.contains('active')) return
+    scrollVisible.current = false
+    scroller.current?.classList.remove('scrolling')
+    rail.current?.classList.remove('visible')
+    jumpBtn.current?.classList.remove('visible')
+    setScrollShown(false)
+  }
+  const scheduleHideScroll = () => {
+    if (scrollVisible.current && !scrollFadeTimer.current && !hoveringRail.current && !hoveringJump.current && !focusedJump.current) {
+      scrollFadeTimer.current = window.setTimeout(hideScroll, SCROLL_FADE_MS)
+    }
+  }
+  const wakeScroll = () => {
+    const was = scrollVisible.current
+    scrollVisible.current = true
+    scroller.current?.classList.add('scrolling')
+    rail.current?.classList.add('visible')
+    jumpBtn.current?.classList.add('visible')
+    if (!was) setScrollShown(true)
+    clearTimeout(scrollFadeTimer.current)
+    scrollFadeTimer.current = window.setTimeout(hideScroll, SCROLL_FADE_MS)
+  }
+  const clearScrollVisible = () => {
+    clearTimeout(scrollFadeTimer.current)
+    scrollFadeTimer.current = 0
+    scrollVisible.current = false
+    hoveringRail.current = false
+    hoveringJump.current = false
+    focusedJump.current = false
+    silentScrollTop.current = null
+    scroller.current?.classList.remove('scrolling')
+    rail.current?.classList.remove('visible')
+    jumpBtn.current?.classList.remove('visible')
+    setScrollShown(false)
+  }
+  const onRailHover = (hovering: boolean) => {
+    hoveringRail.current = hovering
+    if (!hovering) scheduleHideScroll()
+  }
+  const onJumpHover = (hovering: boolean) => {
+    hoveringJump.current = hovering
+    if (!hovering) scheduleHideScroll()
+  }
+  const onJumpFocus = (focused: boolean) => {
+    focusedJump.current = focused
+    if (!focused) scheduleHideScroll()
+  }
+  useEffect(() => () => clearTimeout(scrollFadeTimer.current), [])
+  useEffect(() => {
+    if (showJump) return
+    hoveringJump.current = false
+    focusedJump.current = false
+    scheduleHideScroll()
+  }, [showJump]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useLayoutEffect(() => {
     const el = scroller.current
     const a = anchor.current
@@ -752,13 +864,16 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     // Keep the message that was first where it was (the browser's own scroll anchoring may already have).
     if (el && a.node.isConnected) {
       stick.current = false
-      el.scrollTop += a.node.getBoundingClientRect().top - a.top
+      setScrollSilent(el, el.scrollTop + a.node.getBoundingClientRect().top - a.top)
     }
   }, [start, items, itemsFirstId])
 
   useLayoutEffect(() => {
     anchor.current = null
+    fetchingEarlier.current = false
+    fetchEarlierSeq.current++
     stick.current = true
+    clearScrollVisible()
   }, [sessionKey])
 
   // The turn that runs on screen; once it finishes it is drawn as it was (`settling`), and here, before the screen is
@@ -808,8 +923,8 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     const a = foldAnchor.current
     foldAnchor.current = null
     if (!el || !a) return
-    if (a.node?.isConnected) el.scrollTop += a.node.getBoundingClientRect().top - a.top
-    else if (stick.current) el.scrollTop = el.scrollHeight // a reader at the end stays at the end
+    if (a.node?.isConnected) setScrollSilent(el, el.scrollTop + a.node.getBoundingClientRect().top - a.top)
+    else if (stick.current) setScrollSilent(el, el.scrollHeight) // a reader at the end stays at the end
   }, [turnFolds])
   // A turn opened with a failed step: open the run that holds it, then bring the step to the top of the view.
   useLayoutEffect(() => {
@@ -838,7 +953,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     () =>
       onBarInsets(() => {
         const el = scroller.current
-        if (el && stick.current) el.scrollTop = el.scrollHeight
+        if (el && stick.current) setScrollSilent(el, el.scrollHeight)
       }),
     []
   )
@@ -846,7 +961,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) return
-    if (stick.current) el.scrollTop = el.scrollHeight
+    if (stick.current) setScrollSilent(el, el.scrollHeight)
     // Content can shrink under the button (edit/retry drop turns) without a scroll event.
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
     stick.current = near
@@ -873,39 +988,45 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     const top = mark.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
     if (top >= el.scrollHeight - el.clientHeight) return // already within the last screenful: stay at the end
     stick.current = false
-    el.scrollTop = top - 8 - barInsets().top
+    setScrollSilent(el, top - 8 - barInsets().top)
     setShowJump(true)
   }, [items, dividerIdx, start, sessionKey, previewing]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Scrubber (components/Scrubber.tsx): one tick per message you sent; `scrubTo` is the item to bring to the top.
-  const marks = useMemo(() => userMarks(items ?? []), [items])
+  // Scrubber (components/Scrubber.tsx): spans all user messages in the chat (unloaded earlier pages + loaded tail);
+  // lifting the finger on an unloaded message loads that part of the chat first, then jumps and flashes it.
+  type ScrubTarget = { idx: number } | { rowId: number; fromEnd?: number; text: string; settled?: boolean }
+  const marks = useMemo(() => mergeScrubMarks(scrubMarks, items ?? [], historyHasMore && !previewing), [scrubMarks, items, historyHasMore, previewing])
   const marksRef = useRef(marks)
   marksRef.current = marks
   const [curMark, setCurMark] = useState(0)
-  const rail = useRef<HTMLDivElement>(null)
   const railPos = useRef(0)
   const [tall, setTall] = useState(false)
-  const [scrubTo, setScrubTo] = useState<number | null>(null)
+  const [scrubTo, setScrubTo] = useState<ScrubTarget | null>(null)
+  scrubPendingRef.current = scrubTo !== null
+  const scrubSeqRef = useRef(0)
   const findOpen = useStore(s => Boolean(s.find))
   const startRef = useRef(start)
   startRef.current = start
+  const historyHasMoreRef = useRef(historyHasMore && !previewing)
+  historyHasMoreRef.current = historyHasMore && !previewing
   const firstOffsetRef = useRef(firstOffset)
   firstOffsetRef.current = firstOffset
   const topRaf = useRef(0)
   /** Where the screen is between your messages (moves the rail's thumb), and whether the chat is long enough for the rail. */
   const trackTop = () => {
     topRaf.current = 0
+    if (scrubPendingRef.current) return
     const el = scroller.current
     if (!el) return
     const bars = barInsets() // what scrolls between the glass bars
-    setTall(el.scrollHeight - bars.top - bars.bottom > 3 * (el.clientHeight - bars.top - bars.bottom))
+    setTall(startRef.current > 0 || historyHasMoreRef.current || el.scrollHeight - bars.top - bars.bottom > 3 * (el.clientHeight - bars.top - bars.bottom))
     const ms = marksRef.current
     if (ms.length < SCRUB_MIN) return
     // Each mark's top in the list's content (`.chat` is the children's offsetParent); marks above the drawn window
-    // share the top of the list.
+    // or in unloaded earlier pages share the top of the list (0).
     const first = firstOffsetRef.current
     const tops = ms.map(m => {
-      const node = m.idx >= startRef.current ? (el.children[first + m.idx - startRef.current] as HTMLElement | undefined) : undefined
+      const node = m.idx !== null && m.idx >= startRef.current ? (el.children[first + m.idx - startRef.current] as HTMLElement | undefined) : undefined
       return node ? node.offsetTop : 0
     })
     const pos = railPosition(tops, readLine(el.scrollTop + bars.top, el.clientHeight - bars.top - bars.bottom, el.scrollHeight - bars.bottom))
@@ -913,26 +1034,90 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     paintRail(rail.current, pos, ms.length)
     setCurMark(Math.floor(pos + 1e-6))
   }
-  useLayoutEffect(trackTop, [items, start, firstOffset]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(trackTop, [items, marks, start, firstOffset, historyHasMore, previewing]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => cancelAnimationFrame(topRaf.current), [])
-  // Same steps as the search jump: draw earlier turns first if the message is above the window, then scroll and flash.
+  useEffect(() => {
+    scrubSeqRef.current++
+    scrubPendingRef.current = false
+    setScrubTo(null)
+  }, [sessionKey])
+  const pickMark = (k: number) => {
+    const m = marks[k]
+    if (!m) return
+    const seq = ++scrubSeqRef.current
+    anchor.current = null
+    stick.current = false
+    railPos.current = k
+    setCurMark(k)
+    if (m.idx !== null) {
+      scrubPendingRef.current = true
+      setScrubTo({ idx: m.idx })
+      return
+    }
+    if (m.rowId == null) return
+    scrubPendingRef.current = true
+    setScrubTo({ rowId: m.rowId, fromEnd: m.fromEnd, text: m.text })
+    wakeScroll()
+    void loadEarlierToMark(m.rowId, m.fromEnd).then(ok => {
+      if (scrubSeqRef.current !== seq) return
+      if (!ok) {
+        scrubPendingRef.current = false
+        setScrubTo(null)
+        trackTop()
+        return
+      }
+      setScrubTo(prev => (prev && 'rowId' in prev && prev.rowId === m.rowId ? { ...prev, settled: true } : prev))
+    })
+  }
+  // Same steps as the search jump: wait for unloaded earlier pages when needed, draw earlier turns if above the window, then scroll and flash.
   useEffect(() => {
     const el = scroller.current
-    if (scrubTo === null || !items || !el) return
-    if (scrubTo >= items.length) return setScrubTo(null)
-    if (scrubTo < start) {
-      setWin({ key: sessionKey, start: Math.max(0, scrubTo - 3) })
+    if (!scrubTo || !items || !el) return
+    let targetIdx = -1
+    if ('idx' in scrubTo) {
+      targetIdx = scrubTo.idx
+    } else {
+      targetIdx = items.findIndex(it => it.kind === 'user' && it.rowId === scrubTo.rowId)
+      if (targetIdx < 0) {
+        if (!scrubTo.settled && (historyHasMore || loadingEarlier)) return // wait until loadEarlierToMark lands
+        let best = -1
+        let bestDiff = Infinity
+        items.forEach((it, i) => {
+          if (it.kind !== 'user') return
+          if (it.rowId != null) {
+            const d = Math.abs(it.rowId - scrubTo.rowId)
+            if (d < bestDiff) {
+              bestDiff = d
+              best = i
+            }
+          } else if (best < 0 && it.text.replace(/\s+/g, ' ').trim() === scrubTo.text) {
+            best = i
+          }
+        })
+        targetIdx = best
+      }
+    }
+    if (targetIdx < 0 || targetIdx >= items.length) {
+      scrubPendingRef.current = false
+      setScrubTo(null)
+      trackTop()
+      return
+    }
+    if (targetIdx < start) {
+      setWin({ key: sessionKey, start: Math.max(0, targetIdx - 3) })
       return // runs again once it is drawn
     }
-    if (unfold(scrubTo)) return // runs again once it is drawn
+    if (unfold(targetIdx)) return // runs again once it is drawn
+    scrubPendingRef.current = false
     setScrubTo(null)
-    const node = el.children[firstOffset + scrubTo - start]
+    const node = el.children[firstOffset + targetIdx - start]
     if (!node) return
     stick.current = false
     el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - barInsets().top - 8
     node.classList.add('hit-flash')
     setTimeout(() => node.classList.remove('hit-flash'), 2500)
-  }, [scrubTo, items, sessionKey, start, folds, turnFolds]) // eslint-disable-line react-hooks/exhaustive-deps
+    trackTop()
+  }, [scrubTo, items, sessionKey, start, folds, turnFolds, firstOffset, historyHasMore, loadingEarlier]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const opening = useStore(s => s.opening)
   const conn = useStore(s => s.conn)
@@ -940,6 +1125,12 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const openingTitle = useStore(s => s.sessions.find(x => x.id === s.opening)?.title || '')
   // The pull-up gesture lives on the list element, which is a different element in the skeleton / empty / list states.
   const hasList = Boolean(items && items.length)
+  const railShown = Boolean(kind !== 'loading' && hasList && marks.length >= SCRUB_MIN && tall && !findOpen && !previewing)
+  useLayoutEffect(() => {
+    if (!scrollVisible.current) return
+    scroller.current?.classList.add('scrolling')
+    if (railShown) rail.current?.classList.add('visible')
+  }, [railShown])
   useEffect(() => {
     const el = scroller.current
     return el ? installPullToBtw(el) : undefined
@@ -961,7 +1152,6 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       </div>
     )
   if (!items || items.length === 0) return <Empty onPick={onPick} />
-  const railShown = marks.length >= SCRUB_MIN && tall && !findOpen && !previewing
   /** One item as it draws outside a closed turn fold (inside an open one too: exactly what it showed before). */
   const drawItem = (it: ChatItem, g: number, mark: ReactNode, opened: boolean): ReactNode => {
     const reveal = opened ? ' turn-reveal' : ''
@@ -1003,43 +1193,47 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       ref={scroller}
       onScroll={e => {
         const el = e.currentTarget
+        const silent = silentScrollTop.current
+        if (silent !== null) {
+          silentScrollTop.current = null
+          if (Math.abs(el.scrollTop - silent) >= 1) wakeScroll()
+        } else {
+          wakeScroll()
+        }
         const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
         stick.current = near
         setShowJump(!near)
-        if (loadingEarlier && anchor.current?.node.isConnected) {
+        if ((loadingEarlier || fetchingEarlier.current) && anchor.current?.node.isConnected) {
           anchor.current.top = anchor.current.node.getBoundingClientRect().top
+        }
+        if (hasEarlierRow && el.scrollTop < 800 && (!near || el.scrollHeight <= el.clientHeight + 80)) {
+          triggerEarlier()
         }
         if (!topRaf.current) topRaf.current = requestAnimationFrame(trackTop)
       }}
     >
-      {start > 0 ? (
-        <div ref={topSentinel} className="chat-earlier dim">
-          <Spinner /> {t('chat.earlierMessages')}
-        </div>
-      ) : !previewing && historyHasMore ? (
-        <div className="chat-earlier chat-earlier-more">
-          <button
-            type="button"
-            className="btn chat-earlier-btn"
-            disabled={loadingEarlier}
-            aria-busy={loadingEarlier || undefined}
-            onClick={() => void loadEarlier()}
-          >
-            {loadingEarlier ? (
-              <>
-                <Spinner small /> {t('chat.loadingEarlier')}
-              </>
-            ) : (
-              t('chat.loadEarlier')
-            )}
-          </button>
-          {earlierError && (
-            <span className="chat-earlier-err" role="alert">
+      {hasEarlierRow && (
+        <div
+          ref={topSentinel}
+          className="chat-earlier dim"
+          aria-busy={start === 0 && loadingEarlier ? true : undefined}
+        >
+          {start === 0 && earlierError ? (
+            <button
+              type="button"
+              className="chat-earlier-err"
+              role="alert"
+              onClick={() => void loadEarlier()}
+            >
               {earlierError}
-            </span>
+            </button>
+          ) : (
+            <>
+              <Spinner small /> {start === 0 && loadingEarlier ? t('chat.loadingEarlier') : t('chat.earlierMessages')}
+            </>
           )}
         </div>
-      ) : null}
+      )}
       {items.slice(start).map((it, i) => {
         // One element per item, also when folded: search and jump find messages by child index.
         const g = start + i
@@ -1064,11 +1258,27 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       <div className="chat-pad" />
       {showJump && (
         <button
-          className="jump"
+          ref={jumpBtn}
+          type="button"
+          className={`jump${scrollShown ? ' visible' : ''}`}
           aria-label="Scroll to the newest message"
-          onClick={() => {
+          aria-hidden={!scrollShown || undefined}
+          tabIndex={scrollShown ? undefined : -1}
+          onPointerEnter={e => {
+            if (e.pointerType === 'mouse') onJumpHover(true)
+          }}
+          onPointerLeave={e => {
+            if (e.pointerType === 'mouse') onJumpHover(false)
+          }}
+          onFocus={() => onJumpFocus(true)}
+          onBlur={() => onJumpFocus(false)}
+          onClick={e => {
+            hoveringJump.current = false
+            focusedJump.current = false
+            e.currentTarget.blur()
             const el = scroller.current
             if (el) el.scrollTo({ top: el.scrollHeight, behavior: lessMotion() ? 'auto' : 'smooth' })
+            scheduleHideScroll()
           }}
         >
           <Icon n="arrowDown" size={18} />
@@ -1079,7 +1289,15 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       </div>
     </div>
     {railShown && (
-      <Scrubber marks={marks} current={Math.min(curMark, marks.length - 1)} rail={rail} pos={railPos} onPick={k => marks[k] && setScrubTo(marks[k].idx)} />
+      <Scrubber
+        marks={marks}
+        current={Math.min(curMark, marks.length - 1)}
+        rail={rail}
+        pos={railPos}
+        onPick={pickMark}
+        onWake={wakeScroll}
+        onHoverChange={onRailHover}
+      />
     )}
     </div>
   )
@@ -1160,8 +1378,8 @@ export function App() {
   return (
     <div className="app">
       <DevtoolsStrip />
-      {/* The chat screen: two glass bars with the message list reaching under both (glass.css, barinsets.ts). The
-          stage steps back while a sheet is open over it (motion.css). */}
+      {/* The chat screen: two glass bars with the message list reaching under both (glass.css, barinsets.ts). Sheets,
+          dialogs, pages and the side panel slide over the full-size stage without scaling it (motion.css). */}
       <div className="stage" ref={stage}>
         <WorkGlow />
         <div className="bar-top glass" ref={barTop}>
@@ -1181,6 +1399,7 @@ export function App() {
           <TrayHandle />
         </div>
       </div>
+      {screen === 'search' && <SearchScreen />}
       {screen === 'skills' && <SkillsScreen onUse={t => setInjected(t)} />}
       {screen === 'memory' && <MemoryScreen />}
       {screen === 'cron' && <CronScreen />}

@@ -1,20 +1,23 @@
 // The composer's tray (tray.ts holds its state): its handle on the top edge of the bar below the chat, the hint shown
-// once beside it, the tray's body above the text box (the live status line and the model row), and the two figures
-// that live in it (the status line, the last reply's speed).
+// once beside it, the tray's body attached directly above the text box (the live status line and the model row), and
+// the two figures that live in it (the status line, the last reply's speed).
 //
-// Movement (docs/decisions/redesign-costs-no-speed-or-battery.md, rules 4, 6, 7): the composer is laid out once at its
-// final height, when the tray opens or once it has closed, and the tray's layer and the handle move by `translate` and
-// `opacity` only, following the finger during a drag and settling with the shared spring (motion.css tokens). Nothing in
-// the closed tray is rendered, so nothing in it ticks or redraws.
+// Movement (docs/decisions/redesign-costs-no-speed-or-battery.md, rules 4, 6, 7): in Tucked away mode, opening lays
+// the tray out attached to the text box inside `.bar-bottom` and offsets `.bar-bottom` upward via `--tray-overlap`
+// (`margin-top: calc(-1 * var(--tray-overlap))`), so `.bar-bottom` rises smoothly over the chat without shrinking
+// `.chat-wrap` or pushing messages upward. The tray's layer, handle and bottom-bar glass move together by `translate`
+// and `opacity` only, following the finger during a drag (on the handle or downward on the tray body) and settling
+// with the shared spring (motion.css tokens). Nothing in the closed tray is rendered, so nothing in it ticks or redraws.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
 import { useVoice, fmtClock } from '../voice'
 import { ctxLevel } from '../ctxring'
 import { motionLevel } from '../motion'
+import { refreshBarInsets } from '../barinsets'
 import { dismissTrayHint, setTrayOpen, takeTrayJump, trayState, useTray } from '../tray'
 import { Spinner } from './Spinner'
 
-/** Finger travel (px) under which a press on the handle is a tap. */
+/** Finger travel (px) under which a press on the handle or tray is a tap. */
 const TAP_SLOP = 6
 /** A release faster than this (px per ms) settles the way the finger went: a short flick is enough. */
 const FLICK = 0.3
@@ -44,10 +47,28 @@ function travelSpan(): number {
   return els.h > CLOSED_PAD_DELTA ? els.h - CLOSED_PAD_DELTA : els.h
 }
 
+function releaseVelocity(trail: Array<{ y: number; t: number }>, y: number, t: number): number {
+  const first = trail[0]
+  if (!first) return 0
+  const dt = t - first.t
+  return dt > 0 ? (y - first.y) / Math.max(dt, 1) : 0
+}
+
 function bottomBar(): HTMLElement | null {
   const bar = els.body?.closest<HTMLElement>('.bar-bottom') ?? els.handle?.closest<HTMLElement>('.bar-bottom') ?? null
   if (bar) els.bar = bar
   return els.bar
+}
+
+/** Keeps `.bar-bottom`'s upward overlap equal to the open tucked tray's extra height so opening or resizing the tray
+ *  never pushes the chat messages upward. Cleared when closed or in Always open mode. */
+function syncOverlap(tucked: boolean): void {
+  const bar = bottomBar()
+  if (!bar) return
+  const span = tucked && els.body ? travelSpan() : 0
+  if (span > 0) bar.style.setProperty('--tray-overlap', `${span}px`)
+  else bar.style.removeProperty('--tray-overlap')
+  refreshBarInsets()
 }
 
 function captureAbove(): HTMLElement[] {
@@ -96,7 +117,7 @@ function place(offset: number, fade = true): void {
 }
 
 /** Clears what a movement left: no translate stays behind (a transformed tray would become the frame of the Auto
- *  picker and the Model sheet's fixed layers). */
+ *  picker and the Model sheet's fixed layers). Leaves `--tray-overlap` intact while the tucked tray stays open. */
 function rest(): void {
   clearTimeout(settleTimer)
   settleTimer = undefined
@@ -155,12 +176,14 @@ function settle(to: number, done: () => void): void {
   settleTimer = setTimeout(done, ms) // one timer per settle, cleared by the next movement
 }
 
-/** The tray's body above the text box. Open: its children, arriving from behind the text box. Closing: they leave the
- *  same way, then nothing is rendered. */
-export function TrayBody({ open, children }: { open: boolean; children: ReactNode }) {
+/** The tray's body attached above the text box. Open: its children, rising smoothly out of the bottom bar over the
+ *  chat without shifting messages. Closing: they slide back into the bar, then nothing is rendered. */
+export function TrayBody({ open, tucked, children }: { open: boolean; tucked: boolean; children: ReactNode }) {
   const [shown, setShown] = useState(open)
   const ref = useRef<HTMLDivElement>(null)
   const first = useRef(true)
+  const bodyDrag = useRef<{ id: number; y0: number; moved: boolean; trail: Array<{ y: number; t: number }> } | null>(null)
+  const swallowBodyClick = useRef(0)
   if (open && !shown) setShown(true)
 
   useLayoutEffect(() => {
@@ -168,16 +191,19 @@ export function TrayBody({ open, children }: { open: boolean; children: ReactNod
     const initial = first.current
     first.current = false
     if (!shown || !el) {
-      // Removed (closed): the handle goes back to its place in the same frame as the composer shrinks.
+      // Removed (closed): the handle and bar return to closed height in the same frame as `--tray-overlap` clears.
       rest()
       els.body = null
+      syncOverlap(false)
       return
     }
     els.body = el
     els.h = el.offsetHeight || els.h
+    syncOverlap(tucked)
     const jump = takeTrayJump() // another chat came on screen: no movement
     if (open) {
-      // Arrives: laid out at once at its final height, the layer, handle and bar glass move up into it.
+      // Arrives: laid out at once at its final height with `--tray-overlap` so the chat stays still; the layer,
+      // handle and bar glass move up into it.
       const span = travelSpan()
       if (dragOpening) {
         // A drag opened it: it starts where the finger is and follows it (TrayHandle).
@@ -198,27 +224,120 @@ export function TrayBody({ open, children }: { open: boolean; children: ReactNod
       settle(0, rest)
       return
     }
-    // Leaves: the layer moves back behind the text box, then the body is removed (the composer shrinks once, at the end).
+    // Leaves: the layer moves back behind the text box, then the body is removed (overlap clears in the same frame).
     if (jump) {
       rest()
       setShown(false)
       return
     }
     settle(travelSpan(), () => setShown(false))
-  }, [shown, open])
+  }, [shown, open, tucked])
+
+  // Keep `--tray-overlap` in sync if the open tucked tray changes height (e.g. StatusLine mounts/unmounts or slash
+  // menu hides the model row) so messages still never shift.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!shown || !el) return
+    if (!tucked) {
+      syncOverlap(false)
+      return
+    }
+    if (typeof ResizeObserver !== 'function') return
+    const ro = new ResizeObserver(() => {
+      const h = el.offsetHeight
+      if (Math.abs(h - els.h) < 0.5) return
+      els.h = h
+      syncOverlap(true)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [shown, tucked])
 
   useLayoutEffect(
     () => () => {
       rest()
       els.body = null
+      syncOverlap(false)
     },
     []
   )
 
   if (!shown) return null
+
+  const onBodyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!tucked || !open || e.button !== 0 || bodyDrag.current) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest('.sheet-backdrop, .dialog-backdrop')) return
+    bodyDrag.current = { id: e.pointerId, y0: e.clientY, moved: false, trail: [{ y: e.clientY, t: e.timeStamp }] }
+  }
+  const onBodyPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = bodyDrag.current
+    if (!d || d.id !== e.pointerId) return
+    const dy = e.clientY - d.y0
+    d.trail.push({ y: e.clientY, t: e.timeStamp })
+    while (d.trail.length > 2 && e.timeStamp - d.trail[0].t > 100) d.trail.shift()
+    if (!d.moved) {
+      if (Math.abs(dy) < TAP_SLOP) return
+      if (dy < 0) return // already open: only drag downward to close
+      d.moved = true
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        /* */
+      }
+      if (motionLevel() !== 'full') return
+      stopSettle()
+      startMoving()
+    }
+    if (motionLevel() === 'full' && els.body) {
+      const span = travelSpan()
+      place(Math.max(0, Math.min(span, dy)))
+    }
+  }
+  const onBodyPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = bodyDrag.current
+    if (!d || d.id !== e.pointerId) return
+    bodyDrag.current = null
+    if (!d.moved) return
+    swallowBodyClick.current = e.timeStamp + 500
+    const dy = e.clientY - d.y0
+    const v = releaseVelocity(d.trail, e.clientY, e.timeStamp)
+    if (motionLevel() !== 'full') {
+      if (dy >= STEP_DRAG || v > FLICK) setTrayOpen(false)
+      return
+    }
+    const span = travelSpan() || 1
+    const offset = Math.max(0, Math.min(span, dy))
+    const toOpen = v < -FLICK ? true : v > FLICK ? false : offset < span * PAST
+    if (toOpen) settle(0, rest)
+    else if (trayState().open) setTrayOpen(false)
+    else rest()
+  }
+  const onBodyPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = bodyDrag.current
+    if (!d || d.id !== e.pointerId) return
+    bodyDrag.current = null
+    if (!d.moved) return
+    settle(0, rest)
+  }
+
   return (
-    <div className="tray">
-      <div className="tray-body" ref={ref}>
+    <div className={`tray${tucked ? ' tray-tucked' : ''}`}>
+      <div
+        className="tray-body"
+        ref={ref}
+        onPointerDown={onBodyPointerDown}
+        onPointerMove={onBodyPointerMove}
+        onPointerUp={onBodyPointerUp}
+        onPointerCancel={onBodyPointerCancel}
+        onClickCapture={e => {
+          if (swallowBodyClick.current && e.timeStamp < swallowBodyClick.current) {
+            swallowBodyClick.current = 0
+            e.preventDefault()
+            e.stopPropagation()
+          }
+        }}
+      >
         {children}
       </div>
     </div>
@@ -312,8 +431,7 @@ export function TrayHandle() {
     }
     swallowClick.current = e.timeStamp + 500
     const dy = e.clientY - p.y0
-    const first = p.trail[0]
-    const v = e.timeStamp - first.t >= 10 ? (e.clientY - first.y) / (e.timeStamp - first.t) : 0
+    const v = releaseVelocity(p.trail, e.clientY, e.timeStamp)
     if (motionLevel() !== 'full') {
       if (Math.abs(dy) >= STEP_DRAG || Math.abs(v) > FLICK) setTrayOpen(p.opening)
       return
