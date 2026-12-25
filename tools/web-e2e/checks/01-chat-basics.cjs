@@ -61,14 +61,14 @@ module.exports = async t => {
   check(rpcs('config.set').some(c => c.params.key === 'yolo' && c.params.value === '1' && c.params.session_id === 'rt-new-m1'), '/yolo → config.set yolo=1 on this chat')
   check(!rpcs('slash.exec').some(c => /^yolo\b/.test(c.params.command || '')), '/yolo never reaches slash.exec')
   check((await page.getByText('Full access on').count()) > 0, '/yolo shows a notice')
-  check((await page.locator('.model-row').getByRole('button', { name: /Full access is on/ }).filter({ hasText: 'Full access' }).filter({ has: page.locator('svg') }).count()) === 1, 'the Auto button beside the model chip reads ⚡ Full access')
+  check((await page.locator('.model-row').getByRole('button', { name: /Full access is on/ }).filter({ has: page.locator('svg') }).count()) === 1 && (await page.locator('.model-row .auto-btn.full').innerText()).trim() === '' && (await page.locator('.model-row .auto-btn.full').getAttribute('data-access-icon')) === 'zap', 'the Auto button beside the model chip shows the Full access icon only')
   check((await page.locator('.yolo-chip').count()) === 0, 'no separate Full access chip any more')
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('hm.yolo.v1') || '{}')['s-new-m1'] === true), 'YOLO remembered for this chat (re-applied on resume)')
   await page.locator('.auto-btn').click()
   await page.getByText('Off', { exact: true }).click()
   await sleep(400)
   check(rpcs('config.set').some(c => c.params.key === 'yolo' && c.params.value === '0'), 'Auto button → Off turns YOLO off')
-  check((await page.locator('.auto-btn.off', { hasText: /^Auto$/ }).count()) === 1, 'button back to plain Auto after off')
+  check((await page.locator('.auto-btn.off svg').count()) === 1 && (await page.locator('.auto-btn.off').innerText()).trim() === '' && (await page.locator('.auto-btn.off').getAttribute('data-access-icon')) === 'hand', 'button back to Off hand icon after off')
   check(await page.evaluate(() => !JSON.parse(localStorage.getItem('hm.yolo.v1') || '{}')['s-new-m1']), 'YOLO forgotten for this chat after off')
   // ── the Auto button beside the model chip: Auto access (plugin list first, then /yolo) and Full access (warning first) ──
   {
@@ -93,7 +93,7 @@ module.exports = async t => {
       }
       await page.setViewportSize(vp)
     }
-    check((await page.locator('.model-row .auto-btn.off', { hasText: 'Auto' }).count()) === 1, 'Auto button in the composer\'s model row, off')
+    check((await page.locator('.model-row .auto-btn.off svg').count()) === 1 && (await page.locator('.model-row .auto-btn.off').innerText()).trim() === '', 'Auto button in the composer\'s model row, off')
     check((await page.locator('.topbar .auto-btn').count()) === 0, 'no Auto button in the header')
     {
       // right after the model chip, same chip height
@@ -108,7 +108,7 @@ module.exports = async t => {
     check(put && put.body.session === 's-new-m1' && put.body.mode === 'auto', `Auto access tells the plugin this chat's id (${JSON.stringify(put && put.body)})`)
     check(put && y && y.params.value === '1' && put.t <= y.t, 'the plugin list is written BEFORE /yolo goes on')
     check((await page.locator('.auto-btn.auto').count()) === 1, 'button shows Auto access')
-    check((await page.locator('.auto-btn.auto').innerText()).trim() === 'Auto', 'Auto access keeps the short label Auto')
+    check((await page.locator('.auto-btn.auto').innerText()).trim() === '' && (await page.locator('.auto-btn.auto').getAttribute('data-access-icon')) === 'shield', 'Auto access shows the shield icon without text')
     check(await page.evaluate(() => JSON.parse(localStorage.getItem('hm.yolo.v1') || '{}')['s-new-m1'] === 'auto'), 'Auto access remembered for this chat')
     // Full access asks first; Cancel changes nothing
     const n = yolos().length
@@ -195,7 +195,7 @@ module.exports = async t => {
     }
     await openModels()
     check((await page.locator('.fav-group').count()) === 0, 'no Favourites section before anything is starred')
-    check((await page.locator('.effort-row .pill.on').allInnerTexts()).join() === 'high', 'the picker shows the configured default reasoning level, not medium')
+    check((await page.locator('.effort-row').getAttribute('data-effort')) === 'high', 'the picker shows the configured default reasoning level, not medium')
     await page.getByRole('button', { name: 'Star mock-sonnet' }).click()
     await sleep(300)
     check((await page.locator('.sheet .sheet-title', { hasText: 'Model' }).count()) === 1, 'starring keeps the picker open')
@@ -344,7 +344,9 @@ module.exports = async t => {
     const since = Date.now()
     await cp.getByRole('button', { name: /^Model: .*Change model$/ }).click()
     await cp.getByPlaceholder('Search models…').waitFor({ timeout: 3000 })
-    await cp.getByRole('button', { name: 'high', exact: true }).click()
+    const slider = cp.getByRole('slider', { name: 'Reasoning' })
+    const sb = await slider.boundingBox()
+    await cp.mouse.click(sb.x + sb.width * (4 / 7), sb.y + sb.height / 2)
     await cp.waitForTimeout(400)
     const set = rpcs('config.set').filter(c => c.t >= since && c.params.key === 'reasoning')
     check(set.length === 1 && set[0].params.session_id === 'rt-s-45' && set[0].params.value === 'high', `composer: a reasoning level in the model picker is set for the open chat (${JSON.stringify(set.map(c => c.params))})`)

@@ -172,4 +172,40 @@ describe('AutoButton.pick live state after awaits', () => {
     expect(mocks.newSession).not.toHaveBeenCalled()
     expect(mocks.setAccess).not.toHaveBeenCalled()
   })
+
+  it('renders only the matching icon (no word label) across access and approvals states', async () => {
+    setState({ conn: 'open', profile: 'default', active: chat(false), opening: null, toasts: [] })
+    mocks.api.mockResolvedValueOnce({ approvals: { mode: 'manual' } })
+    await readProfileConfig('default')
+    await act(async () => { root.render(<AutoButton />) })
+    let btn = host.querySelector('button.auto-btn') as HTMLButtonElement
+    expect(btn.textContent?.trim()).toBe('')
+    expect(btn.dataset.accessIcon).toBe('hand')
+    expect(btn.querySelector('svg')).toBeTruthy()
+
+    setState({ active: { ...chat(true), autoAccess: true } })
+    await act(async () => { root.render(<AutoButton />) })
+    btn = host.querySelector('button.auto-btn') as HTMLButtonElement
+    expect(btn.textContent?.trim()).toBe('')
+    expect(btn.dataset.accessIcon).toBe('shield')
+
+    setState({ active: { ...chat(true), autoAccess: false } })
+    await act(async () => { root.render(<AutoButton />) })
+    btn = host.querySelector('button.auto-btn') as HTMLButtonElement
+    expect(btn.textContent?.trim()).toBe('')
+    expect(btn.dataset.accessIcon).toBe('zap')
+
+    setState({ active: chat(false) })
+    mocks.api.mockResolvedValueOnce({ approvals: { mode: 'smart' } })
+    await readProfileConfig('default')
+    await act(async () => { root.render(<AutoButton />) })
+    btn = host.querySelector('button.auto-btn') as HTMLButtonElement
+    expect(btn.dataset.accessIcon).toBe('shield')
+    expect(btn.classList.contains('hermes-smart')).toBe(true)
+
+    await act(async () => { window.hermesLockView?.(true) })
+    btn = host.querySelector('button.auto-btn') as HTMLButtonElement
+    expect(btn.dataset.accessIcon).toBe('hand')
+    expect(btn.classList.contains('hermes-smart')).toBe(false)
+  })
 })

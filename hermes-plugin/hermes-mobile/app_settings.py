@@ -37,6 +37,8 @@ ALLOWED_KEYS = frozenset({
     "hm.tray",
     "hm.agentMotion",
     "hm.lang",
+    "hm.reasoningSlider",
+    "hm.emptyBg",
 })
 
 MAX_VALUE_BYTES = 16 * 1024

@@ -73,7 +73,7 @@ function staticEntries(): SettingsEntry[] {
   e('hermes', sBehaviour, `${sSettings} → ${sHermux}`, t('settings.hub.behaviourSub'), 'behaviour behavior hermux settings agent hermes config safety', null),
   e('access', sAccess, `${sSettings} → ${sHermux}`, 'Approvals, phone data, background apps, what stays on this phone', 'access permissions privacy security', null),
   // The main page: This app
-  e('appearance', sAppearance, `${sSettings} → ${sThisApp}`, t('settings.appearance.rowSub'), 'appearance theme dark light oled font look glass animations model bar language languages translation translations arabic spanish french german chinese rtl', null),
+  e('appearance', sAppearance, `${sSettings} → ${sThisApp}`, t('settings.appearance.rowSub'), 'appearance theme dark light oled font look glass animations model bar reasoning slider empty chat background ascii braille starfield dots contour molten blueprint caduceus horizon spectrum gold thermal mono language languages translation translations arabic spanish french german chinese rtl', null),
   e('voice', sVoice, `${sSettings} → ${sThisApp}`, t('settings.hub.voiceSub'), 'voice tts speech speak', null),
   e('notifications', sNotifications, `${sSettings} → ${sThisApp}`, 'When a task finishes, when Hermux needs me', 'notifications notify alerts sound vibration lock screen silent quiet', null),
   e('about', sAbout, `${sSettings} → ${sThisApp}`, 'Updates, help, versions', 'about help version info', null),
@@ -107,6 +107,8 @@ function staticEntries(): SettingsEntry[] {
   e('about', t('settings.danger.uninstall'), `${sAbout} → ${t('settings.section.dangerZone')}`, t('settings.danger.uninstallSub'), 'uninstall hermux danger zone remove delete backup'),
   // Appearance
   e('appearance', t('settings.appearance.theme'), sAppearance, 'Default, OLED black, Light or System', 'theme dark light oled black system colors'),
+  e('appearance', t('settings.appearance.reasoningSlider'), sAppearance, '13 styles (ASCII, ANSI & Liquid), characters, color and speed', 'reasoning slider ascii ansi block shade liquid fill capsule v2 spectrum molten pure gold thermal mono style speed'),
+  e('appearance', t('settings.appearance.emptyBg'), sAppearance, 'Braille starfield, ASCII halos, classic dots or none', 'empty chat background backdrop ascii braille starfield contour halo molten aura blueprint grid caduceus lattice signal horizon dots motion presence'),
   e('appearance', t('settings.appearance.textSize'), sAppearance, 'Phone default or one of five sizes', 'text size font bigger larger smaller zoom phone default system accessibility'),
   e('appearance', t('settings.appearance.language'), `${sSettings} → ${sAppearance}`, 'English, العربية, Español, Français, Deutsch, 中文', 'language languages translation translations locale i18n arabic spanish french german chinese rtl'),
   // Notifications

@@ -15,6 +15,8 @@ import { getState, setState, toast } from './store'
 import { applyTheme, savedTheme } from './theme'
 import { reloadModelBarMode } from './tray'
 import { reloadAutoRead } from './voice'
+import { applyReasoningSlider, normalizeSliderPref, REASONING_SLIDER_KEY, savedReasoningSlider } from './reasoning-slider'
+import { applyEmptyBg, EMPTY_BG_KEY, normalizeEmptyBgPref, savedEmptyBg } from './empty-bg'
 
 export const MIRROR_KEYS = [
   'hm.theme',
@@ -33,14 +35,16 @@ export const MIRROR_KEYS = [
   'hm.modelBar',
   'hm.tray',
   'hm.agentMotion',
-  'hm.lang'
+  'hm.lang',
+  REASONING_SLIDER_KEY,
+  EMPTY_BG_KEY
 ] as const
 
 export type MirrorKey = (typeof MIRROR_KEYS)[number]
 
 const MIRROR_SET = new Set<string>(MIRROR_KEYS)
 const JSON_ARRAY_KEYS = new Set<string>(['hm.favModels.v1', 'hm.customModels.v1'])
-const JSON_OBJECT_KEYS = new Set<string>(['hm.tts', 'hm.autoread.chats'])
+const JSON_OBJECT_KEYS = new Set<string>(['hm.tts', 'hm.autoread.chats', REASONING_SLIDER_KEY, EMPTY_BG_KEY])
 const VALID_THEMES = new Set<string>(['default', 'oled', 'light', 'system'])
 const VALID_MOTIONS = new Set<string>(['full', 'reduced', 'off'])
 const VALID_MODEL_BARS = new Set<string>(['tucked', 'open'])
@@ -104,6 +108,20 @@ function isValidSettingValue(key: string, value: string): boolean {
   if (key === 'hm.glass') return value === '1' || value === '0'
   if (key === 'hm.motion') return VALID_MOTIONS.has(value)
   if (key === 'hm.modelBar') return VALID_MODEL_BARS.has(value)
+  if (key === REASONING_SLIDER_KEY) {
+    try {
+      return normalizeSliderPref(JSON.parse(value)) !== null
+    } catch {
+      return false
+    }
+  }
+  if (key === EMPTY_BG_KEY) {
+    try {
+      return normalizeEmptyBgPref(JSON.parse(value)) !== null
+    } catch {
+      return false
+    }
+  }
   if (key === 'hm.textScale') {
     const n = Number(value)
     return Number.isFinite(n) && n >= 0.5 && n <= 2
@@ -156,6 +174,12 @@ export function applyMirroredSettings(
   }
   if (applied.has('hm.modelBar')) {
     reloadModelBarMode()
+  }
+  if (applied.has(REASONING_SLIDER_KEY)) {
+    applyReasoningSlider(savedReasoningSlider())
+  }
+  if (applied.has(EMPTY_BG_KEY)) {
+    applyEmptyBg(savedEmptyBg())
   }
   if (applied.has('hm.textScale')) {
     const n = Number(readLocal('hm.textScale'))

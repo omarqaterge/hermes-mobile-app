@@ -4,6 +4,8 @@
 
 **`icons.tsx` — the one place icons come from.** `Icon` draws an icon by name (`n`): 24 x 24, stroke only, `currentColor`, 1em unless `size` is given, hidden from screen readers unless it has a `label` (then `role="img"`). `IconName` is the list of names; `iconOf(x)` draws a string that is an icon name and passes anything else through, so rows, chips, options and dialogs take `icon="trash"`. The shapes are lucide-react 0.575.0 (ISC, `THIRD_PARTY.md`), imported only in this file. `tools/check-no-emoji.py` keeps emoji and icon glyphs out of the rest of `web/src`. Where a tick or cross showed a state, the icon carries a label (a task step is "done", "in progress", "cancelled" or "to do"; `stepWord` in `toolsay.ts`).
 
+**`BrandLogo.tsx` / `brand-logos.ts` / `brand-logos-data.ts` — authentic AI provider and model logos.** `ModelLogo` and `ProviderLogo` (`BrandLogo`) render bundled, zero-network SVG marks from `@lobehub/icons-static-svg` (MIT, `THIRD_PARTY.md`) on the left side of model names and provider headers (`ModelSheet`, `ModelPicker`, composer `.model-chip`, Settings → Models, fallback chain and `ProviderList`). `resolveModelBrand` identifies the model maker first (covering mixed-provider subscriptions and routers such as OpenRouter, GitHub Copilot, Antigravity, Bedrock, Vertex AI, Nous Portal, Kilo Code, OpenCode, Ollama and LM Studio) before falling back to `resolveProviderBrand`, and `brandSvgMarkup` scopes internal SVG gradient/mask IDs per mounted instance via React `useId()` while monochrome marks inherit `currentColor` across Dark, OLED and Light themes.
+
 **`ui.tsx` — the app's own form controls.** Nothing here uses the browser or Android defaults.
 | Component | What it is | Behaviour |
 |---|---|---|

@@ -9,7 +9,31 @@ import { confirmLooseApprovals } from '../access-confirm'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { api, qs, refreshLogins } from '../api'
 import type { ModelOptionsResult } from '@hermes/shared/gateway-contract.generated'
-import { REASONING_EFFORT_VALUES } from '@hermes/shared/reasoning-effort'
+import type { ReasoningEffortValue } from '@hermes/shared/reasoning-effort'
+import { ReasoningSlider } from './ReasoningSlider'
+import { EmptyBgPreview } from './EmptyBg'
+import {
+  EMPTY_BG_MOTIONS,
+  EMPTY_BG_PRESENCES,
+  EMPTY_BG_STYLES,
+  getEmptyBgStyle,
+  setEmptyBg,
+  stepEmptyBgStyle,
+  useEmptyBg,
+  type EmptyBgMotion,
+  type EmptyBgPresence
+} from '../empty-bg'
+import {
+  SLIDER_PALETTES,
+  SLIDER_SPEEDS,
+  SLIDER_STYLES,
+  getSliderStyle,
+  setReasoningSlider,
+  stepSliderStyle,
+  useReasoningSlider,
+  type SliderPalette,
+  type SliderSpeed
+} from '../reasoning-slider'
 import { defaultAccess, errText, loadDefaultModel, loadProfiles, reconnectNow, type Access } from '../gateway'
 import { closeScreen, getState, setState, toast, useStore } from '../store'
 import { appVersion, haptic, openExternal, openRemoteDebugging, phoneDataAllowMore, phoneDataForget, phoneDataLost, phoneDataOpenSettings, phoneDataOverflowed, phoneDataSet, phoneDataState, turnOffRemoteDebugging, type PhoneDataState } from '../bridge'
@@ -32,6 +56,8 @@ import { setModelBarMode, useTray, type ModelBarMode } from '../tray'
 import { findSettingsTarget, flashElement } from '../flash'
 import { approvalLockAvailable, approvalLockState, confirmAlways, setApprovalLock } from '../approval-lock'
 import { SttSettings } from './SttSettings'
+import { ModelLogo, ProviderLogo } from './BrandLogo'
+import { resolveModelBrand } from '../brand-logos'
 import { chosenSttName, loadSttModels, sttAvailable, useSttModels } from '../stt'
 import { BackupSection } from './Backup'
 import { UninstallSection } from './Uninstall'
@@ -199,13 +225,12 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
   return (
     <Sheet title={t('modelPicker.titleTarget', { target })} onClose={onClose}>
       {!noEffort && (
-        <div className="effort-row">
-          {REASONING_EFFORT_VALUES.map(e => (
-            <button key={e} className={`pill${e === effort ? ' on' : ''}`} onClick={() => { haptic(); setEffort(e) }}>
-              {e}
-            </button>
-          ))}
-        </div>
+        <ReasoningSlider
+          value={effort}
+          onChange={e => {
+            setEffort(e)
+          }}
+        />
       )}
       {allBots && (
         <div className="picker-all">
@@ -237,7 +262,8 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
           return (
             <div key={p.slug} className="picker-block">
               <div className="picker-group">
-                {p.name}
+                <ProviderLogo provider={p.slug} providerName={p.name} size={13} />
+                <span>{p.name}</span>
                 {p.free_tier ? <span className="tag">{t('modelPicker.free')}</span> : null}
               </div>
               {vis.models.map(m => {
@@ -250,6 +276,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
                     disabled={busy}
                     onClick={() => pick(p.slug, m)}
                   >
+                    <ModelLogo model={m} provider={p.slug} providerName={p.name} size={18} />
                     <span className="set-text">
                       <span className="set-title">{m}</span>
                     </span>
@@ -277,6 +304,7 @@ export function ModelPicker({ profile, target, onPick, onClose, refresh, only, n
             <div className="picker-group">{t('modelPicker.useTyped', { typed })}</div>
             {connected.map(p => (
               <button key={p.slug} className="picker-opt" disabled={busy} aria-label={`Use ${typed} with ${p.name}`} onClick={() => pick(p.slug, typed, true)}>
+                <ModelLogo model={typed} provider={p.slug} providerName={p.name} size={18} />
                 <span className="set-text">
                   <span className="set-title">{typed}</span>
                   <span className="set-sub">{p.name}</span>
@@ -935,6 +963,42 @@ function AppearancePage() {
   const motion = useMotionLevel()
   const modelBar = useTray().mode
   const [theme, setThemeState] = useState<Theme>(savedTheme)
+  const sliderPref = useReasoningSlider()
+  const [sliderOpen, setSliderOpen] = useState(false)
+  const [previewEffort, setPreviewEffort] = useState<ReasoningEffortValue>('ultra')
+  const currentStyle = getSliderStyle(sliderPref.style)
+  const currentCharset = currentStyle.charsets[sliderPref.charset] ?? currentStyle.charsets[0]
+  const emptyBgPref = useEmptyBg()
+  const [emptyBgOpen, setEmptyBgOpen] = useState(false)
+  const currentEmptyBg = getEmptyBgStyle(emptyBgPref.style)
+  const emptyBgMotionLabel = (m: EmptyBgMotion): string =>
+    m === 'gentle' ? t('settings.appearance.emptyBgMotionGentle') : t('settings.appearance.emptyBgMotionStill')
+  const emptyBgPresenceLabel = (p: EmptyBgPresence): string =>
+    p === 'subtle'
+      ? t('settings.appearance.emptyBgPresenceSubtle')
+      : p === 'vivid'
+        ? t('settings.appearance.emptyBgPresenceVivid')
+        : t('settings.appearance.emptyBgPresenceBalanced')
+  const emptyBgSub =
+    emptyBgPref.style === 'off'
+      ? t('settings.appearance.emptyBgNoneSub')
+      : emptyBgPref.style === 'dots'
+        ? `${emptyBgMotionLabel('still')} · ${emptyBgPresenceLabel(emptyBgPref.presence)}`
+        : `${emptyBgMotionLabel(emptyBgPref.motion)} · ${emptyBgPresenceLabel(emptyBgPref.presence)}`
+  const paletteLabel = (p: SliderPalette): string =>
+    p === 'gold'
+      ? t('settings.appearance.sliderPaletteGold')
+      : p === 'spectrum'
+        ? t('settings.appearance.sliderPaletteSpectrum')
+        : p === 'thermal'
+          ? t('settings.appearance.sliderPaletteThermal')
+          : t('settings.appearance.sliderPaletteMono')
+  const speedLabel = (s: SliderSpeed): string =>
+    s === 'calm'
+      ? t('settings.appearance.sliderSpeedCalm')
+      : s === 'normal'
+        ? t('settings.appearance.sliderSpeedNormal')
+        : t('settings.appearance.sliderSpeedFast')
   const themeLabel = (id: Theme) =>
     id === 'default'
       ? t('settings.appearance.themeDefault')
@@ -1002,6 +1066,207 @@ function AppearancePage() {
           ))}
         </div>
       </Section>
+      <Section title={t('settings.appearance.reasoningSlider')} footer={t('settings.appearance.sliderFooter')}>
+        <div className="rs-preview-slot">
+          <ReasoningSlider value={previewEffort} onChange={setPreviewEffort} pref={sliderPref} />
+        </div>
+        <Row
+          icon="sliders"
+          tone="gold"
+          title={t('settings.appearance.sliderStyle')}
+          sub={`${currentCharset.name} · ${paletteLabel(sliderPref.palette)} · ${speedLabel(sliderPref.speed)}`}
+          trailing={(
+            <div className="rs-row-right">
+              <span className="rs-style-tag">{currentStyle.badge}</span>
+              <div className="rs-stepper" onClick={e => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="rs-step-btn"
+                  aria-label={t('settings.appearance.sliderPrev')}
+                  onClick={() => { haptic(); stepSliderStyle(-1) }}
+                >
+                  <Icon n="left" size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="rs-step-btn"
+                  aria-label={t('settings.appearance.sliderNext')}
+                  onClick={() => { haptic(); stepSliderStyle(1) }}
+                >
+                  <Icon n="right" size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+          onClick={() => setSliderOpen(true)}
+        />
+      </Section>
+      {sliderOpen && (
+        <Sheet title={t('settings.appearance.reasoningSlider')} onClose={() => setSliderOpen(false)}>
+          <div className="rs-sheet-preview">
+            <ReasoningSlider value={previewEffort} onChange={setPreviewEffort} pref={sliderPref} />
+          </div>
+          <div className="sheet-scroll rs-sheet">
+            <div className="rs-sheet-group">
+              <div className="rs-mini-label">{t('settings.appearance.sliderStylesHeading')} ({SLIDER_STYLES.length})</div>
+              <div className="rs-style-grid">
+                {SLIDER_STYLES.map(s => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`rs-style-tile${sliderPref.style === s.id ? ' on' : ''}`}
+                    onClick={() => { haptic(); setReasoningSlider({ style: s.id, charset: 0 }) }}
+                  >
+                    <span className="rs-tile-name">{s.badge}</span>
+                    <span className="rs-tile-glyphs">{s.charsets[0].preview}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="rs-sheet-group">
+              <div className="rs-mini-label">{t('settings.appearance.sliderCharsHeading')}</div>
+              <div className="rs-pill-strip">
+                {currentStyle.charsets.map((cs, i) => (
+                  <button
+                    key={cs.name}
+                    type="button"
+                    className={`rs-opt-pill${sliderPref.charset === i ? ' on' : ''}`}
+                    onClick={() => { haptic(); setReasoningSlider({ charset: i as 0 | 1 | 2 }) }}
+                  >
+                    <span>{cs.name}</span>
+                    <span className="rs-opt-glyphs">{cs.preview}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="rs-sheet-group">
+              <div className="rs-mini-label">{t('settings.appearance.sliderColorHeading')}</div>
+              <div className="rs-pill-strip rs-pill-strip-4">
+                {SLIDER_PALETTES.map(p => (
+                  <button
+                    key={p}
+                    type="button"
+                    className={`rs-opt-pill rs-pal-pill${sliderPref.palette === p ? ' on' : ''}`}
+                    onClick={() => { haptic(); setReasoningSlider({ palette: p }) }}
+                  >
+                    <span className={`rs-swatch rs-swatch-${p}`} aria-hidden="true" />
+                    <span>{paletteLabel(p)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="rs-sheet-group">
+              <div className="rs-mini-label">{t('settings.appearance.sliderSpeedHeading')}</div>
+              <div className="rs-pill-strip">
+                {SLIDER_SPEEDS.map(sp => (
+                  <button
+                    key={sp}
+                    type="button"
+                    className={`rs-opt-pill${sliderPref.speed === sp ? ' on' : ''}`}
+                    onClick={() => { haptic(); setReasoningSlider({ speed: sp }) }}
+                  >
+                    {speedLabel(sp)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </Sheet>
+      )}
+      <Section title={t('settings.appearance.emptyBg')} footer={t('settings.appearance.emptyBgFooter')}>
+        <div className="ebg-preview-slot">
+          <EmptyBgPreview pref={emptyBgPref} />
+        </div>
+        <Row
+          icon="sparkles"
+          tone="gold"
+          title={t('settings.appearance.emptyBgStyle')}
+          sub={emptyBgSub}
+          trailing={(
+            <div className="rs-row-right">
+              <span className="rs-style-tag">{currentEmptyBg.badge}</span>
+              <div className="rs-stepper" onClick={e => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="rs-step-btn"
+                  aria-label={t('settings.appearance.emptyBgPrev')}
+                  onClick={() => { haptic(); stepEmptyBgStyle(-1) }}
+                >
+                  <Icon n="left" size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="rs-step-btn"
+                  aria-label={t('settings.appearance.emptyBgNext')}
+                  onClick={() => { haptic(); stepEmptyBgStyle(1) }}
+                >
+                  <Icon n="right" size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+          onClick={() => setEmptyBgOpen(true)}
+        />
+      </Section>
+      {emptyBgOpen && (
+        <Sheet title={t('settings.appearance.emptyBg')} onClose={() => setEmptyBgOpen(false)}>
+          <div className="ebg-sheet-preview">
+            <EmptyBgPreview pref={emptyBgPref} />
+          </div>
+          <div className="sheet-scroll rs-sheet">
+            <div className="rs-sheet-group">
+              <div className="rs-mini-label">{t('settings.appearance.emptyBgStylesHeading')} ({EMPTY_BG_STYLES.length})</div>
+              <div className="rs-style-grid">
+                {EMPTY_BG_STYLES.map(s => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`rs-style-tile${emptyBgPref.style === s.id ? ' on' : ''}`}
+                    onClick={() => { haptic(); setEmptyBg({ style: s.id }) }}
+                  >
+                    <span className="rs-tile-name">{s.badge}</span>
+                    <span className="rs-tile-glyphs">{s.preview}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            {currentEmptyBg.animated && (
+              <div className="rs-sheet-group">
+                <div className="rs-mini-label">{t('settings.appearance.emptyBgMotionHeading')}</div>
+                <div className="rs-pill-strip rs-pill-strip-2">
+                  {EMPTY_BG_MOTIONS.map(m => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`rs-opt-pill${emptyBgPref.motion === m ? ' on' : ''}`}
+                      onClick={() => { haptic(); setEmptyBg({ motion: m }) }}
+                    >
+                      {emptyBgMotionLabel(m)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {emptyBgPref.style !== 'off' && (
+              <div className="rs-sheet-group">
+                <div className="rs-mini-label">{t('settings.appearance.emptyBgPresenceHeading')}</div>
+                <div className="rs-pill-strip">
+                  {EMPTY_BG_PRESENCES.map(p => (
+                    <button
+                      key={p}
+                      type="button"
+                      className={`rs-opt-pill${emptyBgPref.presence === p ? ' on' : ''}`}
+                      onClick={() => { haptic(); setEmptyBg({ presence: p }) }}
+                    >
+                      {emptyBgPresenceLabel(p)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </Sheet>
+      )}
       <Section title={t('settings.appearance.textSize')} footer={t('settings.appearance.textSizeFooter', { pct: Math.round(phone * 100) })}>
         <div className="size-preview">{t('settings.appearance.textSizePreview')}</div>
         <Segmented<TextSize>
@@ -1198,7 +1463,14 @@ function ModelsPage({ go, scope, setScope, rotation, bump }: { go: (p: Page) => 
       ) : (
         <>
           <Section title={t('settings.models.newChatsUse')} footer={t('settings.models.newChatsUseFooter')}>
-            <Row icon="sparkles" tone="blue" title={prof?.model || t('settings.models.noModelSet')} sub={provider || undefined} chevron onClick={() => setPick(true)} />
+            <Row
+              icon={prof?.model && resolveModelBrand(prof.model, provider) ? <ModelLogo model={prof.model} provider={provider} size={18} /> : 'sparkles'}
+              tone={prof?.model && resolveModelBrand(prof.model, provider) ? 'gray' : 'blue'}
+              title={prof?.model || t('settings.models.noModelSet')}
+              sub={provider || undefined}
+              chevron
+              onClick={() => setPick(true)}
+            />
           </Section>
           <ProviderListView cat={cat} profile={scope} part="connected" onChange={() => { bump(); recheckModel() }} onPicked={() => void loadProfiles()} />
         </>

@@ -80,10 +80,10 @@ module.exports = async t => {
     await closeTop() // the model picker
     await closeTop() // the DeepSeek sheet
     await pv.getByPlaceholder('Search providers (e.g. deepseek, groq)').fill('')
-    await section('Connected').locator('.set-row', { hasText: 'DeepSeek' }).waitFor({ timeout: 5000 }).then(() => check(true, 'providers: DeepSeek moves to Connected with its dot'), () => check(false, 'providers: DeepSeek moves to Connected with its dot'))
+    await section('Connected').locator('.set-row', { hasText: 'DeepSeek' }).waitFor({ timeout: 5000 }).then(() => check(true, 'providers: DeepSeek moves to Connected with its logo'), () => check(false, 'providers: DeepSeek moves to Connected with its logo'))
     {
       const on = await names('Connected')
-      check(JSON.stringify(on) === JSON.stringify(['DeepSeek']) && (await section('Connected').locator('.dot-set').count()) === 1, `providers: only DeepSeek is connected, with one dot (${on.join(', ')})`)
+      check(JSON.stringify(on) === JSON.stringify(['DeepSeek']) && (await section('Connected').locator('.brand-logo').count()) === 1 && (await pv.locator('.providers .dot-set, .providers .dot-unset').count()) === 0, `providers: only DeepSeek is connected, starting with its logo and no status dots (${on.join(', ')})`)
     }
     // Claude: Pro / Max signs in inside the app (SignIn.tsx; Termux is its fallback); Claude Code's token login is a command to copy
     await pv.locator('.providers .set-row', { hasText: 'Anthropic (Claude)' }).click()

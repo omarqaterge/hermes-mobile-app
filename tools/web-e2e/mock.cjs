@@ -140,7 +140,7 @@ const toolResults = new Map()
 // The chat model picker's model.options: {fail, mark, delay, extraCount} (see the RPC case), set through /__mock {models: {...}}.
 const MAX_MODEL_DELAY_MS = 10_000
 const MAX_MODEL_EXTRA_COUNT = 200
-let modelsMock = { fail: false, mark: false, delay: 0, extraCount: 0 }
+let modelsMock = { fail: false, mark: false, delay: 0, extraCount: 0, providers: null }
 // The plugin's /memory (MEMORY.md / USER.md) and /bots, kept so POST /memory and PUT /bots/<name> change what the next GET says.
 const memory = { memory: { target: 'memory', entries: ['x', 'y'], used: 1100, limit: 2200 }, user: { target: 'user', entries: ['z'], used: 10, limit: 1375 } }
 let botKeep = []
@@ -149,7 +149,7 @@ let prefsOrder = null // PUT /prefs (the chat list's pinned / manual order)
 const APP_SETTINGS_ALLOWED = new Set([
   'hm.theme', 'hm.oled', 'hm.textScale', 'hm.tts', 'hm.autoread', 'hm.autoread.chats',
   'hm.favModels.v1', 'hm.customModels.v1', 'hm.live.pause', 'hm.live.bargein', 'hm.profile',
-  'hm.glass', 'hm.motion', 'hm.modelBar', 'hm.tray', 'hm.agentMotion', 'hm.lang'
+  'hm.glass', 'hm.motion', 'hm.modelBar', 'hm.tray', 'hm.agentMotion', 'hm.lang', 'hm.reasoningSlider', 'hm.emptyBg'
 ])
 let appSettingsStore = { at: 0, settings: {} } // GET/PUT /app-settings (mirrored UI settings)
 const bumped = [] // chats `bump` moved, with where they were (`unbump` puts them back)
@@ -469,6 +469,9 @@ const server = http.createServer((req, res) => {
             return send({ detail: `models.extraCount must be an integer between 0 and ${MAX_MODEL_EXTRA_COUNT}` }, 400)
           }
           modelsMock.extraCount = n
+        }
+        if (b.models.providers !== undefined) {
+          modelsMock.providers = Array.isArray(b.models.providers) ? b.models.providers : null
         }
       }
       if (b.claudeSignedIn !== undefined) claudePool = b.claudeSignedIn ? [claudeEntry()] : []
@@ -949,9 +952,11 @@ const server = http.createServer((req, res) => {
       const refresh = url.searchParams.get('refresh') === 'true'
       const extras = Array.from({ length: modelsMock.extraCount }, (_, i) => `mock-extra-${i + 1}`)
       const list = ['mock-model', 'mock-sonnet', ...extras, ...(modelsMock.mark && refresh ? ['mock-live'] : [])]
-      const providers = [{ slug: 'mock', name: 'Mock', authenticated: true, models: list }]
-      if (envSet.DEEPSEEK_API_KEY) providers.push({ slug: 'deepseek', name: 'DeepSeek', authenticated: true, models: ['deepseek-chat', 'deepseek-reasoner'] })
-      for (const e of endpoints) providers.push({ slug: e.id, name: e.name, authenticated: true, models: e.models })
+      const providers = modelsMock.providers
+        ? modelsMock.providers
+        : [{ slug: 'mock', name: 'Mock', authenticated: true, models: list }]
+      if (!modelsMock.providers && envSet.DEEPSEEK_API_KEY) providers.push({ slug: 'deepseek', name: 'DeepSeek', authenticated: true, models: ['deepseek-chat', 'deepseek-reasoner'] })
+      if (!modelsMock.providers) for (const e of endpoints) providers.push({ slug: e.id, name: e.name, authenticated: true, models: e.models })
       const answer = () => send({ model: 'mock-model', provider: 'mock', providers })
       return modelsMock.delay && !refresh ? setTimeout(answer, modelsMock.delay) : answer()
     }
@@ -1379,7 +1384,7 @@ wss.on('connection', ws => {
         if (modelsMock.fail) return ws.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: 5033, message: 'model catalog unavailable' } }))
         const extras = Array.from({ length: modelsMock.extraCount }, (_, i) => `mock-extra-${i + 1}`)
         const list = ['mock-model', 'mock-sonnet', ...extras, ...(modelsMock.mark && params.refresh ? ['mock-live'] : [])]
-        const answer = () => reply({ model: 'mock-model', provider: 'mock', providers: [{ slug: 'mock', name: 'Mock', authenticated: true, models: list }] })
+        const answer = () => reply({ model: 'mock-model', provider: 'mock', providers: modelsMock.providers || [{ slug: 'mock', name: 'Mock', authenticated: true, models: list }] })
         return modelsMock.delay && !params.refresh ? later(modelsMock.delay, answer) : answer() // delay: a slow plain read
       }
       case 'session.resume': {
