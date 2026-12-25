@@ -310,6 +310,7 @@ function Reasoning({
   live,
   secs,
   still = false,
+  guard = false,
   rail,
   railActive = false,
   railDown = false,
@@ -320,6 +321,7 @@ function Reasoning({
   live: boolean
   secs?: number
   still?: boolean
+  guard?: boolean
   rail?: RailPos
   railActive?: boolean
   railDown?: boolean
@@ -340,7 +342,7 @@ function Reasoning({
         {!live && !open ? <span className="reasoning-line" aria-hidden="true">{thoughtLine(text)}</span> : null}
         <span className="chev"><Chevron open={open} /></span>
       </button>
-      <Collapse open={open}><div className="reasoning-body"><Linked text={text} /></div></Collapse>
+      <Collapse open={open}><div className="reasoning-body"><Markdown text={text} streaming={live} guard={guard} /></div></Collapse>
       {live && !open ? <div className="reasoning-peek">{thoughtLine(text, true)}</div> : null}
     </div>
   )
@@ -363,7 +365,7 @@ function IconBtn({ label, onClick, disabled, children }: { label: string; onClic
 
 /** The rendered message as clean HTML (no buttons or widgets), for pasting into Docs, Gmail, Notes… */
 function richHtml(root: Element | null | undefined): string {
-  const src = root?.querySelector('.md')
+  const src = root?.querySelector(':scope > .md')
   if (!src) return ''
   const c = src.cloneNode(true) as HTMLElement
   c.querySelectorAll('button, svg, .codeblock-bar, .caret, script, style, [aria-hidden="true"]').forEach(e => e.remove())
@@ -676,6 +678,7 @@ function AssistantMsg({
               text={item.reasoning}
               live={item.streaming && !item.text}
               still={!live}
+              guard={tainted}
               secs={thoughtSecs(item.id)}
               rail={rail}
               railActive={railActive}

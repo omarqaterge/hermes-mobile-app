@@ -593,6 +593,24 @@ module.exports = async t => {
     const title = hp.locator('.reasoning', { hasText: 'Now answer task 59.' }).locator('.reasoning-title')
     await title.waitFor({ timeout: 3000 }).catch(() => {})
     check(((await title.textContent().catch(() => '')) || '') === 'Thoughts', `a thought from history reads "Thoughts" (${await title.textContent().catch(() => 'none')})`)
+    // Expanding a thought renders Markdown (headings, bold, lists, inline code, code blocks) just like replies.
+    await hp.getByPlaceholder('Message Hermux').fill('rich thought')
+    await hp.locator('.composer').getByRole('button', { name: 'Send' }).click()
+    const richReply = hp.locator('.msg.assistant', { hasText: 'Rich thought answer.' }).last()
+    await richReply.waitFor({ timeout: 8000 })
+    await richReply.locator('.reasoning-head').click()
+    const body = richReply.locator('.reasoning-body')
+    await body.waitFor({ timeout: 3000 })
+    const md = await body.evaluate(el => ({
+      md: el.querySelectorAll('.md').length,
+      h2: el.querySelector('.md h2')?.textContent || '',
+      strong: el.querySelector('.md strong')?.textContent || '',
+      code: el.querySelector('.md code')?.textContent || '',
+      lis: el.querySelectorAll('.md ul li').length,
+      pre: el.querySelector('.md .codeblock pre')?.textContent?.trim() || '',
+      ws: getComputedStyle(el).whiteSpace
+    }))
+    check(md.md === 1 && md.h2 === 'Plan' && md.strong === 'bold' && md.code === 'cfg.json' && md.lis === 2 && md.pre === 'const n = 1' && md.ws === 'normal', `reasoning renders Markdown like replies (${JSON.stringify(md)})`)
     await hp.close()
   }
 }

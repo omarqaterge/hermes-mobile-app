@@ -298,8 +298,8 @@ export function dropRemoteStrings(code: string): string {
   )
 }
 
-/** True inside a chat that has read phone data: the Markdown context when there is one (the chat's text, /btw), else the
- *  chat on screen itself (tool cards, notices, the canvas, reasoning and other places with no Markdown around). */
+/** True inside a chat that has read phone data: the Markdown context when there is one (the chat's text, reasoning, /btw), else the
+ *  chat on screen itself (tool cards, notices, the canvas and other places with no Markdown around). */
 export function useGuard(): boolean {
   const ctx = useContext(GuardCtx)
   const tainted = useTainted()
