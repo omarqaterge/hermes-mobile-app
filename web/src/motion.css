@@ -65,7 +65,9 @@ html[data-motion='off'] .sheet,
 html[data-motion='off'] .canvas-panel,
 html[data-motion='off'] .tts-flash,
 html[data-motion='off'] .send > svg,
-html[data-motion='off'] .send > .stop-square {
+html[data-motion='off'] .send > .stop-square,
+html[data-motion='off'] .rs-roll-up,
+html[data-motion='off'] .rs-roll-down {
   animation-duration: 0s !important;
   animation-delay: 0s !important;
 }
@@ -95,7 +97,13 @@ html[data-motion='off'] .scrub-rail,
 html[data-motion='off'] .scrub-tick,
 html[data-motion='off'] .chevron,
 html[data-motion='off'] .seg button,
-html[data-motion='off'] .usage-bar-fill {
+html[data-motion='off'] .usage-bar-fill,
+html[data-motion='off'] .rs-bar,
+html[data-motion='off'] .rs-spark-icon,
+html[data-motion='off'] .rs-notch,
+html[data-motion='off'] .rs-step-btn,
+html[data-motion='off'] .rs-style-tile,
+html[data-motion='off'] .rs-opt-pill {
   transition-duration: 0s !important;
   transition-delay: 0s !important;
 }

@@ -12,6 +12,8 @@
 - The app's own drawn icons (`web/src/components/icons.tsx`) use shapes from lucide-react 0.575.0 (ISC licence, Copyright (c)
   Lucide Contributors; parts Copyright (c) Cole Bemis 2013-2022, MIT). Source: https://github.com/lucide-icons/lucide. Only the
   icons used are built in (the rest is dropped at build time), and only `icons.tsx` imports the package.
+- AI provider and model brand marks (`web/src/brand-logos-data.ts`) are bundled SVG shapes from `@lobehub/icons-static-svg`
+  1.107.0 (MIT licence, Copyright (c) LobeHub). Source: https://github.com/lobehub/lobe-icons.
 - npm dependencies (React, KaTeX, Mermaid, highlight.js, rehype/remark plugins, Vite, vitest) keep their own licenses, see `web/package.json` and `web/package-lock.json`.
 - sherpa-onnx (`tools/sherpa-onnx.sh` fetches the pinned release; its Java API is compiled into the APK and its native
   library `libsherpa-onnx-jni.so`, with ONNX Runtime linked in, ships in it), the on-device speech-to-text engine:

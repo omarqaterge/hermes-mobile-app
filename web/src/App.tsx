@@ -1,4 +1,5 @@
 import { HERMUX_MARK } from './components/hermux-mark'
+import { EmptyBg } from './components/EmptyBg'
 import { openSettingsOn } from './settings-open'
 import { useModelReady } from './model-ready'
 import { appVersion, haptic, isDevtoolsBuild } from './bridge'
@@ -405,6 +406,7 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
   return (
     <div className={noModel ? 'empty has-notice' : 'empty'}>
       <div className="empty-mark">
+        <EmptyBg />
         <svg className="logo" viewBox="0 0 100 100" role="img" aria-label="Hermux" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
       </div>
       <div className="empty-title">Hermux</div>

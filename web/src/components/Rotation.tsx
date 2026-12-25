@@ -21,6 +21,7 @@ import { loadPool, type PoolEntry } from './SignIn'
 import { LoadError, Status, useLoader } from './Screens'
 import { Chevron, Collapse, Row, Section, SelectRow } from './ui'
 import { Icon } from './icons'
+import { ModelLogo } from './BrandLogo'
 import { clearProviderUsageCache, findAccountUsage, type ProviderUsageEntry } from '../provider-usage'
 import { AccountUsageBars, AccountUsageList } from './ProviderUsage'
 import { useLang } from '../i18n'
@@ -227,7 +228,8 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             title={
               <span className="chain-title">
                 <span className="chain-n">1</span>
-                {mainModel || t('settings.models.noModelSet')}
+                {mainModel && <ModelLogo model={mainModel} provider={mainProvider} size={16} fallback="none" />}
+                <span>{mainModel || t('settings.models.noModelSet')}</span>
               </span>
             }
             sub={
@@ -251,7 +253,8 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
                 <span className="set-title">
                   <span className="chain-title">
                     <span className="chain-n">{i + 2}</span>
-                    {c.model}
+                    <ModelLogo model={c.model} provider={c.provider} size={16} fallback="none" />
+                    <span>{c.model}</span>
                   </span>
                 </span>
                 <span className="set-sub">

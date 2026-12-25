@@ -8,7 +8,6 @@ import { useLockView } from '../needsyou'
 import {
   approvalsModeNote,
   autoButtonLabel,
-  autoButtonText,
   currentApprovalsMode,
   defaultAccessSub,
   doneOffToast,
@@ -22,7 +21,7 @@ import { openSettingsOn } from '../settings-open'
 import { haptic } from '../bridge'
 import { t as tr, useLang } from '../i18n'
 import { IconChip, PickerSheet, SelectRow, type Option } from './ui'
-import { Icon } from './icons'
+import { Icon, type IconName } from './icons'
 
 const autoOptions = (hermesMode: ApprovalsMode | null): Option[] => [
   { value: 'off', label: tr('common.off'), sub: offOptionSub(hermesMode), icon: 'hand', tone: 'gray' },
@@ -65,9 +64,18 @@ function ApprovalsModePickerNote({ hermesMode, onOpen }: { hermesMode: Approvals
   )
 }
 
-/** The Auto button beside the composer's model chip: how much this chat may do without asking (off / Auto access / Full access).
- *  Full access spells itself out ("⚡ Full access"), so the chip doubles as the warning that commands run unchecked. */
-export function AutoButton({ hideWhenOff = false, compact = false }: { hideWhenOff?: boolean; compact?: boolean }) {
+/** Icon shown on the composer's Auto button for each mode (mirrors the picker icons). */
+function autoButtonIcon(mode: Access, hermesMode: ApprovalsMode | null): IconName {
+  if (mode === 'full') return 'zap'
+  if (mode === 'auto') return 'shield'
+  if (hermesMode === 'off') return 'zap'
+  if (hermesMode === 'smart') return 'shield'
+  return 'hand'
+}
+
+/** The Auto button beside the composer's model chip: icon-only indicator of how much this chat may do without asking
+ *  (hand = Off, shield = Auto access / smart approvals, zap = Full access / approvals off). */
+export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; compact?: boolean }) {
   // On the empty screen no chat exists yet: it shows the mode the chat will start in (Settings → Auto for all chats).
   // While a chat opens, `active` is not the chat on screen (chatview.ts): show Off and take no change, or it would
   // land on the chat being left, or start a new chat on top of the one opening.
@@ -110,13 +118,15 @@ export function AutoButton({ hideWhenOff = false, compact = false }: { hideWhenO
   if (hideWhenOff && mode === 'off' && !isLooseApprovals(shownHermesMode)) return null
   const label = autoButtonLabel(mode, shownHermesMode)
   const looseClass = mode === 'off' && isLooseApprovals(shownHermesMode) ? ` hermes-${shownHermesMode}` : ''
-  const chipText = autoButtonText(mode, shownHermesMode)
+  const icon = autoButtonIcon(mode, shownHermesMode)
   return (
     <>
       <button
         key={`${mode}:${mode === 'off' ? (shownHermesMode ?? '') : ''}`}
         className={`auto-btn ${mode}${looseClass}`}
         aria-label={`${label}. Change how much Hermux may do without asking`}
+        title={label}
+        data-access-icon={icon}
         disabled={offline || !settled}
         onClick={() => {
           if (lockView()) {
@@ -127,7 +137,7 @@ export function AutoButton({ hideWhenOff = false, compact = false }: { hideWhenO
           setOpen(true)
         }}
       >
-        {compact ? <Icon n={mode === 'full' || (mode === 'off' && shownHermesMode === 'off') ? 'zap' : 'shield'} /> : mode === 'full' ? <><Icon n="zap" /> {chipText}</> : chipText}
+        <Icon n={icon} size={14} />
       </button>
       {open && !locked && (
         <PickerSheet

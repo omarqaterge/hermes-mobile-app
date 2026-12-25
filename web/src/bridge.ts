@@ -286,9 +286,15 @@ export async function copyRich(text: string, html: string): Promise<void> {
   }
 }
 
-export function haptic(): void {
+export function haptic(kind?: 'tap' | 'tick' | 'commit'): void {
   try {
-    native?.haptic()
+    if (native) {
+      native.haptic()
+      return
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(kind === 'tick' ? 8 : kind === 'commit' ? 14 : 10)
+    }
   } catch {
     /* optional */
   }

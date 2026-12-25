@@ -20,6 +20,7 @@ import { ago } from '../unread'
 import { QUEUE_MAX, enqueue, useQueue } from '../queue'
 import { clearQuotes, removeQuote, setQuotes, useQuotes, withQuotes } from '../quote'
 import { Icon } from './icons'
+import { ModelLogo } from './BrandLogo'
 import { noteStarDay } from '../starask'
 import { LastSpeed, StatusLine, TrayBody } from './Tray'
 import { trayFirstSend, trayForChat, useTray } from '../tray'
@@ -115,6 +116,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
   // The background-app card above carries the travelling light while it shows; the text box's then stands still.
   const bgHere = useStore(s => bgForChat(s.bg, s.active ? s.active.storedId : s.opening) != null)
   const model = useStore(s => s.active?.info.model ?? s.defaultModel)
+  const provider = useStore(s => s.active?.info.provider ?? s.profiles.find(p => p.name === s.profile)?.provider ?? '')
   const effort = useStore(s => s.active?.info.reasoning_effort || s.defaultEffort)
   const attachments = useStore(s => s.active?.attachments ?? EMPTY)
   const conn = useStore(s => s.conn)
@@ -491,9 +493,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
           {!showMenu && (
             <div className="model-row">
               <button className="model-chip" aria-label={`Model: ${model || 'none'}${effort && model ? `, reasoning ${effort === 'none' ? 'off' : effort}` : ''}. Change model`} onClick={() => { haptic(); setState({ sheet: 'model' }) }} disabled={offline}>
-                <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4z" />
-                </svg>
+                <ModelLogo model={model} provider={provider} size={13} />
                 {/* Keyed by their values: a new model or level arrives softly (agent-motion.css). */}
                 <span className="model-chip-name" key={model || ''}>{model ? model.replace(/^.*\//, '') : t('composer.chooseModel')}</span>
                 {effort && model ? <span className="model-chip-effort" key={effort}>{EFFORT_SHORT[effort] ?? effort}</span> : null}

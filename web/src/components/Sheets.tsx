@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { openSettingsOn } from '../settings-open'
 import type { CommandsCatalogResult, GoalSnapshot, ModelOptionsResult } from '@hermes/shared/gateway-contract.generated'
 import { canRestoreFile, checkpointDiff, folderLabel, hunksOnly, listCheckpoints, reasonLabel, restoreCheckpoint, restoreLines, restoreSummary, type CheckpointFolder, type DiffFile, type Snapshot } from '../checkpoints'
-import { REASONING_EFFORT_VALUES } from '@hermes/shared/reasoning-effort'
+import { ReasoningSlider } from './ReasoningSlider'
 import { compressChat, errText, goalAction, reconnectNow, rpc, setModel, setReasoning } from '../gateway'
 import { confirmDialog } from '../dialog'
 import { plainTitle } from './Title'
@@ -22,6 +22,7 @@ import { Spinner } from './Spinner'
 import { fmtCost } from '../ctxring'
 import { openReport } from './Report'
 import { Icon } from './icons'
+import { ModelLogo, ProviderLogo } from './BrandLogo'
 import { Row as SetRow, Section } from './ui'
 import { LoadError } from './Screens'
 import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
@@ -152,11 +153,12 @@ export function ModelSheet() {
     return (
       <div key={`${p.slug}/${m}`} className={`row model-row${on ? ' on' : ''}`}>
         <button className="model-pick" aria-pressed={on} onClick={() => pick(p.slug, m)}>
-          <span className="model-name">
-            {on ? <Icon n="active" /> : null}{on ? ' ' : ''}
-            {m}
+          <ModelLogo model={m} provider={p.slug} providerName={p.name} size={18} />
+          <span className="model-pick-text">
+            <span className="model-name">{m}</span>
+            {sub && <span className="dim model-sub">{sub}</span>}
           </span>
-          {sub && <span className="dim model-sub">{sub}</span>}
+          {on ? <span className="picker-check" aria-hidden="true"><Icon n="check" /></span> : null}
         </button>
         {!sub && isCustom(customs, p.slug, m) && (
           <button
@@ -186,21 +188,13 @@ export function ModelSheet() {
   }
   return (
     <Shell title={t('modelPicker.title')}>
-      <div className="effort-row">
-        {REASONING_EFFORT_VALUES.map(e => (
-          <button
-            key={e}
-            className={`pill${e === effort ? ' on' : ''}`}
-            onClick={() => {
-              haptic()
-              touched.current = true
-              setReasoning(e).catch(x => toast(errText(x), 'error'))
-            }}
-          >
-            {e}
-          </button>
-        ))}
-      </div>
+      <ReasoningSlider
+        value={effort}
+        onChange={e => {
+          touched.current = true
+          setReasoning(e).catch(x => toast(errText(x), 'error'))
+        }}
+      />
       <div className="model-search-row">
         <input className="search" placeholder={t('modelPicker.searchPlaceholder')} value={q} onChange={e => setQ(e.target.value)} />
         <button
@@ -233,7 +227,8 @@ export function ModelSheet() {
           return (
             <div key={p.slug} className="group">
               <div className="group-title">
-                {p.name}
+                <ProviderLogo provider={p.slug} providerName={p.name} size={13} />
+                <span>{p.name}</span>
                 {p.free_tier ? <span className="tag">{t('modelPicker.free')}</span> : null}
               </div>
               {vis.models.map(m => row(p, m))}
@@ -258,8 +253,11 @@ export function ModelSheet() {
             {connected.map(p => (
               <div key={p.slug} className="row model-row">
                 <button className="model-pick" aria-label={`Use ${typed} with ${p.name}`} onClick={() => pick(p.slug, typed, true)}>
-                  <span className="model-name">{typed}</span>
-                  <span className="dim model-sub">{p.name}</span>
+                  <ModelLogo model={typed} provider={p.slug} providerName={p.name} size={18} />
+                  <span className="model-pick-text">
+                    <span className="model-name">{typed}</span>
+                    <span className="dim model-sub">{p.name}</span>
+                  </span>
                 </button>
               </div>
             ))}

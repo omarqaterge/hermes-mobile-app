@@ -21,6 +21,7 @@ import { Sheet, Status, useLoader } from './Screens'
 import { ModelPicker, setProfileModel } from './Settings'
 import { Row, Section, SelectRow } from './ui'
 import { Icon } from './icons'
+import { ProviderLogo } from './BrandLogo'
 import { modelsChanged } from '../modelcache'
 import { toastNewChats } from '../newchats'
 import { clearProviderUsageCache, findProviderUsage, type ProviderUsageEntry } from '../provider-usage'
@@ -143,7 +144,7 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
         key={e.id}
         title={
           <span className="key-line">
-            <span className={e.connected ? 'dot-set' : 'dot-unset'} />
+            <ProviderLogo provider={e.slugs[0] || e.id} providerName={e.name} size={16} />
             <span>{e.name}</span>
           </span>
         }

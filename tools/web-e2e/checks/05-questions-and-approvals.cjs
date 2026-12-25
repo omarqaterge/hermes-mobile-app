@@ -691,7 +691,7 @@ module.exports = async t => {
     await p.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
     const smartBtn = p.getByRole('button', { name: /Hermux approves low-risk commands by itself.*\. Change how much Hermux may do without asking$/ })
     await smartBtn.waitFor({ timeout: 5000 })
-    check((await smartBtn.innerText()).trim() === 'Auto · smart', `approvals.mode smart: Auto button shows Auto · smart (${JSON.stringify(await smartBtn.innerText())})`)
+    check((await smartBtn.innerText()).trim() === '' && (await smartBtn.getAttribute('data-access-icon')) === 'shield' && (await smartBtn.evaluate(el => el.classList.contains('hermes-smart'))), `approvals.mode smart: Auto button shows smart shield icon only (${JSON.stringify(await smartBtn.getAttribute('data-access-icon'))})`)
     check(
       pageCfgGets <= 2,
       `approvals.mode: start-up shares loadDefaultModel's GET /api/config without adding an extra read (${pageCfgGets})`
@@ -730,7 +730,7 @@ module.exports = async t => {
     await p.evaluate(() => window.hermesLockView(true))
     const lockedAuto = p.getByRole('button', { name: 'Auto is off. Change how much Hermux may do without asking', exact: true })
     await lockedAuto.waitFor({ timeout: 3000 })
-    check((await lockedAuto.innerText()).trim() === 'Auto', 'approvals.mode lock screen: Auto button hides smart/off mode wording')
+    check((await lockedAuto.innerText()).trim() === '' && (await lockedAuto.getAttribute('data-access-icon')) === 'hand' && !(await lockedAuto.evaluate(el => el.classList.contains('hermes-smart') || el.classList.contains('hermes-off'))), 'approvals.mode lock screen: Auto button hides smart/off state and shows Off hand icon')
     const unlocksBefore = await p.evaluate(() => (window.__nativeCalls || []).filter(x => x === 'requestUnlock').length)
     await lockedAuto.click()
     const unlocksAfter = await p.evaluate(() => (window.__nativeCalls || []).filter(x => x === 'requestUnlock').length)
@@ -818,7 +818,7 @@ module.exports = async t => {
     await p.getByRole('button', { name: /Bot/ }).click()
     await p.getByRole('button', { name: /^Work/ }).click()
     await smartBtn.waitFor({ timeout: 5000 })
-    check((await smartBtn.innerText()).trim() === 'Auto · smart', 'approvals.mode per-profile: switching to Work shows Auto · smart')
+    check((await smartBtn.innerText()).trim() === '' && (await smartBtn.getAttribute('data-access-icon')) === 'shield', 'approvals.mode per-profile: switching to Work shows smart shield icon')
 
     // /yolo off notice in smart mode uses the mode-aware wording, and /approvals rechecks mode.
     await p.getByPlaceholder('Message Hermux').fill('/yolo on')
@@ -834,7 +834,7 @@ module.exports = async t => {
     await p.getByRole('button', { name: 'Send', exact: true }).click()
     const offBtn = p.getByRole('button', { name: /Hermux approves every command without asking.*\. Change how much Hermux may do without asking$/ })
     await offBtn.waitFor({ timeout: 5000 })
-    check((await offBtn.innerText()).trim() === 'Approvals off', 'approvals.mode: /approvals triggers a fresh mode recheck')
+    check((await offBtn.innerText()).trim() === '' && (await offBtn.getAttribute('data-access-icon')) === 'zap' && (await offBtn.evaluate(el => el.classList.contains('hermes-off'))), 'approvals.mode: /approvals triggers a fresh mode recheck')
     await rowFits360('off')
 
     // Light theme contrast on the calm Auto chip and picker note.
