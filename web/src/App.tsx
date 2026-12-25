@@ -405,29 +405,31 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
   // as well, so the centred column doesn't move), with the way to Add a provider. Asked once per bot (model-ready.ts).
   const noModel = useModelReady() === false
   return (
-    <div className={noModel ? 'empty has-notice' : 'empty'}>
-      <div className="empty-mark">
-        <EmptyBg />
-        <svg className="logo" viewBox="0 0 100 100" role="img" aria-label="Hermux" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
-      </div>
-      <div className="empty-title">Hermux</div>
-      <div className="dim">{profile === 'default' ? t('empty.tagline') : t('empty.profile', { profile })}</div>
-      {noModel && (
-        <div className="empty-notice" role="group" aria-label="No model connected yet">
-          <span>No model connected yet</span>
-          <button className="btn primary" onClick={() => { haptic(); openSettingsOn('add') }}>
-            Connect a model
-          </button>
+    <div className="empty-wrap">
+      <div className={noModel ? 'empty has-notice' : 'empty'}>
+        <div className="empty-mark">
+          <EmptyBg />
+          <svg className="logo" viewBox="0 0 100 100" role="img" aria-label="Hermux" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
         </div>
-      )}
-      <div className="suggestions">
-        {picks.map(s => (
-          <button key={s.text} className="suggestion" dir="auto" onClick={() => onPick(s.text)}>
-            <Icon n={s.icon} size={19} strokeWidth={1.8} />
-            <span>{s.label}</span>
-            <Icon n="arrowDown" size={16} className="suggestion-insert" />
-          </button>
-        ))}
+        <div className="empty-title">Hermux</div>
+        <div className="dim">{profile === 'default' ? t('empty.tagline') : t('empty.profile', { profile })}</div>
+        {noModel && (
+          <div className="empty-notice" role="group" aria-label="No model connected yet">
+            <span>No model connected yet</span>
+            <button className="btn primary" onClick={() => { haptic(); openSettingsOn('add') }}>
+              Connect a model
+            </button>
+          </div>
+        )}
+        <div className="suggestions">
+          {picks.map(s => (
+            <button key={s.text} className="suggestion" dir="auto" onClick={() => onPick(s.text)}>
+              <Icon n={s.icon} size={19} strokeWidth={1.8} />
+              <span>{s.label}</span>
+              <Icon n="arrowDown" size={16} className="suggestion-insert" />
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   )

@@ -1,13 +1,14 @@
 import { useNested } from '../subagents'
 import { askUnlock, lockView } from '../lockview'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { bargeInAvailable, fmtPause, getLivePause, interruptLive, liveAvailable, setLiveMute, startLive, stopLive } from '../live'
 import { startListening, stopListening, useVoice, voiceErrorText, voiceInputAvailable } from '../voice'
 import { afterChatOpens, attachFile, clearAttachments, composerPrefill, detachAttachment, errText, interrupt, queueMessage, sendPrompt, unqueueMessage } from '../gateway'
 import { getState, setState, toast, useStore, type Attachment } from '../store'
 import { haptic } from '../bridge'
 import { matchCommands, refreshCommands, useCommandCatalog, type CommandEntry } from '../commands'
-import { PickerSheet, type Option } from './ui'
+import { MenuAction, MenuActions, MenuGroup, MenuHeader, MenuRow, MenuSheet } from './ui'
 import { getDraft, setDraft } from '../drafts'
 import { Spinner } from './Spinner'
 import { QuoteBar } from './QuoteBar'
@@ -31,39 +32,16 @@ import { useLang } from '../i18n'
 
 const EMPTY: Attachment[] = []
 
-const line = (d: string) => (
-  <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d={d} />
-  </svg>
-)
-const ATTACH_OPTIONS: Option[] = [
-  {
-    value: 'camera', label: 'Camera', sub: 'Take a picture now', tone: 'gold',
-    icon: line('M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z')
-  },
-  {
-    value: 'photo', label: 'Photo', sub: 'From your gallery', tone: 'blue',
-    icon: line('M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01')
-  },
-  {
-    value: 'file', label: 'File', sub: 'PDF, document, spreadsheet, text, code… (up to 20 MB)', tone: 'purple',
-    icon: line('M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7zM14 3v4h4M9 13h6M9 17h4')
-  }
-]
-
 const EFFORT_SHORT: Record<string, string> = { medium: 'med', minimal: 'min', none: 'off' }
 
+/** Portal target for composer sheets so they sit directly under `.app` with the shared transparent glass sheet look. */
+const sheetHost = (): Element => document.querySelector('.app') ?? document.body
 
 /** A sub-agent outlives the reply that started it: the chat's Stop stays until they have ended. */
 const useSubAgentsRun = (): boolean => useNested(useStore(s => s.active?.storedId ?? '')).live > 0
 
 export function Composer({ injected, onInjected }: { injected: string | null; onInjected: () => void }) {
   const { t } = useLang()
-  const attachOptions: Option[] = [
-    { ...ATTACH_OPTIONS[0], label: t('composer.camera'), sub: t('composer.cameraSub') },
-    { ...ATTACH_OPTIONS[1], label: t('composer.photo'), sub: t('composer.photoSub') },
-    { ...ATTACH_OPTIONS[2], label: t('composer.file'), sub: t('composer.fileSub') }
-  ]
   // Each chat keeps its own unsent text; the new-chat screen has one per profile.
   const draftKey = useStore(s => s.active?.storedId || `new:${s.profile}`)
   const fresh = useStore(s => (s.active?.items.length ?? 0) === 0)
@@ -562,43 +540,98 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
             void addFiles(files)
           }}
         />
-        {stashMenu && (
-          <PickerSheet
-            title={t('composer.stashedDrafts')}
-            options={[
-              ...stashList.map(st => ({
-                value: st.id,
-                label: (st.text.trim().split('\n')[0] || '').slice(0, 60),
-                sub: `${ago(st.at)} · ${(st.chat && plainTitle(getState().sessions.find(x => x.id === st.chat)?.title)) || t('drawer.newChat')}`,
-                tone: 'gray' as const
-              })),
-              { value: 'clear', label: t('composer.clearStashedDrafts'), tone: 'red' as const, icon: line('M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3') }
-            ]}
-            value=""
-            onPick={unstash}
-            onClose={() => setStashMenu(false)}
-          />
-        )}
-        {attachMenu && (
-          <PickerSheet
-            title={t('composer.add')}
-            options={[
-              {
-                value: 'model',
-                label: model ? model.replace(/^.*\//, '') : t('composer.chooseModel'),
-                sub: `Model${effort ? ` · ${({ medium: 'medium', minimal: 'minimal' } as Record<string, string>)[effort] ?? effort} reasoning` : ''}: tap to change`,
-                tone: 'teal',
-                icon: line('M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z')
-              },
-              ...attachOptions,
-              ...(text.trim() ? [{ value: 'stash', label: t('composer.stashDraft'), sub: t('composer.stashDraftSub'), tone: 'gray' as const, icon: line('M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM3 4h18v4H3zM12 11v5M9.5 13.5L12 16l2.5-2.5') }] : []),
-              ...(stashList.length ? [{ value: 'stashes', label: t('composer.stashedDraftsCount', { count: stashList.length }), sub: stashList[0].text.trim().slice(0, 50), tone: 'gray' as const, icon: line('M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5') }] : [])
-            ]}
-            value=""
-            onPick={v => (v === 'model' ? setState({ sheet: 'model' }) : v === 'stash' ? stashDraft() : v === 'stashes' ? setStashMenu(true) : (v === 'camera' ? cameraInput : v === 'photo' ? photoInput : fileInput).current?.click())}
-            onClose={() => setAttachMenu(false)}
-          />
-        )}
+        {stashMenu &&
+          createPortal(
+            <MenuSheet label={t('composer.stashedDrafts')} onClose={() => setStashMenu(false)}>
+              <MenuHeader title={t('composer.stashedDrafts')} />
+              <MenuGroup>
+                {stashList.map(st => (
+                  <MenuRow
+                    key={st.id}
+                    icon="note"
+                    title={(st.text.trim().split('\n')[0] || '').slice(0, 60)}
+                    sub={`${ago(st.at)} · ${(st.chat && plainTitle(getState().sessions.find(x => x.id === st.chat)?.title)) || t('drawer.newChat')}`}
+                    onClick={() => {
+                      setStashMenu(false)
+                      void unstash(st.id)
+                    }}
+                  />
+                ))}
+              </MenuGroup>
+              <MenuGroup>
+                <MenuRow
+                  icon="trash"
+                  title={t('composer.clearStashedDrafts')}
+                  danger
+                  onClick={() => {
+                    setStashMenu(false)
+                    void unstash('clear')
+                  }}
+                />
+              </MenuGroup>
+            </MenuSheet>,
+            sheetHost()
+          )}
+        {attachMenu &&
+          createPortal(
+            <MenuSheet label={t('composer.add')} onClose={() => setAttachMenu(false)}>
+              <MenuHeader title={t('composer.add')} />
+              <MenuActions>
+                <MenuAction
+                  icon="camera"
+                  label={t('composer.camera')}
+                  onClick={() => {
+                    setAttachMenu(false)
+                    cameraInput.current?.click()
+                  }}
+                />
+                <MenuAction
+                  icon="image"
+                  label={t('composer.photo')}
+                  onClick={() => {
+                    setAttachMenu(false)
+                    photoInput.current?.click()
+                  }}
+                />
+                <MenuAction
+                  icon="file"
+                  label={t('composer.file')}
+                  onClick={() => {
+                    setAttachMenu(false)
+                    fileInput.current?.click()
+                  }}
+                />
+              </MenuActions>
+              {(text.trim() || stashList.length > 0) && (
+                <MenuGroup>
+                  {text.trim() && (
+                    <MenuRow
+                      icon="archive"
+                      title={t('composer.stashDraft')}
+                      sub={t('composer.stashDraftSub')}
+                      onClick={() => {
+                        setAttachMenu(false)
+                        stashDraft()
+                      }}
+                    />
+                  )}
+                  {stashList.length > 0 && (
+                    <MenuRow
+                      icon="layers"
+                      title={t('composer.stashedDraftsCount', { count: stashList.length })}
+                      sub={stashList[0].text.trim().slice(0, 50)}
+                      chevron
+                      onClick={() => {
+                        setAttachMenu(false)
+                        setStashMenu(true)
+                      }}
+                    />
+                  )}
+                </MenuGroup>
+              )}
+            </MenuSheet>,
+            sheetHost()
+          )}
         <button
           className="icon-btn"
           aria-label={t('composer.commands')}

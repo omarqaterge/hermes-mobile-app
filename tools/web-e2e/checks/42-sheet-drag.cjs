@@ -9,22 +9,24 @@ module.exports = async t => {
   await p.clock.install()
   await p.goto(WEB + '/')
   await p.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
-  const sheet = p.locator('.sheet.picker')
+  // Give the Add sheet a Stash draft row so its height exceeds 3x the 60 px short-drag check.
+  await p.getByPlaceholder('Message Hermux').fill('draft')
+  const sheet = p.locator('.sheet.menu-sheet')
   const open = async () => {
     await p.getByRole('button', { name: 'Add', exact: true }).click()
     await sheet.waitFor({ timeout: 3000 })
     await p.waitForFunction(() => {
-      const s = document.querySelector('.sheet.picker')
+      const s = document.querySelector('.sheet.menu-sheet')
       return s && s.getAnimations().every(a => a.playState !== 'running')
     }, null, { timeout: 3000 })
   }
   const grip = async () => {
-    const b = await p.locator('.sheet.picker .sheet-grip').boundingBox()
+    const b = await p.locator('.sheet.menu-sheet .sheet-grip').boundingBox()
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
   }
   const transform = () => sheet.evaluate(el => el.style.transform)
   const backInPlace = () => p.waitForFunction(() => {
-    const s = document.querySelector('.sheet.picker')
+    const s = document.querySelector('.sheet.menu-sheet')
     return s && s.style.transform === '' && s.style.transition === ''
   }, null, { timeout: 3000 }).then(() => true, () => false)
 
@@ -61,19 +63,22 @@ module.exports = async t => {
   await p.clock.fastForward(500)
   check(await sheet.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false), 'sheet drag: dragged far, it closes')
 
-  // A flick closes it after a short distance.
+  // A flick closes it after a short distance (freeze the fake clock across IPC so a slow host frame doesn't dilute flick speed).
   await open()
   g = await grip()
   await p.mouse.move(g.x, g.y)
+  await p.clock.pauseAt(await p.evaluate(() => Date.now()))
   await p.mouse.down()
+  await p.clock.fastForward(40)
   await p.mouse.move(g.x, g.y + 50, { steps: 2 })
   await p.mouse.up()
+  await p.clock.resume()
   await p.clock.fastForward(500)
   check(await sheet.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false), 'sheet drag: a quick flick down closes it')
 
   // Dragging from the left side of the full-width grip strip works too (no dead zone beside the pill).
   await open()
-  const box = await p.locator('.sheet.picker .sheet-grip').boundingBox()
+  const box = await p.locator('.sheet.menu-sheet .sheet-grip').boundingBox()
   check(box.width > 200, `sheet drag: grip spans the top strip (${Math.round(box.width)}px)`)
   const sideX = box.x + 20
   const sideY = box.y + box.height / 2
@@ -92,9 +97,11 @@ module.exports = async t => {
   await p.mouse.down()
   await p.clock.fastForward(600)
   await p.mouse.move(g.x, g.y + 130, { steps: 6 })
+  await p.clock.pauseAt(await p.evaluate(() => Date.now()))
   await p.clock.fastForward(30)
   await p.mouse.move(g.x, g.y + 80, { steps: 2 })
   await p.mouse.up()
+  await p.clock.resume()
   check((await backInPlace()) && (await sheet.count()) === 1, 'sheet drag: reversing upward cancels closing and springs back')
   await p.close()
 }

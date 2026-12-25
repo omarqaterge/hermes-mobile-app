@@ -288,14 +288,13 @@ module.exports = async t => {
     const full = () => pg.evaluate(() => window.__pd.filter(x => 'full' in x))
     // a photo added and removed makes the (empty) chat; picking a model then replaces it and closes it
     await pg.getByRole('button', { name: 'Add', exact: true }).click()
-    const [chooser] = await Promise.all([pg.waitForEvent('filechooser'), pg.locator('.picker-opt', { hasText: 'Photo' }).click()])
+    const [chooser] = await Promise.all([pg.waitForEvent('filechooser'), pg.getByRole('dialog').getByRole('button', { name: 'Photo', exact: true }).click()])
     await chooser.setFiles([{ name: 'x.png', mimeType: 'image/png', buffer: png }])
     await pg.locator('.attach-thumb img[alt="x.png"]').waitFor({ timeout: 5000 })
     await pg.getByRole('button', { name: 'Remove x.png' }).click()
     await sleep(500)
     const chat = ((await full()).find(x => x.on === true) || {}).full
-    await pg.getByRole('button', { name: 'Add', exact: true }).click()
-    await pg.locator('.picker-opt', { hasText: 'mock-model' }).click()
+    await pg.locator('.model-chip').click()
     await pg.locator('.row', { hasText: 'mock-sonnet' }).click()
     await sleep(1000)
     const f = await full()

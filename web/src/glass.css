@@ -374,9 +374,21 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
 .stage > .chat-wrap,
 .chat-wrap > .chat,
 .chat-wrap > .chat > .jump,
-.chat-wrap > .chat > .pull-hint {
+.chat-wrap > .chat > .pull-hint,
+.stage > .empty-wrap,
+.empty-wrap > .empty {
   --bar-top: inherit;
   --bar-bottom: inherit;
+}
+/* Empty-chat screen spans the full stage under both bars with a fixed bottom floor so opening or closing the composer
+   tray never pushes the mark and ASCII backdrop upward when there are no messages to push. */
+.empty-wrap > .empty {
+  position: absolute;
+  inset: 0;
+  padding-top: calc(6px + var(--bar-top, 0px));
+  padding-bottom: max(10rem + env(safe-area-inset-bottom, 0px), 36px + var(--bar-bottom, 0px));
+  scroll-padding-top: var(--bar-top, 0px);
+  scroll-padding-bottom: calc(36px + var(--bar-bottom, 0px));
 }
 .chat-wrap > .chat {
   position: absolute;

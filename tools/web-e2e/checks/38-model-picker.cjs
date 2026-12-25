@@ -11,8 +11,7 @@ module.exports = async t => {
     await pg.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
   }
   const open = async () => {
-    await pg.getByRole('button', { name: 'Add', exact: true }).click()
-    await pg.locator('.picker-opt', { hasText: 'mock-model' }).click()
+    await pg.locator('.model-chip').click()
     await pg.locator('.sheet .sheet-title', { hasText: 'Model' }).waitFor({ timeout: 5000 })
   }
   const close = async () => {
@@ -117,8 +116,7 @@ module.exports = async t => {
   const httpLive = () => calls().filter(c => c.path === '/api/model/options' && String(c.query || '').includes('refresh=true')).length
   const dyn = await browser.newPage({ viewport: { width: 375, height: 812 } })
   const openChatModelSheet = async () => {
-    await dyn.getByRole('button', { name: 'Add', exact: true }).click()
-    await dyn.locator('.picker-opt', { hasText: 'mock-model' }).click()
+    await dyn.locator('.model-chip').click()
     await dyn.locator('.sheet .sheet-title', { hasText: 'Model' }).waitFor({ timeout: 5000 })
   }
   const closeChatModelSheet = async () => {

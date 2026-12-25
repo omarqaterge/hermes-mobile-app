@@ -200,12 +200,19 @@ describe('AutoButton.pick live state after awaits', () => {
     await readProfileConfig('default')
     await act(async () => { root.render(<AutoButton />) })
     btn = host.querySelector('button.auto-btn') as HTMLButtonElement
-    expect(btn.dataset.accessIcon).toBe('shield')
+    expect(btn.dataset.accessIcon).toBe('hand')
     expect(btn.classList.contains('hermes-smart')).toBe(true)
+
+    mocks.api.mockResolvedValueOnce({ approvals: { mode: 'off' } })
+    await readProfileConfig('default')
+    await act(async () => { root.render(<AutoButton />) })
+    btn = host.querySelector('button.auto-btn') as HTMLButtonElement
+    expect(btn.dataset.accessIcon).toBe('hand')
+    expect(btn.classList.contains('hermes-off')).toBe(true)
 
     await act(async () => { window.hermesLockView?.(true) })
     btn = host.querySelector('button.auto-btn') as HTMLButtonElement
     expect(btn.dataset.accessIcon).toBe('hand')
-    expect(btn.classList.contains('hermes-smart')).toBe(false)
+    expect(btn.classList.contains('hermes-off')).toBe(false)
   })
 })
