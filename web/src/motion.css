@@ -333,10 +333,10 @@ html[data-motion='full'] .todos-head:active:not(:disabled) {
   pointer-events: none;
 }
 
-/* ── the composer's tray (Tray.tsx): its layer, the handle and the bottom bar's glass surface settle together with the
-   shared spring after a tap or a drag (the inline translate, --tray-offset and opacity are the start and the end);
-   the hint arrives softly. The handle has no shimmer: while a reply runs the text box's light moves (agent-motion.css),
-   and two repeating things at most. ── */
+/* ── the composer's tray (Tray.tsx): its layer, the handle, the bottom bar's glass surface and the chat messages
+   pushed by it settle together with the shared spring after a tap or a drag (the inline translate, --tray-offset,
+   --tray-chat-offset, --tray-jump-offset and opacity are the start and the end); the hint arrives softly. The handle
+   has no shimmer: while a reply runs the text box's light moves (agent-motion.css), and two repeating things at most. ── */
 .tray-body.tray-settle,
 .tray-handle.tray-settle,
 .tray-above-settle {
@@ -347,8 +347,12 @@ html[data-motion='full'] .todos-head:active:not(:disabled) {
 .bar-bottom.tray-bar-settle > .statusbar,
 .bar-bottom.tray-bar-settle > .compress-hint,
 .bar-bottom.tray-bar-settle > .tts-player,
-.bar-bottom.tray-bar-settle > .bg-card {
+.bar-bottom.tray-bar-settle > .bg-card,
+.chat.tray-chat-settle > :not(.pull-hint):not(.jump) {
   transition: translate var(--motion-settle) var(--spring-settle);
+}
+.chat.tray-jump-settle > .jump {
+  transition: opacity var(--jump-fade, var(--motion-settle)) var(--ease-fade), translate var(--motion-settle) var(--spring-settle);
 }
 .tray-hint {
   animation: motion-lift var(--motion-base) var(--spring-settle) backwards;

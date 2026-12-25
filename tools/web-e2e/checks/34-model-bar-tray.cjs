@@ -220,7 +220,7 @@ module.exports = async t => {
       )
     }
     check((await expanded(p)) === 'true' && (await modelChip(p).isVisible()), 'tray: a drag up opens it (animations Full, it follows the finger)')
-    const placed = await p.evaluate(() => [...document.querySelectorAll('[style]')].filter(e => /translate|--tray-offset/.test(e.getAttribute('style'))).length)
+    const placed = await p.evaluate(() => [...document.querySelectorAll('[style]')].filter(e => /translate|--tray-(offset|chat-offset|jump-offset)/.test(e.getAttribute('style'))).length)
     check(placed === 0, `tray: once settled, nothing keeps a translate (${placed})`)
     // Dragging down directly on the attached tray body also closes it.
     {
@@ -434,9 +434,48 @@ module.exports = async t => {
     await settled(p)
     const end = await at()
     check(
-      beforeEnd.left <= 2 && Math.abs(end.lastBottom - beforeEnd.lastBottom) <= 1 && Math.abs(end.top - beforeEnd.top) <= 1 && end.compTop < beforeEnd.compTop,
-      `tray: opened at the end of the chat, the attached tray rises over the chat without pushing messages upward (${JSON.stringify({ beforeEnd, end })})`
+      beforeEnd.left <= 2 && end.left <= 2 && end.lastBottom <= end.compTop && end.lastBottom < beforeEnd.lastBottom - 10 && end.compTop < beforeEnd.compTop - 10,
+      `tray: opened at the end of the chat, the last message is pushed up in view above the composer (${JSON.stringify({ beforeEnd, end })})`
     )
+    await handle(p).click()
+    await settled(p)
+    const afterClose = await at()
+    check(
+      afterClose.left <= 2 && Math.abs(afterClose.lastBottom - beforeEnd.lastBottom) <= 1 && Math.abs(afterClose.compTop - beforeEnd.compTop) <= 1,
+      `tray: closed at the end of the chat, the last message settles back down cleanly (${JSON.stringify({ beforeEnd, afterClose })})`
+    )
+    // With Full animations, dragging open at the end of the chat pushes messages smoothly in lockstep with the bar.
+    await setMotion(p, 'full')
+    {
+      const r = await handle(p).boundingBox()
+      const x = r.x + r.width / 2, y = r.y + r.height - 6
+      await p.mouse.move(x, y)
+      await p.mouse.down()
+      await p.mouse.move(x, y - 16, { steps: 4 })
+      const mid = await p.evaluate(() => {
+        const bar = document.querySelector('.bar-bottom')
+        const chat = document.querySelector('.chat')
+        const msg = chat?.querySelector(':scope > :not(.pull-hint):not(.jump)')
+        return {
+          barBefore: bar ? getComputedStyle(bar, '::before').translate : '',
+          msgTranslate: msg ? getComputedStyle(msg).translate : '',
+          chatMoving: !!chat?.classList.contains('tray-chat-moving'),
+        }
+      })
+      await p.mouse.move(x, y - 80, { steps: 4 })
+      await p.mouse.up()
+      await atRest(p)
+      const afterDrag = await at()
+      const leftover = await p.evaluate(() => {
+        const chat = document.querySelector('.chat')
+        return !!chat?.classList.contains('tray-chat-moving') || !!chat?.classList.contains('tray-chat-settle') || !!chat?.style.getPropertyValue('--tray-chat-offset')
+      })
+      check(
+        mid.chatMoving && mid.barBefore !== 'none' && mid.msgTranslate === mid.barBefore && afterDrag.left <= 2 && afterDrag.lastBottom <= afterDrag.compTop && !leftover,
+        `tray: dragging open at the end pushes chat messages in lockstep with the bar and clears cleanly at rest (${JSON.stringify({ mid, afterDrag, leftover })})`
+      )
+    }
+    await setMotion(p, 'off')
     await handle(p).click()
     await settled(p)
     await p.evaluate(() => {
@@ -456,7 +495,7 @@ module.exports = async t => {
     await p.close()
   }
 
-  // ── the open attached tray sits above everything on the chat screen, including the edge scrollbar/scrubber ──
+  // ── the open attached tray pushes the chat area above it cleanly without colliding with the edge scrubber ──
   {
     const p = await open({ width: 360, height: 740 }, 's-long')
     await p.locator('.scrubber').waitFor({ timeout: 8000 })
@@ -476,14 +515,14 @@ module.exports = async t => {
       return {
         barZ: Number(getComputedStyle(bar).zIndex),
         scrubZ: Number(getComputedStyle(scrub).zIndex),
-        overlapsRail: br.top < sr.bottom,
+        railAboveTray: sr.bottom <= br.top + 1,
         hitInBar: !!topEl?.closest('.bar-bottom'),
         hitClass: topEl?.className?.toString?.() || '',
       }
     })
     check(
-      !!stack && stack.barZ > stack.scrubZ && stack.overlapsRail && stack.hitInBar,
-      `tray: open attached tray stacks above the scrollbar/scrubber (${JSON.stringify(stack)})`
+      !!stack && stack.barZ > stack.scrubZ && stack.railAboveTray && stack.hitInBar,
+      `tray: open attached tray keeps the scrollbar/scrubber cleanly above it (${JSON.stringify(stack)})`
     )
     await p.close()
   }

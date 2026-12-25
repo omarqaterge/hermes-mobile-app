@@ -251,7 +251,7 @@ html[data-glass='off'] .toast.toast-error {
   box-shadow: var(--glass-bar-shadow);
 }
 .bar-bottom {
-  /* Above the chat, jump button, and edge scrollbar/scrubber (z-index 4) when the tucked tray rises over the chat. */
+  /* Above the chat, jump button, and edge scrubber (z-index 4) so the tray handle stays tappable above the list. */
   z-index: 5;
   border-radius: 20px 20px 0 0;
 }

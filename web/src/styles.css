@@ -3490,20 +3490,22 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 
 /* The composer's tray (Tray.tsx, tray.ts): the live status line and the model row attached above the text box, closed
    by the handle on the bar's top edge. Closed, the composer is the input row plus a 10 px band the handle's bar sits
-   in. In Tucked away mode, opening sets `--tray-overlap` on `.bar-bottom` so the bar rises over the chat without
-   shrinking `.chat-wrap` or pushing messages upward. */
+   in. Opening lays `.bar-bottom` out at its open height so it pushes `.chat-wrap` up, while moving the bar glass,
+   handle, tray body, pushed chat messages and jump button in lockstep on the compositor. */
 @property --tray-offset {
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
 }
-@property --tray-overlap {
+@property --tray-chat-offset {
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
 }
-.bar-bottom {
-  margin-top: calc(-1 * var(--tray-overlap, 0px));
+@property --tray-jump-offset {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
 }
 .composer-wrap.tray-closed {
   padding-top: 10px;
@@ -3525,6 +3527,16 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 .bar-bottom.tray-bar-moving > .bg-card {
   --tray-offset: inherit;
   translate: 0 var(--tray-offset, 0px);
+  will-change: translate;
+}
+.chat.tray-chat-moving > :not(.pull-hint):not(.jump) {
+  --tray-chat-offset: inherit;
+  translate: 0 var(--tray-chat-offset, 0px);
+  will-change: translate;
+}
+.chat.tray-jump-moving > .jump {
+  --tray-jump-offset: inherit;
+  translate: 0 var(--tray-jump-offset, 0px);
   will-change: translate;
 }
 .tray {

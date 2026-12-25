@@ -1,4 +1,4 @@
 ---
 rank: normal
 ---
-- **Attached model tray overlays the chat.** Opening the model picker tray above the text box now rises smoothly over the bottom of the chat instead of pushing messages upward, while staying attached to the input bar and draggable up or down from its handle or tray row.
+- **Attached model tray pushes the chat up smoothly.** Opening the model picker tray above the text box pushes the chat up in lockstep with the rising bar instead of floating over messages, while staying attached to the input bar and draggable up or down from its handle or tray row.
