@@ -192,21 +192,23 @@ module.exports = async t => {
   // from it, the new-chat menu, Chat details' copy button, and the menus at 320 px, in Light and OLED, glass on and off.
   // Pins go to the mock's /prefs: what it held is put back at the end; the second bot is taken away again. ──
   {
-    const { WEB, MOCK, mock, menuFits, contrast } = require('../lib.cjs')
+    const { WEB, MOCK, mock, menuFits, contrast, nativeShell } = require('../lib.cjs')
     const savedPrefs = await fetch(MOCK + '/api/plugins/hermes-mobile/prefs').then(r => r.json()).then(r => r.order ?? null, () => null)
     const since = Date.now()
     const later = list => list.filter(c => c.t >= since)
-    const at = async (chat, { w = 375, h = 812, store = {} } = {}) => {
+    const at = async (chat, { w = 375, h = 812, store = {}, native = false } = {}) => {
       const p = await browser.newPage({ viewport: { width: w, height: h } })
-      await p.addInitScript(([chat, store]) => {
+      await p.addInitScript(([chat, store, base]) => {
         try {
+          if (base) window.__hmMockBase = base
           if (sessionStorage.getItem('opened')) return
           sessionStorage.setItem('opened', '1')
           if (chat) localStorage.setItem('hm.lastSession', JSON.stringify({ id: chat, profile: 'default' }))
           else localStorage.removeItem('hm.lastSession')
           for (const [k, v] of Object.entries(store)) localStorage.setItem(k, v)
         } catch { /* */ }
-      }, [chat, store])
+      }, [chat, store, native ? MOCK : ''])
+      if (native) await p.addInitScript(nativeShell)
       await p.goto(WEB + '/')
       await p.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
       if (chat) await p.getByText(`answer ${chat}`, { exact: true }).waitFor({ timeout: 8000 })
@@ -225,8 +227,8 @@ module.exports = async t => {
     const hb = await at('s-46')
     let d = await menuOf(hb)
     const head = await d.evaluate(el => el.innerText.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 2))
-    const tiles = await Promise.all(['Search in chat', 'Canvas', 'Share chat', 'Pin to top'].map(n => d.getByRole('button', { name: n, exact: true }).count()))
-    check(head[0] === 'Chat 46' && head[1] === 'mock-model · default' && tiles.every(n => n === 1), `chat menu: the header names the chat, its model and, with several bots, its bot; Search, Canvas, Share and Pin are its quick actions (${JSON.stringify(head)}, ${tiles})`)
+    const tiles = await Promise.all(['Search in chat', 'Canvas', 'Share chat', 'Export transcript'].map(n => d.getByRole('button', { name: n, exact: true }).count()))
+    check(head[0] === 'Chat 46' && head[1] === 'mock-model · default' && tiles.every(n => n === 1), `chat menu: the header names the chat, its model and, with several bots, its bot; Search, Canvas, Share and Export are its quick actions (${JSON.stringify(head)}, ${tiles})`)
     await hb.close()
     await mock({ bots: false })
     const hp = await at('s-46')
@@ -234,24 +236,31 @@ module.exports = async t => {
     const head1 = await d.evaluate(el => el.innerText.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 2))
     check(head1[1] === 'mock-model', `chat menu: with one bot the line under the title is the model alone (${JSON.stringify(head1)})`)
 
-    // Pin from the header shows the chat in the list's Pinned group; Unpin takes it out again, with the list's toasts.
-    await d.getByRole('button', { name: 'Pin to top', exact: true }).click()
-    const pinToast = await toastSays(hp, 'Pinned')
-    await hp.getByRole('button', { name: /^Sessions/ }).click()
-    const panel = hp.getByRole('complementary', { name: 'Chats' })
-    await panel.getByText('Chat 46', { exact: true }).first().waitFor({ timeout: 3000 })
-    const pinnedFirst = await panel.evaluate(el => {
-      const heads = [...el.querySelectorAll('div')].filter(e => e.textContent.trim() === 'Pinned')
-      const row = [...el.querySelectorAll('[data-id]')][0]
-      return heads.length > 0 && row?.dataset.id === 's-46'
-    })
-    check(pinToast && pinnedFirst, `chat menu: Pin shows the chat first under Pinned in the chat list (toast ${pinToast}, first pinned ${pinnedFirst})`)
-    await hp.evaluate(() => window.hermesBack())
-    d = await menuOf(hp)
-    await d.getByRole('button', { name: 'Unpin', exact: true }).click()
-    const unpinToast = await toastSays(hp, 'Unpinned')
-    const pins = await hp.evaluate(() => JSON.parse(localStorage.getItem('hm.order.v1.default') || 'null')?.pinned || [])
-    check(unpinToast && !pins.includes('s-46'), `chat menu: Unpin takes it out of Pinned (${JSON.stringify(pins)})`)
+    // Export from the header: in a browser downloads the Markdown file and toasts "Transcript saved";
+    // inside the Android shell saves to Downloads/Hermux via saveDownload, stays quiet on cancel, and toasts errors.
+    await d.getByRole('button', { name: 'Export transcript', exact: true }).click()
+    const webExportToast = await toastSays(hp, 'Transcript saved')
+    check(webExportToast, `chat menu: Export in browser downloads Markdown and toasts Transcript saved (${webExportToast})`)
+    const np = await at('s-46', { native: true })
+    let nd = await menuOf(np)
+    await nd.getByRole('button', { name: 'Export transcript', exact: true }).click()
+    const exportToast = await np.getByText(/^Transcript saved to Downloads\/Hermux\/hermux-chat-46-.*\.md$/).first().waitFor({ timeout: 3000 }).then(() => true, () => false)
+    const exported = await np.evaluate(() => window.__downloadLog || [])
+    const exportOk = exported.length === 1 && exported[0].mime === 'text/markdown' && /^hermux-chat-46-.*\.md$/.test(exported[0].filename) && exported[0].text.includes('# Chat 46') && exported[0].text.includes('answer s-46')
+    check(exportToast && exportOk, `chat menu: Export saves the Markdown transcript to Downloads/Hermux via saveDownload (toast ${exportToast}, log ${JSON.stringify(exported.map(e => ({ filename: e.filename, mime: e.mime, len: e.text?.length })))})`)
+    await np.evaluate(() => { document.querySelectorAll('.toast').forEach(el => el.remove()); window.__downloadResult = { ok: false, cancelled: true } })
+    nd = await menuOf(np)
+    await nd.getByRole('button', { name: 'Export transcript', exact: true }).click()
+    await np.waitForFunction(() => (window.__downloadLog || []).length === 2, null, { timeout: 3000 })
+    await np.waitForTimeout(150)
+    const cancelToast = await np.locator('.toast').count()
+    check(cancelToast === 0, `chat menu: cancelled Export stays quiet (toasts ${cancelToast})`)
+    await np.evaluate(() => { window.__downloadResult = { ok: false, error: 'Storage full' } })
+    nd = await menuOf(np)
+    await nd.getByRole('button', { name: 'Export transcript', exact: true }).click()
+    const exportErrToast = await toastSays(np, 'Storage full')
+    await np.close()
+    check(exportErrToast, `chat menu: failed Export surfaces error toast (${exportErrToast})`)
 
     // Canvas opens the canvas beside the chat.
     d = await menuOf(hp)
@@ -289,7 +298,7 @@ module.exports = async t => {
     d = await menuOf(hp)
     const dsw = d.getByRole('switch', { name: 'Read replies aloud' })
     const line = await dsw.evaluate(b => document.getElementById(b.getAttribute('aria-describedby') || '')?.textContent || '')
-    const note = (await d.getByText('Rename, pin, archive and delete are available once you have sent a message.').count()) === 1
+    const note = (await d.getByText('Rename, export, archive and delete are available once you have sent a message.').count()) === 1
     const noModel = (await d.getByRole('button', { name: 'Change model' }).count()) === 0
     await dsw.click()
     await d.getByRole('switch', { name: 'Read replies aloud', checked: true }).waitFor({ timeout: 3000 }).catch(() => {})
@@ -343,8 +352,8 @@ module.exports = async t => {
         const md = await menuOf(lp)
         const fit = await menuFits(lp, md, glass === '0')
         const rows = fit.names.map((n, i) => [n, fit.hs[i]]).filter(([n]) => n !== 'Rename')
-        const tilesH = rows.filter(([n]) => /^(Search in chat|Canvas|Share chat|Pin to top|Unpin)/.test(n)).map(([, h]) => h)
-        const short = rows.filter(([n, h]) => h < (tilesH.length && /^(Search in chat|Canvas|Share chat|Pin to top|Unpin)/.test(n) ? 64 : 52))
+        const tilesH = rows.filter(([n]) => /^(Search in chat|Canvas|Share chat|Export transcript)/.test(n)).map(([, h]) => h)
+        const short = rows.filter(([n, h]) => h < (tilesH.length && /^(Search in chat|Canvas|Share chat|Export transcript)/.test(n) ? 64 : 52))
         const low = fit.colours.map(([n, fg, bg]) => [n, contrast(fg, bg)]).filter(([, c]) => c < 4.5)
         check(!fit.over && fit.grew.length === 0 && short.length === 0 && low.length === 0 && (which === 'draft' || tilesH.length === 4), `chat menu at 320 px (${theme}, glass ${glass === '1' ? 'on' : 'off'}, the ${which} menu): no label wraps under a wider font, nothing overflows, rows 52 px and quick actions 64 px or more${glass === '0' ? ', words 4.5:1' : ''} (grew ${JSON.stringify(fit.grew)}, short ${JSON.stringify(short)}, low ${JSON.stringify(low.map(([n, c]) => `${n} ${c.toFixed(2)}`))}, over ${fit.over})`)
       }

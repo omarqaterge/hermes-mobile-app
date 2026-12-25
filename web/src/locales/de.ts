@@ -189,6 +189,11 @@ export const de: Messages = {
   'chatMenu.canvasSub': 'Dokumente, Notizen und Seiten neben dem Chat',
   'chatMenu.shareChat': 'Chat teilen',
   'chatMenu.share': 'Teilen',
+  'chatMenu.export': 'Export',
+  'chatMenu.exportChat': 'Transkript exportieren',
+  'chatMenu.exportedToast': 'Transkript gespeichert',
+  'chatMenu.exportedToToast': 'Transkript gespeichert unter {location}',
+  'chatMenu.exportError': 'Transkript konnte nicht gespeichert werden',
   'chatMenu.pin': 'Anpinnen',
   'chatMenu.unpin': 'Lösen',
   'chatMenu.archive': 'Archivieren',
@@ -198,7 +203,7 @@ export const de: Messages = {
   'chatMenu.undoLastTurn': 'Letzten Schritt rückgängig machen',
   'chatMenu.chatDetails': 'Chat-Details',
   'chatMenu.changeModel': 'Modell wechseln',
-  'chatMenu.draftHint': 'Umbenennen, Anpinnen, Archivieren und Löschen sind nach der ersten Nachricht verfügbar.',
+  'chatMenu.draftHint': 'Umbenennen, Exportieren, Archivieren und Löschen sind nach der ersten Nachricht verfügbar.',
 
   // Context window & provider usage
   'context.title': 'Kontextfenster',

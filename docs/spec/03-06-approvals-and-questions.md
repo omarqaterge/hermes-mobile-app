@@ -122,7 +122,7 @@ The files behind sections 3.1 to 3.6, and what each one is for (the core files a
 | `unread.ts` | Unread chats and "time ago". |
 | `visit.ts` | Last time each chat was on screen (`lastVisit`, `markVisit`) and the first message newer than that (`firstUnseen`), for the "New Messages" divider; leaving and coming back with the same chat open (`noteAway`, `noteBack`, `isAway`, `lastBack`, `onBack`, `newWhileAway`, `BACK_GRACE_MS`). |
 | `checkpoints.ts` | Client for the plugin's checkpoint routes and the labels the File checkpoints sheet shows. |
-| `export.ts` | A chat as Markdown for Share chat. |
+| `export.ts` | A chat as Markdown for Share chat and transcript export to Downloads (`chatMarkdown`, `transcriptFilename`, `exportChatTranscript`). |
 | `share.ts` | Share-to-Hermux and launcher shortcuts. |
 | `notif-answer.ts` | Answers typed into notifications. |
 | `approval-lock.ts` | Confirm approvals with fingerprint: asks the shell before the first Allow in each live session of a chat. |

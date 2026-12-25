@@ -227,6 +227,18 @@ const nativeShell = () => {
           sizeBytes: 1024
         }
         setTimeout(() => window.__hmBackup && window.__hmBackup(id, JSON.stringify(res)), 30)
+      },
+      // Chat menu → Export: native Downloads/Hermux saveDownload bridge.
+      saveDownload: (key, id, filename, mime, text) => {
+        k(key, 'saveDownload')
+        ;(window.__downloadLog ||= []).push({ id, filename, mime, text })
+        const res = window.__downloadResult || {
+          ok: true,
+          filename,
+          location: 'Downloads/Hermux/' + filename,
+          sizeBytes: String(text || '').length
+        }
+        setTimeout(() => window.__hmDownload && window.__hmDownload(id, JSON.stringify(res)), 30)
       }
     }
 }

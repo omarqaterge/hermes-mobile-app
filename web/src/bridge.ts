@@ -62,6 +62,7 @@ interface AndroidBridge {
   saveImage?(id: number, name: string, path: string, b64: string): void // into Pictures/Hermux; answers window.__hmImage(id, ok)
   shareImage?(id: number, name: string, path: string, b64: string): void // share sheet; answers window.__hmImage(id, ok)
   saveBackup?(id: number, includeKeys: boolean, appSettingsJson: string): void // streams .tar.gz to Downloads/Hermux (API 29+) or SAF picker (API 26–28); answers window.__hmBackup(id, json)
+  saveDownload?(id: number, filename: string, mime: string, text: string): void // saves UTF-8 text/Markdown to Downloads/Hermux (API 29+) or SAF picker (API 26–28); answers window.__hmDownload(id, json)
   confirmApproval?(id: number, session: string, what: string): void // fingerprint / screen lock for an Allow; answers window.hermesApprovalConfirm(id, result)
   confirmIdentity?(id: number, what: string): void // the same prompt, every time, whatever the approvals setting
   approvalLockState?(): string // {on, secure}: Confirm approvals with fingerprint
@@ -260,6 +261,51 @@ export function saveBackupNative(opts: { includeKeys: boolean; appSettings: Reco
       b.saveBackup!(id, Boolean(opts.includeKeys), appSettingsJson)
     } catch (e) {
       backupWaits.delete(id)
+      resolve({ ok: false, error: e instanceof Error ? e.message : String(e) })
+    }
+  })
+}
+
+export type NativeDownloadResult = NativeBackupResult
+
+let downloadSeq = 0
+const downloadWaits = new Map<number, (res: NativeDownloadResult) => void>()
+
+/** True when this Android shell supports saving UTF-8 files straight to Downloads (`saveDownload`). */
+export function hasNativeSaveDownload(): boolean {
+  return Boolean(typeof window !== 'undefined' && typeof window.HermesAndroid?.saveDownload === 'function')
+}
+
+/** Save a UTF-8 text or Markdown file to Downloads/Hermux (API 29+) or SAF picker (API 26–28) via the Android shell. */
+export function saveDownloadNative(opts: { filename: string; mime?: string; text: string }): Promise<NativeDownloadResult> {
+  const b = typeof window !== 'undefined' ? window.HermesAndroid : undefined
+  if (!b?.saveDownload) return Promise.resolve({ ok: false, error: 'Native download saving is not available' })
+  const w = window as unknown as { __hmDownload?: (id: number, json: string) => void }
+  w.__hmDownload ??= (id, json) => {
+    const done = downloadWaits.get(id)
+    downloadWaits.delete(id)
+    if (!done) return
+    try {
+      const parsed = JSON.parse(json) as Partial<NativeDownloadResult>
+      done({
+        ok: parsed.ok === true,
+        filename: typeof parsed.filename === 'string' ? parsed.filename : undefined,
+        location: typeof parsed.location === 'string' ? parsed.location : undefined,
+        sizeBytes: typeof parsed.sizeBytes === 'number' ? parsed.sizeBytes : undefined,
+        cancelled: parsed.cancelled === true,
+        error: typeof parsed.error === 'string' ? parsed.error : undefined
+      })
+    } catch {
+      done({ ok: false, error: 'Invalid response from Android shell' })
+    }
+  }
+  const id = ++downloadSeq
+  return new Promise(resolve => {
+    downloadWaits.set(id, resolve)
+    try {
+      b.saveDownload!(id, opts.filename, opts.mime || 'text/markdown', opts.text)
+    } catch (e) {
+      downloadWaits.delete(id)
       resolve({ ok: false, error: e instanceof Error ? e.message : String(e) })
     }
   })

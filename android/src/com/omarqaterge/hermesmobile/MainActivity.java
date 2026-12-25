@@ -58,7 +58,9 @@ public class MainActivity extends Activity {
     static final int REQ_DEVTOOLS = 43;
     static final int REQ_STT_FILES = 44; // Settings → Voice → Speech recognition → files on the phone
     static final int REQ_BACKUP_SAVE = 47; // API 26-28 SAF picker for Settings → Backup & restore
+    static final int REQ_DOWNLOAD_SAVE = 48; // API 26-28 SAF picker for saving text/markdown downloads
     static final long MAX_BACKUP_BYTES = 50L * 1024 * 1024;
+    static final long MAX_DOWNLOAD_BYTES = 10L * 1024 * 1024;
     static final String BACKUP_EXPORT_PATH = "/api/plugins/hermes-mobile/backup/export";
 
     private static final class PendingBackup {
@@ -75,6 +77,23 @@ public class MainActivity extends Activity {
     }
     private final Object backupLock = new Object();
     private PendingBackup pendingBackup = null;
+
+    private static final class PendingDownload {
+        final int id;
+        final java.io.File tempFile;
+        final String filename;
+        final String mime;
+        final long sizeBytes;
+        PendingDownload(int id, java.io.File tempFile, String filename, String mime, long sizeBytes) {
+            this.id = id;
+            this.tempFile = tempFile;
+            this.filename = filename;
+            this.mime = mime;
+            this.sizeBytes = sizeBytes;
+        }
+    }
+    private final Object downloadLock = new Object();
+    private PendingDownload pendingDownload = null;
 
     WebView web;
     ValueCallback<Uri[]> fileCallback;
@@ -2382,6 +2401,159 @@ public class MainActivity extends Activity {
         });
     }
 
+    // ── Save a UTF-8 text or Markdown file (e.g. chat transcript export) to Downloads/Hermux (API 29+)
+    // or a temp cache file + SAF ACTION_CREATE_DOCUMENT (API 26–28). ──
+
+    static String defaultTranscriptFilename() {
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date());
+        return "hermux-chat-" + stamp + ".md";
+    }
+
+    static String sanitizeDownloadFilename(String rawName) {
+        if (rawName != null) {
+            String raw = rawName.trim();
+            int slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+            if (slash >= 0) raw = raw.substring(slash + 1);
+            raw = raw.replaceAll("[^A-Za-z0-9._-]", "_").replaceAll("^\\.+", "");
+            if (!raw.isEmpty() && raw.length() <= 120) {
+                String low = raw.toLowerCase(java.util.Locale.ROOT);
+                if (low.endsWith(".md") || low.endsWith(".txt")) return raw;
+            }
+        }
+        return defaultTranscriptFilename();
+    }
+
+    static String sanitizeDownloadMime(String rawMime) {
+        if ("text/plain".equalsIgnoreCase(rawMime)) return "text/plain";
+        return "text/markdown";
+    }
+
+    private void answerDownload(int id, JSONObject result) {
+        final String js = "window.__hmDownload && window.__hmDownload(" + id + "," + JSONObject.quote(result.toString()) + ")";
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript(js, null);
+        });
+    }
+
+    void saveDownloadAsync(final int id, final String rawFilename, final String rawMime, final String text) {
+        HTTP_POOL.execute(() -> {
+            final String filename = sanitizeDownloadFilename(rawFilename);
+            final String mime = sanitizeDownloadMime(rawMime);
+            if (text == null || text.isEmpty()) {
+                answerDownload(id, backupResult(false, filename, null, 0, false, "Nothing to export"));
+                return;
+            }
+            final byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > MAX_DOWNLOAD_BYTES) {
+                answerDownload(id, backupResult(false, filename, null, 0, false, "Transcript exceeds 10 MB limit"));
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.content.ContentResolver cr = getContentResolver();
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, filename);
+                v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Hermux");
+                v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+                Uri uri = null;
+                try {
+                    uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    if (uri == null) throw new java.io.IOException("Couldn't create file in Downloads/Hermux");
+                    try (OutputStream out = cr.openOutputStream(uri)) {
+                        if (out == null) throw new java.io.IOException("Couldn't open output stream");
+                        out.write(bytes);
+                        out.flush();
+                    }
+                    v.clear();
+                    v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+                    cr.update(uri, v, null, null);
+                    answerDownload(id, backupResult(true, filename, "Downloads/Hermux/" + filename, bytes.length, false, null));
+                } catch (Exception e) {
+                    if (uri != null) {
+                        try { cr.delete(uri, null, null); } catch (Exception ignored) { }
+                    }
+                    answerDownload(id, backupResult(false, filename, null, 0, false,
+                            e.getMessage() != null ? e.getMessage() : "Couldn't save file"));
+                }
+            } else {
+                java.io.File temp = new java.io.File(getCacheDir(), "download-" + id + "-" + System.currentTimeMillis() + ".tmp");
+                try (OutputStream out = new java.io.FileOutputStream(temp)) {
+                    out.write(bytes);
+                    out.flush();
+                } catch (Exception e) {
+                    temp.delete();
+                    answerDownload(id, backupResult(false, filename, null, 0, false,
+                            e.getMessage() != null ? e.getMessage() : "Couldn't save file"));
+                    return;
+                }
+                PendingDownload prev;
+                final PendingDownload next = new PendingDownload(id, temp, filename, mime, bytes.length);
+                synchronized (downloadLock) {
+                    prev = pendingDownload;
+                    pendingDownload = next;
+                }
+                if (prev != null) {
+                    prev.tempFile.delete();
+                    answerDownload(prev.id, backupResult(false, prev.filename, null, 0, true, null));
+                }
+                runOnUiThread(() -> {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType(mime)
+                                .putExtra(Intent.EXTRA_TITLE, filename);
+                        startActivityForResult(i, REQ_DOWNLOAD_SAVE);
+                    } catch (Exception e) {
+                        PendingDownload dropped = null;
+                        synchronized (downloadLock) {
+                            if (pendingDownload == next) {
+                                dropped = pendingDownload;
+                                pendingDownload = null;
+                            }
+                        }
+                        if (dropped != null) dropped.tempFile.delete();
+                        answerDownload(id, backupResult(false, filename, null, 0, false, "Couldn't open file saver"));
+                    }
+                });
+            }
+        });
+    }
+
+    private void finishDownloadSaf(int result, Intent data) {
+        final PendingDownload p;
+        synchronized (downloadLock) {
+            p = pendingDownload;
+            pendingDownload = null;
+        }
+        if (p == null) return;
+        final Uri target = result == RESULT_OK && data != null ? data.getData() : null;
+        if (target == null) {
+            p.tempFile.delete();
+            answerDownload(p.id, backupResult(false, p.filename, null, 0, true, null));
+            return;
+        }
+        HTTP_POOL.execute(() -> {
+            try (InputStream in = new java.io.FileInputStream(p.tempFile);
+                 OutputStream out = getContentResolver().openOutputStream(target)) {
+                if (out == null) throw new java.io.IOException("Couldn't open selected file");
+                byte[] buf = new byte[65536];
+                long written = 0;
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    written += n;
+                }
+                out.flush();
+                answerDownload(p.id, backupResult(true, p.filename, p.filename, written, false, null));
+            } catch (Exception e) {
+                answerDownload(p.id, backupResult(false, p.filename, null, 0, false,
+                        e.getMessage() != null ? e.getMessage() : "Couldn't save file"));
+            } finally {
+                p.tempFile.delete();
+            }
+        });
+    }
+
     static WebResourceResponse plain(int code, String reason) {
         java.util.Map<String, String> h = new java.util.HashMap<>();
         h.put("Cache-Control", "no-store");
@@ -2692,6 +2864,10 @@ public class MainActivity extends Activity {
             finishBackupSaf(result, data);
             return;
         }
+        if (req == REQ_DOWNLOAD_SAVE) {
+            finishDownloadSaf(result, data);
+            return;
+        }
         if (req == REQ_STT_FILES) {
             java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
             if (result == RESULT_OK && data != null) {
@@ -2773,6 +2949,12 @@ public class MainActivity extends Activity {
             if (pendingBackup != null) {
                 pendingBackup.tempFile.delete();
                 pendingBackup = null;
+            }
+        }
+        synchronized (downloadLock) {
+            if (pendingDownload != null) {
+                pendingDownload.tempFile.delete();
+                pendingDownload = null;
             }
         }
         super.onDestroy();
@@ -3648,6 +3830,13 @@ public class MainActivity extends Activity {
         public void saveBackup(String key, final int id, final boolean includeKeys, final String appSettingsJson) {
             if (!ok(key)) return;
             saveBackupAsync(id, includeKeys, appSettingsJson);
+        }
+
+        /** Save a UTF-8 text/Markdown file (e.g. exported chat transcript) to Downloads/Hermux (API 29+) or SAF picker (API 26–28); answers window.__hmDownload(id, json). */
+        @JavascriptInterface
+        public void saveDownload(String key, final int id, final String filename, final String mime, final String text) {
+            if (!ok(key)) return;
+            saveDownloadAsync(id, filename, mime, text);
         }
 
         @JavascriptInterface
