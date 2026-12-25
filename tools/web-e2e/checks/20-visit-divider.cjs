@@ -47,6 +47,15 @@ module.exports = async t => {
     await vp.locator('.msg.assistant', { hasText: 'Slow done.' }).waitFor({ timeout: 5000 })
     await vp.getByPlaceholder('Message Hermux').waitFor({ timeout: 5000 })
     check((await vp.locator('.visit-divider').count()) === 0, 'visit: a reply watched on screen gets no divider')
+    // Returning to the chat with no away messages, then immediately sending and watching a live reply (within BACK_GRACE_MS), must not show the divider.
+    await vp.evaluate(() => window.hermesPause())
+    await sleep(100)
+    await vp.evaluate(() => window.hermesResume())
+    await vp.getByPlaceholder('Message Hermux').fill('slow reply')
+    await vp.locator('.composer').getByRole('button', { name: 'Send' }).click()
+    await vp.waitForFunction(() => [...document.querySelectorAll('.msg.assistant')].filter(m => m.textContent.includes('Slow done.')).length === 2, { timeout: 5000 })
+    await vp.getByPlaceholder('Message Hermux').waitFor({ timeout: 5000 })
+    check((await vp.locator('.visit-divider').count()) === 0, 'visit: live message sent and watched right after returning from away gets no divider')
     await vp.getByPlaceholder('Message Hermux').fill('slow reply')
     await vp.locator('.composer').getByRole('button', { name: 'Send' }).click()
     await vp.evaluate(() => window.hermesPause()) // Home right after sending: the reply starts 300 ms later
@@ -54,7 +63,7 @@ module.exports = async t => {
     check((await vp.locator('.visit-divider').count()) === 0, 'visit: no divider while the app is away')
     await vp.evaluate(() => window.hermesResume())
     await vp.locator('.visit-divider').waitFor({ timeout: 3000 }).catch(() => {})
-    check(await vp.evaluate(() => { const d = document.querySelector('.visit-divider'); return !!d && d.parentElement.parentElement.classList.contains('chat') && (() => { const r = [...document.querySelectorAll('.msg.assistant')].filter(m => m.textContent.includes('Slow done.')); return r.length === 2 && d.parentElement.contains(r[1]) && !d.parentElement.contains(r[0]) })() }), 'visit: back in the app with the chat still open, the divider is before the reply that came meanwhile')
+    check(await vp.evaluate(() => { const d = document.querySelector('.visit-divider'); return !!d && d.parentElement.parentElement.classList.contains('chat') && (() => { const r = [...document.querySelectorAll('.msg.assistant')].filter(m => m.textContent.includes('Slow done.')); return r.length === 3 && d.parentElement.contains(r[2]) && !d.parentElement.contains(r[1]) })() }), 'visit: back in the app with the chat still open, the divider is before the reply that came meanwhile')
     await vp.close()
   }
 }
