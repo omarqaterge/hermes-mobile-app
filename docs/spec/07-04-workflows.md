@@ -1,6 +1,6 @@
 ### 7.4 Workflows (`.github/workflows/`)
 
-Three files. Two environment variables, `OPENUI_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1`, are set in `ci.yml` and `release.yml` because OpenUI's install script sends telemetry otherwise.
+Four files. Two environment variables, `OPENUI_TELEMETRY_DISABLED=1` and `DO_NOT_TRACK=1`, are set in `ci.yml` and `release.yml` because OpenUI's install script sends telemetry otherwise.
 
 **`ci.yml`, workflow "CI"**, runs on every pull request and on pushes to `main` (a branch push without a PR runs nothing). `concurrency` groups runs by PR: a newer push cancels the PR's older run; runs on `main` always finish. `permissions` gives the token read access only (`contents: read`, `pull-requests: read`), whatever the repository's default. Every job has a `timeout-minutes` limit (5 to 15 minutes) instead of GitHub's 6-hour default, and every checkout sets `persist-credentials: false`, so the token is not left in `.git/config` for later steps (npm and pip install scripts, the test scripts): no step uses git with it. Jobs, all on `ubuntu-latest`; the slow ones only run when the change needs them, and a skipped job counts as passed for the `main` and `redesign` rulesets:
 
@@ -36,3 +36,5 @@ The release APK must always be signed with the same key, or phones cannot update
 2. Installs `zstd`; runs `tools/build-image.sh image-out`; checks `sha256sum -c`.
 3. Computes the file name (`build-image.sh --name`) and the release tag `hermes-image-<first 12 of the pin>`.
 4. If `publish` is off: uploads the image, its `.sha256` and `build.log` as a workflow artifact (7 days). If on: creates the release `hermes-image-<pin12>` when missing (prerelease, `--latest=false`, so the app's update check and the APK download keep pointing at the app release), then uploads the image first and the `.sha256` second (a half-replaced pair fails `bootstrap.sh`'s hash check, which falls back to a normal install).
+
+**`auto-merge.yml`, workflow "Auto-merge"**, runs on `pull_request` (`opened`, `reopened`, `ready_for_review`) targeting `main` or `redesign`. One job `auto-merge` on `ubuntu-latest` (5-minute limit, `contents: write` and `pull-requests: write`, no checkout of PR code), guarded to same-repository non-draft PRs only (`head.repo.full_name == github.repository && !draft`, never forks). If auto-merge is not yet enabled on the PR, enables it (`gh pr merge --auto --merge`, or `gh pr merge --merge` when the PR is already `CLEAN`), so every same-repo PR merges automatically as soon as required CI checks pass.
