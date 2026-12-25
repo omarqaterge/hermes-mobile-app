@@ -3,7 +3,7 @@ import { bootMark } from './boot'
 import { fmtDuration } from './text'
 import { markSeen, noteSessions, touchSession } from './unread'
 import { onChatSent } from './chatsnapshot'
-import { isAway, markVisit, noteAway, noteBack } from './visit'
+import { isAway, latestItemAt, markVisit, noteAway, noteBack } from './visit'
 import { rememberPrompt } from './recent'
 import { clearQueue, isPaused, queuedFor, restoreFirst, setPaused, takeFirst } from './queue'
 import { api } from './api'
@@ -758,13 +758,24 @@ subscribe(() => {
   chatSeen(id || '')
 })
 
+const watchingChat = () => document.visibilityState === 'visible' && !isAway()
+
 // The visit mark (visit.ts): leaving a chat (another one opens, a new draft starts) counts as having seen it.
 let visitedChat: string | undefined
+let visitedLatestAt = 0
 subscribe(() => {
-  const id = getState().active?.storedId
-  if (id === visitedChat) return
-  if (visitedChat) markVisit(visitedChat)
+  const a = getState().active
+  const id = a?.storedId
+  if (id === visitedChat) {
+    if (a && watchingChat()) {
+      const t = latestItemAt(a.items)
+      if (t > visitedLatestAt) visitedLatestAt = t
+    }
+    return
+  }
+  if (visitedChat && watchingChat()) markVisit(visitedChat, Math.max(Date.now(), visitedLatestAt))
   visitedChat = id
+  visitedLatestAt = a && watchingChat() ? latestItemAt(a.items) : 0
 })
 
 export function startDraft(): void {
@@ -1246,7 +1257,8 @@ export async function sendPrompt(text: string): Promise<boolean> {
   // Photos are already queued inside Hermes; files travel as their @file: references in the text.
   const refs = files.map(f => f.ref).filter(Boolean)
   const body = refs.length ? `${refs.join(' ')}\n\n${trimmed}` : trimmed
-  pushItem({ kind: 'user', id: uid, text: trimmed, images: images.length ? images : undefined, imageUrls: queued.some(x => x.preview) ? queued.filter(x => x.kind === 'image').map(x => x.preview || '') : undefined, imagePaths: queued.some(x => x.path) ? queued.filter(x => x.kind === 'image').map(x => x.path || '') : undefined, files: files.length ? files.map(f => f.name) : undefined, fileRefs: files.length ? files.map(f => f.ref || '') : undefined, at: Date.now() })
+  pushItem({ kind: 'user', id: uid, text: trimmed, images: images.length ? images : undefined, imageUrls: queued.some(x => x.preview) ? queued.filter(x => x.kind === 'image').map(x => x.preview || '') : undefined, imagePaths: queued.some(x => x.path) ? queued.filter(x => x.kind === 'image').map(x => x.path || '') : undefined, files: files.length ? files.map(f => f.name) : undefined, fileRefs: files.length ? files.map(f => f.ref || '') : undefined, at: Date.now(), seen: true })
+  if (watchingChat()) markVisit(a.storedId, Math.max(Date.now(), latestItemAt(getState().active?.items ?? [])))
   updateActive(() => ({ ...turnSent(), attachments: [] }))
   try {
     await agents.whenSwitched(a.runtimeId) // a model picked a moment ago must apply to this turn
@@ -2144,12 +2156,13 @@ function patchItem(id: string, fn: (item: ChatItem) => ChatItem): void {
 }
 
 /** The assistant segment that deltas append to; opened lazily, closed by tools. */
-function openAssistant(): string {
+function openAssistant(opts?: { away?: boolean; replayed?: boolean }): string {
   const a = getState().active!
   if (a.openAssistantId && a.items.some(i => i.id === a.openAssistantId)) return a.openAssistantId
   const id = newId('a')
+  const tag = opts?.away ? { whileAway: true as const } : opts?.replayed ? { replayed: true as const } : { seen: true as const }
   updateActive(x => ({
-    items: [...x.items, { kind: 'assistant', id, text: '', reasoning: '', streaming: true, at: Date.now() }],
+    items: [...x.items, { kind: 'assistant', id, text: '', reasoning: '', streaming: true, at: Date.now(), ...tag }],
     openAssistantId: id
   }))
   return id
@@ -2187,8 +2200,8 @@ function flushDeltas(): void {
   }
 }
 
-function queueDelta(kind: 'text' | 'reasoning', t: string): void {
-  const id = openAssistant()
+function queueDelta(kind: 'text' | 'reasoning', t: string, opts?: { away?: boolean; replayed?: boolean }): void {
+  const id = openAssistant(opts)
   if (pending.id !== id) {
     flushDeltas()
     pending = { id, text: '', reasoning: '' }
@@ -2223,6 +2236,7 @@ async function syncRunning(): Promise<void> {
     }
     if (next.historyHasMore && !next.scrubMarks && cur.scrubMarks?.length) next.scrubMarks = cur.scrubMarks
     setState({ active: { ...next, title: next.title || cur.title, goal: cur.goal } })
+    if (watchingChat()) markVisit(next.storedId, Math.max(Date.now(), latestItemAt(next.items)))
     if (next.historyHasMore && scrubMarksPromise) {
       const targetStored = next.storedId
       const targetRuntime = next.runtimeId
@@ -2254,8 +2268,12 @@ document.addEventListener('visibilitychange', () => {
     // Kept for the next cold start, so the chat is on screen before Hermes answers.
     const a = getState().active
     if (a) saveChatToDisk(a.profile, a.storedId, a.title, a.items)
-    noteAway(a?.storedId)
+    noteAway(a?.storedId, a ? latestItemAt(a.items) : 0)
   }
+})
+window.addEventListener('pagehide', () => {
+  const a = getState().active
+  if (a && watchingChat()) markVisit(a.storedId, Math.max(Date.now(), latestItemAt(a.items)))
 })
 setInterval(() => {
   if (getState().active?.running && Date.now() - lastEventAt > 45_000) void syncRunning()
@@ -2317,6 +2335,9 @@ client.onEvent((ev: GatewayEvent) => {
     return
   }
 
+  const awayNow = !watchingChat()
+  const replayed = Boolean(ev.replayed)
+
   switch (type) {
     case 'message.start':
       stream = { chars: 0, ms: 0, last: 0, total: 0, start: performance.now() }
@@ -2329,10 +2350,10 @@ client.onEvent((ev: GatewayEvent) => {
       if (!quietStatus(String(payload.text || ''))) updateActive(() => ({ status: String(payload.text || '') }))
       break
     case 'reasoning.delta':
-      queueDelta('reasoning', String(payload.text || ''))
+      queueDelta('reasoning', String(payload.text || ''), { away: awayNow, replayed })
       break
     case 'message.delta':
-      queueDelta('text', String(payload.text || ''))
+      queueDelta('text', String(payload.text || ''), { away: awayNow, replayed })
       break
     case 'tool.generating': {
       closeAssistant()
@@ -2458,7 +2479,10 @@ client.onEvent((ev: GatewayEvent) => {
           p.text,
           Boolean((p as { response_previewed?: unknown }).response_previewed)
         )
-        if (rest) pushItem({ kind: 'assistant', id: newId('a'), text: rest, reasoning: p.reasoning || '', streaming: false })
+        if (rest) {
+          const tag = awayNow ? { whileAway: true as const } : replayed ? { replayed: true as const } : { seen: true as const }
+          pushItem({ kind: 'assistant', id: newId('a'), text: rest, reasoning: p.reasoning || '', streaming: false, at: Date.now(), ...tag })
+        }
       }
       const lastId = lastAssistantId()
       closeAssistant()
@@ -2473,7 +2497,7 @@ client.onEvent((ev: GatewayEvent) => {
       }
       const turnSecs = turnStartSecs()
       const watching = getState().active?.storedId
-      if (watching && document.visibilityState === 'visible' && !isAway()) markVisit(watching) // they watched the turn end
+      if (watching && watchingChat()) markVisit(watching, Math.max(Date.now(), latestItemAt(getState().active?.items ?? []))) // they watched the turn end
       if (watching && !p.error && !p.failure_reason) {
         touchSession(watching)
         if (!getState().sessions.some(r => r.id === watching)) loadSessionsSoon()
@@ -2614,10 +2638,11 @@ export async function resendFrom(itemId: string, text: string, images?: MsgImage
   const uid = newId('u')
   const pics = imgs.length ? { images: imgs.map(x => x.name), imagePaths: imgs.map(x => x.path), imageUrls: imgs.some(x => x.url) ? imgs.map(x => x.url || '') : undefined } : {}
   updateActive(x => ({
-    items: [...x.items.slice(0, cut), { kind: 'user', id: uid, text: trimmed, at: Date.now(), ...pics, ...(fls.length ? { files: fls.map(f => f.name), fileRefs: fls.map(f => f.ref) } : {}) }],
+    items: [...x.items.slice(0, cut), { kind: 'user', id: uid, text: trimmed, at: Date.now(), seen: true, ...pics, ...(fls.length ? { files: fls.map(f => f.name), fileRefs: fls.map(f => f.ref) } : {}) }],
     ...(x.scrubMarks ? { scrubMarks: x.scrubMarks.filter(m => m.rowId < rowId) } : {}),
     ...turnSent()
   }))
+  if (watchingChat()) markVisit(a.storedId, Math.max(Date.now(), latestItemAt(getState().active?.items ?? [])))
   const queued: MsgImage[] = []
   try {
     // Hermes queued the photos for the original turn only: queue them again for this one.

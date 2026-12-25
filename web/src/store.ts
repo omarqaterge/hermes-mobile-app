@@ -38,7 +38,7 @@ export interface WaitingItem {
 export type ToolStatus = 'generating' | 'running' | 'done' | 'error'
 
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string; images?: string[]; imageUrls?: string[]; imagePaths?: string[]; files?: string[]; /** the `@file:` refs sent for `files` (same order; '' when unknown), so Edit/Retry can send them again */ fileRefs?: string[]; rowId?: number; /** ms */ at?: number }
+  | { kind: 'user'; id: string; text: string; images?: string[]; imageUrls?: string[]; imagePaths?: string[]; files?: string[]; /** the `@file:` refs sent for `files` (same order; '' when unknown), so Edit/Retry can send them again */ fileRefs?: string[]; rowId?: number; /** ms */ at?: number; /** Client-local: appeared live while the user was in the chat; never triggers New Messages. */ seen?: boolean }
   | {
       kind: 'assistant'
       id: string
@@ -52,6 +52,12 @@ export type ChatItem =
       rowId?: number
       /** ms */
       at?: number
+      /** Client-local: appeared live while the user was in the chat; never triggers New Messages. */
+      seen?: boolean
+      /** Client-local: arrived over the live socket while the app was away. */
+      whileAway?: boolean
+      /** Client-local: arrived via reconnect event replay (stamped when processed, not when written). */
+      replayed?: boolean
     }
   | {
       kind: 'tool'

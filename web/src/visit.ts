@@ -35,10 +35,23 @@ export function markVisit(storedId: string, at: number = Date.now()): void {
   }
 }
 
-/** Index of the first user/assistant item newer than `since`, or -1. Never 0 (nothing to separate from). */
+/** Latest timestamp (ms) among user/assistant items, or 0 when none carry one. */
+export function latestItemAt(items: readonly ChatItem[]): number {
+  let max = 0
+  for (const it of items) {
+    if ((it.kind === 'user' || it.kind === 'assistant') && typeof it.at === 'number' && Number.isFinite(it.at) && it.at > max) {
+      max = it.at
+    }
+  }
+  return max
+}
+
+/** Index of the first unseen user/assistant item newer than `since`, or -1. Never 0 (nothing to separate from). */
 export function firstUnseen(items: ChatItem[], since: number | null): number {
   if (since === null) return -1
-  const i = items.findIndex(it => (it.kind === 'user' || it.kind === 'assistant') && typeof it.at === 'number' && it.at > since)
+  const i = items.findIndex(
+    it => (it.kind === 'user' || it.kind === 'assistant') && !it.seen && typeof it.at === 'number' && it.at > since
+  )
   return i > 0 ? i : -1
 }
 
@@ -51,10 +64,10 @@ let away: { chat: string; at: number } | null = null
 let back: { chat: string; at: number; back: number } | null = null
 const backListeners = new Set<() => void>()
 
-/** The app went to the background with `chat` open: it was seen until now. A second call before noteBack is ignored. */
-export function noteAway(chat: string | undefined): void {
+/** The app went to the background with `chat` open: it was seen until now (or `seenAt` if newer). A second call before noteBack is ignored. */
+export function noteAway(chat: string | undefined, seenAt = 0): void {
   if (away) return
-  const at = Date.now()
+  const at = Math.max(Date.now(), Number.isFinite(seenAt) ? seenAt : 0)
   if (chat) markVisit(chat, at)
   away = { chat: chat || '', at }
 }
@@ -82,15 +95,19 @@ export function onBack(fn: () => void): () => void {
   return () => backListeners.delete(fn)
 }
 
-/** Messages that arrive with the backlog right after coming back are stamped when they are processed, not when Hermes
- * wrote them, so they count as "while away" for this long after the return. */
+/** Replayed events recovered after a reconnect are stamped when processed, not when Hermes wrote them,
+ * so they count as "while away" for this long after the return. Live messages watched in the chat never do. */
 export const BACK_GRACE_MS = 5000
 
-/** Index of the first user/assistant item stamped after `awayAt` and no later than `backAt` + BACK_GRACE_MS, or -1.
- * Never 0 (nothing to separate from). */
+/** Index of the first user/assistant item that arrived while away between `awayAt` and `backAt`, or -1.
+ * Items watched live in the chat (`seen`) never match. Non-replayed items must have arrived no later than `backAt`;
+ * only replayed backlog items (`replayed`) use the post-return grace window. Never 0 (nothing to separate from). */
 export function newWhileAway(items: ChatItem[], awayAt: number, backAt: number): number {
-  const i = items.findIndex(
-    it => (it.kind === 'user' || it.kind === 'assistant') && typeof it.at === 'number' && it.at > awayAt && it.at <= backAt + BACK_GRACE_MS
-  )
+  const i = items.findIndex(it => {
+    if ((it.kind !== 'user' && it.kind !== 'assistant') || it.seen || typeof it.at !== 'number') return false
+    if (it.kind === 'assistant' && it.whileAway) return it.at >= awayAt && it.at <= backAt
+    if (it.kind === 'assistant' && it.replayed) return it.at >= awayAt && it.at <= backAt + BACK_GRACE_MS
+    return it.at > awayAt && it.at <= backAt
+  })
   return i > 0 ? i : -1
 }

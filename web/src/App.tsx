@@ -46,7 +46,7 @@ import { installPullToBtw } from './pullbtw'
 import { findHit, findMatches, firstRange, hasExactHit, highlightWords } from './jump'
 import { useBackHandler } from './backstack'
 import { recentPrompts } from './recent'
-import { BACK_GRACE_MS, firstUnseen, lastBack, lastVisit, newWhileAway, noteAway, noteBack, onBack } from './visit'
+import { BACK_GRACE_MS, firstUnseen, lastBack, lastVisit, latestItemAt, newWhileAway, noteAway, noteBack, onBack } from './visit'
 import { refreshPhoneTextScale, savedTextChoice, subscribePhoneTextScale } from './textscale'
 import { bare, useCommandCatalog, type CommandEntry } from './commands'
 import { Title, plainTitle } from './components/Title'
@@ -119,7 +119,8 @@ window.hermesResume = () => {
 // now (visit.ts). The page's own visibilitychange may come later or not at all in a WebView.
 window.hermesPause = () => {
   setAppAway(true) // repeating animations stand still while the app is away (motion.ts)
-  noteAway(getState().active?.storedId)
+  const a = getState().active
+  noteAway(a?.storedId, a ? latestItemAt(a.items) : 0)
 }
 document.addEventListener('visibilitychange', () => {
   setAppAway(document.visibilityState === 'hidden')
@@ -519,6 +520,12 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       visitRef.current = { key: sessionKey, since: awayAt.at, idx: i, applied: false }
       awayRef.current = null
     } else if (Date.now() > awayAt.back + 2 * BACK_GRACE_MS) awayRef.current = null
+  }
+  if (visitRef.current.idx !== null && visitRef.current.idx >= 0 && items && !previewing) {
+    const target = items[visitRef.current.idx]
+    if (!target || ((target.kind === 'user' || target.kind === 'assistant') && target.seen)) {
+      visitRef.current.idx = -1
+    }
   }
   const dividerIdx = visitRef.current.idx ?? -1
   // Long chats: only the last WINDOW items are drawn on open (each one parses markdown); scrolling near the top
