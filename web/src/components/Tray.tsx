@@ -286,7 +286,18 @@ export function TrayBody({ open, tucked, children }: { open: boolean; tucked: bo
       return
     }
     const span = travelSpan()
-    els.chatPush = closePushFor(chat, span)
+    const bar = bottomBar()
+    const full = motionLevel() === 'full'
+    if (full && bar && !bar.classList.contains('tray-bar-moving')) {
+      // Hold open top padding before measuring closePushFor so .tray-closed's +2 px does not shrink chat.clientHeight.
+      bar.classList.add('tray-bar-moving')
+      els.chatPush = closePushFor(chat, span)
+      startMoving()
+      place(els.offset)
+      void bar.offsetHeight
+    } else {
+      els.chatPush = closePushFor(chat, span)
+    }
     settle(span, () => setShown(false))
   }, [shown, open])
 
