@@ -57,9 +57,12 @@ Agents here are fast and often run side by side, so nothing should make one wait
   edit only your own; never rewrite the middle of a shared one. Browser checks go at the end of the feature's file in
   `tools/web-e2e/checks/` (the file names say the features: the chat list is `04-drawer-and-canvas.cjs`); a feature
   with no file gets a new numbered file at the end.
-- **Open the PR, turn on auto-merge** (`gh pr merge --auto --merge`) and move on. `main` takes only PRs whose CI
-  passes; a failure comes back to you. Don't stack PRs unless one truly needs the other; when you must, merge the base
-  first and retarget the next one to `main` before deleting the base branch (deleting it closes the PR on top).
+- **Always auto-merge every PR after CI passes:** immediately after opening a PR against `main` or `redesign`, run
+  `gh pr merge --auto --merge` (or `gh pr merge --merge` if CI is already green) — never leave a PR open waiting for
+  manual merge. `.github/workflows/auto-merge.yml` also turns auto-merge on automatically for non-draft same-repo PRs.
+  Both `main` and `redesign` accept only PRs whose CI passes; a failure comes back to you. Don't stack PRs unless one
+  truly needs the other; when you must, merge the base first and retarget the next one to its base branch before
+  deleting the base branch (deleting it closes the PR on top).
 - **Keep your status file current** (`docs/status/<workstream>.md`) in the same PR, so the next agent can pick up
   where you stopped.
 - The browser tests pick free ports when another run holds 9119/5180, so several agents can run them on one machine.

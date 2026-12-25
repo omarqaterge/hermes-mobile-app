@@ -1,0 +1,34 @@
+name: Auto-merge
+
+on:
+  pull_request:
+    branches: [main, redesign]
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    name: Enable auto-merge
+    # Same-repository, non-draft PRs only (never forks); no checkout of PR code.
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enable auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$(gh pr view "$PR_NUMBER" --json autoMergeRequest -q '.autoMergeRequest != null')" = "true" ]; then
+            echo "auto-merge already enabled for #$PR_NUMBER"
+            exit 0
+          fi
+          if [ "$(gh pr view "$PR_NUMBER" --json mergeStateStatus -q '.mergeStateStatus')" = "CLEAN" ]; then
+            gh pr merge "$PR_NUMBER" --merge
+          else
+            gh pr merge "$PR_NUMBER" --auto --merge
+          fi
