@@ -156,6 +156,41 @@ module.exports = async t => {
     check(lastBtw && lastBtw.params.text === 'third side question', `after Clear the next question carries no earlier side answers (${JSON.stringify(lastBtw && lastBtw.params.text)})`)
     await pp.evaluate(() => { document.querySelector('.sheet-backdrop')?.click() })
     await sleep(400)
+    // At the bottom of the chat, dragging upward inside an overflowing .reasoning-body must scroll the thought rather than triggering the /btw pull.
+    const innerPull = await pp.evaluate(async () => {
+      const chat = document.querySelector('.chat')
+      const msg = chat.querySelector('.msg.assistant:last-of-type') || chat.querySelector('.msg.assistant')
+      const box = document.createElement('div')
+      box.className = 'reasoning-body'
+      const inner = document.createElement('span')
+      inner.textContent = Array.from({ length: 80 }, (_, i) => `Thought line ${i + 1}`).join('\n')
+      box.append(inner)
+      msg.prepend(box)
+      chat.scrollTop = chat.scrollHeight
+      const r = box.getBoundingClientRect()
+      const x = r.left + 40, y = r.top + r.height - 20
+      const mk = (type, py) => new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [new Touch({ identifier: 2, target: inner, clientX: x, clientY: py })] })
+      let prevented = false
+      let sawPulling = false
+      const track = e => { if (e.defaultPrevented) prevented = true }
+      chat.addEventListener('touchmove', track)
+      inner.dispatchEvent(mk('touchstart', y))
+      for (let i = 1; i <= 6; i++) {
+        inner.dispatchEvent(mk('touchmove', y - (270 * i) / 6))
+        if (chat.classList.contains('pulling')) sawPulling = true
+        await new Promise(res => setTimeout(res, 20))
+      }
+      inner.dispatchEvent(mk('touchend', y - 270))
+      chat.removeEventListener('touchmove', track)
+      const scrollable = box.scrollHeight > box.clientHeight + 2
+      box.remove()
+      return { scrollable, prevented, sawPulling }
+    })
+    await sleep(250)
+    check(
+      innerPull.scrollable && !innerPull.prevented && !innerPull.sawPulling && (await btw()) === 0,
+      `dragging up inside an overflowing thought at the bottom of the chat does not hijack scrolling for /btw (${JSON.stringify(innerPull)})`
+    )
     // Not at the bottom: make the list taller than the screen and scroll to the top.
     await pp.evaluate(() => {
       const el = document.querySelector('.chat')
