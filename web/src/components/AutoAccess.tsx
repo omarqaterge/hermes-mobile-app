@@ -65,16 +65,14 @@ function ApprovalsModePickerNote({ hermesMode, onOpen }: { hermesMode: Approvals
 }
 
 /** Icon shown on the composer's Auto button for each mode (mirrors the picker icons). */
-function autoButtonIcon(mode: Access, hermesMode: ApprovalsMode | null): IconName {
+function autoButtonIcon(mode: Access): IconName {
   if (mode === 'full') return 'zap'
   if (mode === 'auto') return 'shield'
-  if (hermesMode === 'off') return 'zap'
-  if (hermesMode === 'smart') return 'shield'
   return 'hand'
 }
 
 /** The Auto button beside the composer's model chip: icon-only indicator of how much this chat may do without asking
- *  (hand = Off, shield = Auto access / smart approvals, zap = Full access / approvals off). */
+ *  (hand = Off, shield = Auto access, zap = Full access; colour tints flag loose Hermes approvals when Off). */
 export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; compact?: boolean }) {
   // On the empty screen no chat exists yet: it shows the mode the chat will start in (Settings → Auto for all chats).
   // While a chat opens, `active` is not the chat on screen (chatview.ts): show Off and take no change, or it would
@@ -118,7 +116,7 @@ export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; com
   if (hideWhenOff && mode === 'off' && !isLooseApprovals(shownHermesMode)) return null
   const label = autoButtonLabel(mode, shownHermesMode)
   const looseClass = mode === 'off' && isLooseApprovals(shownHermesMode) ? ` hermes-${shownHermesMode}` : ''
-  const icon = autoButtonIcon(mode, shownHermesMode)
+  const icon = autoButtonIcon(mode)
   return (
     <>
       <button

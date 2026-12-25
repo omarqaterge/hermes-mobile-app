@@ -22,8 +22,7 @@ module.exports = async t => {
 
   // ── model picked before the first message: the chat is created with it (no switch, so no model-switch marker
   //    in Hermes's history that would swallow the first message) ──
-  await page.getByRole('button', { name: 'Add', exact: true }).click()
-  await page.locator('.picker-opt', { hasText: 'mock-model' }).click()
+  await page.locator('.model-chip').click()
   await page.locator('.row', { hasText: 'mock-sonnet' }).click()
   await page.getByPlaceholder('Message Hermux').fill('which model?')
   await page.getByRole('button', { name: 'Send' }).click()
@@ -189,8 +188,7 @@ module.exports = async t => {
   // ── model picker favourites: ☆ stars a model (without picking it), Favourites shows at the top and survives a reload ──
   {
     const openModels = async () => {
-      await page.getByRole('button', { name: 'Add', exact: true }).click()
-      await page.locator('.picker-opt', { hasText: 'mock-model' }).click()
+      await page.locator('.model-chip').click()
       await page.locator('.model-row', { hasText: 'mock-sonnet' }).first().waitFor({ timeout: 5000 })
     }
     await openModels()
@@ -228,8 +226,7 @@ module.exports = async t => {
   // ── a model the catalog lacks: typing its id offers it per connected provider; picked once, it stays as a row ──
   {
     const openModels = async () => {
-      await page.getByRole('button', { name: 'Add', exact: true }).click()
-      await page.locator('.picker-opt', { hasText: 'mock-model' }).click()
+      await page.locator('.model-chip').click()
       await page.locator('.model-row', { hasText: 'mock-sonnet' }).first().waitFor({ timeout: 5000 })
     }
     await openModels()
@@ -262,15 +259,14 @@ module.exports = async t => {
   // ── a model picked on an empty chat (a photo added and removed) replaces it; typed text stays ──
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   {
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.picker-opt', { hasText: 'Photo' }).click()])
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('dialog').getByRole('button', { name: 'Photo', exact: true }).click()])
     await chooser.setFiles([{ name: 'x.png', mimeType: 'image/png', buffer: png }])
   }
   await page.locator('.attach-thumb img[alt="x.png"]').waitFor({ timeout: 5000 })
   await page.getByRole('button', { name: 'Remove x.png' }).click()
   await page.getByPlaceholder('Message Hermux').fill('kept text')
   await sleep(300)
-  await page.getByRole('button', { name: 'Add', exact: true }).click()
-  await page.locator('.picker-opt', { hasText: 'mock-model' }).click()
+  await page.locator('.model-chip').click()
   await page.locator('.row', { hasText: 'mock-sonnet' }).click()
   await sleep(800)
   {

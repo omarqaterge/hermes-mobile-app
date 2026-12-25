@@ -152,6 +152,40 @@ module.exports = async t => {
     await p.close()
   }
 
+  // ── empty chat: default Molten ASCII Aura backdrop, zero mark shift on tray toggle, and transparent Add MenuSheet ──
+  {
+    const p = await open({ width: 375, height: 812 }, null)
+    await handle(p).waitFor({ timeout: 5000 })
+    await p.locator('.empty-mark').waitFor({ timeout: 5000 })
+    await sleep(300) // wait for initial suggestions and model check to settle
+    check((await p.locator('.empty-bg-canvas').getAttribute('data-style')) === 'molten', 'empty chat: default background is 2 · Molten ASCII Aura')
+    const markTop = () => p.locator('.empty-mark').evaluate(el => Math.round(el.getBoundingClientRect().top * 100) / 100)
+    const markOpen = await markTop()
+    await handle(p).click()
+    await trayIs(p, 'false')
+    const markClosed = await markTop()
+    await handle(p).click()
+    await trayIs(p, 'true')
+    const markReopen = await markTop()
+    check(markOpen === markClosed && markOpen === markReopen, `empty chat: toggling the tray does not shift the mark (${markOpen} -> ${markClosed} -> ${markReopen})`)
+    await p.getByRole('button', { name: 'Add', exact: true }).click()
+    const addSheet = await p.evaluate(() => {
+      const s = document.querySelector('.sheet.menu-sheet')
+      const bf = s ? getComputedStyle(s, '::before') : null
+      return {
+        parent: s?.closest('.sheet-backdrop')?.parentElement?.className || '',
+        blur: bf ? (bf.backdropFilter || bf.webkitBackdropFilter || 'none') : 'none',
+        actions: [...(s?.querySelectorAll('.menu-action') || [])].map(e => e.textContent?.trim()),
+        hasModel: /model/i.test(s?.textContent || '')
+      }
+    })
+    check(addSheet.parent === 'app' && /blur\(/.test(addSheet.blur) && JSON.stringify(addSheet.actions) === '["Camera","Photo","File"]' && !addSheet.hasModel,
+      `add sheet: transparent glass MenuSheet under .app without model button (${JSON.stringify(addSheet)})`)
+    await p.evaluate(() => window.hermesBack())
+    await p.locator('.sheet.menu-sheet').waitFor({ state: 'detached', timeout: 3000 })
+    await p.close()
+  }
+
   // ── a chat opened from the list starts closed; a tap, the keyboard and a drag open and close it ──
   {
     const p = await open({ width: 375, height: 812 }, 's-48')

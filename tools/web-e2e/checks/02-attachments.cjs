@@ -62,7 +62,7 @@ module.exports = async t => {
   check((await page.locator('.composer-wrap .attach-chip').count()) === 0, 'clear empties the row')
   // #4 camera: the chooser asks for capture (Android opens the camera app), the photo is queued like any other.
   await page.getByRole('button', { name: 'Add', exact: true }).click()
-  const [cam] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.picker-opt', { hasText: 'Camera' }).click()])
+  const [cam] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('dialog').getByRole('button', { name: 'Camera', exact: true }).click()])
   check((await cam.element().getAttribute('capture')) === 'environment' && !cam.isMultiple(), 'Camera opens a capture chooser')
   await cam.setFiles([{ name: 'photo-1.jpg', mimeType: 'image/jpeg', buffer: png }])
   await page.locator('.attach-thumb img[alt="photo-1.jpg"]').waitFor({ timeout: 5000 })

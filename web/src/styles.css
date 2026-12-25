@@ -1218,6 +1218,10 @@ textarea {
 }
 
 /* empty state */
+.empty-wrap {
+  flex: 1;
+  min-height: 0;
+}
 .empty {
   flex: 1;
   min-height: 0;
@@ -1240,7 +1244,7 @@ textarea {
   max-width: 360px;
   flex: none;
 }
-/* Empty-chat mark backdrop: ASCII canvas halo (default: Braille Starfield) or classic dot field. */
+/* Empty-chat mark backdrop: ASCII canvas halo (default: Molten ASCII Aura) or classic dot field. */
 .empty-bg-canvas,
 .empty-bg-dots {
   position: absolute;
@@ -3749,8 +3753,8 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   margin-top: 16px;
 }
 /* The Auto button beside the model chip (AutoAccess.tsx), icon-only circular chip matching the 28 px row height:
-   off = grey hand; Auto access = green shield; smart approvals = amber shield; Full access / approvals off = red zap.
-   It never shrinks; the model name ellipsizes first on narrow phones. */
+   off = hand (grey in manual, amber tint in smart approvals, red tint when approvals off); Auto access = green shield;
+   Full access = red zap. It never shrinks; the model name ellipsizes first on narrow phones. */
 .auto-btn {
   display: inline-flex;
   align-items: center;

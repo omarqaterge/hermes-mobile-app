@@ -291,7 +291,7 @@ const mock = b => fetch(MOCK + '/__mock', { method: 'POST', body: JSON.stringify
 // Opens the composer's Add sheet, picks `option` (Photo, File, Camera…) and gives the file chooser `files`.
 const addFiles = async (page, option, files) => {
   await page.getByRole('button', { name: 'Add', exact: true }).click()
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.picker-opt', { hasText: option }).click()])
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('dialog').getByRole('button', { name: option, exact: true }).click()])
   await chooser.setFiles(files)
 }
 
