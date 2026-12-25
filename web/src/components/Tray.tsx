@@ -2,12 +2,11 @@
 // once beside it, the tray's body attached directly above the text box (the live status line and the model row), and
 // the two figures that live in it (the status line, the last reply's speed).
 //
-// Movement (docs/decisions/redesign-costs-no-speed-or-battery.md, rules 4, 6, 7): in Tucked away mode, opening lays
-// the tray out attached to the text box inside `.bar-bottom` and offsets `.bar-bottom` upward via `--tray-overlap`
-// (`margin-top: calc(-1 * var(--tray-overlap))`), so `.bar-bottom` rises smoothly over the chat without shrinking
-// `.chat-wrap` or pushing messages upward. The tray's layer, handle and bottom-bar glass move together by `translate`
-// and `opacity` only, following the finger during a drag (on the handle or downward on the tray body) and settling
-// with the shared spring (motion.css tokens). Nothing in the closed tray is rendered, so nothing in it ticks or redraws.
+// Movement (docs/decisions/redesign-costs-no-speed-or-battery.md, rules 4, 6, 7): the composer is laid out once at its
+// final height when the tray opens or once it has closed, so `.bar-bottom` pushes the chat upward in normal flex flow.
+// The tray's layer, handle, bottom-bar glass, pushed chat messages and jump button move together by `translate` and
+// `opacity` only, following the finger during a drag (on the handle or downward on the tray body) and settling with
+// the shared spring (motion.css tokens). Nothing in the closed tray is rendered, so nothing in it ticks or redraws.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
 import { useVoice, fmtClock } from '../voice'
@@ -29,11 +28,22 @@ const STEP_DRAG = 16
 /** Closed `.composer-wrap.tray-closed` has 10 px top padding vs 8 px open, so the bar's top edge travels `h - 2` px. */
 const CLOSED_PAD_DELTA = 2
 
-// The moving layers, shared by the handle (App.tsx), the body (Composer.tsx) and the bottom bar's glass surface.
-const els: { body: HTMLElement | null; handle: HTMLElement | null; bar: HTMLElement | null; above: HTMLElement[]; h: number; offset: number } = {
+// The moving layers, shared by the handle (App.tsx), the body (Composer.tsx), the bottom bar's glass surface and `.chat`.
+const els: {
+  body: HTMLElement | null
+  handle: HTMLElement | null
+  bar: HTMLElement | null
+  chat: HTMLElement | null
+  chatPush: number
+  above: HTMLElement[]
+  h: number
+  offset: number
+} = {
   body: null,
   handle: null,
   bar: null,
+  chat: null,
+  chatPush: 0,
   above: [],
   h: 0,
   offset: 0,
@@ -60,15 +70,18 @@ function bottomBar(): HTMLElement | null {
   return els.bar
 }
 
-/** Keeps `.bar-bottom`'s upward overlap equal to the open tucked tray's extra height so opening or resizing the tray
- *  never pushes the chat messages upward. Cleared when closed or in Always open mode. */
-function syncOverlap(tucked: boolean): void {
-  const bar = bottomBar()
-  if (!bar) return
-  const span = tucked && els.body ? travelSpan() : 0
-  if (span > 0) bar.style.setProperty('--tray-overlap', `${span}px`)
-  else bar.style.removeProperty('--tray-overlap')
-  refreshBarInsets()
+function chatEl(): HTMLElement | null {
+  const stage = bottomBar()?.parentElement
+  const chat = stage?.querySelector<HTMLElement>(':scope > .chat-wrap > .chat') ?? null
+  if (chat) els.chat = chat
+  return chat
+}
+
+/** How far (px) the chat's messages will drop when `.bar-bottom` shrinks by `span` on tray unmount. */
+function closePushFor(chat: HTMLElement | null, span: number): number {
+  if (!chat || span <= 0) return 0
+  const nextMax = Math.max(0, chat.scrollHeight - span - chat.clientHeight)
+  return Math.max(0, chat.scrollTop - Math.min(chat.scrollTop, nextMax))
 }
 
 function captureAbove(): HTMLElement[] {
@@ -85,7 +98,14 @@ function captureAbove(): HTMLElement[] {
 
 function startMoving(): void {
   els.body?.parentElement?.classList.add('tray-moving')
-  if (motionLevel() === 'full') bottomBar()?.classList.add('tray-bar-moving')
+  if (motionLevel() === 'full') {
+    bottomBar()?.classList.add('tray-bar-moving')
+    const chat = chatEl()
+    if (chat) {
+      if (els.chatPush > 0) chat.classList.add('tray-chat-moving')
+      if (chat.querySelector(':scope > .jump')) chat.classList.add('tray-jump-moving')
+    }
+  }
   captureAbove()
 }
 
@@ -97,7 +117,7 @@ function settleMs(): number {
   return Number.isFinite(n) ? (v.endsWith('s') && !v.endsWith('ms') ? n * 1000 : n) : 0
 }
 
-/** Puts the tray's layer, handle and bottom-bar glass `offset` px below open (0 = open, `travelSpan()` = closed). */
+/** Puts the tray's layer, handle, bottom-bar glass and pushed chat messages `offset` px below open (0 = open, `travelSpan()` = closed). */
 function place(offset: number, fade = true): void {
   const { body, handle, above } = els
   const span = travelSpan()
@@ -114,10 +134,24 @@ function place(offset: number, fade = true): void {
     if (travel) bar.style.setProperty('--tray-offset', `${offset}px`)
     else bar.style.removeProperty('--tray-offset')
   }
+  const chat = els.chat
+  if (chat) {
+    if (travel && chat.classList.contains('tray-chat-moving')) {
+      const chatOffset = span > 0 ? (offset / span) * els.chatPush : 0
+      chat.style.setProperty('--tray-chat-offset', `${chatOffset}px`)
+    } else {
+      chat.style.removeProperty('--tray-chat-offset')
+    }
+    if (travel && chat.classList.contains('tray-jump-moving')) {
+      chat.style.setProperty('--tray-jump-offset', `${offset}px`)
+    } else {
+      chat.style.removeProperty('--tray-jump-offset')
+    }
+  }
 }
 
 /** Clears what a movement left: no translate stays behind (a transformed tray would become the frame of the Auto
- *  picker and the Model sheet's fixed layers). Leaves `--tray-overlap` intact while the tucked tray stays open. */
+ *  picker and the Model sheet's fixed layers). */
 function rest(): void {
   clearTimeout(settleTimer)
   settleTimer = undefined
@@ -139,6 +173,13 @@ function rest(): void {
     bar.classList.remove('tray-bar-moving', 'tray-bar-settle')
     bar.style.removeProperty('--tray-offset')
   }
+  if (els.chat) {
+    els.chat.classList.remove('tray-chat-moving', 'tray-chat-settle', 'tray-jump-moving', 'tray-jump-settle')
+    els.chat.style.removeProperty('--tray-chat-offset')
+    els.chat.style.removeProperty('--tray-jump-offset')
+    els.chat = null
+  }
+  els.chatPush = 0
 }
 
 /** Stops an in-flight settle transition without resetting the current position. */
@@ -149,6 +190,7 @@ function stopSettle(): void {
   els.handle?.classList.remove('tray-settle')
   for (const row of els.above) row.classList.remove('tray-above-settle')
   els.bar?.classList.remove('tray-bar-settle')
+  els.chat?.classList.remove('tray-chat-settle', 'tray-jump-settle')
 }
 
 /** Moves the layer from where it is now to `to` (0 = open, `travelSpan()` = closed) with the shared spring, then `done`. */
@@ -164,20 +206,24 @@ function settle(to: number, done: () => void): void {
   if (full && bar && !bar.classList.contains('tray-bar-moving')) {
     startMoving()
     place(els.offset)
-    void bar.offsetHeight // commit the starting offset on ::before before adding the settle transition
+    void bar.offsetHeight // commit the starting offset on ::before and .chat before adding the settle transition
   } else {
     startMoving()
   }
   els.body.classList.add('tray-settle')
   els.handle?.classList.add('tray-settle')
   for (const row of els.above) row.classList.add('tray-above-settle')
-  if (full) bar?.classList.add('tray-bar-settle')
+  if (full) {
+    bar?.classList.add('tray-bar-settle')
+    if (els.chat?.classList.contains('tray-chat-moving')) els.chat.classList.add('tray-chat-settle')
+    if (els.chat?.classList.contains('tray-jump-moving')) els.chat.classList.add('tray-jump-settle')
+  }
   place(to)
   settleTimer = setTimeout(done, ms) // one timer per settle, cleared by the next movement
 }
 
-/** The tray's body attached above the text box. Open: its children, rising smoothly out of the bottom bar over the
- *  chat without shifting messages. Closing: they slide back into the bar, then nothing is rendered. */
+/** The tray's body attached above the text box. Open: its children, pushing the chat up smoothly in lockstep with the
+ *  rising bar. Closing: they slide back into the bar while the chat settles down, then nothing is rendered. */
 export function TrayBody({ open, tucked, children }: { open: boolean; tucked: boolean; children: ReactNode }) {
   const [shown, setShown] = useState(open)
   const ref = useRef<HTMLDivElement>(null)
@@ -191,24 +237,32 @@ export function TrayBody({ open, tucked, children }: { open: boolean; tucked: bo
     const initial = first.current
     first.current = false
     if (!shown || !el) {
-      // Removed (closed): the handle and bar return to closed height in the same frame as `--tray-overlap` clears.
+      // Removed (closed): clear transforms and refresh bar insets in the same frame so scrollTop clamps cleanly.
       rest()
       els.body = null
-      syncOverlap(false)
+      refreshBarInsets()
       return
     }
+    const mounting = els.body !== el
     els.body = el
     els.h = el.offsetHeight || els.h
-    syncOverlap(tucked)
+    const chat = chatEl()
+    let openPush = 0
+    if (mounting) {
+      const scrollBefore = chat ? chat.scrollTop : 0
+      refreshBarInsets()
+      openPush = chat ? Math.max(0, chat.scrollTop - scrollBefore) : 0
+    }
     const jump = takeTrayJump() // another chat came on screen: no movement
     if (open) {
-      // Arrives: laid out at once at its final height with `--tray-overlap` so the chat stays still; the layer,
-      // handle and bar glass move up into it.
+      // Arrives: laid out at once at its final height; the layer, handle, bar glass and pushed chat messages move up
+      // into it together.
       const span = travelSpan()
       if (dragOpening) {
         // A drag opened it: it starts where the finger is and follows it (TrayHandle).
         const dy = dragOpening.dy
         dragOpening = null
+        els.chatPush = openPush
         startMoving()
         place(Math.max(0, Math.min(span, span + dy)))
         return
@@ -218,46 +272,40 @@ export function TrayBody({ open, tucked, children }: { open: boolean; tucked: bo
         return
       }
       if (initial || jump || !settleMs()) return // already there: the page opened with it, or another chat did
+      els.chatPush = openPush
       startMoving()
       place(span)
       void el.offsetHeight // the start position is drawn before the movement starts
       settle(0, rest)
       return
     }
-    // Leaves: the layer moves back behind the text box, then the body is removed (overlap clears in the same frame).
+    // Leaves: the layer, bar glass and pushed chat messages slide down together, then the body unmounts cleanly.
     if (jump) {
       rest()
       setShown(false)
       return
     }
-    settle(travelSpan(), () => setShown(false))
-  }, [shown, open, tucked])
-
-  // Keep `--tray-overlap` in sync if the open tucked tray changes height (e.g. StatusLine mounts/unmounts or slash
-  // menu hides the model row) so messages still never shift.
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!shown || !el) return
-    if (!tucked) {
-      syncOverlap(false)
-      return
+    const span = travelSpan()
+    const bar = bottomBar()
+    const full = motionLevel() === 'full'
+    if (full && bar && !bar.classList.contains('tray-bar-moving')) {
+      // Hold open top padding before measuring closePushFor so .tray-closed's +2 px does not shrink chat.clientHeight.
+      bar.classList.add('tray-bar-moving')
+      els.chatPush = closePushFor(chat, span)
+      startMoving()
+      place(els.offset)
+      void bar.offsetHeight
+    } else {
+      els.chatPush = closePushFor(chat, span)
     }
-    if (typeof ResizeObserver !== 'function') return
-    const ro = new ResizeObserver(() => {
-      const h = el.offsetHeight
-      if (Math.abs(h - els.h) < 0.5) return
-      els.h = h
-      syncOverlap(true)
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [shown, tucked])
+    settle(span, () => setShown(false))
+  }, [shown, open])
 
   useLayoutEffect(
     () => () => {
       rest()
       els.body = null
-      syncOverlap(false)
+      refreshBarInsets()
     },
     []
   )
@@ -287,6 +335,10 @@ export function TrayBody({ open, tucked, children }: { open: boolean; tucked: bo
       }
       if (motionLevel() !== 'full') return
       stopSettle()
+      if (!bottomBar()?.classList.contains('tray-bar-moving')) {
+        if (els.body) els.h = els.body.offsetHeight || els.h
+        els.chatPush = closePushFor(chatEl(), travelSpan())
+      }
       startMoving()
     }
     if (motionLevel() === 'full' && els.body) {
@@ -406,6 +458,10 @@ export function TrayHandle() {
         dragOpening = { dy } // the body mounts where the finger is (TrayBody) and follows from here
         setTrayOpen(true)
         return
+      }
+      if (!bottomBar()?.classList.contains('tray-bar-moving')) {
+        if (els.body) els.h = els.body.offsetHeight || els.h
+        els.chatPush = closePushFor(chatEl(), travelSpan())
       }
       startMoving()
     }

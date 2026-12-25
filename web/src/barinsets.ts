@@ -16,8 +16,8 @@ let activeMeasure: (() => void) | null = null
 /** The bars' heights now (0 before the chat screen is laid out). */
 export const barInsets = (): Insets => insets
 
-/** Re-reads the bars' heights now (used when `--tray-overlap` changes `.bar-bottom`'s negative top margin without
- *  changing its border-box height, e.g. switching Model bar mode while the tray is open). */
+/** Re-reads the bars' heights now (used when the composer tray mounts or unmounts so `--bar-bottom` and
+ *  `onBarInsets` update synchronously before paint instead of waiting for `ResizeObserver`). */
 export function refreshBarInsets(): void {
   activeMeasure?.()
 }
@@ -31,15 +31,9 @@ export function onBarInsets(f: (now: Insets, before: Insets) => void): () => voi
 /** Watches the two bars and writes their heights onto `stage`. Returns the cleanup. */
 export function watchBars(stage: HTMLElement, top: HTMLElement, bottom: HTMLElement): () => void {
   const measure = () => {
-    // When the tucked tray opens, `.bar-bottom` rises over the chat via negative `margin-top` (`--tray-overlap`);
-    // subtracting that overlap keeps `--bar-bottom` equal to the flex space below `.chat-wrap`, so messages never shift.
-    const overlap = parseFloat(bottom.style.getPropertyValue('--tray-overlap')) || 0
-    const marginTop = overlap > 0
-      ? -overlap
-      : parseFloat(bottom.style.marginTop || (typeof getComputedStyle === 'function' ? getComputedStyle(bottom).marginTop : '')) || 0
     const next = {
       top: top.getBoundingClientRect().height,
-      bottom: Math.max(0, bottom.getBoundingClientRect().height + marginTop),
+      bottom: bottom.getBoundingClientRect().height,
     }
     if (Math.abs(next.top - insets.top) < 0.5 && Math.abs(next.bottom - insets.bottom) < 0.5) return
     const before = insets
