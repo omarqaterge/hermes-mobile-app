@@ -1740,6 +1740,18 @@ wss.on('connection', ws => {
           play(sid, [...steps, ...ending('Edited.', 3, row, { rows: 6 })])
           return
         }
+        if (/^rich thought$/.test(params.text)) {
+          const reasoning = '## Plan\n\nCheck **bold** and `cfg.json`:\n\n- one\n- two\n\n```js\nconst n = 1\n```'
+          const text = 'Rich thought answer.'
+          play(sid, [
+            ['message.start', undefined],
+            ['reasoning.delta', { text: reasoning }],
+            ['message.delta', { text }],
+            ['reasoning.available', { text }],
+            ['message.complete', { text, reasoning, usage: usageN(1), status: 'complete' }]
+          ])
+          return
+        }
         if (/^wait a while$/.test(params.text)) {
           // One long command (nothing streams for 7 s): what the app polls meanwhile is what costs battery.
           later(50, () => event('tool.start', sid, { tool_id: 'call_wait', name: 'terminal', context: 'sleep 7', args: { command: 'sleep 7' } }))

@@ -932,7 +932,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       return
     }
     const fin = at(w.final)
-    const text = fin?.querySelector('.md') ?? fin
+    const text = fin?.querySelector(':scope > .md') ?? fin
     foldAnchor.current = text && !stick.current ? { node: text, top: text.getBoundingClientRect().top } : { node: null, top: 0 }
     arrived.current = key
     setTurn(key, false)
