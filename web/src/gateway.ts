@@ -51,7 +51,7 @@ import { noteArrived } from './waiting'
 import { chatReadState, idsReadState, isTaintedItems } from './phone-data-taint'
 import { onChatOpen, runChatOpen } from './chatopen'
 import { viewSettled } from './chatview'
-import { HISTORY_PAGE_SIZE, MAX_SCRUB_PAGES, mergePrependedItems, mergeReconnectTail, messagesEndpoint, parseHistoryPage, scrubPageSize, type HistoryPageResponse, type ParsedHistoryPage } from './history-paging'
+import { HISTORY_PAGE_SIZE, MAX_SCRUB_PAGE_SIZE, MAX_SCRUB_PAGES, mergePrependedItems, mergeReconnectTail, messagesEndpoint, parseHistoryPage, scrubPageSize, type HistoryPageResponse, type ParsedHistoryPage } from './history-paging'
 import { parseUserMarksResponse, type ScrubMark } from './scrub'
 import { applyInflight, finalTailForTurn } from './inflight'
 import { t } from './i18n'
@@ -958,6 +958,30 @@ export async function loadEarlierMessages(): Promise<boolean> {
     return await run
   } finally {
     if (earlierInFlight === run) earlierInFlight = null
+  }
+}
+
+/** Fetch any remaining unloaded older pages for `active` without changing scroll or store state, so transcript export
+ *  includes the full chat on long paginated conversations. Falls back to `active.items` on error. */
+export async function loadAllChatItems(active: ActiveSession): Promise<ChatItem[]> {
+  if (!active.historyHasMore || typeof active.historyOffset !== 'number' || active.historyOffset <= 0) {
+    return active.items
+  }
+  const { storedId, profile } = active
+  let offset = active.historyOffset
+  let older: ChatItem[] = []
+  try {
+    for (let attempt = 0; attempt < MAX_SCRUB_PAGES; attempt++) {
+      const page = await fetchHistoryPage(storedId, profile, offset, MAX_SCRUB_PAGE_SIZE)
+      const hydrated = applySavedStats(hydrate(page.messages), storedId)
+      older = older.length ? mergePrependedItems(hydrated, older) : hydrated
+      const hasMore = Boolean(page.hasMore && typeof page.nextOffset === 'number' && page.nextOffset > offset)
+      if (!hasMore || page.nextOffset == null) break
+      offset = page.nextOffset
+    }
+    return older.length ? mergePrependedItems(older, active.items) : active.items
+  } catch {
+    return active.items
   }
 }
 

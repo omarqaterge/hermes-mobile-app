@@ -189,6 +189,11 @@ export const zh: Messages = {
   'chatMenu.canvasSub': '在对话旁查看文档、笔记和页面',
   'chatMenu.shareChat': '分享对话',
   'chatMenu.share': '分享',
+  'chatMenu.export': '导出',
+  'chatMenu.exportChat': '导出对话记录',
+  'chatMenu.exportedToast': '对话记录已保存',
+  'chatMenu.exportedToToast': '对话记录已保存至 {location}',
+  'chatMenu.exportError': '无法保存对话记录',
   'chatMenu.pin': '置顶',
   'chatMenu.unpin': '取消置顶',
   'chatMenu.archive': '归档',
@@ -198,7 +203,7 @@ export const zh: Messages = {
   'chatMenu.undoLastTurn': '撤销上一轮',
   'chatMenu.chatDetails': '对话详情',
   'chatMenu.changeModel': '切换模型',
-  'chatMenu.draftHint': '发送第一条消息后即可重命名、置顶、归档和删除。',
+  'chatMenu.draftHint': '发送第一条消息后即可重命名、导出、归档和删除。',
 
   // Context window & provider usage
   'context.title': '上下文窗口',

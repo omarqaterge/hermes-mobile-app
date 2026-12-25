@@ -189,6 +189,11 @@ export const fr: Messages = {
   'chatMenu.canvasSub': 'Documents, notes et pages à côté de la discussion',
   'chatMenu.shareChat': 'Partager la discussion',
   'chatMenu.share': 'Partager',
+  'chatMenu.export': 'Exporter',
+  'chatMenu.exportChat': 'Exporter la transcription',
+  'chatMenu.exportedToast': 'Transcription enregistrée',
+  'chatMenu.exportedToToast': 'Transcription enregistrée dans {location}',
+  'chatMenu.exportError': 'Impossible d’enregistrer la transcription',
   'chatMenu.pin': 'Épingler',
   'chatMenu.unpin': 'Désépingler',
   'chatMenu.archive': 'Archiver',
@@ -198,7 +203,7 @@ export const fr: Messages = {
   'chatMenu.undoLastTurn': 'Annuler le dernier tour',
   'chatMenu.chatDetails': 'Détails de la discussion',
   'chatMenu.changeModel': 'Changer de modèle',
-  'chatMenu.draftHint': 'Renommer, épingler, archiver et supprimer sont disponibles après votre premier message.',
+  'chatMenu.draftHint': 'Renommer, exporter, archiver et supprimer sont disponibles après votre premier message.',
 
   // Context window & provider usage
   'context.title': 'Fenêtre de contexte',

@@ -1,17 +1,16 @@
 // The menu for a chat (spec 3.5): from the header's Chat options on an open chat (`ChatMenuSheet`), on the empty
 // new-chat screen (`DraftMenuSheet`), and the header both share with a row's menu in the chat list
 // (`ChatMenuHeader`, SessionList.tsx). Built from the menu parts in ui.tsx (MenuSheet, MenuHeader, MenuActions,
-// MenuGroup, MenuRow). Pin, Archive and Delete go through chatactions.ts, as the chat list's do.
+// MenuGroup, MenuRow). Archive and Delete go through chatactions.ts, as the chat list's do.
 import { useState } from 'react'
-import { errText, renameStored, undoLast } from '../gateway'
+import { errText, loadAllChatItems, renameStored, undoLast } from '../gateway'
 import { openCanvas, useCanvas } from '../canvas'
 import { Title, keepBranch, plainTitle } from './Title'
 import { hasChatOverride, setAutoReadFor, setDraftRead, useAutoRead, useDraftAutoRead } from '../voice'
 import { setState, toast, useStore } from '../store'
 import { haptic, shareText } from '../bridge'
-import { chatMarkdown } from '../export'
-import { useOrder } from '../order'
-import { archiveChat, deleteChat, pinChat } from '../chatactions'
+import { chatMarkdown, exportChatTranscript } from '../export'
+import { archiveChat, deleteChat } from '../chatactions'
 import { Icon } from './icons'
 import { useLang } from '../i18n'
 import { MenuAction, MenuActions, MenuGroup, MenuHeader, MenuNote, MenuRow, MenuSheet } from './ui'
@@ -71,11 +70,9 @@ export function ChatMenuSheet() {
   const profiles = useStore(s => s.profiles)
   const reading = useAutoRead(active?.storedId)
   const canvasCount = useCanvas(c => c.docs.length)
-  const [order] = useOrder(active?.profile ?? '')
   if (!active) return null
   const id = active.storedId
   const profile = active.profile
-  const pinned = order.pinned.includes(id)
   const close = () => setState({ sheet: null })
   const act = (fn: () => void) => () => {
     close()
@@ -105,7 +102,19 @@ export function ChatMenuSheet() {
             if (!shareText(label || 'Chat', chatMarkdown(active))) toast('Copied as Markdown (sharing works in the phone app)')
           })}
         />
-        <MenuAction icon="pin" label={pinned ? t('chatMenu.unpin') : t('chatMenu.pin')} name={pinned ? t('chatMenu.unpin') : 'Pin to top'} onClick={act(() => pinChat(profile, id, !pinned))} />
+        <MenuAction
+          icon="download"
+          label={t('chatMenu.export')}
+          name={t('chatMenu.exportChat')}
+          onClick={act(() => {
+            void exportChatTranscript(active, { loadAll: () => loadAllChatItems(active) })
+              .then(res => {
+                if (res.cancelled) return
+                toast(res.location ? t('chatMenu.exportedToToast', { location: res.location }) : t('chatMenu.exportedToast'))
+              })
+              .catch(err => toast(errText(err) || t('chatMenu.exportError'), 'error'))
+          })}
+        />
       </MenuActions>
       <MenuGroup>
         <MenuRow

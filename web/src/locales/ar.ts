@@ -189,6 +189,11 @@ export const ar: Messages = {
   'chatMenu.canvasSub': 'مستندات وملاحظات وصفحات بجانب المحادثة',
   'chatMenu.shareChat': 'مشاركة المحادثة',
   'chatMenu.share': 'مشاركة',
+  'chatMenu.export': 'تصدير',
+  'chatMenu.exportChat': 'تصدير المحادثة',
+  'chatMenu.exportedToast': 'تم حفظ المحادثة',
+  'chatMenu.exportedToToast': 'تم حفظ المحادثة في {location}',
+  'chatMenu.exportError': 'تعذّر حفظ المحادثة',
   'chatMenu.pin': 'تثبيت',
   'chatMenu.unpin': 'إلغاء التثبيت',
   'chatMenu.archive': 'أرشفة',
@@ -198,7 +203,7 @@ export const ar: Messages = {
   'chatMenu.undoLastTurn': 'التراجع عن آخر رد',
   'chatMenu.chatDetails': 'تفاصيل المحادثة',
   'chatMenu.changeModel': 'تغيير النموذج',
-  'chatMenu.draftHint': 'تتوفر إعادة التسمية والتثبيت والأرشفة والحذف بعد إرسال أول رسالة.',
+  'chatMenu.draftHint': 'تتوفر إعادة التسمية والتصدير والأرشفة والحذف بعد إرسال أول رسالة.',
 
   // Context window & provider usage
   'context.title': 'نافذة السياق',

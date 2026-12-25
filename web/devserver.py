@@ -75,6 +75,18 @@ window.HermesAndroid={
   saveImage:function(_k,id){setTimeout(function(){window.__hmImage&&window.__hmImage(id,false);},0);},
   shareImage:function(_k,id){setTimeout(function(){window.__hmImage&&window.__hmImage(id,false);},0);},
   saveBackup:function(_k,id){setTimeout(function(){window.__hmBackup&&window.__hmBackup(id,JSON.stringify({ok:false,error:'Backup saving requires the Android app'}));},0);},
+  saveDownload:function(_k,id,filename,mime,text){
+    try{
+      var name=String(filename||'hermux-chat.md');
+      var blob=new Blob([String(text||'')],{type:(mime||'text/markdown')+';charset=utf-8'});
+      var u=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=u;a.download=name;a.style.display='none';document.body.appendChild(a);a.click();a.remove();
+      setTimeout(function(){URL.revokeObjectURL(u);},1000);
+      setTimeout(function(){window.__hmDownload&&window.__hmDownload(id,JSON.stringify({ok:true,filename:name,location:'Downloads/'+name,sizeBytes:blob.size}));},0);
+    }catch(e){
+      setTimeout(function(){window.__hmDownload&&window.__hmDownload(id,JSON.stringify({ok:false,error:String(e)}));},0);
+    }
+  },
   speak:function(){setTimeout(function(){window.__hmVoice&&window.__hmVoice('tts-done','');},400);},
   stopSpeaking:noop,ttsControl:noop,setReadAloud:noop,openTtsEngineApp:noop,
   listVoices:function(){emitVoice('voices',JSON.stringify(voices));},
