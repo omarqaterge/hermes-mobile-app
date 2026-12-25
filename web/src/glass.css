@@ -101,9 +101,13 @@
 }
 /* Text that is dim, gold or red elsewhere is a little stronger on glass, so it reads over anything. */
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .dim,
+:is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .group-title,
+:is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .set-heading,
+:is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .picker-group,
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .subtitle,
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .set-sub,
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .sheet-desc,
+:is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .approval-minor,
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .dialog-msg,
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .find-count,
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .status-line,
@@ -171,9 +175,13 @@ html[data-glass='off'] .scrub-bubble {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .dim,
+html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .group-title,
+html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .set-heading,
+html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .picker-group,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .subtitle,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .set-sub,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .sheet-desc,
+html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .approval-minor,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .dialog-msg,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .find-count,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .status-line,

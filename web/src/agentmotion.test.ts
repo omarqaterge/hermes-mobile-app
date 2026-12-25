@@ -1,6 +1,6 @@
 // The states the agent's animations are tied to (agentmotion.ts): each starts with its state and stops with it.
 import { expect, test } from 'vitest'
-import { composerLight, justSent, liveStep, noteSent, SENT_WINDOW_MS, stepEnd, toolLive, turnTick } from './agentmotion'
+import { composerLight, justSent, liveStep, noteSent, SENT_WINDOW_MS, stepEnd, toolLive, turnTick, workRail, type RailInput } from './agentmotion'
 import type { ChatItem } from './store'
 
 test('the composer light: working while a turn or sub-agents run, amber and still while Hermux waits, none at rest', () => {
@@ -68,4 +68,57 @@ test('one thing moves besides the light: the newest live item; older live things
   expect(liveStep([user, sub, user, reply('', 'thinking')], group)).toBe(3)
   expect(liveStep([user, sub, user, tool('a', 'running')], group)).toBe(3)
   expect(liveStep([user, sub, user, reply('done', '', false)], group)).toBe(1)
+})
+
+test('workRail: links thinking and tool steps into a timeline that stops before the reply and lights active progress', () => {
+  const empty: RailInput = {
+    turns: { heads: new Map(), hidden: new Set(), quiet: new Set() },
+    folds: new Map(),
+    subs: new Map()
+  }
+  const user = (id: string): ChatItem => ({ kind: 'user', id, text: 'hi' }) as ChatItem
+  const tool = (id: string, status: string): ChatItem => ({ kind: 'tool', id, name: 'terminal', status }) as unknown as ChatItem
+  const asst = (id: string, text: string, reasoning = '', streaming = false): ChatItem =>
+    ({ kind: 'assistant', id, text, reasoning, streaming }) as ChatItem
+
+  // Plain Q&A: no rail on any item.
+  expect(workRail([user('u1'), asst('a1', 'hello')], empty).size).toBe(0)
+
+  // Thinking-only + answer in one assistant item: solo rail ending before .md (no padBottom needed).
+  const single = workRail([user('u1'), asst('a1', 'hello', 'hmm')], empty)
+  expect(single.get(1)).toEqual({ item: 'solo' })
+
+  // Multi-step live sequence: thought -> done tool -> running tool.
+  const live = workRail([user('u1'), asst('r1', '', 'plan'), tool('t1', 'done'), tool('t2', 'running')], empty)
+  expect(live.get(1)).toEqual({ item: 'start' })
+  expect(live.get(2)).toEqual({ item: 'mid', joinTop: true, activeDown: true })
+  expect(live.get(3)).toEqual({ item: 'end', joinTop: true, padBottom: true, active: true })
+
+  // Waiting for user approval marks the active step and incoming connector with wait (amber, still).
+  const waiting = workRail([user('u1'), tool('t1', 'done'), tool('t2', 'running')], { ...empty, waiting: true })
+  expect(waiting.get(1)).toEqual({ item: 'start', activeDown: true, wait: true })
+  expect(waiting.get(2)).toEqual({ item: 'end', joinTop: true, padBottom: true, active: true, wait: true })
+
+  // Final answer with its own reasoning connects from the tools above and terminates before the answer text.
+  const settled = workRail([user('u1'), tool('t1', 'done'), asst('a1', 'Done.', 'checked')], empty)
+  expect(settled.get(1)).toEqual({ item: 'start' })
+  expect(settled.get(2)).toEqual({ item: 'end', joinTop: true })
+
+  // Open tool run connects its head down through its expanded tools; breakAt splits across "New Messages".
+  const openRun = workRail(
+    [user('u1'), tool('t1', 'done'), tool('t2', 'done'), asst('a1', 'All done.')],
+    {
+      ...empty,
+      folds: new Map<number, { head: { running: boolean }; open: boolean } | { hidden: true }>([
+        [1, { head: { running: false }, open: true }]
+      ])
+    }
+  )
+  expect(openRun.get(1)).toEqual({ runHead: 'start', item: 'mid' })
+  expect(openRun.get(2)).toEqual({ item: 'end', joinTop: true, padBottom: true })
+  expect(openRun.get(3)).toBeUndefined()
+
+  const broken = workRail([tool('t1', 'done'), tool('t2', 'done')], { ...empty, breakAt: 1 })
+  expect(broken.get(0)).toEqual({ item: 'solo', padBottom: true })
+  expect(broken.get(1)).toEqual({ item: 'solo', padBottom: true })
 })

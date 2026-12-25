@@ -1,5 +1,5 @@
 // Animations that show the agent at work (spec 3.2 "Agent motion"; web/src/agentmotion.ts, agent-motion.css): the
-// composer's light while Hermux works and in amber while it waits, the still glow behind the chat, Send turning into
+// composer's light while Hermux works and in amber while it waits, Send turning into
 // Stop, a sent message lifting, the thinking orb, a step's tick or cross, sub-agent lanes, the reply's settle and the
 // phone's one tick per finished turn. Each starts with its state and ends with it; Off reaches the same final state with
 // nothing mid-animation; a streamed reply redraws no earlier message and moves nothing a reader is reading; no
@@ -42,7 +42,6 @@ module.exports = async t => {
     const i = l.firstElementChild
     return { cls: l.className, opacity: Number(getComputedStyle(l).opacity), turning, bg: getComputedStyle(i).backgroundColor, paused: l.hasAttribute('data-motion-paused') }
   })
-  const glowOn = p => p.evaluate(() => document.querySelector('.work-glow')?.classList.contains('on') ?? null)
   const settled = p => p.waitForFunction(() => !document.getAnimations().some(a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity), null, { timeout: 3000 }).catch(() => {})
   const colour = (p, v) => p.evaluate(v => {
     const d = document.createElement('i')
@@ -53,7 +52,7 @@ module.exports = async t => {
     return c
   }, v)
 
-  // ── Full: the composer's light travels while a turn runs, Send turns into Stop, the glow fades in behind; all of it
+  // ── Full: the composer's light travels while a turn runs, Send turns into Stop; all of it
   //    ends with the turn, and a second later nothing moves ──
   {
     const p = await open('s-48', { 'hm.motion': 'full' })
@@ -61,7 +60,6 @@ module.exports = async t => {
     await settled(p)
     const rest = await light(p)
     check(rest && !/working|waiting/.test(rest.cls) && rest.opacity === 0 && !rest.turning, `agent motion: no light round the text box at rest (${JSON.stringify(rest)})`)
-    check((await glowOn(p)) === false, 'agent motion: no glow behind the chat at rest')
     await send(p, 'long slow reply')
     await stop(p).waitFor({ timeout: 3000 })
     // The message just sent lifted out of the composer (once).
@@ -73,12 +71,8 @@ module.exports = async t => {
     }, null, { timeout: 3000 }).catch(() => {})
     const work = await light(p)
     check(work && /\bworking\b/.test(work.cls) && work.turning && work.opacity === 1, `agent motion: a light travels round the text box while Hermux works (${JSON.stringify(work)})`)
-    check((await glowOn(p)) === true, 'agent motion: a still glow fades in behind the working chat')
     const stopTurn = await stop(p).evaluate(b => b.querySelector('.stop-square').getAnimations().map(a => a.animationName))
     check(stopTurn.includes('agent-turn-in') || stopTurn.length === 0, `agent motion: Stop arrives with a turn (${JSON.stringify(stopTurn)})`)
-    // The glow is still: it never moves, only its opacity changed once.
-    const glowMoves = await p.evaluate(() => document.querySelector('.work-glow').getAnimations().filter(a => a.effect?.getTiming().iterations === Infinity).length)
-    check(glowMoves === 0, `agent motion: the glow behind the chat never repeats a movement (${glowMoves})`)
     // Away: the light stands still and runs on when the app is back.
     await p.evaluate(() => window.hermesPause())
     const away = await light(p)
@@ -103,7 +97,6 @@ module.exports = async t => {
     await stop(p).waitFor({ state: 'detached', timeout: 8000 })
     const after = await light(p)
     check(after && !/working|waiting/.test(after.cls) && !after.turning, `agent motion: the light ends the moment the turn ends (${JSON.stringify(after)})`)
-    check((await glowOn(p)) === false, 'agent motion: the glow fades out when the turn ends')
     // The reply's actions settle in once; the reply ends with no fade at its end.
     const fin = await p.evaluate(() => {
       const r = [...document.querySelectorAll('.msg.assistant')].pop()
@@ -118,7 +111,6 @@ module.exports = async t => {
     const wait = await light(p)
     const warn = await colour(p, '--warn')
     check(wait && /\bwaiting\b/.test(wait.cls) && !wait.turning && wait.opacity === 1 && wait.bg === warn, `agent motion: the light stands still in amber while Hermux waits for you (${JSON.stringify(wait)}, amber ${warn})`)
-    check((await glowOn(p)) === false, 'agent motion: no gold glow while Hermux waits for you')
     await p.getByRole('dialog').getByText('Red', { exact: true }).click()
     await p.getByRole('dialog').getByRole('button', { name: 'Answer' }).click().catch(() => {})
     await p.getByText('You picked a colour.').waitFor({ timeout: 8000 })
@@ -149,6 +141,9 @@ module.exports = async t => {
     const ticks = await p.evaluate(() => [...document.querySelectorAll('.tool-state .drawn-mark.done')].map(s => getComputedStyle(s).color))
     const ok = await colour(p, '--ok')
     check(ticks.length === 3 && ticks.every(c => c === ok), `agent motion: each finished step shows a green tick (${JSON.stringify(ticks)}, green ${ok})`)
+    // Vertical process rail links the expanded run, its 3 steps, and the thought above the reply, stopping before the reply.
+    const rail = await p.evaluate(() => [...document.querySelectorAll('[data-rail]')].map(e => ({ cls: e.className.split(' ')[0], pos: e.getAttribute('data-rail'), active: e.classList.contains('rail-active') })))
+    check(rail.length === 5 && rail[0].pos === 'start' && rail[4].pos === 'end' && rail.every(r => !r.active), `agent motion: the vertical process rail links finished work steps and settles calmly (${JSON.stringify(rail)})`)
     await expectIdle(p, 'agent motion, a second after a turn of steps')
     // Reopened, the same steps are still ticked, and nothing draws itself: history never animates.
     await p.reload()
@@ -271,9 +266,9 @@ module.exports = async t => {
     const waiting = await seen(q)
     const step = await q.evaluate(() => {
       const t = document.querySelector('.tool.tool-running')
-      return t ? { live: t.classList.contains('step-live'), moving: t.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getTiming().iterations === Infinity) } : null
+      return t ? { live: t.classList.contains('step-live'), waitRail: t.classList.contains('rail-wait'), moving: t.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getTiming().iterations === Infinity) } : null
     })
-    check(step && !step.live && !step.moving && waiting.max === 0, `agent motion: while Hermux waits for an approval its running step stands still and nothing repeats (step ${JSON.stringify(step)}, ${waiting.max}: ${waiting.at.join(', ')})`)
+    check(step && !step.live && step.waitRail && !step.moving && waiting.max === 0, `agent motion: while Hermux waits for an approval its running step stands still in amber on the rail and nothing repeats (step ${JSON.stringify(step)}, ${waiting.max}: ${waiting.at.join(', ')})`)
     await q.close()
   }
 
@@ -425,23 +420,10 @@ module.exports = async t => {
     check(mid.frames > 20 && mid.worst === 0, `agent motion, Off: no element was mid-animation in any frame of the turn (${mid.frames} frames, ${JSON.stringify(mid.what)})`)
     const final = await p.evaluate(() => ({
       light: document.querySelector('.composer .edge-light').className,
-      glow: document.querySelector('.work-glow').className,
       ticks: document.querySelectorAll('.drawn-mark').length,
       actions: !!document.querySelector('.msg.assistant:last-of-type .msg-actions, .msg.assistant .msg-actions')
     }))
-    check(final.light === 'edge-light' && final.glow === 'work-glow' && final.actions, `agent motion, Off: the chat reaches the same final state (${JSON.stringify(final)})`)
-    await p.close()
-  }
-
-  // ── OLED black has no glow behind the chat ──
-  {
-    const p = await open('s-48', { 'hm.motion': 'full', 'hm.theme': 'oled' })
-    await p.getByText('answer s-48', { exact: true }).waitFor({ timeout: 8000 })
-    await send(p, 'long slow reply')
-    await stop(p).waitFor({ timeout: 3000 })
-    const shown = await p.evaluate(() => getComputedStyle(document.querySelector('.work-glow')).display)
-    check(shown === 'none', `agent motion: OLED black draws no glow behind the working chat (${shown})`)
-    await stop(p).click()
+    check(final.light === 'edge-light' && final.actions, `agent motion, Off: the chat reaches the same final state (${JSON.stringify(final)})`)
     await p.close()
   }
 }

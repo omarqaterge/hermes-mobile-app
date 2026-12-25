@@ -52,27 +52,29 @@ function PhoneDataApproval({ req, text }: { req: ServerRequest; text: string }) 
         {v.ok ? <div className="sheet-desc">Only this once. What it reads goes into the chat and to your model provider.</div> : null}
         <AskedBy req={req} />
       </div>
-      <div className="sheet-actions col">
-        {v.ok ? (
+      <div className="sheet-actions approval-actions">
+        <div className={`approval-row1${v.ok ? '' : ' solo'}`}>
           <button
-            className="btn primary"
-            onClick={confirming(req, () => {
+            className="btn danger"
+            onClick={() => {
               haptic()
-              answerRequest(req, { choice: 'once' })
-            })}
+              answerRequest(req, { choice: 'deny' })
+            }}
           >
-            Allow once
+            Deny
           </button>
-        ) : null}
-        <button
-          className="btn danger"
-          onClick={() => {
-            haptic()
-            answerRequest(req, { choice: 'deny' })
-          }}
-        >
-          Deny
-        </button>
+          {v.ok ? (
+            <button
+              className="btn primary"
+              onClick={confirming(req, () => {
+                haptic()
+                answerRequest(req, { choice: 'once' })
+              })}
+            >
+              Allow once
+            </button>
+          ) : null}
+        </div>
       </div>
     </>
   )
@@ -85,6 +87,10 @@ function Approval({ req }: { req: ServerRequest }) {
   const choices = ((p.choices as ApprovalChoice[] | undefined)?.length
     ? (p.choices as ApprovalChoice[])
     : (['once', p.allow_session !== false ? 'session' : null, p.allow_permanent ? 'always' : null, 'deny'].filter(Boolean) as ApprovalChoice[]))
+  const hasDeny = choices.includes('deny')
+  const hasOnce = choices.includes('once')
+  const row1: ApprovalChoice[] = [...(hasDeny ? (['deny'] as ApprovalChoice[]) : []), ...(hasOnce ? (['once'] as ApprovalChoice[]) : [])]
+  const row2: ApprovalChoice[] = choices.filter(c => c !== 'deny' && c !== 'once')
   return (
     <>
       <div className="sheet-title"><Icon n="warning" /> Approve {String(p.tool_name || 'command')}?</div>
@@ -94,20 +100,41 @@ function Approval({ req }: { req: ServerRequest }) {
         {p.command ? <pre className="sheet-code"><Linked text={String(p.command)} /></pre> : null}
         <AskedBy req={req} />
       </div>
-      <div className="sheet-actions col">
-        {choices.map(c => (
-          <button
-            key={c}
-            className={c === 'deny' ? 'btn danger' : c === 'once' ? 'btn primary' : 'btn'}
-            onClick={e => {
-              if (c !== 'deny' && !sheetCanAnswer(req.id, e.timeStamp)) return
-              haptic()
-              answerRequest(req, { choice: c })
-            }}
-          >
-            {CHOICE_LABEL[c] || c}
-          </button>
-        ))}
+      <div className="sheet-actions approval-actions">
+        {row1.length > 0 && (
+          <div className={`approval-row1${row1.length === 1 ? ' solo' : ''}`}>
+            {row1.map(c => (
+              <button
+                key={c}
+                className={c === 'deny' ? 'btn danger' : 'btn primary'}
+                onClick={e => {
+                  if (c !== 'deny' && !sheetCanAnswer(req.id, e.timeStamp)) return
+                  haptic()
+                  answerRequest(req, { choice: c })
+                }}
+              >
+                {CHOICE_LABEL[c] || c}
+              </button>
+            ))}
+          </div>
+        )}
+        {row2.length > 0 && (
+          <div className="approval-row2">
+            {row2.map(c => (
+              <button
+                key={c}
+                className="approval-minor"
+                onClick={e => {
+                  if (!sheetCanAnswer(req.id, e.timeStamp)) return
+                  haptic()
+                  answerRequest(req, { choice: c })
+                }}
+              >
+                {CHOICE_LABEL[c] || c}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </>
   )

@@ -905,11 +905,11 @@ function AssistantSection() {
 }
 
 /** Theme swatches: a tiny preview of each look. */
-const THEMES: Array<{ id: Theme; label: string; bg: string; bar: string; user: string; dim: string }> = [
-  { id: 'default', label: 'Default', bg: '#0e1115', bar: '#1d222a', user: '#d18f2c', dim: '#3a414d' },
-  { id: 'oled', label: 'OLED black', bg: '#000000', bar: '#15161a', user: '#d18f2c', dim: '#2b2d33' },
-  { id: 'light', label: 'Light', bg: '#ffffff', bar: '#ebe9e2', user: '#b57a10', dim: '#d6d3c8' },
-  { id: 'system', label: 'System', bg: 'linear-gradient(135deg,#000000 50%,#ffffff 50%)', bar: '#8a8a8a', user: '#c48f1c', dim: '#777777' }
+const THEMES: Array<{ id: Theme; label: string; bg: string; user: string; reply: string; accent: string }> = [
+  { id: 'default', label: 'Default', bg: '#0e1115', user: '#20262f', reply: '#3a414d', accent: '#d18f2c' },
+  { id: 'oled', label: 'OLED black', bg: '#000000', user: '#1a1b1f', reply: '#2b2d33', accent: '#d18f2c' },
+  { id: 'light', label: 'Light', bg: '#ffffff', user: '#efede7', reply: '#d6d3c8', accent: '#b57a10' },
+  { id: 'system', label: 'System', bg: 'linear-gradient(135deg,#000000 50%,#ffffff 50%)', user: '#777777', reply: '#8a8a8a', accent: '#d18f2c' }
 ]
 const MOTION_OPTIONS: Array<{ value: MotionLevel; label: string }> = [
   { value: 'full', label: 'Full' },
@@ -990,9 +990,9 @@ function AppearancePage() {
               }}
             >
               <div className="theme-prev" style={{ background: th.bg }}>
-                <i className="a" style={{ background: th.bar }} />
                 <i className="b" style={{ background: th.user }} />
-                <i className="c" style={{ background: th.dim }} />
+                <i className="a" style={{ background: th.reply }} />
+                <i className="c" style={{ background: th.accent }} />
               </div>
               <div className="theme-name">
                 {themeLabel(th.id)}
@@ -1272,6 +1272,7 @@ function AccessPage({ openApprovalsMode }: { openApprovalsMode: () => void }) {
           <Row
             icon="sliders"
             tone={hermesMode === 'off' ? 'red' : 'gold'}
+            iconState
             title={note.title}
             sub={note.sub}
             value={note.value}
@@ -1416,11 +1417,12 @@ function PhoneDataSection() {
       </Collapse>
       {(overflowed || lost) && (
         <>
-          {lost && <Row icon="warning" tone="gold" title="Some chats may not be remembered" sub="Everything stays protected until you Forget." />}
+          {lost && <Row icon="warning" tone="gold" iconState title="Some chats may not be remembered" sub="Everything stays protected until you Forget." />}
           {!lost && (
           <Row
             icon="warning"
             tone="gold"
+            iconState
             title="Allow more chats"
             sub="The record of chats that read phone data is full, so Hermux treats every chat as having read it: images wait for a tap and links ask first. This makes room for 2000 more, keeps every chat it knows and turns that off"
             onClick={async () => {
@@ -1516,6 +1518,7 @@ function UpdateRow() {
     <Row
       icon="upload"
       tone={u.phase === 'available' ? 'gold' : 'blue'}
+      iconState={u.phase === 'available'}
       title={title}
       sub={sub}
       disabled={busy}
@@ -1538,6 +1541,7 @@ function PluginRow() {
     <Row
       icon="puzzle"
       tone={row.tone}
+      iconState={row.tone !== 'blue'}
       title={t('settings.about.hermuxPlugin')}
       value={row.value}
       sub={row.sub}
@@ -1597,7 +1601,7 @@ function HermesRow({ version }: { version: string }) {
   }, [])
   const mismatch = ['newer', 'older'].includes(compat(h.current))
   const sub = mismatch ? mismatchLine(app.phase === 'available' ? app.latest : null) : undefined
-  return <Row icon="health" tone={mismatch ? 'gold' : 'teal'} title={t('settings.about.hermuxAgent')} value={version} sub={sub} />
+  return <Row icon="health" tone={mismatch ? 'gold' : 'teal'} iconState={mismatch} title={t('settings.about.hermuxAgent')} value={version} sub={sub} />
 }
 
 export function SettingsScreen() {

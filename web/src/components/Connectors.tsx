@@ -83,6 +83,7 @@ export function ConnectorsPage({ scope, setScope }: { scope: string; setScope: (
             key={s.name}
             icon="plug"
             tone={s.enabled ? 'green' : 'gray'}
+            iconState={s.enabled}
             title={s.name}
             sub={<span className="mono small">{serverWhere(s)}</span>}
             value={<State s={serverState(s)} />}

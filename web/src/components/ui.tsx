@@ -23,9 +23,9 @@ export function Section({ title, footer, children }: { title?: string; footer?: 
 
 export type Tone = 'gold' | 'blue' | 'green' | 'purple' | 'red' | 'gray' | 'teal'
 
-export function IconChip({ children, tone = 'gray' }: { children: ReactNode; tone?: Tone }) {
+export function IconChip({ children, tone = 'gray', state = false }: { children: ReactNode; tone?: Tone; state?: boolean }) {
   return (
-    <span className={`set-icon tone-${tone}`} aria-hidden="true">
+    <span className={`set-icon tone-${tone}${state ? ' set-icon-state' : ''}`} aria-hidden="true">
       {iconOf(children)}
     </span>
   )
@@ -35,6 +35,7 @@ export function IconChip({ children, tone = 'gray' }: { children: ReactNode; ton
 export function Row({
   icon,
   tone,
+  iconState,
   title,
   sub,
   value,
@@ -46,6 +47,7 @@ export function Row({
 }: {
   icon?: ReactNode
   tone?: Tone
+  iconState?: boolean
   title: ReactNode
   sub?: ReactNode
   value?: ReactNode
@@ -57,7 +59,7 @@ export function Row({
 }) {
   const body = (
     <>
-      {icon != null && <IconChip tone={danger ? 'red' : tone}>{icon}</IconChip>}
+      {icon != null && <IconChip tone={danger ? 'red' : tone} state={iconState}>{icon}</IconChip>}
       <span className="set-text">
         <span className={`set-title${danger ? ' danger' : ''}`}>{title}</span>
         {sub != null && <span className="set-sub">{sub}</span>}

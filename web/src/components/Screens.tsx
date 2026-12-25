@@ -430,6 +430,28 @@ function jobSchedule(j: Job): string {
   return String(s ?? j.schedule_display ?? '')
 }
 
+/** Plain-words recurrence for a Scheduled card (never repeating the next run). Returns null when the schedule cannot be
+ *  put into words accurately so the card shows the original text in monospace instead of guessing. */
+export function jobScheduleWords(j: Job, now = new Date()): string | null {
+  const s = j.schedule as unknown
+  if (s && typeof s === 'object' && (s as Record<string, unknown>).kind === 'once') return 'Runs once'
+  const raw = jobEditSchedule(j, now).trim()
+  if (!raw) return null
+  // jobEditSchedule falls back to next_run_at when j.schedule itself is unparseable; never guess "Runs once" from that.
+  const next = String(j.next_run_at ?? j.next_run ?? '').trim()
+  if (next && raw === next) {
+    const fromRunAt = Boolean(s && typeof s === 'object' && String((s as Record<string, unknown>).run_at ?? '').trim() === next)
+    const fromRawStr = typeof s === 'string' && s.trim() === next
+    if (!fromRunAt && !fromRawStr) return null
+  }
+  const parsed = parseSchedule(raw, now)
+  if (!parsed.ok) return null
+  if (parsed.kind === 'once') return 'Runs once'
+  const words = parsed.summary.split(' · next ')[0].trim()
+  if (!words || words.startsWith('Next run ') || words.startsWith('Cron ')) return null
+  return words
+}
+
 const SCHEDULE_EXAMPLES = ['every 30m', 'every 2h', '0 9 * * *', '0 8 * * 1-5', 'in 30m']
 
 async function fetchCronJobs(): Promise<Job[]> {
@@ -754,27 +776,30 @@ export function CronScreen() {
           />
         }
       />
-      {(data || []).map(j => (
-        <div key={jobId(j)} className={`card${jobPaused(j) ? ' muted' : ''}`}>
-          <div className="card-head">
-            <span className="list-title">{String(j.name || String(j.prompt || '').slice(0, 60) || jobId(j))}</span>
-            <span className={`tag${jobPaused(j) ? ' off' : ''}`}>{jobPaused(j) ? 'paused' : 'active'}</span>
+      {(data || []).map(j => {
+        const words = jobScheduleWords(j)
+        return (
+          <div key={jobId(j)} className={`card${jobPaused(j) ? ' muted' : ''}`}>
+            <div className="card-head">
+              <span className="list-title">{String(j.name || String(j.prompt || '').slice(0, 60) || jobId(j))}</span>
+              <span className={`tag${jobPaused(j) ? ' off' : ''}`}>{jobPaused(j) ? 'paused' : 'active'}</span>
+            </div>
+            <div className="job-when">{nextRunWords(j)}</div>
+            <div className={`job-last${lastFailed(j) ? ' failed' : ''}`}>{lastRunWords(j)}</div>
+            {words ? <div className="job-last">{words}</div> : <div className="mono small dim">{jobSchedule(j)}</div>}
+            {j.prompt ? <div className="card-text"><Linked text={String(j.prompt).slice(0, 240)} /></div> : null}
+            <div className="card-actions">
+              <button disabled={busyId === jobId(j)} onClick={() => void act(j, 'trigger')}><Icon n="play" /> Run now</button>
+              <button disabled={busyId === jobId(j)} onClick={() => void act(j, jobPaused(j) ? 'resume' : 'pause')}>{jobPaused(j) ? 'Resume' : 'Pause'}</button>
+              <button onClick={() => void showRuns(j)}>Runs</button>
+              <button disabled={busyId === jobId(j)} onClick={() => edit(j)}>Edit</button>
+              <button className="danger" disabled={busyId === jobId(j)} onClick={() => void act(j, 'delete')}>
+                Delete
+              </button>
+            </div>
           </div>
-          <div className="job-when">{nextRunWords(j)}</div>
-          <div className={`job-last${lastFailed(j) ? ' failed' : ''}`}>{lastRunWords(j)}</div>
-          <div className="mono small dim">{jobSchedule(j)}</div>
-          {j.prompt ? <div className="card-text"><Linked text={String(j.prompt).slice(0, 240)} /></div> : null}
-          <div className="card-actions">
-            <button disabled={busyId === jobId(j)} onClick={() => void act(j, 'trigger')}><Icon n="play" /> Run now</button>
-            <button disabled={busyId === jobId(j)} onClick={() => void act(j, jobPaused(j) ? 'resume' : 'pause')}>{jobPaused(j) ? 'Resume' : 'Pause'}</button>
-            <button onClick={() => void showRuns(j)}>Runs</button>
-            <button disabled={busyId === jobId(j)} onClick={() => edit(j)}>Edit</button>
-            <button className="danger" disabled={busyId === jobId(j)} onClick={() => void act(j, 'delete')}>
-              Delete
-            </button>
-          </div>
-        </div>
-      ))}
+        )
+      })}
       {creating && (
         <Sheet title={editing ? 'Edit job' : 'New scheduled job'} onClose={closeForm}>
           <div className="sheet-scroll">

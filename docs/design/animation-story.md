@@ -28,7 +28,7 @@ Every conversation turn moves through the same four-act choreography:
 ### Act 1 — Handoff (Your Touch Becomes Agent Work)
 1. **Lift-off:** The message you just sent lifts out of the composer and settles into the chat (`agent-lift`, `--spring-settle`, only within `SENT_WINDOW_MS` so history never replays).
 2. **Mode flip:** The round action button rotates and springs from Send into the Stop square (`agent-turn-in`, `--spring-bounce`).
-3. **Ignition:** A warm gold conic light begins orbiting the edge of the composer (`EdgeLight`, stepped at 24 fps), and a soft, still gold radial glow fades in behind the chat (`WorkGlow`; omitted on OLED black to keep true `#000` pixels).
+3. **Ignition:** A warm gold conic light begins orbiting the edge of the composer (`EdgeLight`, stepped at 24 fps).
 
 ### Act 2 — Cognition & Execution (The Two-Light Budget)
 While the agent works, multiple things can happen at once — reasoning, tool calls, nested sub-agents, canvas edits, or controlling another app on a hidden screen. Animating all of them turns the screen into visual noise and wastes battery.
@@ -53,7 +53,7 @@ When the agent hits a boundary — a risky command, a clarifying question, or a 
 
 ### Act 4 — Resolution & Rest
 - **Step closure:** Every step that was observed running draws its final 14 px mark once (`DrawnMark`): a green tick with a small bounce (`agent-draw` + `agent-pop-mark`), or a red cross paired with one short horizontal shake (`agent-shake`). Steps loaded from history never replay.
-- **Turn completion:** The collapsed turn summary settles in (`turn-work.arrive`), the assistant's action bar fades in once (`msg.assistant.settled`), the composer light and background glow fade out, and the phone delivers **one light haptic tick** (`turnTick`, only when the chat stayed visible, unlocked, and produced a real answer).
+- **Turn completion:** The collapsed turn summary settles in (`turn-work.arrive`), the assistant's action bar fades in once (`msg.assistant.settled`), the composer light fades out, and the phone delivers **one light haptic tick** (`turnTick`, only when the chat stayed visible, unlocked, and produced a real answer).
 - **Total rest:** Once settled, zero animations run.
 
 ---

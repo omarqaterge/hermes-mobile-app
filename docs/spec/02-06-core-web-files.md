@@ -26,13 +26,14 @@ These files carry the plumbing every screen uses. Screens are in 3.
   the person, else none), `stepEnd` (`StepEnd`: how a step seen running ended, `done` or `failed`; null for one read
   from history), `toolLive` (a tool card runs while `running` or `generating`), `noteSent` / `justSent` (the message the
   composer just sent, within `SENT_WINDOW_MS`, lifts once), `turnTick` (one light tick on the phone when a turn finishes
-  on screen with an answer: same chat, page visible, not over the lock screen) and `liveStep` (the one running tool card
-  whose words shimmer: the newest of the running turn, none while a sub-agent group's line shimmers). Tests in
-  `agentmotion.test.ts`.
+  on screen with an answer: same chat, page visible, not over the lock screen), `liveStep` (the one running tool card
+  whose words shimmer: the newest of the running turn, none while a sub-agent group's line shimmers) and `workRail`
+  (`RailPos`, `RailInfo`, `RailInput`: computes the vertical process rail positions and active/waiting links for
+  contiguous thinking and tool rows, stopping cleanly before the reply). Tests in `agentmotion.test.ts`.
 - `AgentMotion.tsx` (in `components/`) — the shared pieces of those animations: `EdgeLight` (the light round the text
   box and the background-app card: an always-present `.edge-light` whose conic layer turns under a mask while
-  `working`, amber and still while `waiting`, fading in and out, given to `pauseWhenHidden` while it turns), `WorkGlow`
-  (the still gold glow behind a working chat, `.work-glow`), `ThinkOrb` (the turning, breathing orb beside "Thinking…"),
+  `working`, amber and still while `waiting`, fading in and out, given to `pauseWhenHidden` while it turns), `ThinkOrb`
+  (the turning, breathing orb beside "Thinking…"),
   `DrawnMark` (a tick or a cross that draws itself once when `draw` is set) and `useStepEnd` (`stepEnd` kept across
   renders, so a mark draws once).
 - `agent-motion.css` — every animation of 3.2 Agent motion, on `motion.css`'s tokens only, imported by `main.tsx` after
