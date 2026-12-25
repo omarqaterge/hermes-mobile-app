@@ -3,7 +3,7 @@
 // thing: the same calls, the same toasts and confirmation, and the same word to the chat list's snapshot
 // (chatsnapshot.ts `chatListChanged`) so its order stays correct. Spec 3.5, 3.13.
 import { deleteSession, errText, setArchived } from './gateway'
-import { stripChatFromFolders, updateOrder } from './order'
+import { stripChatFromFolders, stripChatsFromFolders, updateOrder } from './order'
 import { removeManualId } from './chatorder'
 import { toast } from './store'
 import { confirmDialog } from './dialog'
@@ -87,10 +87,7 @@ export async function deleteChatsBulk(
     updateOrder(profile, o => ({
       ...o,
       pinned: o.pinned.filter(x => !delSet.has(x)),
-      folders: o.folders.map(f => ({
-        ...f,
-        chatIds: f.chatIds.filter(x => !delSet.has(x))
-      })),
+      folders: stripChatsFromFolders(o.folders, delSet),
       manual: deleted.reduce((m, id) => removeManualId(m, id), o.manual)
     }))
     chatListChanged()

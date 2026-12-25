@@ -373,6 +373,39 @@ module.exports = async t => {
       `folders: Delete folder and all chats permanently deletes all chats in folder (${JSON.stringify({ doomedTitles, deleteCallsBeforeAll, deleteCallsAfterAll })})`
     )
 
+    // Removing all chats from a folder automatically deletes the folder when the last chat is removed.
+    await panel.getByRole('button', { name: 'Create folder' }).click()
+    await p.locator('.dialog input').fill('Auto Prune')
+    await p.locator('.dialog').getByRole('button', { name: 'Save' }).click()
+    await sleep(250)
+    const autoTitles = []
+    for (let i = 0; i < 2; i++) {
+      const r = panel.locator('[data-section] .session-row').first()
+      autoTitles.push(((await r.locator('.session-title').textContent()) || '').trim())
+      await r.getByRole('button', { name: 'Chat options' }).click()
+      await p.locator('.sheet').getByRole('button', { name: 'Move to folder' }).click()
+      await p.locator('.sheet').getByRole('button', { name: 'Auto Prune' }).click()
+      await sleep(200)
+    }
+    // Remove first chat: folder still exists with 1 chat.
+    const autoFolder = panel.locator('.folder-block', { hasText: 'Auto Prune' })
+    await autoFolder.locator('.folder-chats .session-row').first().getByRole('button', { name: 'Chat options' }).click()
+    await p.locator('.sheet').getByRole('button', { name: 'Remove from folder' }).click()
+    await sleep(200)
+    const countAfterFirstRemove = await autoFolder.locator('.folder-chats .session-row').count()
+    // Remove last chat: folder is automatically deleted and both chats are back in date sections.
+    await autoFolder.locator('.folder-chats .session-row').first().getByRole('button', { name: 'Chat options' }).click()
+    await p.locator('.sheet').getByRole('button', { name: 'Remove from folder' }).click()
+    await sleep(250)
+    const autoFolderCountAfterLast = await panel.locator('.folder-block', { hasText: 'Auto Prune' }).count()
+    const listTitlesAfterAutoPrune = (await panel.locator('[data-section] .session-title').allTextContents()).map(s => s.trim())
+    check(
+      countAfterFirstRemove === 1 &&
+        autoFolderCountAfterLast === 0 &&
+        autoTitles.every(title => listTitlesAfterAutoPrune.includes(title)),
+      `folders: removing the last chat from a folder automatically deletes the now-empty folder (${JSON.stringify({ countAfterFirstRemove, autoFolderCountAfterLast, autoTitles })})`
+    )
+
     // Empty folder deletion shows concise warning card and removes it on confirm.
     await panel.getByRole('button', { name: 'Create folder' }).click()
     await p.locator('.dialog input').fill('Empty Box')

@@ -112,9 +112,23 @@ export function unplaceChat(profile: string, id: string): void {
   updateOrder(profile, o => ({ ...o, manual: removeManualId(o.manual, id) }))
 }
 
-/** Remove a chat id from every folder (leaving folders persistent). */
+/** Remove a set of chat ids from folders, automatically deleting any folder that loses its last chat. */
+export function stripChatsFromFolders(folders: ChatFolder[], chatIds: ReadonlySet<string>): ChatFolder[] {
+  const out: ChatFolder[] = []
+  for (const f of folders) {
+    if (!f.chatIds.some(x => chatIds.has(x))) {
+      out.push(f)
+      continue
+    }
+    const rest = f.chatIds.filter(x => !chatIds.has(x))
+    if (rest.length > 0) out.push({ ...f, chatIds: rest })
+  }
+  return out
+}
+
+/** Remove a chat id from every folder, automatically deleting any folder that becomes empty. */
 export function stripChatFromFolders(folders: ChatFolder[], chatId: string): ChatFolder[] {
-  return folders.map(f => (f.chatIds.includes(chatId) ? { ...f, chatIds: f.chatIds.filter(x => x !== chatId) } : f))
+  return stripChatsFromFolders(folders, new Set([chatId]))
 }
 
 /** Pick a default folder name that doesn't collide with existing folders in this profile. */
@@ -132,14 +146,14 @@ export function folderOfChat(folders: ChatFolder[], chatId: string): ChatFolder 
   return folders.find(f => f.chatIds.includes(chatId))
 }
 
-/** Create a new folder (expanded) containing `chatIds`, removing those chats from pins, other folders and section manual order. */
+/** Create a new folder (expanded) containing `chatIds`, removing those chats from pins, other folders (deleting any that become empty) and section manual order. */
 export function createFolder(o: Order, name: string, chatIds: string[] = []): { order: Order; id: string } {
   const id = `f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   const unique = [...new Set(chatIds.filter(Boolean))]
   const moved = new Set(unique)
   let manual = o.manual
   for (const cid of unique) manual = removeManualId(manual, cid)
-  const folders = o.folders.map(f => (f.chatIds.some(x => moved.has(x)) ? { ...f, chatIds: f.chatIds.filter(x => !moved.has(x)) } : f))
+  const folders = stripChatsFromFolders(o.folders, moved)
   folders.push({ id, name: name.trim() || nextFolderName(o.folders), chatIds: unique, collapsed: false })
   return {
     id,
@@ -147,20 +161,25 @@ export function createFolder(o: Order, name: string, chatIds: string[] = []): { 
   }
 }
 
-/** Move a chat into an existing folder (removing it from pins, other folders and section manual order) and expand the folder. */
+/** Move a chat into an existing folder (removing it from pins, other folders — deleting any source folder that becomes empty — and section manual order) and expand the folder. */
 export function addChatToFolder(o: Order, folderId: string, chatId: string, atIndex?: number): Order {
   if (!o.folders.some(f => f.id === folderId)) return o
-  const folders = o.folders.map(f => {
+  const folders: ChatFolder[] = []
+  for (const f of o.folders) {
     const rest = f.chatIds.filter(x => x !== chatId)
-    if (f.id !== folderId) return rest.length === f.chatIds.length ? f : { ...f, chatIds: rest }
+    if (f.id !== folderId) {
+      if (rest.length === f.chatIds.length) folders.push(f)
+      else if (rest.length > 0) folders.push({ ...f, chatIds: rest })
+      continue
+    }
     const pos = atIndex == null ? rest.length : Math.max(0, Math.min(atIndex, rest.length))
     rest.splice(pos, 0, chatId)
-    return { ...f, chatIds: rest, collapsed: false }
-  })
+    folders.push({ ...f, chatIds: rest, collapsed: false })
+  }
   return { ...o, pinned: o.pinned.filter(x => x !== chatId), manual: removeManualId(o.manual, chatId), folders }
 }
 
-/** Remove a chat from whichever folder contains it (the folder itself stays persistent). */
+/** Remove a chat from whichever folder contains it, automatically deleting the folder if it was the last chat. */
 export function removeChatFromFolder(o: Order, chatId: string): Order {
   return { ...o, folders: stripChatFromFolders(o.folders, chatId) }
 }

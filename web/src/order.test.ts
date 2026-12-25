@@ -111,12 +111,21 @@ describe('chat folders', () => {
     const renamed = renameFolder(collapsed, created.id, 'Projects')
     expect(renamed.folders[0].name).toBe('Projects')
 
-    // Removing every chat leaves the folder persistent.
+    // Removing the last chat from a folder automatically deletes that folder.
     const emptied = removeChatFromFolder(renamed, 'c-2')
-    expect(emptied.folders.find(f => f.id === second.id)?.chatIds).toEqual([])
+    expect(emptied.folders.find(f => f.id === second.id)).toBeUndefined()
+    expect(emptied.folders.map(f => f.id)).toEqual([created.id])
+
+    // Moving the last chat out of a folder into another folder also deletes the emptied source folder,
+    // while an explicitly created empty folder that wasn't touched remains.
+    const extra = createFolder(emptied, 'Staging', [])
+    const solo = createFolder(extra.order, 'Solo', ['c-9'])
+    const transferred = addChatToFolder(solo.order, created.id, 'c-9')
+    expect(transferred.folders.find(f => f.id === solo.id)).toBeUndefined()
+    expect(transferred.folders.find(f => f.id === extra.id)?.chatIds).toEqual([])
 
     const deleted = deleteFolder(emptied, created.id)
-    expect(deleted.folders.map(f => f.id)).toEqual([second.id])
+    expect(deleted.folders).toEqual([])
   })
 
   test('preserves local folders when an older plugin returns prefs without a folders field', async () => {

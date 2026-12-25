@@ -1147,8 +1147,14 @@ export function SessionList({ query = '' }: { query?: string }) {
   }
 
   const takeChatOutOfFolder = (chatId: string) => {
-    setOrder(o => removeChatFromFolder(o, chatId))
-    toast(t('drawer.removedFromFolder'))
+    let folderRemoved = false
+    setOrder(o => {
+      const prev = folderOfChat(o.folders, chatId)
+      const next = removeChatFromFolder(o, chatId)
+      folderRemoved = Boolean(prev && !next.folders.some(f => f.id === prev.id))
+      return next
+    })
+    toast(folderRemoved ? t('drawer.folderDeleted') : t('drawer.removedFromFolder'))
   }
 
   /** Where (0-based) a row dropped at height y would land among the rows of a list, ignoring the dragged one. */
