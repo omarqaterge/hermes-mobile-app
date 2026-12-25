@@ -30,6 +30,16 @@ function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= 2
 }
 
+function scrollsVertically(el: Element | null, root: HTMLElement): boolean {
+  for (let n = el; n && n !== root && n !== document.body; n = n.parentElement) {
+    if (n.scrollHeight > n.clientHeight + 2) {
+      const oy = getComputedStyle(n).overflowY
+      if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') return true
+    }
+  }
+  return false
+}
+
 /**
  * Adds the pull gesture to a chat scroller. The stretch is a CSS variable (`--pull`, px) on the scroller that
  * moves its children (scrollTop is never touched, so auto-scroll and the jump button are unaffected).
@@ -73,8 +83,9 @@ export function installPullToBtw(el: HTMLElement): () => void {
     const s = getState()
     if (s.drawer || s.screen || s.sheet || btwOpen() || !s.active?.runtimeId || lockView()) return
     if (!atBottom(el)) return
-    const t = e.target as Element | null
-    if (!t || t.closest(SKIP)) return
+    const raw = e.target as Node | null
+    const t = raw && raw.nodeType === 1 ? (raw as Element) : raw?.parentElement ?? null
+    if (!t || t.closest(SKIP) || scrollsVertically(t, el)) return
     clearTimeout(release)
     el.classList.remove('pull-release')
     const touch = e.touches[0]

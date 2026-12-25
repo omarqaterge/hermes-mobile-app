@@ -70,3 +70,51 @@ test('the pull does nothing over the lock screen, and opens the side chat otherw
   expect(h.opened).toBe(1)
   off()
 })
+
+test('pull yields to a vertically scrollable descendant (such as an expanded chain of thought)', () => {
+  h.locked = false
+  h.opened = 0
+  setState({ active: { runtimeId: 'rt-pull' } as ActiveSession, drawer: false, screen: null, sheet: null } as never)
+  const el = document.createElement('div')
+  const body = document.createElement('div')
+  body.className = 'reasoning-body'
+  body.style.overflowY = 'auto'
+  const inner = document.createElement('span')
+  inner.textContent = 'thought text'
+  body.append(inner)
+  el.append(body)
+  document.body.append(el)
+
+  let scrollH = 600
+  Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 200 })
+  Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => scrollH })
+
+  const off = installPullToBtw(el)
+  const swipeUp = (target: Node) => {
+    let prevented = false
+    const dispatch = (type: string, y: number) => {
+      const e = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(e, 'touches', { value: type === 'touchend' ? [] : [{ identifier: 1, clientX: 100, clientY: y }] })
+      target.dispatchEvent(e)
+      if (type === 'touchmove' && e.defaultPrevented) prevented = true
+    }
+    dispatch('touchstart', 600)
+    for (let y = 590; y >= 600 - PULL_TRIGGER_PX - 20; y -= 10) dispatch('touchmove', y)
+    dispatch('touchend', 0)
+    return prevented
+  }
+
+  // Overflowing inner scroller (including touch on a child element or text node): pull does not intercept.
+  expect(swipeUp(inner)).toBe(false)
+  expect(swipeUp(inner.firstChild!)).toBe(false)
+  expect(el.classList.contains('pulling')).toBe(false)
+  expect(h.opened).toBe(0)
+
+  // Short non-overflowing thought: pull still opens the side chat as normal.
+  scrollH = 180
+  expect(swipeUp(inner)).toBe(true)
+  expect(h.opened).toBe(1)
+
+  off()
+  el.remove()
+})
