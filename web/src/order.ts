@@ -1,17 +1,51 @@
-// Pins + custom chat order, per profile: kept in localStorage, mirrored to the phone's Hermes
+// Pins, folders + custom chat order, per profile: kept in localStorage, mirrored to the phone's Hermes
 // (plugin /prefs, newest wins) and shared by everything that shows or changes them (drawer, chat menu).
 import { useEffect, useSyncExternalStore } from 'react'
 import { api } from './api'
 import { removeManualId, SECTION_ORDER_TAG } from './chatorder'
 
+export interface ChatFolder {
+  id: string
+  name: string
+  chatIds: string[]
+  collapsed?: boolean
+}
+
 export interface Order {
   pinned: string[]
   manual: string[] | null // null or ['#sections', ...ids] for within-section drag order; legacy flat arrays are dropped
+  folders: ChatFolder[] // persistent per-profile chat folders (shown after Pinned)
   at?: number // last change (ms); the newest copy wins when syncing with the phone's Hermes
 }
 
 const cleanManual = (m: unknown): string[] | null =>
   Array.isArray(m) && m[0] === SECTION_ORDER_TAG && m.length > 1 ? m : null
+
+const cleanFolders = (raw: unknown): ChatFolder[] => {
+  if (!Array.isArray(raw)) return []
+  const seenIds = new Set<string>()
+  const seenChats = new Set<string>()
+  const out: ChatFolder[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+    if (!id || seenIds.has(id)) continue
+    seenIds.add(id)
+    const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : 'Folder'
+    const chatIds: string[] = []
+    if (Array.isArray(rec.chatIds)) {
+      for (const cid of rec.chatIds) {
+        if (typeof cid === 'string' && cid && !seenChats.has(cid)) {
+          seenChats.add(cid)
+          chatIds.push(cid)
+        }
+      }
+    }
+    out.push({ id, name, chatIds, collapsed: Boolean(rec.collapsed) })
+  }
+  return out
+}
 
 const KEY = (p: string) => `hm.order.v1.${p}`
 const PREFS = '/api/plugins/hermes-mobile/prefs'
@@ -19,11 +53,12 @@ const PREFS = '/api/plugins/hermes-mobile/prefs'
 function load(profile: string): Order {
   try {
     const o = JSON.parse(localStorage.getItem(KEY(profile)) || 'null')
-    if (o && Array.isArray(o.pinned)) return { pinned: o.pinned, manual: cleanManual(o.manual), at: Number(o.at) || 0 }
+    if (o && Array.isArray(o.pinned))
+      return { pinned: o.pinned, manual: cleanManual(o.manual), folders: cleanFolders(o.folders), at: Number(o.at) || 0 }
   } catch {
     /* fresh */
   }
-  return { pinned: [], manual: null }
+  return { pinned: [], manual: null, folders: [] }
 }
 
 function saveLocal(profile: string, o: Order) {
@@ -47,20 +82,27 @@ export function getOrder(profile: string): Order {
   return o
 }
 
-let pushTimer: ReturnType<typeof setTimeout> | null = null
-function push(o: Order) {
-  if (pushTimer) clearTimeout(pushTimer)
-  pushTimer = setTimeout(() => {
-    api('PUT', PREFS, { pinned: o.pinned, manual: o.manual, at: o.at || 0 }).catch(() => {})
-  }, 1000)
+const pushTimers = new Map<string, ReturnType<typeof setTimeout>>()
+function push(profile: string, o: Order) {
+  const prev = pushTimers.get(profile)
+  if (prev) clearTimeout(prev)
+  pushTimers.set(
+    profile,
+    setTimeout(() => {
+      pushTimers.delete(profile)
+      api('PUT', `${PREFS}?profile=${encodeURIComponent(profile)}`, { pinned: o.pinned, manual: o.manual, folders: o.folders, at: o.at || 0 }, { profile: false }).catch(() => {})
+    }, 1000)
+  )
 }
 
 export function updateOrder(profile: string, fn: (o: Order) => Order): void {
-  const next = { ...fn(getOrder(profile)), at: Date.now() }
+  const cur = getOrder(profile)
+  const updated = fn(cur)
+  const next: Order = { ...updated, folders: cleanFolders(updated.folders), at: Date.now() }
   cache.set(profile, next)
   saveLocal(profile, next)
   emit()
-  push(next)
+  push(profile, next)
 }
 
 /** Drop a chat from any within-section custom order when new activity arrives, so it rises to the top of Today. */
@@ -70,6 +112,91 @@ export function unplaceChat(profile: string, id: string): void {
   updateOrder(profile, o => ({ ...o, manual: removeManualId(o.manual, id) }))
 }
 
+/** Remove a chat id from every folder (leaving folders persistent). */
+export function stripChatFromFolders(folders: ChatFolder[], chatId: string): ChatFolder[] {
+  return folders.map(f => (f.chatIds.includes(chatId) ? { ...f, chatIds: f.chatIds.filter(x => x !== chatId) } : f))
+}
+
+/** Pick a default folder name that doesn't collide with existing folders in this profile. */
+export function nextFolderName(folders: ChatFolder[], base = 'Folder'): string {
+  const taken = new Set(folders.map(f => f.name.toLowerCase()))
+  for (let i = 1; i < 1000; i++) {
+    const candidate = `${base} ${i}`
+    if (!taken.has(candidate.toLowerCase())) return candidate
+  }
+  return `${base} ${folders.length + 1}`
+}
+
+/** Find the folder containing a chat, if any. */
+export function folderOfChat(folders: ChatFolder[], chatId: string): ChatFolder | undefined {
+  return folders.find(f => f.chatIds.includes(chatId))
+}
+
+/** Create a new folder (expanded) containing `chatIds`, removing those chats from pins, other folders and section manual order. */
+export function createFolder(o: Order, name: string, chatIds: string[] = []): { order: Order; id: string } {
+  const id = `f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  const unique = [...new Set(chatIds.filter(Boolean))]
+  const moved = new Set(unique)
+  let manual = o.manual
+  for (const cid of unique) manual = removeManualId(manual, cid)
+  const folders = o.folders.map(f => (f.chatIds.some(x => moved.has(x)) ? { ...f, chatIds: f.chatIds.filter(x => !moved.has(x)) } : f))
+  folders.push({ id, name: name.trim() || nextFolderName(o.folders), chatIds: unique, collapsed: false })
+  return {
+    id,
+    order: { ...o, pinned: o.pinned.filter(x => !moved.has(x)), manual, folders }
+  }
+}
+
+/** Move a chat into an existing folder (removing it from pins, other folders and section manual order) and expand the folder. */
+export function addChatToFolder(o: Order, folderId: string, chatId: string, atIndex?: number): Order {
+  if (!o.folders.some(f => f.id === folderId)) return o
+  const folders = o.folders.map(f => {
+    const rest = f.chatIds.filter(x => x !== chatId)
+    if (f.id !== folderId) return rest.length === f.chatIds.length ? f : { ...f, chatIds: rest }
+    const pos = atIndex == null ? rest.length : Math.max(0, Math.min(atIndex, rest.length))
+    rest.splice(pos, 0, chatId)
+    return { ...f, chatIds: rest, collapsed: false }
+  })
+  return { ...o, pinned: o.pinned.filter(x => x !== chatId), manual: removeManualId(o.manual, chatId), folders }
+}
+
+/** Remove a chat from whichever folder contains it (the folder itself stays persistent). */
+export function removeChatFromFolder(o: Order, chatId: string): Order {
+  return { ...o, folders: stripChatFromFolders(o.folders, chatId) }
+}
+
+/** Rename an existing folder. */
+export function renameFolder(o: Order, folderId: string, name: string): Order {
+  const clean = name.trim()
+  if (!clean) return o
+  return { ...o, folders: o.folders.map(f => (f.id === folderId ? { ...f, name: clean } : f)) }
+}
+
+/** Delete a folder (ungrouping its chats back to their date sections without deleting the chats). */
+export function deleteFolder(o: Order, folderId: string): Order {
+  return { ...o, folders: o.folders.filter(f => f.id !== folderId) }
+}
+
+/** Expand or collapse a folder (persisted). */
+export function toggleFolderCollapsed(o: Order, folderId: string, collapsed?: boolean): Order {
+  return {
+    ...o,
+    folders: o.folders.map(f => (f.id === folderId ? { ...f, collapsed: collapsed ?? !f.collapsed } : f))
+  }
+}
+
+/** Reorder chats inside a folder while keeping any hidden/unlisted ids in order. */
+export function reorderFolderChats(o: Order, folderId: string, nextIds: string[]): Order {
+  return {
+    ...o,
+    folders: o.folders.map(f => {
+      if (f.id !== folderId) return f
+      const seen = new Set(nextIds)
+      return { ...f, chatIds: [...nextIds, ...f.chatIds.filter(x => !seen.has(x))] }
+    })
+  }
+}
+
 const synced = new Set<string>()
 /** Pull the phone's copy once per profile per run; adopt it if newer, else upload ours (debounced like any change). The
  *  local copy is compared as it is when the answer arrives, not when it was asked for: a pin or a reorder made while the
@@ -77,20 +204,25 @@ const synced = new Set<string>()
 export function syncOrder(profile: string): void {
   if (synced.has(profile)) return
   synced.add(profile)
-  api<{ order: Order | null }>('GET', PREFS)
+  api<{ order: Order | null }>('GET', `${PREFS}?profile=${encodeURIComponent(profile)}`, undefined, { profile: false })
     .then(r => {
       const local = getOrder(profile)
       const remote = r.order
       if (remote && Array.isArray(remote.pinned) && (remote.at || 0) > (local.at || 0)) {
-        const next: Order = { pinned: remote.pinned, manual: cleanManual(remote.manual), at: remote.at }
+        const next: Order = {
+          pinned: remote.pinned,
+          manual: cleanManual(remote.manual),
+          folders: Array.isArray(remote.folders) ? cleanFolders(remote.folders) : local.folders,
+          at: remote.at
+        }
         cache.set(profile, next)
         saveLocal(profile, next)
         emit()
-      } else if ((local.at || 0) > (remote?.at || 0) || (!remote && (local.pinned.length || local.manual))) {
+      } else if ((local.at || 0) > (remote?.at || 0) || (!remote && (local.pinned.length || local.manual || local.folders.length))) {
         const o = { ...local, at: local.at || Date.now() }
         cache.set(profile, o)
         saveLocal(profile, o)
-        push(o) // the same debounced upload as a change: one PUT, the newest copy, when a change is already on its way
+        push(profile, o) // the same debounced upload as a change: one PUT, the newest copy, when a change is already on its way
       }
     })
     .catch(() => synced.delete(profile)) // retry on the next mount

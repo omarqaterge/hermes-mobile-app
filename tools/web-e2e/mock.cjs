@@ -145,7 +145,8 @@ let modelsMock = { fail: false, mark: false, delay: 0, extraCount: 0, providers:
 const memory = { memory: { target: 'memory', entries: ['x', 'y'], used: 1100, limit: 2200 }, user: { target: 'user', entries: ['z'], used: 10, limit: 1375 } }
 let botKeep = []
 let diagOn = true // the diagnostic log's switch on Hermes's side (plugin PUT /diag)
-let prefsOrder = null // PUT /prefs (the chat list's pinned / manual order)
+let prefsByProfile = {} // per-profile PUT /prefs (pins, folders, manual order)
+let archivedIds = null // Set<string> when trackArchived mock mode is enabled
 const APP_SETTINGS_ALLOWED = new Set([
   'hm.theme', 'hm.oled', 'hm.textScale', 'hm.tts', 'hm.autoread', 'hm.autoread.chats',
   'hm.favModels.v1', 'hm.customModels.v1', 'hm.live.pause', 'hm.live.bargein', 'hm.profile',
@@ -517,7 +518,13 @@ const server = http.createServer((req, res) => {
         const i = allSessions.findIndex(x => x.id === id)
         if (i >= 0) allSessions.splice(i, 1)
       }
-      if (b.prefsOrder !== undefined) prefsOrder = b.prefsOrder
+      if (b.prefsOrder !== undefined) {
+        if (b.prefsOrder === null) prefsByProfile = {}
+        else prefsByProfile[b.prefsProfile || 'default'] = b.prefsOrder
+      }
+      if (b.trackArchived !== undefined) {
+        archivedIds = b.trackArchived ? new Set() : null
+      }
       // A brand-new chat made elsewhere (started now; session.list only has started_at, no separate last-active field).
       if (b.newChat) allSessions.unshift({ id: b.newChat, title: 'Brand new chat', preview: 'x', message_count: 0, started_at: Math.floor(Date.now() / 1000) + 5, source: 'mobile' })
       // Two scheduled runs, as Hermes lists them (source "cron"): the pinned build's id names the job (j1 is "Morning
@@ -697,12 +704,13 @@ const server = http.createServer((req, res) => {
       })
     }
     if (p === '/api/plugins/hermes-mobile/prefs') {
-      // The chat list's order (plugin /prefs): PUT keeps what the app sent, the next GET returns it.
+      // The chat list's order (plugin /prefs): per-profile PUT keeps what the app sent, the next GET returns it.
+      const prof = url.searchParams.get('profile') || 'default'
       if (req.method === 'PUT') {
         const b = JSON.parse(body || '{}')
-        prefsOrder = { pinned: b.pinned || [], manual: b.manual ?? null, at: b.at ?? Date.now() }
+        prefsByProfile[prof] = { pinned: b.pinned || [], manual: b.manual ?? null, folders: Array.isArray(b.folders) ? b.folders : [], at: b.at ?? Date.now() }
       }
-      return send({ order: prefsOrder })
+      return send({ order: prefsByProfile[prof] ?? null })
     }
     if (p === '/api/plugins/hermes-mobile/app-settings') {
       if (req.method === 'PUT') {
@@ -1360,7 +1368,8 @@ wss.on('connection', ws => {
     const errReply = (code, message) => ws.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }))
     switch (method) {
       case 'session.list': {
-        const list = deleteMode?.hidden?.length ? allSessions.filter(s => !deleteMode.hidden.includes(s.id)) : allSessions
+        let list = deleteMode?.hidden?.length ? allSessions.filter(s => !deleteMode.hidden.includes(s.id)) : allSessions
+        if (archivedIds && !params.include_hidden) list = list.filter(s => !archivedIds.has(s.id))
         return reply({ sessions: list.slice(0, params.limit || 50) })
       }
       case 'profiles.list':
@@ -1969,6 +1978,10 @@ wss.on('connection', ws => {
       case 'session.title':
         return reply({ pending: false, title: params.title })
       case 'session.set_hidden':
+        if (archivedIds && params.session_id) {
+          if (params.hidden) archivedIds.add(params.session_id)
+          else archivedIds.delete(params.session_id)
+        }
         return reply({ hidden: !!params.hidden, session_key: params.session_id })
       case 'commands.catalog':
         return reply({ categories: quickCommands.length ? [{ name: 'User commands', pairs: quickCommands.map(n => [`/${n}`, 'exec: true']) }] : [], skills: {}, pairs: [], warning: catalogWarning })

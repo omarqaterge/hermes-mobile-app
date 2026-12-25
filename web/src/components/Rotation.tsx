@@ -278,7 +278,7 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
             </div>
           ))}
           {!chain.length && <div className="dim pad">{t('settings.fallback.empty')}</div>}
-          <Row icon="plus" tone="gold" title={t('settings.fallback.add')} sub={chain.length ? t('settings.fallback.addSubAfter') : t('settings.fallback.addSubAny')} chevron disabled={busy} onClick={() => setPicking('add')} />
+          <Row icon="plus" tone="gold" title={t('settings.fallback.add')} chevron disabled={busy} onClick={() => setPicking('add')} />
         </>
       )}
       </div>

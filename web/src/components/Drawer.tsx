@@ -40,6 +40,19 @@ export function Drawer() {
   // most once a minute: no timer. On a phone they are read once the sheet is in place, so the answer lands after the
   // slide and not in the middle of it (the transition's end; one short safety wait if no end comes).
   const aside = useRef<HTMLElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const scrollTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(scrollTimer.current), [])
+  const onListScroll = () => {
+    const el = listRef.current
+    if (!el) return
+    if (!el.classList.contains('scrolling')) el.classList.add('scrolling')
+    window.clearTimeout(scrollTimer.current)
+    scrollTimer.current = window.setTimeout(() => {
+      listRef.current?.classList.remove('scrolling')
+      scrollTimer.current = 0
+    }, 700)
+  }
   useEffect(() => {
     if (docked) return refreshPanelValues()
     const el = aside.current
@@ -98,7 +111,7 @@ export function Drawer() {
             </button>
           </div>
         </div>
-        <div className="drawer-list">
+        <div ref={listRef} className="drawer-list" onScroll={onListScroll}>
           <PanelRows go={go} />
           <SessionList />
         </div>

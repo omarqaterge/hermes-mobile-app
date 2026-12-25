@@ -72,7 +72,7 @@ export function NotificationsPage() {
         <ToggleRow icon="hand" tone="purple" title="When Hermux needs me" sub="An approval or a question is waiting." on={s.needsMe} onChange={on => void needsMe(on)} />
       </Section>
       <Section>
-        <Row icon="phone" tone="gray" title="Sound, vibration and the lock screen" sub="Android’s settings for Hermux’s notifications" chevron onClick={() => openNotificationSettings()} />
+        <Row icon="phone" tone="gray" title="Sound, vibration and the lock screen" chevron onClick={() => openNotificationSettings()} />
       </Section>
     </>
   )
