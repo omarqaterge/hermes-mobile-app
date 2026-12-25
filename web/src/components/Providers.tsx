@@ -137,7 +137,7 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
     needed.current = Boolean(needsModel?.())
     setCustom(OWN)
   }
-  const row = (e: ProviderEntry, sub?: string) => {
+  const row = (e: ProviderEntry, hideMethods?: boolean) => {
     const pUsage = e.connected ? findProviderUsage(usage.data?.providers, e.slugs) : null
     return (
       <Row
@@ -148,18 +148,8 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
             <span>{e.name}</span>
           </span>
         }
-        sub={
-          sub ??
-          (e.connected ? (
-            <>
-              <span>{connectedText(e)}</span>
-              {pUsage && <InlineProviderUsage entry={pUsage} />}
-            </>
-          ) : (
-            e.blurb
-          ))
-        }
-        value={e.connected || sub ? undefined : methods(e)}
+        sub={e.connected && pUsage ? <InlineProviderUsage entry={pUsage} /> : undefined}
+        value={e.connected || hideMethods ? undefined : methods(e)}
         chevron
         onClick={() => tap(e)}
       />
@@ -173,14 +163,13 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
   )
   const own = data && (
     <Section title={t('providers.ownServer')} footer={t('providers.ownServerFooter')}>
-      <Row icon="plus" tone="gold" title={t('providers.addEndpoint')} sub={t('providers.addEndpointSub')} chevron onClick={ownServer} />
+      <Row icon="plus" tone="gold" title={t('providers.addEndpoint')} chevron onClick={ownServer} />
     </Section>
   )
 
   // Add a provider: the providers that offer a sign-in in the app first, then those with a key (popular, then the rest).
   const signInable = (e: ProviderEntry) => e.signIns.some(s => s.kind !== 'command')
   const keyed = (e: ProviderEntry) => Boolean(e.key || e.preset || e.fields.length) || !signInable(e)
-  const signInSub = (e: ProviderEntry) => e.signIns.filter(s => s.kind !== 'command').map(s => s.label).join(' · ')
   const addSignIn = [...popular, ...rest].filter(signInable)
   const addPopular = popular.filter(keyed)
   const addRest = rest.filter(keyed)
@@ -207,7 +196,7 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
         <>
           {search}
           <Status loading={loading} error={error} empty={!loading && !error && !popular.length && !rest.length} emptyText={t('providers.empty')} onRetry={reload} />
-          {addSignIn.length > 0 && <Section title={t('providers.signInSection')} footer={t('providers.signInFooter')}>{addSignIn.map(e => row(e, signInSub(e)))}</Section>}
+          {addSignIn.length > 0 && <Section title={t('providers.signInSection')} footer={t('providers.signInFooter')}>{addSignIn.map(e => row(e, true))}</Section>}
           {addPopular.length > 0 && <Section title={t('providers.useApiKey')}>{addPopular.map(e => row(e))}</Section>}
           {addRest.length > 0 && <Section title={q.trim() ? t('providers.more') : t('providers.allCount', { count: addRest.length })}>{addRest.map(e => row(e))}</Section>}
           {own}
@@ -402,7 +391,7 @@ function ProviderSheet({
     <>
     <Sheet title={e.name} onClose={onClose}>
       <div className="sheet-scroll">
-        <div className="dim small pad">{e.connected ? connectedText(e) : e.blurb}</div>
+        <div className="dim small pad">{e.connected ? (e.blurb ? `${e.blurb} · ${connectedText(e)}` : connectedText(e)) : e.blurb}</div>
         {e.connected && (usage || (usageLoading && e.slugs.some(s => ['openai-codex', 'anthropic', 'openrouter', 'nous'].includes(s)))) && (
           <section className="set-section" role="group" aria-labelledby={quotaHeadingId}>
             <h3 className="set-heading" id={quotaHeadingId}>Account quota</h3>

@@ -1865,9 +1865,17 @@ def _read_prefs() -> dict:
         return {}
 
 
+class ChatFolderPrefs(BaseModel):
+    id: str
+    name: str
+    chatIds: list[str] = []
+    collapsed: bool = False
+
+
 class OrderPrefs(BaseModel):
     pinned: list[str] = []
     manual: Optional[list[str]] = None
+    folders: list[ChatFolderPrefs] = []
     at: int = 0  # client clock, ms: newest wins
 
 

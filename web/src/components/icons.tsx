@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
 import {
   Archive, ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Ban, Bell, Bird, Bot, Braces, Brain, Brush, Bug, Calendar, ChartColumn,
   Check, ChevronLeft, ChevronDown, ChevronRight, ChevronUp, CircleCheck, Circle, CircleDot, CircleHelp, CircleX, Clock, Quote, CloudDownload,
-  Code, Compass, CornerLeftUp, Download, Eye, FastForward, FileText, Film, Folder, FolderOpen, GitBranch, Layers, Gauge,
+  Code, Compass, CornerLeftUp, Download, Eye, FastForward, FileText, Film, Folder, FolderMinus, FolderOpen, FolderPlus, GitBranch, Layers, Gauge,
   Globe, Hand, Hash, House, Image, Info, KeyRound, Link, ListChecks, Lock, LogOut, Mail, MapPin, Maximize2, Minimize2, Menu, MessageSquare,
   Mic, Music, Network, Package, Palette, Paperclip, Pencil, Phone, Pin, Play, Plug, Puzzle, Redo2, RotateCcw, RefreshCw, Rewind,
   Save, Search, SendHorizontal, Settings, Share2, ShieldCheck, SlidersHorizontal, Signal, Smartphone, Sparkles, Square,
@@ -20,7 +20,7 @@ const ICONS = {
   bot: Bot, json: Braces, brain: Brain, broom: Brush, bug: Bug, calendar: Calendar, chart: ChartColumn, check: Check,
   down: ChevronDown, right: ChevronRight, left: ChevronLeft, up: ChevronUp, done: CircleCheck, circle: Circle, active: CircleDot, help: CircleHelp,
   failed: CircleX, clock: Clock, quote: Quote, getModel: CloudDownload, code: Code, compass: Compass, back: CornerLeftUp,
-  download: Download, eye: Eye, fast: FastForward, file: FileText, film: Film, folder: Folder, folderOpen: FolderOpen,
+  download: Download, eye: Eye, fast: FastForward, file: FileText, film: Film, folder: Folder, folderMinus: FolderMinus, folderOpen: FolderOpen, folderPlus: FolderPlus,
   branch: GitBranch, layers: Layers, gauge: Gauge, globe: Globe, hand: Hand, hash: Hash, home: House, image: Image, info: Info,
   key: KeyRound, link: Link, checklist: ListChecks, lock: Lock, signOut: LogOut, mail: Mail, mapPin: MapPin, expand: Maximize2, shrink: Minimize2,
   menu: Menu, chat: MessageSquare, mic: Mic, music: Music, subagent: Network, package: Package, palette: Palette,

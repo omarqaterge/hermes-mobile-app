@@ -1,5 +1,5 @@
-// The side panel (spec 3.13): a glass sheet that lies over the chat, 8 px in from the left, top and bottom edges and
-// min(80vw, 330px) wide; on a wide screen the docked column (and, undocked, the same sheet). Its box on 320, 360 and
+// Side panel (3.13): the floating glass sheet that lies over the chat, 8 px in from the left, top and bottom edges and
+// min(80vw, 360px) wide; on a wide screen the docked column (and, undocked, the same sheet). Its box on 320, 360 and
 // 412 px windows, how it opens and closes, its three zones (pinned search, three rows that scroll with the list, pinned
 // bar), the bot sheet, the Library page and its remembered part, glass off, the chat behind it, the chat-row gestures
 // inside it, and the idle rule with the panel open and closed. Every page here sets Glass effects and Animations itself
@@ -74,7 +74,7 @@ module.exports = async t => {
       const headerBefore = await p.locator('header.topbar').boundingBox()
       await openPanel(p)
       const b = await panel(p).boundingBox()
-      const want = Math.min(0.8 * w, 330)
+      const want = Math.min(0.8 * w, 360)
       boxes[`${glass === '1' ? 'glass' : 'solid'} ${w}`] = { x: round(b.x), y: round(b.y), w: round(b.width), bottom: round(h - b.y - b.height) }
       check(Math.abs(b.x - 8) <= 1 && Math.abs(b.y - 8) <= 1 && Math.abs(h - (b.y + b.height) - 8) <= 1, `side panel, ${w} px wide, glass ${glass === '1' ? 'on' : 'off'}: 8 px from the left, top and bottom (x ${round(b.x)}, y ${round(b.y)}, bottom gap ${round(h - b.y - b.height)})`)
       check(Math.abs(b.width - want) <= 1 && b.width <= 0.8 * w + 1, `side panel, ${w} px wide, glass ${glass === '1' ? 'on' : 'off'}: ${want} px wide, never over 80% of the window (${round(b.width)})`)
@@ -445,7 +445,7 @@ module.exports = async t => {
     const p = await open({ width: 840, height: 800 })
     const b = await panel(p).boundingBox()
     const docked = await p.evaluate(() => ({ backdrop: getComputedStyle(document.querySelector('.drawer-backdrop')).display, radius: getComputedStyle(document.querySelector('.drawer')).borderTopLeftRadius, blur: getComputedStyle(document.querySelector('.drawer'), '::before').backdropFilter, hide: !!document.querySelector('.side-hide') && getComputedStyle(document.querySelector('.side-hide')).display !== 'none' }))
-    check(b && b.x === 0 && b.y === 0 && b.width === 320 && b.height === 800 && docked.backdrop === 'none' && docked.radius === '0px' && docked.blur === 'none', `wide screen: the docked column is as before, 320 px from the corner, no backdrop, not a sheet (${JSON.stringify(b)}, ${JSON.stringify(docked)})`)
+    check(b && b.x === 0 && b.y === 0 && b.width === 360 && b.height === 800 && docked.backdrop === 'none' && docked.radius === '0px' && docked.blur === 'none', `wide screen: the docked column is 360 px from the corner, no backdrop, not a sheet (${JSON.stringify(b)}, ${JSON.stringify(docked)})`)
     check(docked.hide && (await p.getByRole('button', { name: 'Hide the chat list' }).boundingBox()).y < 80, 'wide screen: the hide button sits beside the search field at the top')
     await p.getByRole('button', { name: 'Hide the chat list' }).click()
     await p.waitForFunction(() => document.documentElement.dataset.side === 'hidden', null, { timeout: 3000 })
@@ -455,7 +455,7 @@ module.exports = async t => {
     await p.waitForFunction(() => document.querySelector('.drawer.open'), null, { timeout: 3000 })
     await sleep(350)
     const f = await panel(p).boundingBox()
-    check(Math.abs(f.x - 8) <= 1 && Math.abs(f.y - 8) <= 1 && Math.abs(800 - f.y - f.height - 8) <= 1 && Math.abs(f.width - 330) <= 1, `wide screen: used undocked it is the same floating sheet (${JSON.stringify({ x: f.x, y: f.y, w: f.width, h: f.height })})`)
+    check(Math.abs(f.x - 8) <= 1 && Math.abs(f.y - 8) <= 1 && Math.abs(800 - f.y - f.height - 8) <= 1 && Math.abs(f.width - 360) <= 1, `wide screen: used undocked it is the same floating sheet (${JSON.stringify({ x: f.x, y: f.y, w: f.width, h: f.height })})`)
     check((await p.evaluate(() => getComputedStyle(document.querySelector('.drawer'), '::before').backdropFilter)).includes('blur'), 'wide screen: the undocked sheet is glass')
     await p.close()
   }

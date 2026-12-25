@@ -84,7 +84,7 @@ export function HermesSettingsPage({ scope, setScope, openMemory, openAdvanced }
 
   // Replies comes first, with the Dynamic UI switch at its top (it shows even before the bot's options have loaded).
   const replies = groups.find(g => g.title === 'Replies')
-  const memoryRow = <Row icon="brain" tone="purple" title="See what Hermux remembers" sub="The notes it keeps across chats" chevron onClick={openMemory} />
+  const memoryRow = <Row icon="brain" tone="purple" title="See what Hermux remembers" chevron onClick={openMemory} />
 
   return (
     <>
@@ -99,7 +99,7 @@ export function HermesSettingsPage({ scope, setScope, openMemory, openAdvanced }
       ))}
       {data && !groups.some(g => g.title === 'Memory') && <Section title="Memory">{memoryRow}</Section>}
       <Section>
-        <Row icon="settings" tone="gray" title="Advanced settings" sub="Every option, by its config name" chevron onClick={openAdvanced} />
+        <Row icon="settings" tone="gray" title="Advanced settings" chevron onClick={openAdvanced} />
       </Section>
       {edit && data && <SettingSheet s={edit} value={value(edit)} def={def(edit)} zones={data.zones} scope={scope} onClose={() => setEdit(null)} onSave={(v, all) => save(edit, v, all)} />}
     </>

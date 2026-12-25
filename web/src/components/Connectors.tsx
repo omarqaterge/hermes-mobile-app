@@ -107,8 +107,8 @@ export function ConnectorsPage({ scope, setScope }: { scope: string; setScope: (
           }
           onRetry={servers.reload}
         />
-        {!!servers.data?.length && <Row icon="plus" tone="gold" title="Add from the catalog" sub="Services Hermux knows how to connect" chevron onClick={() => setCatalog(true)} />}
-        <Row icon="plus" tone="blue" title="Add a server" sub="By its address, or a command that starts it" chevron onClick={() => setAdding(true)} />
+        {!!servers.data?.length && <Row icon="plus" tone="gold" title="Add from the catalog" chevron onClick={() => setCatalog(true)} />}
+        <Row icon="plus" tone="blue" title="Add a server" chevron onClick={() => setAdding(true)} />
       </Section>
       <Section title="Tools with a key or an account" footer="Tap one to turn it on, pick the service it uses and paste its key.">
         {(tools.data || []).map(t => {
@@ -281,7 +281,7 @@ function ServerSheet({ server: s, profile, onClose, onChanged }: { server: McpSe
           </Section>
         )}
         <Section>
-          <Row icon="zap" tone="blue" title="Test" sub="Connect and list its tools" onClick={busy ? undefined : runTest} />
+          <Row icon="zap" tone="blue" title="Test" onClick={busy ? undefined : runTest} />
           {test && !test.ok && <div className="notice notice-error">{test.error || 'It didn’t answer'}</div>}
           {test?.ok && <div className="notice">{`Works: ${test.tools.length} tool${test.tools.length === 1 ? '' : 's'}`}</div>}
           {test?.ok && test.tools.slice(0, 40).map(t => <Row key={t.name} title={<span className="mono small">{t.name}</span>} sub={t.description} />)}

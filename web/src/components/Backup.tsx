@@ -26,7 +26,6 @@ export function BackupSection() {
           icon="save"
           tone="blue"
           title={t('backup.title')}
-          sub={t('backup.rowSub')}
           chevron
           onClick={() => setOpen(true)}
         />

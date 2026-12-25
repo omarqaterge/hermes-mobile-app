@@ -22,7 +22,7 @@ export function UninstallSection() {
   return (
     <>
       <Section title={t('settings.section.dangerZone')} footer={t('settings.danger.uninstallFooter')}>
-        <Row icon="trash" danger title={t('settings.danger.uninstall')} sub={t('settings.danger.uninstallSub')} chevron onClick={() => setOpen(true)} />
+        <Row icon="trash" danger title={t('settings.danger.uninstall')} chevron onClick={() => setOpen(true)} />
       </Section>
       {open && <UninstallSheet onClose={() => setOpen(false)} />}
     </>

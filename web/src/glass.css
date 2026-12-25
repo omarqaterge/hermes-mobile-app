@@ -423,6 +423,12 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+.sheet.dialog.dialog-warn {
+  border-color: var(--warn-border);
+}
+.sheet.dialog.dialog-warn .dialog-msg {
+  color: var(--text);
+}
 /* Groups inside a glass surface: a faint solid tint, never a second blur. */
 :is(.sheet, .slash-menu) .set-card,
 :is(.sheet, .slash-menu) .mi-icon,

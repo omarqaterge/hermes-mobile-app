@@ -1,5 +1,5 @@
 /* The side panel (components/Drawer.tsx): a glass sheet that lies over the chat, 8 px in from the left, top and bottom
-   edges and min(80vw, 330px) wide, so a strip of the chat shows on the right on every phone and the chat shows round
+   edges and min(80vw, 360px) wide, so a strip of the chat shows on the right on every phone and the chat shows round
    the other edges too. It is the one glass surface while it is open: the search field and the bottom bar inside it are
    faint solid tints with a hairline (never a second blur), and the rows are plain. It is laid out once and moves by
    transform; its blur never changes size. The chat behind stays full size and dims (the scrim). Without glass
@@ -33,7 +33,7 @@
   left: 8px;
   top: calc(8px + env(safe-area-inset-top));
   bottom: calc(8px + env(safe-area-inset-bottom));
-  width: min(80vw, 330px);
+  width: min(80vw, 360px);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -150,9 +150,32 @@ html[data-glass='off'] .drawer::before {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   touch-action: pan-y;
   padding: 0 8px 12px;
+}
+.drawer-list::-webkit-scrollbar {
+  width: 3px;
+}
+.drawer-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.drawer-list::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+.drawer-list.scrolling::-webkit-scrollbar-thumb {
+  background: var(--rail);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .drawer-list {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .drawer-list.scrolling {
+    scrollbar-color: var(--rail) transparent;
+  }
 }
 .drawer .dim,
 .drawer .group-title:not(.needs-title) {
@@ -162,6 +185,7 @@ html[data-glass='off'] .drawer::before {
 /* The three rows at the top of the scrolling area. */
 .panel-rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   padding-bottom: 6px;
   margin-bottom: 6px;
   border-bottom: 1px solid var(--p-edge);
@@ -198,6 +222,365 @@ html[data-glass='off'] .drawer::before {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Chat view filter dropdown + new-folder button at the top of the chats section. */
+.drawer-view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 2px;
+}
+.drawer-filter-wrap {
+  position: relative;
+  min-width: 0;
+  max-width: calc(100% - 40px);
+}
+.drawer-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0 9px 0 10px;
+  border-radius: 999px;
+  background: var(--p-group);
+  border: 1px solid var(--p-edge);
+  color: var(--text);
+  font-size: 0.79rem;
+  font-weight: 600;
+  text-align: left;
+  transition: background var(--motion-quick) var(--ease-fade), border-color var(--motion-quick) var(--ease-fade);
+}
+.drawer-filter-btn:hover,
+.drawer-filter-btn:active {
+  background: var(--p-field);
+}
+.drawer-filter-btn.filtered {
+  background: color-mix(in srgb, var(--accent) 13%, var(--p-group));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--p-edge));
+}
+.drawer-filter-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--p-dim);
+}
+.drawer-filter-btn.filtered .drawer-filter-icon {
+  color: var(--accent);
+}
+.drawer-filter-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drawer-filter-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.drawer-filter-chev {
+  flex: none;
+  display: inline-flex;
+  color: var(--p-dim);
+  transition: transform var(--motion-quick) var(--ease-fade);
+}
+.drawer-filter-btn[aria-expanded='true'] .drawer-filter-chev {
+  transform: rotate(180deg);
+}
+/* Solid popover over the glass panel (glass never lies on glass). */
+.drawer-filter-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  inset-inline-start: 0;
+  z-index: 30;
+  min-width: 214px;
+  max-width: min(260px, calc(100vw - 40px));
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: filter-pop var(--motion-quick) var(--ease-fade);
+}
+@keyframes filter-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.drawer-filter-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: left;
+}
+.drawer-filter-opt:hover,
+.drawer-filter-opt:active {
+  background: var(--surface-2);
+}
+.drawer-filter-opt.on {
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface-2));
+  font-weight: 600;
+}
+.drawer-filter-opt-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--dim);
+}
+.drawer-filter-opt.on .drawer-filter-opt-icon {
+  color: var(--accent);
+}
+.drawer-filter-opt-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drawer-filter-opt-count {
+  flex: none;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+.drawer-filter-opt-check {
+  flex: none;
+  width: 15px;
+  display: inline-flex;
+  justify-content: center;
+  color: var(--accent);
+}
+.drawer-new-folder-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--p-dim);
+}
+.drawer-new-folder-btn:hover,
+.drawer-new-folder-btn:active {
+  background: var(--p-group);
+  color: var(--text);
+}
+
+/* Persistent per-profile chat folders (after Pinned, before date sections). */
+.folders-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.folder-block {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  transition: background var(--motion-quick) var(--ease-fade), border-color var(--motion-quick) var(--ease-fade), transform var(--motion-quick) var(--spring-gentle);
+}
+.folder-block.just-created {
+  animation: folder-pop var(--motion-base) var(--spring-gentle);
+}
+.folder-block.folder-drop-hot {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.folder-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 12px;
+}
+.folder-row .row-menu-btn {
+  margin: 0;
+  flex: none;
+  min-height: 40px;
+}
+.folder-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 6px 0 10px;
+  border-radius: 12px;
+  text-align: left;
+  color: var(--text);
+}
+.folder-toggle:active {
+  background: var(--p-group);
+}
+.folder-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--p-dim);
+  transition: color var(--motion-quick) var(--ease-fade), transform var(--motion-quick) var(--spring-gentle);
+}
+.folder-block.open .folder-icon,
+.folder-block.folder-drop-hot .folder-icon {
+  color: var(--accent);
+}
+.folder-block.folder-drop-hot .folder-icon {
+  transform: scale(1.12);
+}
+.folder-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-count {
+  flex: none;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--p-dim);
+}
+.folder-drop-pill {
+  flex: none;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.folder-chats {
+  margin-inline-start: 12px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--p-edge);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 4px;
+  min-width: 0;
+  max-width: calc(100% - 12px);
+  box-sizing: border-box;
+}
+.folder-chats > .drag-item,
+.drawer-list .drag-item,
+.drawer-list .swipe-row,
+.drawer-list .session-row {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.folder-empty {
+  padding: 8px 10px;
+  opacity: 0.8;
+}
+
+/* Hold-to-create-folder drag target animation on a chat row. */
+.drag-item {
+  position: relative;
+}
+.drag-item.dragging .session-row {
+  cursor: grabbing;
+}
+.drag-item.folder-merge-charging .session-row {
+  background: color-mix(in srgb, var(--accent) 8%, var(--p-group));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 50%, transparent);
+  transition: background var(--motion-quick) var(--ease-fade), box-shadow var(--motion-quick) var(--ease-fade), transform var(--motion-quick) var(--spring-gentle);
+}
+.drag-item.folder-merge-ready .session-row {
+  background: color-mix(in srgb, var(--accent) 16%, var(--p-group));
+  box-shadow: inset 0 0 0 2px var(--accent), 0 6px 18px color-mix(in srgb, var(--accent) 22%, transparent);
+  transform: scale(1.02);
+  transition: background var(--motion-quick) var(--ease-fade), box-shadow var(--motion-quick) var(--ease-fade), transform var(--motion-quick) var(--spring-gentle);
+}
+.drag-item.dragging.merge-armed .session-row {
+  transform: scale(0.96);
+  opacity: 0.92;
+}
+.folder-merge-pill {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+.folder-merge-pill.charging {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.folder-merge-pill.ready {
+  background: var(--accent);
+  color: var(--accent-ink);
+  animation: folder-pill-pop var(--motion-quick) var(--spring-gentle);
+}
+.folder-charge-ring {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--charge, 0%), color-mix(in srgb, var(--accent) 20%, transparent) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  animation: folder-charge 350ms linear forwards;
+}
+@property --charge {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+@keyframes folder-charge {
+  from { --charge: 0%; }
+  to { --charge: 100%; }
+}
+@keyframes folder-pop {
+  0% { transform: scale(0.97); opacity: 0.65; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes folder-pill-pop {
+  0% { transform: translateY(-50%) scale(0.88); }
+  100% { transform: translateY(-50%) scale(1); }
+}
+html[data-motion='reduced'] .folder-block.just-created,
+html[data-motion='off'] .folder-block.just-created,
+html[data-motion='reduced'] .folder-merge-pill.ready,
+html[data-motion='off'] .folder-merge-pill.ready,
+html[data-motion='off'] .folder-charge-ring {
+  animation: none;
 }
 
 /* Rows are plain on the glass; a row that moves under a swipe is solid so the strip behind it stays covered. */

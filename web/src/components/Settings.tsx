@@ -416,7 +416,7 @@ function KeysTab({ scope, setScope }: { scope: string; setScope: (s: string) => 
         <input placeholder="Search keys (e.g. openai, tavily)" value={q} onChange={e => setQ(e.target.value)} />
       </label>
       <Section>
-        <ToggleRow icon="active" tone="green" title="Only keys that are set" sub="Turn off to see every key Hermux supports" on={onlySet} onChange={setOnlySet} />
+        <ToggleRow icon="active" tone="green" title="Only keys that are set" on={onlySet} onChange={setOnlySet} />
         <Row icon="plus" tone="gold" title="Add a custom key" chevron onClick={() => setEdit({ key: '' })} />
       </Section>
       <Status loading={loading} error={error} empty={!groups.length} emptyText={onlySet ? 'No keys set. Turn off “Only keys that are set” to see every key Hermux supports.' : 'No matches'} onRetry={reload} />
@@ -867,7 +867,7 @@ function VoiceSettings({ openStt }: { openStt: () => void }) {
       )}
       <Section title="Live mode" footer="Pause before sending is how long you stay silent before Live mode sends what you said.">
         <SliderRow icon="clock" tone="purple" title="Pause before sending" value={livePause} min={0.5} max={6} step={0.5} format={v => `${v.toFixed(1)} s`} onChange={v => { setLivePauseState(v); setLivePause(v) }} />
-        <ToggleRow icon="hand" tone="blue" title="Interrupt by talking" sub="Talk over Hermux to cut it off" on={bargeIn} onChange={v => { setBargeInState(v); setLiveBargeIn(v) }} />
+        <ToggleRow icon="hand" tone="blue" title="Interrupt by talking" on={bargeIn} onChange={v => { setBargeInState(v); setLiveBargeIn(v) }} />
         <AboutThis title="Live mode">
           <p>Pause before sending is how long you stay silent before Live mode sends what you said.</p>
           <p>Interrupt by talking keeps the microphone on while Hermux speaks and stops it when you say something. Turn it off if your surroundings cut Hermux off by mistake.</p>
@@ -875,7 +875,7 @@ function VoiceSettings({ openStt }: { openStt: () => void }) {
       </Section>
       <AssistantSection />
       <Section>
-        <Row icon="play" tone="gold" title="Test voice" sub="Plays a sample sentence with these settings" onClick={() => testVoice()} />
+        <Row icon="play" tone="gold" title="Test voice" onClick={() => testVoice()} />
         <Row icon="reset" tone="gray" title="Reset voice settings" onClick={() => update({ engine: '', voice: '', rate: 1, pitch: 1 }, true)} />
       </Section>
     </>
@@ -1292,7 +1292,7 @@ function AppearancePage() {
         />
       </Section>
       <Section title={t('settings.section.effects')} footer={t('settings.appearance.effectsFooter')}>
-        <ToggleRow icon="sparkles" tone="purple" title={t('settings.appearance.glassEffects')} sub={t('settings.appearance.glassEffectsSub')} on={glass} onChange={setGlass} />
+        <ToggleRow icon="sparkles" tone="purple" title={t('settings.appearance.glassEffects')} on={glass} onChange={setGlass} />
         <div className="set-row static">
           <span className="set-text">
             <span className="set-title">{t('settings.appearance.animations')}</span>
@@ -1483,7 +1483,7 @@ function ModelsPage({ go, scope, setScope, rotation, bump }: { go: (p: Page) => 
       <FallbackSection key={scope} profile={scope} version={rotation} />
       <div className="models-keys">
         <Section>
-          <Row icon="key" tone="gray" title={t('settings.models.allKeys')} sub={t('settings.models.allKeysSub')} chevron onClick={() => go('keys')} />
+          <Row icon="key" tone="gray" title={t('settings.models.allKeys')} chevron onClick={() => go('keys')} />
         </Section>
       </div>
       {pick && (
@@ -1581,7 +1581,7 @@ function AboutPage() {
       </Section>
       <Section title={t('settings.section.help')}>
         <ReportRow />
-        <Row icon="check" tone="teal" title={t('settings.connection.setupCheck')} sub={t('settings.connection.setupCheckSub')} chevron onClick={() => setState({ screen: 'setup' })} />
+        <Row icon="check" tone="teal" title={t('settings.connection.setupCheck')} chevron onClick={() => setState({ screen: 'setup' })} />
         <Row icon="signal" tone="green" title={t('settings.connection.status')} value={connLabel} chevron onClick={() => setState({ sheet: 'status' })} />
         <Row icon="refresh" tone="blue" title={t('settings.connection.reconnect')} onClick={() => { reconnectNow(); toast(t('settings.connection.reconnecting')) }} />
       </Section>
@@ -1666,7 +1666,7 @@ function PhoneDataSection() {
       title={t('settings.section.phoneData')}
       footer="Results go to your chosen model provider. Hermux only reads: it can’t change or send anything. Each read asks you first, except in Full access, where reads happen without asking. Messages and events can contain text from strangers. Applies to new chats."
     >
-      <ToggleRow icon="lock" tone="purple" title={t('settings.phoneData.master')} sub={t('settings.phoneData.masterSub')} on={master} onChange={v => void set('master', v)} />
+      <ToggleRow icon="lock" tone="purple" title={t('settings.phoneData.master')} on={master} onChange={v => void set('master', v)} />
       <Collapse open={master}>
         {PHONE_KINDS.map(k => {
           const stored = st.switches[k.kind] === true
