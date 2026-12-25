@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Development server: serves dist/index.html on 127.0.0.1:5180 and injects the Hermes
+"""Development server: serves dist/index.html on 127.0.0.1:5180, injects the Hermes
 dashboard session token (read from http://127.0.0.1:9119, e.g. the phone via
-`adb forward tcp:9119 tcp:9119`) into sessionStorage — the same job the Android shell's
-bridge does. The token never appears in a URL. Loopback only."""
+`adb forward tcp:9119 tcp:9119`) into sessionStorage, and exposes a dev
+`window.HermesAndroid` bridge shim (default on; set `HM_DEV_SHELL=0` for plain-browser
+mode) so every Android-only UI control (mic dictation, Live mode, Voice/STT, Notifications,
+Phone data, etc.) renders identically in desktop browsers. The token never appears in a URL.
+Loopback only."""
 import http.server
 import json
 import os
-import re
 import signal
 import sys
 import urllib.error
@@ -17,6 +19,118 @@ DIST = Path(__file__).resolve().parent / "dist" / "index.html"
 # HM_HERMES_URL / HM_DEV_PORT: another mock or page port (tools/web-e2e/run.sh sets them when 9119/5180 are taken).
 HERMES = os.environ.get("HM_HERMES_URL", "http://127.0.0.1:9119")
 PORT = int(os.environ.get("HM_DEV_PORT", "5180"))
+# HM_DEV_SHELL: inject a dev Android shell bridge so every native-gated UI element renders in the browser.
+# Default on for manual development; tools/web-e2e/run.sh sets HM_DEV_SHELL=0 for automated tests.
+DEV_SHELL = os.environ.get("HM_DEV_SHELL", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _js(value) -> str:
+    return json.dumps(value).replace("</", r"<\/")
+
+
+def dev_inject_script(token: str, hermes: str, *, shell: bool = True) -> str:
+    parts = [
+        f"sessionStorage.setItem('hm.devToken',{_js(token)});sessionStorage.setItem('hm.devBase',{_js(hermes)});"
+    ]
+    if shell:
+        parts.append("""(function(){if(window.HermesAndroid)return;
+var tok=""" + _js(token) + """,base=""" + _js(hermes) + """,key='dev',taken=false;
+var notify={finishes:true,needsMe:true,allowed:true,canAsk:false};
+var lockOn=false,diagOn=false;
+var pd={ready:true,master:false,kinds:{},switches:{},removed:{},perms:{},secure:true};
+var stt={chosen:'',language:'en',models:[
+  {id:'moonshine-v2-tiny-en',name:'Moonshine v2 Tiny (English)',kind:'moonshine',size:26000000,live:false,punctuation:true,recommended:true,custom:false,state:'none'},
+  {id:'cohere-transcribe-2.0',name:'Cohere Transcribe 2.0 (14 languages)',kind:'cohere-transcribe',size:210000000,live:false,punctuation:true,custom:false,state:'none'}
+]};
+var voices={engines:[{name:'com.google.android.tts',label:'Speech Recognition & Synthesis from Google'}],engine:'com.google.android.tts',voices:[{name:'en-us-x-sfg-local',locale:'en-US',label:'English (United States)',quality:400,online:false}]};
+var noop=function(){};
+var emitVoice=function(kind,val){setTimeout(function(){window.__hmVoice&&window.__hmVoice(kind,val);},0);};
+window.HermesAndroid={
+  handshake:function(){if(taken)return '';taken=true;return key;},
+  getBaseUrl:function(){return base;},
+  getToken:function(){return tok;},
+  getTokenAsync:function(_k,id){
+    fetch('/__token',{cache:'no-store'}).then(function(r){return r.ok?r.json():{token:tok};}).then(function(j){window.__hmToken&&window.__hmToken(id,(j&&j.token)||tok);},function(){window.__hmToken&&window.__hmToken(id,tok);});
+  },
+  httpAsync:function(_k,id,m,p,b){
+    fetch('/__api'+p,{method:m,headers:b!=null?{'Content-Type':'application/json'}:undefined,body:b!=null?b:undefined}).then(function(r){return r.text().then(function(t){window.__hmHttp&&window.__hmHttp(id,r.status,t);});},function(e){window.__hmHttp&&window.__hmHttp(id,0,String(e));});
+  },
+  mediaBase:function(){return '';},
+  startHermes:noop,
+  watchHermes:function(){setTimeout(function(){window.__hmHermesReady&&window.__hmHermesReady();},0);},
+  isInForeground:function(){return !document.hidden;},
+  appVersion:function(){return 'web-dev';},
+  isSystemDark:function(){return !!(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);},
+  setBackground:noop,haptic:noop,setEdgeGrab:noop,notify:noop,cancelNotification:noop,setLastChat:noop,chatSeen:noop,setUnseen:noop,
+  openExternal:function(_k,u){window.open(u,'_blank','noopener');},
+  copyText:function(_k,t){navigator.clipboard&&navigator.clipboard.writeText&&navigator.clipboard.writeText(t).catch(noop);},
+  copyRich:function(_k,t,h){
+    if(navigator.clipboard&&navigator.clipboard.write&&typeof ClipboardItem!=='undefined'){
+      navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([h],{type:'text/html'}),'text/plain':new Blob([t],{type:'text/plain'})})]).catch(function(){navigator.clipboard.writeText&&navigator.clipboard.writeText(t).catch(noop);});
+    }else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).catch(noop);}
+  },
+  shareText:function(_k,title,text){if(navigator.share){navigator.share({title:title,text:text}).catch(noop);}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).catch(noop);}},
+  openFile:function(){return false;},
+  sharedItem:function(){return '';},
+  saveImage:function(_k,id){setTimeout(function(){window.__hmImage&&window.__hmImage(id,false);},0);},
+  shareImage:function(_k,id){setTimeout(function(){window.__hmImage&&window.__hmImage(id,false);},0);},
+  saveBackup:function(_k,id){setTimeout(function(){window.__hmBackup&&window.__hmBackup(id,JSON.stringify({ok:false,error:'Backup saving requires the Android app'}));},0);},
+  speak:function(){setTimeout(function(){window.__hmVoice&&window.__hmVoice('tts-done','');},400);},
+  stopSpeaking:noop,ttsControl:noop,setReadAloud:noop,openTtsEngineApp:noop,
+  listVoices:function(){emitVoice('voices',JSON.stringify(voices));},
+  startListening:function(){emitVoice('ready','');},
+  startListeningOver:function(){emitVoice('ready','');},
+  stopListening:function(){emitVoice('end','');},
+  cancelListening:function(){emitVoice('end','');},
+  listSttModels:function(){return JSON.stringify(stt);},
+  setSttModel:function(_k,id){stt.chosen=id||'';emitVoice('stt-models',JSON.stringify(stt));},
+  setSttLanguage:function(_k,lang){stt.language=lang||'en';emitVoice('stt-models',JSON.stringify(stt));},
+  downloadSttModel:noop,cancelSttDownload:noop,deleteSttModel:noop,testSttModel:noop,addSttModelUrl:noop,pickSttModelFiles:noop,
+  isAssistant:function(){return false;},
+  openAssistantSettings:noop,setLockAssist:noop,requestUnlock:noop,leaveLockScreen:noop,
+  notifyChoices:function(){return JSON.stringify(notify);},
+  setNotifyChoice:function(_k,which,val){notify[which]=val==='true';return true;},
+  approvalLockState:function(){return JSON.stringify({on:lockOn,secure:true});},
+  setApprovalLock:function(_k,on){lockOn=!!on;},
+  confirmApproval:function(_k,id){setTimeout(function(){window.hermesApprovalConfirm&&window.hermesApprovalConfirm(id,'ok');},0);},
+  confirmIdentity:function(_k,id){setTimeout(function(){window.hermesApprovalConfirm&&window.hermesApprovalConfirm(id,'ok');},0);},
+  forgetApproval:noop,
+  phoneTextScale:function(){return 1;},
+  phoneDataState:function(){return JSON.stringify(pd);},
+  phoneDataSet:function(_k,id,kind,on){
+    var v=!!on;pd.switches[kind]=v;
+    if(kind==='master'){pd.master=v;}else{pd.perms[kind]=v;pd.kinds[kind]=v;}
+    setTimeout(function(){window.hermesPhoneData&&window.hermesPhoneData(id,'ok');},0);
+  },
+  phoneDataOpenSettings:noop,phoneDataFullAccess:noop,remoteBlock:noop,remoteAllowOnce:noop,
+  phoneDataGrant:function(){return true;},
+  phoneDataTainted:function(){return false;},
+  phoneDataAnyRead:function(){return false;},
+  phoneDataOverflowed:function(){return false;},
+  phoneDataLost:function(){return false;},
+  phoneDataForget:function(_k,id){setTimeout(function(){window.hermesPhoneData&&window.hermesPhoneData(id,'ok');},0);},
+  phoneDataAllowMore:function(_k,id){setTimeout(function(){window.hermesPhoneData&&window.hermesPhoneData(id,'ok');},0);},
+  setupState:function(){return JSON.stringify({termux:true,runCommand:true,notifications:true,batteryApp:true,batteryTermux:true,termuxApi:true,termuxBoot:true,shizuku:true,shizukuRunning:true,startError:''});},
+  setupFix:noop,installHelperApp:noop,probeTermux:noop,probeTermuxNow:noop,installUpdate:noop,
+  setupCommand:function(){return true;},
+  setupProgress:function(){return '';},
+  signInTermux:function(){return false;},
+  diagEnabled:function(){return diagOn;},
+  setDiagEnabled:function(_k,on){diagOn=!!on;},
+  diagLog:function(){return JSON.stringify({enabled:diagOn,phone:'web-dev',lines:[]});},
+  diagEvent:noop,diagClear:noop,
+  remoteDebuggingState:function(){return JSON.stringify({available:true,on:false,minutesLeft:0});},
+  openRemoteDebugging:noop,turnOffRemoteDebugging:noop,
+  pluginState:function(){return JSON.stringify({state:'current',detail:'',installed:'dev',apk:'dev',running:'',tries:0,maxTries:3});},
+  pluginUpdate:function(){return 'ok';},
+  pluginUpdateConfirmed:function(){return 'ok';},
+  uninstallState:function(){return JSON.stringify({started:false,running:false,removed:false,result:null});},
+  uninstallStart:function(){return 'ok';},
+  uninstallApp:function(){return true;},
+  bgState:function(){return '';},
+  bgFrameAsync:noop,bgAction:function(){return 'ok';}
+};})();""")
+    return "<script>" + "".join(parts) + "</script>"
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -83,10 +197,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(404)
             return
         token = hermes_token()
-        inject = (
-            "<script>sessionStorage.setItem('hm.devToken',%s);sessionStorage.setItem('hm.devBase',%s)</script>"
-            % (json.dumps(token), json.dumps(HERMES))
-        )
+        inject = dev_inject_script(token, HERMES, shell=DEV_SHELL)
         body = DIST.read_text(encoding="utf-8").replace("<head>", "<head>" + inject, 1).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
