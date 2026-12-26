@@ -5,7 +5,7 @@
 #### Library
 **Opens from:** the side panel's Library row; the Canvas panel's "Open a file from the phone…" (3.7; opens it on Files). **Closes with:** the Back arrow or Android Back (to the chat; in Files Android Back first goes up one folder). **Source:** `Library.tsx` `LibraryScreen`, `web/src/library.ts` (`openLibrary`, `savedPart`, `savePart`).
 
-**Layout, top to bottom:** title "Library"; a three-way switch (`Segmented`, each button `aria-pressed`): **Canvases**, **Files**, **Projects**; the chosen part's content. A part is the page it was before shown without its own title bar (`ScreenShell` inside `EmbeddedShell` draws only its children): its top-bar buttons move into the Library's bar (`.lib-actions`): Files has Upload and New folder, Projects has New project, Canvases has none. The last part is remembered in `localStorage` `hm.libraryPart` (`canvases`, `files` or `projects`; written when the part changes or the canvas panel opens Files; unknown or absent = Canvases). Canvases is the gallery (3.8), Files is the file browser and Projects the project list, both below.
+**Layout, top to bottom:** title "Library"; a three-way switch (`Segmented`, each button `aria-pressed`): **Canvases**, **Files**, **Projects**; the chosen part's content. A part is the page it was before shown without its own title bar (`ScreenShell` inside `EmbeddedShell` draws only its children): its top-bar buttons move into the Library's bar (`.lib-actions`): Files has Upload and New folder, Projects and Canvases have none. The last part is remembered in `localStorage` `hm.libraryPart` (`canvases`, `files` or `projects`; written when the part changes or the canvas panel opens Files; unknown or absent = Canvases). Canvases is the gallery (3.8), Files is the file browser and Projects the project list, both below.
 
 #### Skills
 **Opens from:** the side panel's Skills row (value "N on"). **Closes with:** Back (to the chat). **Source:** `Screens.tsx` `SkillsScreen`.
@@ -93,7 +93,6 @@ Files read into the page (everything except players) over 3 MB say "Too large to
 **Layout, top to bottom:**
 | Element | Looks like | Tap | Long-press / swipe | States |
 |---|---|---|---|---|
-| ＋ (`aria-label` "New project") | Top-bar button | Opens the "New project" sheet | | |
 | Project card | 📁 name, an "active" tag on the active project, the description, the folder in monospace | Opens the project sheet | | Empty: the empty state "No projects yet" ("A project keeps the chats about one folder together, and Hermux works in that folder.") with the button "New project", which opens the "New project" sheet |
 
 "New project" sheet: Name, Folder (placeholder `/root/projects/<name as slug>`; empty uses that default), Description (optional); Cancel and Create (disabled until there is a name). Create makes the folder (`POST /api/files/mkdir`, errors ignored) and calls the `projects.create` RPC with `use: true`; toast "Project created".

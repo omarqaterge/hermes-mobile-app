@@ -9,6 +9,7 @@ import { loadNestedCounts } from '../subagents'
 import { lessMotion } from '../motion'
 import { HERMUX_MARK } from './hermux-mark'
 import { Icon, type IconName } from './icons'
+import { ProfileAvatarBadge } from './ProfileAvatar'
 import { Sheet } from './Screens'
 import { Row, Section } from './ui'
 import { openLibrary } from '../library'
@@ -20,6 +21,12 @@ import { useLang } from '../i18n'
 // bot, Settings and New chat. Spec 3.13.
 
 const botName = (p?: { display_name?: string | null; name?: string }, fallback = '') => p?.display_name || p?.name || fallback
+const shortModel = (m?: string | null) => {
+  const raw = (m || '').trim()
+  if (!raw) return ''
+  const parts = raw.split('/')
+  return parts[parts.length - 1] || raw
+}
 
 /** What the panel reads when it opens, at most once a minute each: no timer. */
 function refreshPanelValues(): void {
@@ -75,6 +82,7 @@ export function Drawer() {
 
   const current = profiles.find(p => p.name === profile)
   const name = botName(current, profile)
+  const botSub = shortModel(current?.model) || (profiles.length > 1 ? `${profiles.length} bots` : t('drawer.navBots'))
   const go = (screen: Exclude<Screen, null>) => {
     haptic()
     setState({ screen, screenProfile: null, drawer: false })
@@ -116,17 +124,25 @@ export function Drawer() {
           <SessionList />
         </div>
         <div className="drawer-bar">
-          <button className="bot-btn" aria-label={`Bot: ${name}`} onClick={openBotSheet}>
-            <span className="avatar sm" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
-            <span className="bot-btn-name" dir="auto">{name}</span>
-          </button>
-          <button className="icon-btn" aria-label={t('drawer.navSettings')} onClick={() => go('settings')}>
-            <Icon n="settings" />
-          </button>
           <button className="btn primary new-chat" aria-label={t('drawer.newChat')} onClick={() => startDraft()}>
-            <Icon n="plus" />
+            <Icon n="plus" size={18} strokeWidth={2.25} />
             <span className="new-chat-label">{t('drawer.newChat')}</span>
           </button>
+          <div className="drawer-account-row">
+            <button className="bot-btn" aria-label={`Bot: ${name}`} onClick={openBotSheet}>
+              <ProfileAvatarBadge profile={profile} label={name} size="md" />
+              <span className="bot-btn-meta">
+                <span className="bot-btn-name" dir="auto">{name}</span>
+                <span className="bot-btn-sub" dir="auto">{botSub}</span>
+              </span>
+              <span className="bot-btn-chevron" aria-hidden="true">
+                <Icon n="chevronsUpDown" size={15} />
+              </span>
+            </button>
+            <button className="icon-btn drawer-settings-btn" aria-label={t('drawer.navSettings')} onClick={() => go('settings')}>
+              <Icon n="settings" size={19} />
+            </button>
+          </div>
         </div>
       </aside>
       {botSheet && <BotSheet onClose={() => setBotSheet(false)} />}
@@ -182,7 +198,7 @@ function BotSheet({ onClose }: { onClose: () => void }) {
                 if (p.name !== profile) void switchProfile(p.name)
               }}
             >
-              <span className="avatar sm" aria-hidden="true">{botName(p, p.name).slice(0, 1).toUpperCase()}</span>
+              <ProfileAvatarBadge profile={p.name} label={botName(p, p.name)} size="sm" />
               <span className="set-text">
                 <span className="set-title">{botName(p, p.name)}</span>
                 {p.model ? <span className="set-sub">{p.model}</span> : null}

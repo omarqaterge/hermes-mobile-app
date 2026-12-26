@@ -17,6 +17,12 @@ import { reloadModelBarMode } from './tray'
 import { reloadAutoRead } from './voice'
 import { applyReasoningSlider, normalizeSliderPref, REASONING_SLIDER_KEY, savedReasoningSlider } from './reasoning-slider'
 import { applyEmptyBg, EMPTY_BG_KEY, normalizeEmptyBgPref, savedEmptyBg } from './empty-bg'
+import {
+  normalizeProfileAvatarsMap,
+  PROFILE_AVATARS_KEY,
+  reloadProfileAvatars,
+  serializeMirroredProfileAvatars
+} from './profile-avatars'
 
 export const MIRROR_KEYS = [
   'hm.theme',
@@ -37,14 +43,15 @@ export const MIRROR_KEYS = [
   'hm.agentMotion',
   'hm.lang',
   REASONING_SLIDER_KEY,
-  EMPTY_BG_KEY
+  EMPTY_BG_KEY,
+  PROFILE_AVATARS_KEY
 ] as const
 
 export type MirrorKey = (typeof MIRROR_KEYS)[number]
 
 const MIRROR_SET = new Set<string>(MIRROR_KEYS)
 const JSON_ARRAY_KEYS = new Set<string>(['hm.favModels.v1', 'hm.customModels.v1'])
-const JSON_OBJECT_KEYS = new Set<string>(['hm.tts', 'hm.autoread.chats', REASONING_SLIDER_KEY, EMPTY_BG_KEY])
+const JSON_OBJECT_KEYS = new Set<string>(['hm.tts', 'hm.autoread.chats', REASONING_SLIDER_KEY, EMPTY_BG_KEY, PROFILE_AVATARS_KEY])
 const VALID_THEMES = new Set<string>(['default', 'oled', 'light', 'system'])
 const VALID_MOTIONS = new Set<string>(['full', 'reduced', 'off'])
 const VALID_MODEL_BARS = new Set<string>(['tucked', 'open'])
@@ -91,7 +98,13 @@ export function collectMirroredSettings(): Record<string, string> {
   const out: Record<string, string> = {}
   for (const k of MIRROR_KEYS) {
     const v = readLocal(k)
-    if (v != null) out[k] = v
+    if (v == null) continue
+    if (k === PROFILE_AVATARS_KEY) {
+      const mirrored = serializeMirroredProfileAvatars(v)
+      if (mirrored != null) out[k] = mirrored
+      continue
+    }
+    out[k] = v
   }
   return out
 }
@@ -118,6 +131,13 @@ function isValidSettingValue(key: string, value: string): boolean {
   if (key === EMPTY_BG_KEY) {
     try {
       return normalizeEmptyBgPref(JSON.parse(value)) !== null
+    } catch {
+      return false
+    }
+  }
+  if (key === PROFILE_AVATARS_KEY) {
+    try {
+      return normalizeProfileAvatarsMap(JSON.parse(value)) !== null
     } catch {
       return false
     }
@@ -180,6 +200,9 @@ export function applyMirroredSettings(
   }
   if (applied.has(EMPTY_BG_KEY)) {
     applyEmptyBg(savedEmptyBg())
+  }
+  if (applied.has(PROFILE_AVATARS_KEY)) {
+    reloadProfileAvatars()
   }
   if (applied.has('hm.textScale')) {
     const n = Number(readLocal('hm.textScale'))

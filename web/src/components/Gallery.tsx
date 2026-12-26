@@ -169,7 +169,7 @@ export function GalleryScreen() {
         emptyState={
           shownQuery ? undefined : (
             <EmptyState
-              icon="layers"
+              icon="canvas"
               title="No canvases yet"
               text="A canvas is the page beside a chat where Hermux puts documents, tables and drawings. Everything on a chat’s canvas shows up here."
               action="New chat"

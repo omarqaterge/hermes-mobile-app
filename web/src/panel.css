@@ -597,63 +597,120 @@ html[data-motion='off'] .folder-charge-ring {
   font-variant-numeric: tabular-nums;
 }
 
-/* The bottom bar: the bot, Settings and New chat. A faint solid tint with a hairline. */
+/* The bottom dock: full-width primary New chat button above the active profile switcher + Settings. */
 .drawer-bar {
   flex: none;
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
   background: var(--p-group);
   border-top: 1px solid var(--p-edge);
 }
-.drawer-bar .icon-btn {
-  flex: none;
-  width: 44px;
-  height: 44px;
+.new-chat {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  border-radius: 14px;
+  font-size: 0.92rem;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 10px color-mix(in srgb, var(--accent) 22%, transparent);
+  transition: transform 140ms var(--ease-out, ease), filter 140ms ease;
+}
+.new-chat:active {
+  transform: scale(0.985);
+  filter: brightness(0.96);
+}
+.drawer-account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .bot-btn {
   flex: 1 1 0;
   min-width: 44px;
-  min-height: 44px;
+  min-height: 48px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 4px;
+  gap: 10px;
+  padding: 6px 10px 6px 8px;
   border-radius: 14px;
+  background: var(--p-field);
+  border: 1px solid var(--p-edge);
+  color: var(--text);
   text-align: left;
   overflow: hidden;
+  transition: background 140ms ease, border-color 140ms ease;
 }
 .bot-btn:active {
-  background: var(--p-group);
+  background: var(--press);
+}
+.bot-btn-meta {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 .bot-btn-name {
   display: block;
   min-width: 0;
-  flex: 1;
-  font-weight: 600;
+  font-size: 0.9rem;
+  font-weight: 650;
+  line-height: 1.22;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.new-chat {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 12px;
+.bot-btn-sub {
+  display: block;
+  min-width: 0;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  color: var(--p-dim);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-/* On a very narrow phone (the sheet is then under 240 px) New chat is the plus icon alone, with the same name. */
+.bot-btn-chevron {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--p-dim);
+  opacity: 0.85;
+}
+.drawer-bar .drawer-settings-btn {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--p-field);
+  border: 1px solid var(--p-edge);
+  color: var(--text);
+}
+.drawer-bar .drawer-settings-btn:active {
+  background: var(--press);
+}
 @media (max-width: 299px) {
-  .new-chat-label {
-    display: none;
+  .drawer-bar {
+    padding: 8px 10px 10px;
+    gap: 6px;
   }
-  .new-chat {
+  .bot-btn {
+    padding: 6px 8px 6px 6px;
+    gap: 8px;
+  }
+  .drawer-bar .drawer-settings-btn {
     width: 44px;
-    padding: 0;
+    height: 48px;
   }
 }
 
@@ -753,8 +810,12 @@ html[data-motion='off'] .folder-charge-ring {
 }
 [dir='rtl'] .panel-row,
 [dir='rtl'] .bot-btn,
-[dir='rtl'] .bot-btn-name {
+[dir='rtl'] .bot-btn-name,
+[dir='rtl'] .bot-btn-sub {
   text-align: right;
+}
+[dir='rtl'] .bot-btn {
+  padding: 6px 8px 6px 10px;
 }
 [dir='rtl'] .panel-row-value {
   text-align: left;

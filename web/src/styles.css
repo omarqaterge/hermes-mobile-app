@@ -1554,12 +1554,143 @@ textarea {
   background: var(--accent-2);
   color: var(--accent-ink);
   font-weight: 800;
+  line-height: 1;
+  overflow: hidden;
   flex: none;
+}
+.avatar.xs {
+  width: 18px;
+  height: 18px;
+  font-size: 0.66rem;
 }
 .avatar.sm {
   width: 26px;
   height: 26px;
   font-size: 0.8rem;
+}
+.avatar.lg {
+  width: 52px;
+  height: 52px;
+  font-size: 1.35rem;
+}
+.avatar.is-image {
+  background: var(--surface-2);
+  padding: 0;
+}
+.avatar.is-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.avatar.is-emoji {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-weight: 400;
+  font-size: 1.05rem;
+}
+.avatar.xs.is-emoji {
+  font-size: 0.72rem;
+}
+.avatar.sm.is-emoji {
+  font-size: 0.88rem;
+}
+.avatar.lg.is-emoji {
+  font-size: 1.55rem;
+}
+.avatar.is-icon svg {
+  display: block;
+}
+
+.bot-avatar-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.bot-avatar-card-info {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.bot-avatar-card-title {
+  font-weight: 650;
+  font-size: 0.94rem;
+}
+.avatar-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.avatar-picker .seg {
+  width: 100%;
+}
+.avatar-picker-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.avatar-picker-meta {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.avatar-picker-name {
+  font-weight: 680;
+  font-size: 0.98rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.avatar-picker-note {
+  padding: 6px 2px;
+}
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+.avatar-tile {
+  aspect-ratio: 1;
+  min-height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+.avatar-tile.emoji {
+  font-size: 1.25rem;
+}
+.avatar-tile.on {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.avatar-tile:active {
+  transform: scale(0.95);
+}
+.avatar-emoji-pane,
+.avatar-image-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.avatar-image-pane .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 .session-row {
   width: 100%;
@@ -5093,7 +5224,7 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
   width: 100%;
   height: 56px;
   min-height: 56px;
-  border-radius: 17px;
+  border-radius: 14px;
   background: var(--rs-track-bg);
   border: 1px solid var(--rs-track-border);
   box-shadow: var(--rs-track-inner);
@@ -5102,7 +5233,6 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  will-change: transform;
   transition: border-color 160ms ease, box-shadow 180ms ease;
 }
 .rs-bar:active {
@@ -5112,7 +5242,7 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
   border-color: color-mix(in srgb, var(--accent) 58%, var(--rs-track-border));
 }
 .rs-bar.is-liquid {
-  border-radius: 17px;
+  border-radius: 14px;
   cursor: grab;
 }
 .rs-bar.is-liquid:active {
@@ -5276,18 +5406,7 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
   background: transparent;
   border: 1px solid transparent;
 }
-/* Subtle glass specular top rim & bottom detent micro-notches */
-.rs-glass-rim {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.02) 34%, transparent 50%, rgba(0, 0, 0, 0.09) 100%);
-}
-:root[data-theme='light'] .rs-glass-rim {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.06) 36%, transparent 52%, rgba(25, 22, 16, 0.05) 100%);
-}
+/* Bottom detent micro-notches */
 .rs-notches {
   position: absolute;
   left: 0;

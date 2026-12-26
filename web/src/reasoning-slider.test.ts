@@ -41,14 +41,18 @@ describe('reasoning-slider preferences', () => {
     expect(SLIDER_SPEEDS).toEqual(['calm', 'normal', 'fast'])
   })
 
-  it('defaults to 6 Pure ASCII with full molten spectrum and normal speed', () => {
+  it('defaults to 4B Quadrant with Quadrants charset, full molten spectrum, and normal speed', () => {
     expect(savedReasoningSlider()).toEqual(DEFAULT_SLIDER_PREF)
     expect(DEFAULT_SLIDER_PREF).toEqual({
-      style: 'pure-ascii',
+      style: 'block-quad',
       charset: 0,
       palette: 'spectrum',
       speed: 'normal',
     })
+    const spec = getSliderStyle(DEFAULT_SLIDER_PREF.style)
+    expect(spec.badge).toContain('4B')
+    expect(spec.badge).toContain('Quadrant')
+    expect(spec.charsets[DEFAULT_SLIDER_PREF.charset].name).toBe('Quadrants')
   })
 
   it('persists partial updates and rejects invalid values', () => {
@@ -73,6 +77,7 @@ describe('reasoning-slider preferences', () => {
   })
 
   it('steps cleanly forward and backward across all 13 styles and wraps around', () => {
+    setReasoningSlider({ style: 'pure-ascii' })
     expect(savedReasoningSlider().style).toBe('pure-ascii')
     stepSliderStyle(1)
     expect(savedReasoningSlider().style).toBe('liquid-capsule')
