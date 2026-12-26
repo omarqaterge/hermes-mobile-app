@@ -9,15 +9,15 @@ import {
   Check, ChevronLeft, ChevronDown, ChevronRight, ChevronUp, ChevronsUpDown, CircleCheck, Circle, CircleDot, CircleHelp, CircleX, Clock, Coffee, Quote, CloudDownload,
   Code, Compass, CornerLeftUp, Cpu, Crown, Download, Eye, FastForward, Feather, FileText, Film, Flame, Folder, FolderMinus, FolderOpen, FolderPlus, Gamepad2, GitBranch, GraduationCap, Layers, Gauge,
   Globe, Hand, Hash, Heart, House, Image, Info, KeyRound, Leaf, Link, ListChecks, Lock, LogOut, Mail, MapPin, Maximize2, Minimize2, Menu, MessageSquare,
-  Mic, Moon, Music, Network, Package, Palette, PanelRight, Paperclip, Pencil, Phone, Pin, Play, Plug, Puzzle, Redo2, Rocket, RotateCcw, RefreshCw, Rewind,
+  Mic, Moon, Music, Network, Package, Palette, Paperclip, Pencil, Phone, Pin, Play, Plug, Puzzle, Redo2, Rocket, RotateCcw, RefreshCw, Rewind,
   Save, Search, SendHorizontal, Settings, Share2, Shield, ShieldCheck, SlidersHorizontal, Signal, Smartphone, Sparkles, Square,
-  SquareCheck, Star, StickyNote, Stethoscope, Sun, Table, Target, Terminal, ThumbsDown, ThumbsUp, Trash2, TriangleAlert, Undo2,
+  SquareCheck, SquareDashedMousePointer, Star, StickyNote, Stethoscope, Sun, Table, Target, Terminal, ThumbsDown, ThumbsUp, Trash2, TriangleAlert, Undo2,
   Upload, Copy, List, ArrowDownToLine, ArrowUpToLine, PanelLeftClose, EllipsisVertical, Plus, Minus, User, Users, Volume2, WandSparkles, Wrench, X, Zap, Hourglass
 } from 'lucide-react'
 
 const ICONS = {
   archive: Archive, arrowDown: ArrowDown, arrowUp: ArrowUp, sort: ArrowUpDown, external: ArrowUpRight, off: Ban, bell: Bell, bird: Bird,
-  bookOpen: BookOpen, bot: Bot, json: Braces, brain: Brain, briefcase: Briefcase, broom: Brush, bug: Bug, calendar: Calendar, canvas: PanelRight, chart: ChartColumn, check: Check,
+  bookOpen: BookOpen, bot: Bot, json: Braces, brain: Brain, briefcase: Briefcase, broom: Brush, bug: Bug, calendar: Calendar, canvas: SquareDashedMousePointer, chart: ChartColumn, check: Check,
   down: ChevronDown, right: ChevronRight, left: ChevronLeft, up: ChevronUp, chevronsUpDown: ChevronsUpDown, done: CircleCheck, circle: Circle, active: CircleDot, help: CircleHelp,
   failed: CircleX, clock: Clock, coffee: Coffee, quote: Quote, getModel: CloudDownload, code: Code, compass: Compass, back: CornerLeftUp, cpu: Cpu, crown: Crown,
   download: Download, eye: Eye, fast: FastForward, feather: Feather, file: FileText, film: Film, flame: Flame, folder: Folder, folderMinus: FolderMinus, folderOpen: FolderOpen, folderPlus: FolderPlus, gamepad: Gamepad2,
