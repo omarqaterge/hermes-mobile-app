@@ -913,7 +913,7 @@ export function CanvasPanel() {
           </div>
         ) : !meta ? (
           <div className="canvas-empty">
-            <div className="canvas-empty-icon"><Icon n="note" size={36} /></div>
+            <div className="canvas-empty-icon"><Icon n="canvas" size={36} /></div>
             <div className="canvas-empty-title">Your canvas is empty</div>
             <div className="dim">Ask Hermux to write something here, or start your own.</div>
             <button className="btn primary" onClick={() => setMenu('new')}>

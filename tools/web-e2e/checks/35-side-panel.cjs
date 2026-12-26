@@ -172,7 +172,7 @@ module.exports = async t => {
     check(Math.abs(after.top - before.top) < 1 && Math.abs(after.bar - before.bar) < 1, `side panel: the top header and the bottom bar stay where they are (top ${round(before.top)} → ${round(after.top)}, bar ${round(before.bar)} → ${round(after.bar)})`)
     await p.locator('.drawer-list').evaluate(el => { el.scrollTop = 0 })
     const dim = await p.evaluate(() => ({ b: [...document.querySelectorAll('.drawer-bar button')].map(b => b.getAttribute('aria-label')) }))
-    check(JSON.stringify(dim.b) === JSON.stringify(['Bot: default', 'Settings', 'New chat']), `side panel: the bar holds the bot, Settings and New chat (${JSON.stringify(dim)})`)
+    check(JSON.stringify(dim.b) === JSON.stringify(['New chat', 'Bot: default', 'Settings']), `side panel: the bar holds New chat, the bot and Settings (${JSON.stringify(dim)})`)
     const bar = await p.evaluate(() => [...document.querySelectorAll('.drawer-bar button')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] }))
     check(bar.every(([w, h]) => w >= 44 && h >= 44), `side panel: each button in the bar is at least 44 px (${JSON.stringify(bar)})`)
 
@@ -290,7 +290,7 @@ module.exports = async t => {
     await one.close()
   }
 
-  // ── the bar fits a 320 px phone, also with wide letters; below that New chat is the plus icon alone ──
+  // ── the bar fits a 320 px and 280 px phone without overflow, keeping New chat full-width above the bot and Settings ──
   {
     const p = await open({ width: 320, height: 640 })
     await p.addStyleTag({ content: '.drawer, .drawer * { font-family: monospace !important; letter-spacing: 0.04em !important }' })
@@ -305,8 +305,14 @@ module.exports = async t => {
     await p.close()
     const n = await open({ width: 280, height: 640 })
     await openPanel(n)
-    const tiny = await n.evaluate(() => { const b = document.querySelector('.new-chat'); const r = b.getBoundingClientRect(); return { label: getComputedStyle(document.querySelector('.new-chat-label')).display, w: Math.round(r.width), name: b.getAttribute('aria-label'), overflow: document.querySelector('.drawer-bar').scrollWidth - document.querySelector('.drawer-bar').clientWidth } })
-    check(tiny.label === 'none' && tiny.w === 44 && tiny.name === 'New chat' && tiny.overflow <= 0, `side panel: on a 280 px phone New chat is the plus icon alone, with the same name (${JSON.stringify(tiny)})`)
+    const tiny = await n.evaluate(() => {
+      const bar = document.querySelector('.drawer-bar')
+      const b = document.querySelector('.new-chat')
+      const r = b.getBoundingClientRect()
+      const parts = [...bar.querySelectorAll('button')].map(e => { const pr = e.getBoundingClientRect(); return { w: Math.round(pr.width), h: Math.round(pr.height) } })
+      return { label: getComputedStyle(document.querySelector('.new-chat-label')).display, w: Math.round(r.width), name: b.getAttribute('aria-label'), overflow: bar.scrollWidth - bar.clientWidth, parts }
+    })
+    check(tiny.label !== 'none' && tiny.w > 120 && tiny.name === 'New chat' && tiny.overflow <= 0 && tiny.parts.every(x => x.w >= 44 && x.h >= 44), `side panel: on a 280 px phone the stacked bar keeps full-width New chat and fits without overflow (${JSON.stringify(tiny)})`)
     await n.close()
   }
 
@@ -413,9 +419,8 @@ module.exports = async t => {
     await p.locator('.crumbs').waitFor({ timeout: 5000 })
     check((await p.getByRole('button', { name: 'Upload' }).count()) === 1 && (await p.getByRole('button', { name: 'New folder' }).count()) === 1 && (await p.getByRole('button', { name: 'New project' }).count()) === 0, 'Library: Files keeps its own buttons in the top bar (Upload, New folder)')
     await p.getByRole('button', { name: 'Projects', exact: true }).click()
-    await p.getByRole('button', { name: 'New project' }).waitFor({ timeout: 5000 })
     await p.locator('.card', { hasText: 'Thesis' }).waitFor({ timeout: 5000 })
-    check((await p.getByRole('button', { name: 'Upload' }).count()) === 0 && (await p.locator('.card', { hasText: 'Thesis' }).count()) === 1, 'Library: Projects shows the projects and its New project button, and Files’ buttons are gone')
+    check((await p.getByRole('button', { name: 'Upload' }).count()) === 0 && (await p.getByRole('button', { name: 'New project' }).count()) === 0 && (await p.locator('.card', { hasText: 'Thesis' }).count()) === 1, 'Library: Projects shows the projects with no redundant New project header button, and Files’ buttons are gone')
     check(await p.evaluate(() => localStorage.getItem('hm.libraryPart')) === 'projects', 'Library: the last part is remembered (hm.libraryPart)')
     await p.evaluate(() => window.hermesBack())
     await p.waitForFunction(() => !document.querySelector('.screen'), null, { timeout: 3000 })

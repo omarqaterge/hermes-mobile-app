@@ -1188,14 +1188,7 @@ export function ProjectsScreen() {
   }
 
   return (
-    <ScreenShell
-      title="Projects"
-      actions={
-        <button className="icon-btn" aria-label="New project" onClick={() => setCreating(true)}>
-          <Icon n="plus" />
-        </button>
-      }
-    >
+    <ScreenShell title="Projects">
       <Status
         loading={loading}
         error={error}

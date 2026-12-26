@@ -10,6 +10,14 @@ import { promptDialog } from '../dialog'
 import { ScreenShell, Sheet, Status, useLoader } from './Screens'
 import { ModelPicker, profileLabel, setProfileModel } from './Settings'
 import { Icon } from './icons'
+import { ProfileAvatarBadge, ProfileAvatarPicker } from './ProfileAvatar'
+import {
+  deleteProfileAvatar,
+  renameProfileAvatar,
+  setProfileAvatar,
+  useProfileAvatar,
+  type ProfileAvatar,
+} from '../profile-avatars'
 import { EmptyState } from './ui'
 import { toastNewChats } from '../newchats'
 
@@ -55,7 +63,7 @@ export function BotsScreen() {
         return (
           <div key={p.name} className="card">
             <div className="list-row">
-              <span className="avatar">{profileLabel(p).slice(0, 1).toUpperCase()}</span>
+              <ProfileAvatarBadge profile={p.name} label={profileLabel(p)} />
               <button className="list-main" onClick={() => setOpen(p.name)}>
                 <span className="list-title">
                   {profileLabel(p)} {p.name !== profileLabel(p) && <span className="dim small mono">{p.name}</span>}
@@ -105,6 +113,8 @@ export function BotsScreen() {
 
 function CreateSheet({ profiles, onClose, onCreated }: { profiles: Profile[]; onClose: () => void; onCreated: (name: string) => void }) {
   const [name, setName] = useState('')
+  const [avatar, setAvatar] = useState<ProfileAvatar | null>(null)
+  const [pickAvatar, setPickAvatar] = useState(false)
   const [cloneFrom, setCloneFrom] = useState<string>('default')
   const [description, setDescription] = useState('')
   const [soul, setSoul] = useState('')
@@ -117,6 +127,7 @@ function CreateSheet({ profiles, onClose, onCreated }: { profiles: Profile[]; on
       if (soul.trim()) await api('PUT', `/api/profiles/${enc(name)}/soul`, { content: soul }, { profile: false })
       // A new profile has its own empty plugins folder: link the Hermux plugin in (status chip, approvals…).
       await api('POST', '/api/plugins/hermes-mobile/profiles/link', {}, { profile: false }).catch(() => {})
+      if (avatar) setProfileAvatar(name, avatar)
       toast(`Created ${name}`)
       onCreated(name)
     } catch (e) {
@@ -127,6 +138,27 @@ function CreateSheet({ profiles, onClose, onCreated }: { profiles: Profile[]; on
   return (
     <Sheet title="New bot" onClose={onClose}>
       <div className="sheet-scroll">
+        <div className="bot-avatar-card">
+          <ProfileAvatarBadge profile="__new__" label={name || 'New bot'} size="lg" override={avatar} />
+          <div className="bot-avatar-card-info">
+            <div className="bot-avatar-card-title">Avatar</div>
+            <div className="dim small">
+              {avatar?.kind === 'icon'
+                ? 'Custom icon'
+                : avatar?.kind === 'emoji'
+                  ? 'Custom emoji'
+                  : avatar?.kind === 'image'
+                    ? 'Custom image'
+                    : 'First letter (default)'}
+            </div>
+          </div>
+          <button type="button" className="btn" onClick={() => setPickAvatar(v => !v)}>
+            {pickAvatar ? 'Done' : 'Change'}
+          </button>
+        </div>
+        {pickAvatar && (
+          <ProfileAvatarPicker profile="__new__" label={name || 'New bot'} value={avatar} onChange={setAvatar} />
+        )}
         <label className="field">
           <span>Name</span>
           <input value={name} onChange={e => setName(slug(e.target.value))} placeholder="my-bot" autoCapitalize="none" />
@@ -168,7 +200,8 @@ function CreateSheet({ profiles, onClose, onCreated }: { profiles: Profile[]; on
 }
 
 function BotSheet({ p, onClose, onChanged }: { p: Profile; onClose: () => void; onChanged: (renamed?: string) => void }) {
-  const [view, setView] = useState<'main' | 'soul' | 'model' | 'rename'>('main')
+  const [view, setView] = useState<'main' | 'soul' | 'model' | 'rename' | 'avatar'>('main')
+  const avatar = useProfileAvatar(p.name)
   const label = profileLabel(p)
 
   const chat = async () => {
@@ -189,6 +222,7 @@ function BotSheet({ p, onClose, onChanged }: { p: Profile; onClose: () => void; 
     try {
       if (getState().profile === p.name) await switchProfile('default')
       await api('DELETE', `/api/profiles/${enc(p.name)}`, undefined, { profile: false })
+      deleteProfileAvatar(p.name)
       toast(`Deleted ${p.name}`)
       onClose()
       onChanged()
@@ -199,6 +233,7 @@ function BotSheet({ p, onClose, onChanged }: { p: Profile; onClose: () => void; 
 
   if (view === 'soul') return <SoulSheet p={p} onClose={() => setView('main')} />
   if (view === 'rename') return <RenameSheet p={p} onClose={() => setView('main')} onDone={n => onChanged(n)} />
+  if (view === 'avatar') return <AvatarSheet p={p} onClose={() => setView('main')} />
   if (view === 'model')
     return (
       <ModelPicker
@@ -215,6 +250,24 @@ function BotSheet({ p, onClose, onChanged }: { p: Profile; onClose: () => void; 
   return (
     <Sheet title={label} onClose={onClose}>
       <div className="sheet-scroll">
+        <div className="bot-avatar-card">
+          <ProfileAvatarBadge profile={p.name} label={label} size="lg" />
+          <div className="bot-avatar-card-info">
+            <div className="bot-avatar-card-title">Avatar</div>
+            <div className="dim small">
+              {avatar?.kind === 'icon'
+                ? 'Custom icon'
+                : avatar?.kind === 'emoji'
+                  ? 'Custom emoji'
+                  : avatar?.kind === 'image'
+                    ? 'Custom image'
+                    : 'First letter (default)'}
+            </div>
+          </div>
+          <button type="button" className="btn" onClick={() => setView('avatar')}>
+            Change
+          </button>
+        </div>
         <DescriptionField p={p} onSaved={() => onChanged()} />
         <div className="kv">
           <div>Id</div>
@@ -227,6 +280,9 @@ function BotSheet({ p, onClose, onChanged }: { p: Profile; onClose: () => void; 
         <div className="menu-list">
           <button className="menu-item" onClick={() => void chat()}>
             <Icon n="chat" /> Chat with {label}
+          </button>
+          <button className="menu-item" onClick={() => setView('avatar')}>
+            <Icon n="palette" /> Avatar (icon, emoji or image)
           </button>
           <button className="menu-item" onClick={() => setView('model')}>
             <Icon n="puzzle" /> Default model
@@ -308,6 +364,7 @@ function RenameSheet({ p, onClose, onDone }: { p: Profile; onClose: () => void; 
             setBusy(true)
             try {
               const r = await api<{ name: string }>('PATCH', `/api/profiles/${enc(p.name)}`, { new_name: name.trim() }, { profile: false })
+              if (r.name && r.name !== p.name) renameProfileAvatar(p.name, r.name)
               if (getState().profile === p.name && r.name !== p.name) await switchProfile(r.name)
               toast('Renamed')
               onDone(r.name)
@@ -362,6 +419,28 @@ function SoulSheet({ p, onClose }: { p: Profile; onClose: () => void }) {
           }
         >
           Save
+        </button>
+      </div>
+    </Sheet>
+  )
+}
+
+function AvatarSheet({ p, onClose }: { p: Profile; onClose: () => void }) {
+  const avatar = useProfileAvatar(p.name)
+  const label = profileLabel(p)
+  return (
+    <Sheet title={`Avatar · ${label}`} onClose={onClose}>
+      <div className="sheet-scroll">
+        <ProfileAvatarPicker
+          profile={p.name}
+          label={label}
+          value={avatar}
+          onChange={next => setProfileAvatar(p.name, next)}
+        />
+      </div>
+      <div className="sheet-actions">
+        <button className="btn primary" onClick={onClose}>
+          Done
         </button>
       </div>
     </Sheet>

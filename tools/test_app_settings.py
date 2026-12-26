@@ -61,6 +61,8 @@ with tempfile.TemporaryDirectory() as td:
         "hm.modelBar": "open",
         "hm.favModels.v1": json.dumps([{"p": "anthropic", "m": "claude-sonnet-4-5"}]),
         "hm.profile": "work",
+        "hm.reasoningSlider": json.dumps({"style": "block-quad", "charset": 0, "palette": "spectrum", "speed": "normal"}),
+        "hm.profileAvatars.v1": json.dumps({"work": {"kind": "icon", "value": "rocket"}}),
         "hm.lang": "en",
     }
     r = client.put(BASE, json={"at": 1000, "settings": sample})

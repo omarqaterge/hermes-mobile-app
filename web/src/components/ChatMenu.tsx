@@ -88,7 +88,7 @@ export function ChatMenuSheet() {
       <MenuActions>
         <MenuAction icon="search" label={t('chatMenu.search')} name={t('chatMenu.searchInChat')} onClick={act(() => setState({ find: { q: '', i: 0 } }))} />
         <MenuAction
-          icon="note"
+          icon="canvas"
           label={t('chatMenu.canvas')}
           name={canvasCount ? `Canvas (${canvasCount} document${canvasCount === 1 ? '' : 's'})` : t('chatMenu.canvas')}
           count={canvasCount}

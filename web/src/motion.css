@@ -103,7 +103,11 @@ html[data-motion='off'] .rs-spark-icon,
 html[data-motion='off'] .rs-notch,
 html[data-motion='off'] .rs-step-btn,
 html[data-motion='off'] .rs-style-tile,
-html[data-motion='off'] .rs-opt-pill {
+html[data-motion='off'] .rs-opt-pill,
+html[data-motion='off'] .avatar-tile,
+html[data-motion='off'] .new-chat,
+html[data-motion='off'] .bot-btn,
+html[data-motion='off'] .drawer-settings-btn {
   transition-duration: 0s !important;
   transition-delay: 0s !important;
 }

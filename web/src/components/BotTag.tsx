@@ -2,7 +2,7 @@
 // apart). One line, cut with an ellipsis, inside the bar's existing height. `profile` is the bot's id; none = the
 // current bot.
 import { useStore } from '../store'
-import { Icon } from './icons'
+import { ProfileAvatarBadge } from './ProfileAvatar'
 
 export function BotTag({ profile }: { profile?: string | null }) {
   const profiles = useStore(s => s.profiles)
@@ -13,7 +13,7 @@ export function BotTag({ profile }: { profile?: string | null }) {
   const label = (p && (p.display_name || p.name)) || name
   return (
     <span className="topbar-bot" aria-label={`Bot: ${label}`} role="note">
-      <Icon n="bot" size={15} />
+      <ProfileAvatarBadge profile={name} label={label} size="xs" />
       <span className="topbar-bot-name">{label}</span>
     </span>
   )
