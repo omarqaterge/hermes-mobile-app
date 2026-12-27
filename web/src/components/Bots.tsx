@@ -9,6 +9,8 @@ import { haptic } from '../bridge'
 import { promptDialog } from '../dialog'
 import { ScreenShell, Sheet, Status, useLoader } from './Screens'
 import { ModelPicker, profileLabel, setProfileModel } from './Settings'
+import { resolveModelBrand } from '../brand-logos'
+import { ModelLogo } from './BrandLogo'
 import { Icon } from './icons'
 import { ProfileAvatarBadge, ProfileAvatarPicker } from './ProfileAvatar'
 import {
@@ -69,7 +71,16 @@ export function BotsScreen() {
                   {profileLabel(p)} {p.name !== profileLabel(p) && <span className="dim small mono">{p.name}</span>}
                 </span>
                 <span className="list-sub">{p.is_default ? 'Main bot' : p.description || 'No description'}</span>
-                <span className="list-sub">{p.model || 'no model'}</span>
+                <span className="list-sub">
+                  {p.model ? (
+                    <span className="inline-brand">
+                      <ModelLogo model={p.model} provider={p.provider} size={13} fallback="none" />
+                      <span className="inline-brand-text">{p.model}</span>
+                    </span>
+                  ) : (
+                    'no model'
+                  )}
+                </span>
               </button>
             </div>
           </div>
@@ -273,7 +284,16 @@ function BotSheet({ p, onClose, onChanged }: { p: Profile; onClose: () => void; 
           <div>Id</div>
           <div className="mono small">{p.name}</div>
           <div>Model</div>
-          <div>{p.model || '—'}</div>
+          <div>
+            {p.model ? (
+              <span className="inline-brand">
+                <ModelLogo model={p.model} provider={p.provider} size={14} fallback="none" />
+                <span className="inline-brand-text">{p.model}</span>
+              </span>
+            ) : (
+              '—'
+            )}
+          </div>
           <div>Skills</div>
           <div>{p.skill_count ?? '—'}</div>
         </div>
@@ -285,7 +305,7 @@ function BotSheet({ p, onClose, onChanged }: { p: Profile; onClose: () => void; 
             <Icon n="palette" /> Avatar (icon, emoji or image)
           </button>
           <button className="menu-item" onClick={() => setView('model')}>
-            <Icon n="puzzle" /> Default model
+            {p.model && resolveModelBrand(p.model, p.provider) ? <ModelLogo model={p.model} provider={p.provider} size={16} /> : <Icon n="sparkles" />} Default model
           </button>
           <button className="menu-item" onClick={() => setView('soul')}>
             <Icon n="user" /> Personality (SOUL.md)

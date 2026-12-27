@@ -23,6 +23,7 @@ import { fmtCost } from '../ctxring'
 import { openReport } from './Report'
 import { Icon } from './icons'
 import { ModelLogo, ProviderLogo } from './BrandLogo'
+import { ProfileAvatarBadge } from './ProfileAvatar'
 import { Row as SetRow, Section } from './ui'
 import { LoadError } from './Screens'
 import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
@@ -340,12 +341,44 @@ export function SessionActionsSheet() {
       <div className="sheet-scroll details">
         <Section title="Chat">
           <SetRow title="Title" value={plainTitle(active.title) || '—'} />
-          <SetRow title="Bot" value={bot?.display_name || active.profile || '—'} />
+          <SetRow
+            title="Bot"
+            value={
+              <span className="inline-brand">
+                <ProfileAvatarBadge profile={active.profile} label={bot?.display_name || active.profile} size="xs" />
+                <span className="inline-brand-text">{bot?.display_name || active.profile || '—'}</span>
+              </span>
+            }
+          />
           <SetRow title="Working folder" sub={<span className="mono">{active.info.cwd || '—'}</span>} />
         </Section>
         <Section title="Model">
-          <SetRow title="Model" value={active.info.model || '—'} />
-          <SetRow title="Provider" value={active.info.provider || '—'} />
+          <SetRow
+            title="Model"
+            value={
+              active.info.model ? (
+                <span className="inline-brand">
+                  <ModelLogo model={active.info.model} provider={active.info.provider} size={14} fallback="none" />
+                  <span className="inline-brand-text">{active.info.model}</span>
+                </span>
+              ) : (
+                '—'
+              )
+            }
+          />
+          <SetRow
+            title="Provider"
+            value={
+              active.info.provider ? (
+                <span className="inline-brand">
+                  <ProviderLogo provider={active.info.provider} size={14} fallback="none" />
+                  <span className="inline-brand-text">{active.info.provider}</span>
+                </span>
+              ) : (
+                '—'
+              )
+            }
+          />
         </Section>
         {usage && u && (
           <Section title="Usage">

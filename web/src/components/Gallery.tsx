@@ -37,7 +37,7 @@ function ItemMenu({ item, text, onClose, onGone }: { item: GalleryItem; text: st
       {text != null && (
         <Section title="Share">
           <Row icon="copy" tone="teal" title="Copy" onClick={run(() => void copyText(text).then(() => toast('Copied')))} />
-          <Row icon="external" tone="green" title="Share…" onClick={run(() => shareText(item.title, text))} />
+          <Row icon="share" tone="green" title="Share…" onClick={run(() => shareText(item.title, text))} />
         </Section>
       )}
       <Section>

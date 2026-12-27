@@ -438,9 +438,5 @@ export function Collapse({ open, children }: { open: boolean; children: ReactNod
 
 /** A right-pointing chevron that turns 90 degrees when open. */
 export function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg className={`chevron${open ? ' open' : ''}`} viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9 6l6 6-6 6" />
-    </svg>
-  )
+  return <Icon n="right" size={14} strokeWidth={2.6} className={`chevron${open ? ' open' : ''}`} />
 }

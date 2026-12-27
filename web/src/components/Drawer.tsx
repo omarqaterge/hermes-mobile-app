@@ -7,7 +7,7 @@ import { setSideHidden, useSidePanel } from '../sidepanel'
 import { refreshPanelValues as refreshValues, usePanelValues } from '../panelvalues'
 import { loadNestedCounts } from '../subagents'
 import { lessMotion } from '../motion'
-import { HERMUX_MARK } from './hermux-mark'
+import { HermuxMark, ModelLogo } from './BrandLogo'
 import { Icon, type IconName } from './icons'
 import { ProfileAvatarBadge } from './ProfileAvatar'
 import { Sheet } from './Screens'
@@ -102,7 +102,7 @@ export function Drawer() {
       <aside ref={aside} className={`drawer${open ? ' open' : ''}`} aria-label={t('drawer.chats')}>
         <div className="drawer-top">
           <div className="drawer-brand">
-            <svg className="drawer-logo" viewBox="0 0 100 100" aria-hidden="true" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
+            <HermuxMark className="drawer-logo" />
             <span className="drawer-brand-name">Hermux</span>
           </div>
           <div className="drawer-top-actions">
@@ -133,7 +133,16 @@ export function Drawer() {
               <ProfileAvatarBadge profile={profile} label={name} size="md" />
               <span className="bot-btn-meta">
                 <span className="bot-btn-name" dir="auto">{name}</span>
-                <span className="bot-btn-sub" dir="auto">{botSub}</span>
+                <span className="bot-btn-sub" dir="auto">
+                  {current?.model ? (
+                    <span className="inline-brand">
+                      <ModelLogo model={current.model} provider={current.provider} size={12} fallback="none" />
+                      <span className="inline-brand-text">{botSub}</span>
+                    </span>
+                  ) : (
+                    botSub
+                  )}
+                </span>
               </span>
               <span className="bot-btn-chevron" aria-hidden="true">
                 <Icon n="chevronsUpDown" size={15} />
@@ -201,7 +210,14 @@ function BotSheet({ onClose }: { onClose: () => void }) {
               <ProfileAvatarBadge profile={p.name} label={botName(p, p.name)} size="sm" />
               <span className="set-text">
                 <span className="set-title">{botName(p, p.name)}</span>
-                {p.model ? <span className="set-sub">{p.model}</span> : null}
+                {p.model ? (
+                  <span className="set-sub">
+                    <span className="inline-brand">
+                      <ModelLogo model={p.model} provider={p.provider} size={13} fallback="none" />
+                      <span className="inline-brand-text">{p.model}</span>
+                    </span>
+                  </span>
+                ) : null}
               </span>
               <span className="picker-check">{p.name === profile ? <Icon n="check" /> : null}</span>
             </button>

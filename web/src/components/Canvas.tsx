@@ -411,7 +411,7 @@ function DocMenu({ doc, text, onClose, onHistory }: { doc: Doc; text: string; on
       </Section>
       <Section title="Share and save">
         <Row icon="copy" tone="teal" title="Copy" onClick={run(() => void copyText(text).then(() => toast('Copied')))} />
-        <Row icon="external" tone="green" title="Share…" onClick={run(() => shareText(doc.title, text))} />
+        <Row icon="share" tone="green" title="Share…" onClick={run(() => shareText(doc.title, text))} />
         <Row icon="download" tone="purple" title="Save a copy to Downloads" sub={exportFileName(doc)} onClick={run(() => void exportCopy(doc, text))} />
         {doc.path && (
           <Row

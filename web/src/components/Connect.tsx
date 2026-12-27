@@ -12,6 +12,7 @@ import { errText, rpc } from '../gateway'
 import { toast, useStore } from '../store'
 import { Sheet } from './Screens'
 import { ModelPicker, setProfileModel } from './Settings'
+import { ProviderLogo } from './BrandLogo'
 import { ProviderList } from './Providers'
 import { Spinner } from './Spinner'
 import { t as tr, useLang } from '../i18n'
@@ -101,7 +102,15 @@ export function DeviceLoginSheet({ provider, profile, onClose, onDone }: { provi
   }, [provider.id, profile])
 
   return (
-    <Sheet title={t('deviceLogin.title', { name })} onClose={onClose}>
+    <Sheet
+      title={
+        <span className="inline-brand">
+          <ProviderLogo provider={provider.id} providerName={name} size={18} fallback="none" />
+          <span className="inline-brand-text">{t('deviceLogin.title', { name })}</span>
+        </span>
+      }
+      onClose={onClose}
+    >
       <div className="sheet-scroll">
         {err && <div className="notice notice-error">{err}</div>}
         {!start && !err && <div className="dim pad">{t('deviceLogin.asking', { name })}</div>}

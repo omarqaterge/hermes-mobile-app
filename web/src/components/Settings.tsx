@@ -1388,7 +1388,9 @@ function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => 
   const searching = q.trim() !== ''
   useEffect(() => (searching ? loadLiveSettings(() => setLiveN(n => n + 1)) : undefined), [searching])
   const hits = useMemo(() => searchSettings(q), [q, liveN, locale])
-  const model = useStore(s => s.defaultModel || s.profiles.find(p => p.name === s.profile)?.model || '')
+  const activeProf = useStore(s => s.profiles.find(p => p.name === s.profile))
+  const model = useStore(s => s.defaultModel) || activeProf?.model || ''
+  const modelProvider = (activeProf?.provider || '').replace(/^custom:/, '')
   const [theme] = useState<Theme>(savedTheme)
   const [access] = useState<Access>(defaultAccess)
   const hermesMode = useApprovalsMode({ fresh: true })
@@ -1423,7 +1425,23 @@ function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => 
       {search}
       <AttentionCards go={go} />
       <Section title={t('settings.section.hermux')}>
-        <Row icon="sparkles" tone="blue" title={t('settings.page.models')} value={model || t('settings.hub.noneYet')} chevron onClick={() => go('models')} />
+        <Row
+          icon="sparkles"
+          tone="blue"
+          title={t('settings.page.models')}
+          value={
+            model ? (
+              <span className="inline-brand">
+                <ModelLogo model={model} provider={modelProvider} size={14} fallback="none" />
+                <span className="inline-brand-text">{model}</span>
+              </span>
+            ) : (
+              t('settings.hub.noneYet')
+            )
+          }
+          chevron
+          onClick={() => go('models')}
+        />
         <Row icon="plug" tone="teal" title={t('settings.page.connectors')} sub={t('settings.hub.connectorsSub')} chevron onClick={() => go('connectors')} />
         <Row icon="sliders" tone="purple" title={t('settings.page.hermes')} sub={t('settings.hub.behaviourSub')} chevron onClick={() => go('hermes')} />
         <Row icon="shield" tone="green" title={t('settings.page.access')} value={accessSummary(access, hermesMode) || undefined} chevron onClick={() => go('access')} />

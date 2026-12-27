@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { haptic, isNative } from '../bridge'
 import { openChecked, useGuard } from '../phone-data-taint'
 import { embedOf, embedsInText, frameEmbed, frameSrc, type VideoEmbed } from '../videoembed'
+import { Icon } from './icons'
 import { Media } from './Media'
 
 // Only one plays at a time: starting a player stops the one before it.
@@ -56,9 +57,7 @@ export function VideoPlayer({ embed }: { embed: VideoEmbed }) {
           >
             {embed.thumb && !guarded && <img src={embed.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" />}
             <span className="video-embed-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
-                <path d="M8 5v14l11-7z" />
-              </svg>
+              <Icon n="play" size={26} className="filled" />
             </span>
           </button>
         )}

@@ -2251,6 +2251,20 @@ textarea {
 .picker-group .brand-logo {
   opacity: 0.92;
 }
+.inline-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.inline-brand-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .model-pick {
   flex: 1;
   min-width: 0;
@@ -4701,6 +4715,8 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   right: -3px;
   bottom: -3px;
   color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: 50%;
 }
 
 /* chat scrubber: dynamic index wave rail on the right edge of a long chat (components/Scrubber.tsx) */

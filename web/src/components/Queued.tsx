@@ -3,13 +3,8 @@ import { drainQueue, errText, sendPrompt } from '../gateway'
 import { haptic } from '../bridge'
 import { editQueued, removeQueued, restoreFirst, setPaused, useQueue, type Queued } from '../queue'
 import { toast, useStore } from '../store'
+import { Icon } from './icons'
 import { Linked } from './Linked'
-
-const ico = (d: string) => (
-  <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d={d} />
-  </svg>
-)
 
 /** The follow-ups waiting for the running reply to end: dashed bubbles at the end of the chat (not part of `items`). */
 export function QueuedRows() {
@@ -92,13 +87,13 @@ function QueuedRow({ chat, q, index, total }: { chat: string; q: Queued; index: 
             })
           }}
         >
-          {ico('M12 19V5M5 12l7-7 7 7')}
+          <Icon n="arrowUp" size={17} />
         </button>
         <button className="icon-btn" aria-label="Edit queued message" onClick={() => { haptic(); setDraft(q.text); setEditing(true) }}>
-          {ico('M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4')}
+          <Icon n="pencil" size={17} />
         </button>
         <button className="icon-btn" aria-label="Remove queued message" onClick={() => { haptic(); removeQueued(chat, q.id) }}>
-          {ico('M6 6l12 12M18 6L6 18')}
+          <Icon n="close" size={17} />
         </button>
       </div>
     </div>

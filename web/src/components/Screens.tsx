@@ -40,9 +40,7 @@ export function ScreenShell({ title, actions, children, onBack, className }: { t
     <div className={className ? `screen ${className}` : 'screen'} role="region" aria-labelledby={titleId}>
       <header className="topbar">
         <button className="back-btn" aria-label={t('common.back')} onClick={() => (onBack ? onBack() : closeScreen())}>
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M14.5 5.5 8 12l6.5 6.5" />
-          </svg>
+          <Icon n="left" size={22} strokeWidth={2.4} />
         </button>
         <div className="title-btn">
           <span className="title" id={titleId} role="heading" aria-level={1}>{title}</span>
@@ -54,7 +52,7 @@ export function ScreenShell({ title, actions, children, onBack, className }: { t
   )
 }
 
-export function Sheet({ title, onClose, children, tall = true }: { title: string; onClose: () => void; children: ReactNode; tall?: boolean }) {
+export function Sheet({ title, onClose, children, tall = true }: { title: ReactNode; onClose: () => void; children: ReactNode; tall?: boolean }) {
   const drag = useSheetDrag(onClose)
   useBackHandler(onClose)
   return (
@@ -234,7 +232,7 @@ export function SkillsScreen({ onUse }: { onUse: (text: string) => void }) {
         emptyText=""
         emptyState={
           <EmptyState
-            icon="puzzle"
+            icon="sparkles"
             title="No skills yet"
             text="Skills teach Hermux how to do a job. Ask Hermux to make one, or turn on one it comes with."
             action="Ask Hermux to make one"

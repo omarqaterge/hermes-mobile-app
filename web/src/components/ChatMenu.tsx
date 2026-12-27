@@ -2,7 +2,7 @@
 // new-chat screen (`DraftMenuSheet`), and the header both share with a row's menu in the chat list
 // (`ChatMenuHeader`, SessionList.tsx). Built from the menu parts in ui.tsx (MenuSheet, MenuHeader, MenuActions,
 // MenuGroup, MenuRow). Archive and Delete go through chatactions.ts, as the chat list's do.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { errText, loadAllChatItems, renameStored, undoLast } from '../gateway'
 import { openCanvas, useCanvas } from '../canvas'
 import { Title, keepBranch, plainTitle } from './Title'
@@ -12,13 +12,15 @@ import { haptic, shareText } from '../bridge'
 import { chatMarkdown, exportChatTranscript } from '../export'
 import { archiveChat, deleteChat } from '../chatactions'
 import { Icon } from './icons'
+import { ModelLogo } from './BrandLogo'
+import { ProfileAvatarBadge } from './ProfileAvatar'
 import { useLang } from '../i18n'
 import { MenuAction, MenuActions, MenuGroup, MenuHeader, MenuNote, MenuRow, MenuSheet } from './ui'
 
 /** The chat's title (the branch icon for a branch), the dim line under it, and the Rename button (a pencil), which swaps
  *  the header for the field "Chat title" and Save. Save closes the menu (`onDone`) and renames through the dashboard,
  *  keeping a branch's mark; toast "Renamed". */
-export function ChatMenuHeader({ id, title, fallback, sub, onDone }: { id: string; title?: string | null; fallback: string; sub?: string; onDone: () => void }) {
+export function ChatMenuHeader({ id, title, fallback, sub, onDone }: { id: string; title?: string | null; fallback: string; sub?: ReactNode; onDone: () => void }) {
   const { t } = useLang()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(plainTitle(title))
@@ -80,7 +82,24 @@ export function ChatMenuSheet() {
   }
   // The model, and the bot when there are several.
   const bot = profiles.length > 1 ? botName(profiles.find(p => p.name === profile), profile) : ''
-  const sub = [active.info.model, bot].filter(Boolean).join(' · ')
+  const sub =
+    active.info.model || bot ? (
+      <span className="inline-brand">
+        {active.info.model && (
+          <>
+            <ModelLogo model={active.info.model} provider={active.info.provider} size={13} fallback="none" />
+            <span className="inline-brand-text">{active.info.model}</span>
+          </>
+        )}
+        {active.info.model && bot ? <span>·</span> : null}
+        {bot && (
+          <>
+            <ProfileAvatarBadge profile={profile} label={bot} size="xs" />
+            <span className="inline-brand-text">{bot}</span>
+          </>
+        )}
+      </span>
+    ) : undefined
   const label = plainTitle(active.title)
   return (
     <MenuSheet label={t('header.chatOptions')} onClose={close}>

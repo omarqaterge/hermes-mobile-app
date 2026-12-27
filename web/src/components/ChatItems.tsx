@@ -353,12 +353,10 @@ function run(fn: () => Promise<void>): void {
   fn().catch(e => toast(e instanceof Error ? e.message : String(e), 'error'))
 }
 
-function IconBtn({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
+function IconBtn({ label, icon, filled, onClick, disabled }: { label: string; icon: IconName; filled?: boolean; onClick: () => void; disabled?: boolean }) {
   return (
     <button className="icon-act" aria-label={label} title={label} disabled={disabled} onClick={onClick}>
-      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        {children}
-      </svg>
+      <Icon n={icon} size={17} className={filled ? 'filled' : undefined} />
     </button>
   )
 }
@@ -387,21 +385,13 @@ function CopyBtn({ text, choose }: { text: string; choose?: boolean }) {
     <div ref={btn} style={{ display: 'contents' }}>
       <IconBtn
         label="Copy"
+        icon={done ? 'check' : 'copy'}
         onClick={() => {
           if (choose) return setMenu(true)
           void copyText(text)
           flash()
         }}
-      >
-        {done ? (
-          <path d="M5 12l5 5L20 7" />
-        ) : (
-          <>
-            <rect x="9" y="9" width="11" height="11" rx="2" />
-            <path d="M5 15V5a2 2 0 0 1 2-2h10" />
-          </>
-        )}
-      </IconBtn>
+      />
       {menu && (
         <PickerSheet
           title="Copy reply"
@@ -539,6 +529,7 @@ function UserMsg({ item, actions, busy }: { item: Extract<ChatItem, { kind: 'use
           {!locked && (
             <IconBtn
               label="Edit"
+              icon="pencil"
               disabled={busy}
               onClick={() => {
                 setDraft(item.text)
@@ -547,10 +538,7 @@ function UserMsg({ item, actions, busy }: { item: Extract<ChatItem, { kind: 'use
                 setEditing(true)
                 haptic()
               }}
-            >
-              <path d="M4 20h4L19 9l-4-4L4 16v4z" />
-              <path d="M13.5 6.5l4 4" />
-            </IconBtn>
+            />
           )}
         </div>
       )}
@@ -581,16 +569,7 @@ function MsgThumb({ src, alt }: { src: string; alt: string }) {
 function SpeakBtn({ id, text }: { id: string; text: string }) {
   const on = useVoice(v => v.speakingId === id)
   return (
-    <IconBtn label={on ? 'Stop reading' : 'Read aloud'} onClick={() => { haptic(); toggleSpeak(id, text) }}>
-      {on ? (
-        <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
-      ) : (
-        <>
-          <path d="M4 10v4h4l5 4V6L8 10H4z" />
-          <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />
-        </>
-      )}
-    </IconBtn>
+    <IconBtn label={on ? 'Stop reading' : 'Read aloud'} icon={on ? 'square' : 'speaker'} filled={on} onClick={() => { haptic(); toggleSpeak(id, text) }} />
   )
 }
 
@@ -696,16 +675,8 @@ function AssistantMsg({
               <SpeakBtn id={item.id} text={item.text} />
               {!locked && (
                 <>
-                  <IconBtn label="Retry" disabled={busy} onClick={() => run(() => retryTurn(item.id))}>
-                    <path d="M20 11a8 8 0 1 0-2.3 5.7" />
-                    <path d="M20 4v7h-7" />
-                  </IconBtn>
-                  <IconBtn label="Branch" disabled={busy} onClick={() => run(() => branchAt(item.id))}>
-                    <circle cx="6" cy="5" r="2" />
-                    <circle cx="6" cy="19" r="2" />
-                    <circle cx="18" cy="7" r="2" />
-                    <path d="M6 7v10M18 9c0 5-12 3-12 8" />
-                  </IconBtn>
+                  <IconBtn label="Retry" icon="refresh" disabled={busy} onClick={() => run(() => retryTurn(item.id))} />
+                  <IconBtn label="Branch" icon="branch" disabled={busy} onClick={() => run(() => branchAt(item.id))} />
                 </>
               )}
               {item.meta && <span className="msg-meta">{item.meta}</span>}

@@ -1,4 +1,4 @@
-import { HERMUX_MARK } from './components/hermux-mark'
+import { HermuxMark } from './components/BrandLogo'
 import { EmptyBg } from './components/EmptyBg'
 import { openSettingsOn } from './settings-open'
 import { useModelReady } from './model-ready'
@@ -405,7 +405,7 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
     <div className={noModel ? 'empty has-notice' : 'empty'}>
       <div className="empty-mark">
         <EmptyBg />
-        <svg className="logo" viewBox="0 0 100 100" role="img" aria-label="Hermux" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
+        <HermuxMark className="logo" label="Hermux" />
       </div>
       <div className="empty-title">Hermux</div>
       <div className="dim">{profile === 'default' ? t('empty.tagline') : t('empty.profile', { profile })}</div>
