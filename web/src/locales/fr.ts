@@ -47,7 +47,7 @@ export const fr: Messages = {
   'composer.connectors': 'Connecteurs',
   'composer.connectorsSub': 'Ajouter des apps, outils et services',
   'composer.stashDraft': 'Mettre le prompt de côté',
-  'composer.stashDraftSub': 'Mettre le message du prompt de côté et vider la zone de message',
+  'composer.stashDraftSub': 'Enregistrer votre prompt pour plus tard',
   'composer.stashedDrafts': 'Brouillons mis de côté',
   'composer.stashedDraftsCount': 'Brouillons mis de côté ({count})',
   'composer.clearStashedDrafts': 'Effacer tous les brouillons mis de côté',

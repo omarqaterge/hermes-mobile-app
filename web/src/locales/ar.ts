@@ -47,7 +47,7 @@ export const ar: Messages = {
   'composer.connectors': 'الموصلات',
   'composer.connectorsSub': 'أضف التطبيقات والأدوات والخدمات',
   'composer.stashDraft': 'حفظ المطالبة جانباً',
-  'composer.stashDraftSub': 'احتفظ برسالة المطالبة جانباً وأفرغ خانة الرسالة',
+  'composer.stashDraftSub': 'احفظ مطالبتك لوقت لاحق',
   'composer.stashedDrafts': 'المسودات المحفوظة',
   'composer.stashedDraftsCount': 'المسودات المحفوظة ({count})',
   'composer.clearStashedDrafts': 'مسح جميع المسودات المحفوظة',

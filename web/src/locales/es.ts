@@ -47,7 +47,7 @@ export const es: Messages = {
   'composer.connectors': 'Conectores',
   'composer.connectorsSub': 'Añade apps, herramientas y servicios',
   'composer.stashDraft': 'Guardar prompt',
-  'composer.stashDraftSub': 'Aparta el mensaje del prompt y vacía el cuadro de mensaje',
+  'composer.stashDraftSub': 'Guarda tu prompt para más tarde',
   'composer.stashedDrafts': 'Borradores guardados',
   'composer.stashedDraftsCount': 'Borradores guardados ({count})',
   'composer.clearStashedDrafts': 'Borrar todos los borradores guardados',

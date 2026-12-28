@@ -47,7 +47,7 @@ export const zh: Messages = {
   'composer.connectors': '连接器',
   'composer.connectorsSub': '添加应用、工具和服务',
   'composer.stashDraft': '暂存提示词',
-  'composer.stashDraftSub': '将提示消息存到一旁并清空消息框',
+  'composer.stashDraftSub': '将提示词保存以便稍后使用',
   'composer.stashedDrafts': '暂存的草稿',
   'composer.stashedDraftsCount': '暂存的草稿（{count}）',
   'composer.clearStashedDrafts': '清空所有暂存草稿',

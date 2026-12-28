@@ -47,7 +47,7 @@ export const de: Messages = {
   'composer.connectors': 'Verbindungen',
   'composer.connectorsSub': 'Apps, Tools und Dienste hinzufügen',
   'composer.stashDraft': 'Prompt zurücklegen',
-  'composer.stashDraftSub': 'Prompt-Nachricht beiseitelegen und Nachrichtenfeld leeren',
+  'composer.stashDraftSub': 'Prompt für später speichern',
   'composer.stashedDrafts': 'Zurückgelegte Entwürfe',
   'composer.stashedDraftsCount': 'Zurückgelegte Entwürfe ({count})',
   'composer.clearStashedDrafts': 'Alle zurückgelegten Entwürfe löschen',

@@ -47,7 +47,7 @@ export const en = {
   'composer.connectors': 'Connectors',
   'composer.connectorsSub': 'Add apps, tools, and services',
   'composer.stashDraft': 'Stash prompt',
-  'composer.stashDraftSub': 'Put the prompt message aside and clear the message box',
+  'composer.stashDraftSub': 'Save your prompt for later',
   'composer.stashedDrafts': 'Stashed drafts',
   'composer.stashedDraftsCount': 'Stashed drafts ({count})',
   'composer.clearStashedDrafts': 'Clear all stashed drafts',

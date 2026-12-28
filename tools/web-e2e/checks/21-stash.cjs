@@ -18,7 +18,7 @@ module.exports = async t => {
     await sbox.fill('half written')
     await addBtn()
     const stashOpt = sp.locator('.picker-opt', { hasText: 'Stash prompt' })
-    check((await stashOpt.locator('.set-sub', { hasText: 'Put the prompt message aside and clear the message box' }).count()) === 1, 'stash: Stash prompt shows the updated description')
+    check((await stashOpt.locator('.set-sub', { hasText: 'Save your prompt for later' }).count()) === 1, 'stash: Stash prompt shows the updated description')
     await stashOpt.click()
     await sp.locator('.picker').waitFor({ state: 'detached', timeout: 3000 })
     check((await sbox.inputValue()) === '' && JSON.stringify(await stored()) === '["half written"]', 'stash: Stash draft empties the box and stores the text')
