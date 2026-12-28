@@ -172,7 +172,7 @@ module.exports = async t => {
     const ren = after(calls()).filter(c => c.http === 'PATCH' && c.path === '/api/sessions/s-scrub')
     check(ren.length === 1 && ren[0].body.title === 'Scrub renamed', `chat menu: Rename stores the new title (${JSON.stringify(ren.map(c => c.body))})`)
     // Read every reply aloud (the switch "Read replies aloud"): on for this chat only, then off again. It flips in place:
-    // the menu stays open, and the line under it says whose setting it is.
+    // the menu stays open, the line under it stays "This chat only", and both states persist per chat.
     await menu()
     const readSwitch = mp.getByRole('dialog').getByRole('switch', { name: 'Read replies aloud' })
     const state = async () => `${await readSwitch.getAttribute('aria-checked')} · ${await readSwitch.evaluate(b => document.getElementById(b.getAttribute('aria-describedby') || '')?.textContent || '')}`
@@ -180,12 +180,12 @@ module.exports = async t => {
     const chats = () => mp.evaluate(() => JSON.parse(localStorage.getItem('hm.autoread.chats') || 'null'))
     await mp.waitForTimeout(200)
     const on = await state()
-    check(on === 'true · Only this chat' && (await chats())?.['s-scrub'] === true, `chat menu: Read every reply aloud turns on for this chat (${on})`)
+    check(on === 'true · This chat only' && (await chats())?.['s-scrub'] === true, `chat menu: Read every reply aloud turns on for this chat (${on})`)
     check((await mp.getByRole('dialog').count()) === 1, 'chat menu: the read-aloud switch flips in place and keeps the menu open')
     await readSwitch.click()
     await mp.waitForTimeout(200)
     const off = await state()
-    check(off === 'false · Follows the setting for all chats' && !('s-scrub' in ((await chats()) || {})), `chat menu: tapping it again turns it off (${off}, ${JSON.stringify(await chats())})`)
+    check(off === 'false · This chat only' && (await chats())?.['s-scrub'] === false, `chat menu: tapping it again turns it off (${off}, ${JSON.stringify(await chats())})`)
     await mp.evaluate(() => window.hermesBack())
     await mp.getByRole('dialog').waitFor({ state: 'detached', timeout: 3000 })
     await menu()
