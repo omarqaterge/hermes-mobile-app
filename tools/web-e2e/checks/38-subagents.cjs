@@ -419,6 +419,7 @@ module.exports = async t => {
     check(await group.getByRole('button', { name: 'Show all 8' }).isVisible(), 'chat list: then "Show all N"')
     check((await nestedRow(0).boundingBox()).height === 44, 'chat list: a nested row is 44 px high')
     check((await nestedRow(1).boundingBox()).x > (await nestedRow(0).boundingBox()).x, 'chat list: indented by depth')
+    check((await nestedRow(0).locator('.nested-bot').count()) === 1, 'chat list: a nested row shows the bot icon before its name')
     check(/sonnet-4 · high/.test(await nestedRow(1).innerText()), 'chat list: a running one shows its model and level')
     check((await panel.getByRole('heading', { name: /Nested goal/ }).count()) === 0, 'chat list: nested rows are in no group of their own')
     const within = await nestedRow(0).evaluate(e => !!e.closest('[data-id="s-2"]'))
@@ -445,10 +446,12 @@ module.exports = async t => {
     await panel.getByRole('button', { name: 'Show sub-agents' }).click()
     const resumes = rpcs('session.resume').length
     await nestedRow(0).click()
-    const sh = p.getByRole('dialog', { name: 'Sub-agent' })
-    await sh.waitFor({ timeout: 5000 })
-    check(rpcs('session.resume').slice(resumes).some(c => c.params.session_id === CH) && /Nested goal 0/.test(await sh.innerText()), 'chat list: a tap opens the parent chat, with the sub-agent\'s sheet over it')
-    await sh.getByText('Low', { exact: false }).first().waitFor({ timeout: 3000 })
+    await p.getByText('answer n-0', { exact: true }).waitFor({ timeout: 5000 })
+    const resumedIds = rpcs('session.resume').slice(resumes).map(c => c.params.session_id)
+    check(resumedIds.includes('n-0') && !resumedIds.includes(CH), `chat list: a tap opens the sub-agent chat directly (${resumedIds.join(',')})`)
+    check((await p.getByRole('dialog', { name: 'Sub-agent' }).count()) === 0, 'chat list: tapping a nested row does not open the sub-agent sheet')
+    const titleText = await p.locator('.topbar .title').innerText()
+    check(/Nested goal 0/.test(titleText) && (await p.locator('.topbar .title .title-bot').count()) === 1, `chat list: top bar shows bot icon and sub-agent goal (${titleText})`)
     check(!(await panel.evaluate(e => e.classList.contains('open'))), 'chat list: the panel closes')
     await p.close()
   }
@@ -609,12 +612,12 @@ module.exports = async t => {
     check((await p.getByText('Open this address?').count()) === 1, 'sub-agent sheet: in a chat the record says has read, an address asks first')
     await p.close()
 
-    // a row's chat that doesn't open gets no sheet
-    await mock({ nested: { children: { [CH]: rows }, counts: { [CH]: 8 }, running: [{ session: CH, running: 2 }], failResume: [CH] } })
+    // a row's chat that doesn't open gets no sheet and does not open the child chat
+    await mock({ nested: { children: { [CH]: rows }, counts: { [CH]: 8 }, running: [{ session: CH, running: 2 }], failResume: ['n-0', CH] } })
     p = await panelFor()
     await p.getByRole('complementary', { name: 'Chats' }).getByRole('group', { name: 'Sub-agents of this chat' }).getByRole('button', { name: /Nested goal 0/ }).click()
     await sleep(600)
-    check((await p.getByRole('dialog', { name: 'Sub-agent' }).count()) === 0, 'chat list: no sheet when its chat could not be opened')
+    check((await p.getByRole('dialog', { name: 'Sub-agent' }).count()) === 0 && (await p.getByText('answer n-0', { exact: true }).count()) === 0, 'chat list: no sheet and no chat switch when its sub-agent chat could not be opened')
     await p.close()
     // nor when the person has gone to another chat by the time it opens
     await mock({ nested: { failResume: [] } })
@@ -626,7 +629,7 @@ module.exports = async t => {
     })
     await p.getByText('answer s-11', { exact: true }).waitFor({ timeout: 5000 })
     await sleep(500)
-    check((await p.getByRole('dialog', { name: 'Sub-agent' }).count()) === 0, 'chat list: no sheet over a chat the person went to meanwhile')
+    check((await p.getByRole('dialog', { name: 'Sub-agent' }).count()) === 0 && !/Nested goal 0/.test(await p.locator('.topbar .title').innerText()), 'chat list: no sheet or stale sub-agent chat over a chat the person went to meanwhile')
     await p.close()
 
     // a goal in the list and the banner is isolated from the words around it

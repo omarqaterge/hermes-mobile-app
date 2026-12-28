@@ -3239,8 +3239,9 @@ input[type='range'] { accent-color: var(--accent, #d18f2c); }
 .btn.danger-solid { background: var(--err); border-color: var(--err); color: #1a0705; }
 .btn:disabled { opacity: 0.45; }
 
-/* branched chats: icon before the title */
+/* branched chats and sub-agent chats: icon before the title */
 .branch-icon { display: inline-block; vertical-align: -2px; margin-right: 6px; color: var(--accent); flex: none; }
+.title-bot { display: inline-block; vertical-align: -2px; margin-inline-end: 6px; color: var(--dim); flex: none; }
 
 .live-mute {
   width: 44px; height: 44px; border-radius: 50%; flex: none; display: grid; place-items: center;

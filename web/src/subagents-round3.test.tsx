@@ -14,6 +14,7 @@ vi.mock('./api', () => ({
 const { getState, setState } = await import('./store')
 const { lineageOf, resetLineageForTests } = await import('./lineage')
 const {
+  findSubAgentByChild,
   moveChat,
   nestedOf,
   noteEvent,
@@ -24,8 +25,8 @@ const {
   setNestedFeed,
   subAgentsOf
 } = await import('./subagents')
-const { client, compressChat, newSession, resumeSession, startDraft } = await import('./gateway')
-const { NestedRows, SubAgentSheet } = await import('./components/SubAgents')
+const { client, compressChat, newSession, openSubAgentChat, resumeSession, startDraft } = await import('./gateway')
+const { NestedRows, SubAgentSheet, SubGroupRows } = await import('./components/SubAgents')
 
 const emit = (type: string, session_id: string, payload: Record<string, unknown>) => {
   ;(client as unknown as { handleEvent: (ev: unknown) => void }).handleEvent({ type, session_id, payload })
@@ -103,14 +104,107 @@ describe('Finding 5(a): openNestedRow and closing the sub-agent sheet on chat sw
 
     const btn = host.querySelector('button.nested-row') as HTMLButtonElement | null
     expect(btn).not.toBeNull()
-    await act(async () => btn!.click())
+    await act(async () => {
+      btn!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
 
-    // Fast path must NOT open the sheet while opening === 'chatB'; it must call session.resume('chatA').
+    // Fast path must NOT open the sheet while opening === 'chatB'; fallback must call session.resume('chatA').
     expect(getState().sheet).toBeNull()
-    expect(rpcs.some(r => r.method === 'session.resume' && r.params.session_id === 'chatA')).toBe(true)
+    await vi.waitFor(() => expect(rpcs.some(r => r.method === 'session.resume' && r.params.session_id === 'chatA')).toBe(true))
 
     resolveResume({ session_id: 'rt-chatA', stored_session_id: 'chatA', messages: [], info: {} })
     await act(async () => { await Promise.resolve() })
+    await act(async () => root.unmount())
+  })
+
+  it('openNestedRow opens the child session directly without SubAgentSheet and renders the Bot icon', async () => {
+    noteEvent('chatA', 'subagent.start', { subagent_id: 'sa1', goal: 'Audit auth flow', child_session_id: 'kid-1' })
+    setState({ active: activeOf('chatA'), opening: null, drawer: true, sheet: null })
+    rpcHandler = (method, params) => {
+      if (method === 'session.resume') {
+        const sid = String(params.session_id || 's')
+        return { session_id: `rt-${sid}`, stored_session_id: sid, messages: [], info: {} }
+      }
+      if (method === 'subagent.list') return { subagents: [] }
+      return {}
+    }
+
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    await act(async () => root.render(<NestedRows chat="chatA" snapAt={1} turning={false} />))
+
+    const btn = host.querySelector('button.nested-row') as HTMLButtonElement | null
+    expect(btn).not.toBeNull()
+    const botIcon = btn!.querySelector('svg.nested-bot')
+    expect(botIcon).not.toBeNull()
+    expect(botIcon!.nextElementSibling?.classList.contains('nested-goal')).toBe(true)
+
+    await act(async () => {
+      btn!.click()
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(getState().active?.storedId).toBe('kid-1'))
+
+    expect(getState().drawer).toBe(false)
+    expect(getState().sheet).toBeNull()
+    expect(rpcs.some(r => r.method === 'session.resume' && r.params.session_id === 'kid-1')).toBe(true)
+    expect(rpcs.some(r => r.method === 'session.resume' && r.params.session_id === 'chatA')).toBe(false)
+    expect(getState().active?.title).toBe('Audit auth flow')
+    expect(findSubAgentByChild('kid-1')?.goal).toBe('Audit auth flow')
+    await act(async () => root.unmount())
+  })
+
+  it('openNestedRow falls back to parent SubAgentSheet when child session is absent', async () => {
+    noteEvent('chatA', 'subagent.start', { subagent_id: 'sa-nochild', goal: 'Pending child' })
+    setState({ active: activeOf('chatA'), opening: null, drawer: true, sheet: null })
+
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    await act(async () => root.render(<NestedRows chat="chatA" snapAt={1} turning={false} />))
+
+    const btn = host.querySelector('button.nested-row') as HTMLButtonElement | null
+    expect(btn).not.toBeNull()
+    await act(async () => {
+      btn!.click()
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(getState().sheet).toBe('subagent'))
+    expect(getState().drawer).toBe(false)
+    await act(async () => root.unmount())
+  })
+
+  it('openSubAgentChat clamps child access to never exceed its parent chat', async () => {
+    localStorage.setItem('hm.defaultAccess.v1', 'full')
+    localStorage.setItem('hm.yolo.v1', JSON.stringify({ chatA: false, 'kid-2': true }))
+    noteEvent('chatA', 'subagent.start', { subagent_id: 'sa-clamp', goal: 'Clamped work', child_session_id: 'kid-2' })
+    setState({ active: activeOf('chatA'), opening: null, drawer: true, sheet: null })
+
+    const opened = await openSubAgentChat('chatA', 'sa-clamp')
+    expect(opened).toBe(true)
+    expect(getState().active?.storedId).toBe('kid-2')
+    const saved = JSON.parse(localStorage.getItem('hm.yolo.v1') || '{}') as Record<string, unknown>
+    expect(saved['kid-2']).toBe(false)
+    expect(rpcs.some(r => r.method === 'config.set' && r.params.key === 'yolo' && r.params.value === '1')).toBe(false)
+  })
+
+  it('SubRow renders the Bot icon right before the sub-agent goal', async () => {
+    noteEvent('chatA', 'subagent.start', { subagent_id: 'sa-row', goal: 'In-chat sub-agent', child_session_id: 'kid-row' })
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    await act(async () =>
+      root.render(
+        <SubGroupRows
+          chat="chatA"
+          keys={['sa-row']}
+          items={[{ kind: 'subagent', id: 'sub-sa-row', agent: 'sa-row', goal: 'In-chat sub-agent', status: 'working', tools: 0 }]}
+        />
+      )
+    )
+    const botIcon = host.querySelector('.sub-row svg.sub-row-bot')
+    expect(botIcon).not.toBeNull()
+    expect(botIcon!.nextElementSibling?.classList.contains('sub-row-goal')).toBe(true)
     await act(async () => root.unmount())
   })
 

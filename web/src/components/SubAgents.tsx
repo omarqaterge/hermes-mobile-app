@@ -7,7 +7,7 @@ import { api } from '../api'
 import { haptic } from '../bridge'
 import { useBackHandler } from '../backstack'
 import { confirmDialog } from '../dialog'
-import { continueSubAgent, errText, resumeSession, steerSubAgent, stopSubAgent, subAgentTail } from '../gateway'
+import { continueSubAgent, errText, openSubAgentChat, resumeSession, steerSubAgent, stopSubAgent, subAgentTail } from '../gateway'
 import { askUnlock, lockView } from '../lockview'
 import { useLockView } from '../needsyou'
 import { GuardCtx, chatTainted, idsReadState } from '../phone-data-taint'
@@ -91,6 +91,7 @@ const SubRow = memo(function SubRow({ chat, id, level, onOpen, moving = false }:
       <StateMark state={a.state} />
       <span className="sub-row-text">
         <span className="sub-row-line">
+          <Icon n="bot" size={14} className="sub-row-bot" />
           <span className="sub-row-goal">{a.goal || 'Sub-agent'}</span>
           {on && <span className="sub-row-on dim">{on}</span>}
           {/* The mark already says Working and Done; the word stays for screen readers. */}
@@ -128,14 +129,18 @@ export function SubGroupRows({ chat, keys, items, still = false }: { chat: strin
 // ── in the chat list ──
 function openNestedRow(chat: string, key: string): void {
   haptic()
-  const s = getState()
-  if (!s.opening && sameChat(s.active?.storedId, chat)) return openSubSheet(chat, key)
   setState({ drawer: false })
-  resumeSession(chat)
-    .then(() => {
-      // Only over its own chat: the person may have gone elsewhere, or the chat didn't open.
-      const cur = getState()
-      if (!cur.opening && sameChat(cur.active?.storedId, chat)) openSubSheet(chat, key)
+  openSubAgentChat(chat, key)
+    .then(opened => {
+      if (opened) return
+      // No child session exists yet: fall back to the parent chat and its sub-agent sheet.
+      const s = getState()
+      if (!s.opening && sameChat(s.active?.storedId, chat)) return openSubSheet(chat, key)
+      return resumeSession(chat).then(() => {
+        // Only over its own chat: the person may have gone elsewhere, or the chat didn't open.
+        const cur = getState()
+        if (!cur.opening && sameChat(cur.active?.storedId, chat)) openSubSheet(chat, key)
+      })
     })
     .catch(e => toast(errText(e), 'error'))
 }
@@ -149,6 +154,7 @@ const NestedRow = memo(function NestedRow({ chat, id, level, turning, chatRunnin
   return (
     <button className={`nested-row${arrive >= 0 ? ' motion-in' : ''}`} style={{ marginLeft: 12 + Math.min(level, 5) * 14, ...(arrive >= 0 ? stagger(arrive) : null) }} aria-label={`Sub-agent: ${a.goal || 'no goal given'}, ${STATE_WORD[state]}`} onClick={() => openNestedRow(chat, a.key)}>
       <StateMark state={state} turning={turning} />
+      <Icon n="bot" size={14} className="nested-bot" />
       <span className="nested-goal">{a.goal || 'Sub-agent'}</span>
       {side && <span className={`nested-side${wentWrong(state) ? ' bad' : ' dim'}`}>{side}</span>}
     </button>

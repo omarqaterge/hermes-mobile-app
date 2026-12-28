@@ -505,6 +505,42 @@ export const getSubAgent = (chat: string, key: string): SubAgent | undefined => 
 export const subAgentsOf = (chat: string): SubAgent[] => [...(chats.get(resolveChat(chat))?.values() ?? [])]
 export const nestedOf = (chat: string): NestedSummary => summaries.get(resolveChat(chat)) ?? NO_NESTED
 
+const openedSubAgents = new Map<string, { chat: string; goal: string }>()
+const MAX_OPENED_SUBAGENTS = 100
+
+/** Remembers a sub-agent child chat when opened directly so the chat header knows its role and fallback title. */
+export function noteOpenedSubAgent(childId: string, parentChat: string, goal: string): void {
+  const id = plainLine(childId, 200)
+  if (!id) return
+  const entry = { chat: resolveChat(parentChat), goal: plainLine(goal) }
+  openedSubAgents.delete(id)
+  openedSubAgents.set(id, entry)
+  while (openedSubAgents.size > MAX_OPENED_SUBAGENTS) {
+    openedSubAgents.delete(openedSubAgents.keys().next().value as string)
+  }
+}
+
+/** Resolves a sub-agent record (or noted parent/goal fallback) by its child session id. */
+export function findSubAgentByChild(childId: string | undefined | null): { chat: string; goal: string; agent?: SubAgent } | null {
+  if (!childId) return null
+  const resolved = resolveChat(childId)
+  const ids = new Set(idsOf(resolved))
+  ids.add(childId)
+  let noted: { chat: string; goal: string } | undefined
+  for (const id of ids) {
+    noted = openedSubAgents.get(id)
+    if (noted) break
+  }
+  for (const [chat, m] of chats) {
+    for (const a of m.values()) {
+      if (a.child && (ids.has(a.child) || ids.has(resolveChat(a.child)))) {
+        return { chat: resolveChat(chat), goal: a.goal || noted?.goal || '', agent: a }
+      }
+    }
+  }
+  return noted ? { chat: resolveChat(noted.chat), goal: noted.goal } : null
+}
+
 const nestedListeners = new Set<(chat: string) => void>()
 /** Runs `fn` with a chat's id (the one its records are under) each time what is known of its sub-agents changes. */
 export function onNestedChange(fn: (chat: string) => void): () => void {
@@ -963,6 +999,7 @@ export function resetSubAgents(): void {
   chosen.clear()
   movedTo.clear()
   movedFrom.clear()
+  openedSubAgents.clear()
   running = []
   withAgents = new Set()
   feedKnown = false

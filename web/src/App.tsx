@@ -14,7 +14,7 @@ import { SubAgentSheet, SubGroupHead, SubGroupRows, groupProps } from './compone
 import { stepMark, stepWord } from './toolsay'
 import { foldMap } from './fold'
 import { trackThought, turnFoldMap, turnWorks, type TurnChoice, type TurnWork } from './turnfold'
-import { subFoldMap, type SubItem } from './subagents'
+import { findSubAgentByChild, subFoldMap, type SubItem } from './subagents'
 import { askUnlock, lockView } from './lockview'
 import { turnChanges } from './changes'
 import { TurnChangesCard } from './components/Changes'
@@ -39,7 +39,7 @@ import { StarCard } from './components/StarCard'
 import { BtwSheet } from './components/Btw'
 import { CanvasPanel, CanvasPull } from './components/Canvas'
 import { startCanvasSync, useCanvas } from './canvas'
-import { shownItems, shownKey, shownTitle, viewKind, viewSettled } from './chatview'
+import { screenChat, shownItems, shownKey, shownTitle, viewKind, viewSettled } from './chatview'
 import { backTop } from './backstack'
 import { installSwipeToDrawer, openChatCanvas } from './swipe'
 import { installPullToBtw } from './pullbtw'
@@ -135,8 +135,11 @@ setRequestChat(requestChat) // needsyou.ts stays free of gateway.ts
 
 function Header() {
   const { t } = useLang()
-  const title = useStore(shownTitle)
+  const rawTitle = useStore(shownTitle)
   const settled = useStore(viewSettled) // false while another chat opens: `active` is not the chat on screen
+  const subMeta = findSubAgentByChild(useStore(screenChat))
+  const title = rawTitle || (subMeta ? subMeta.goal || 'Sub-agent' : '')
+  const isSubAgent = Boolean(subMeta)
   const profile = useStore(s => s.profile)
   const hasActive = useStore(s => Boolean(s.active))
   const dot = useStore(s => dotState(s.conn, s.health))
@@ -167,6 +170,7 @@ function Header() {
       <button className="title-btn" onClick={() => setState({ sheet: 'status' })}>
         {/* Keyed by the title: a renamed or newly opened chat's title arrives softly (agent-motion.css). */}
         <span className="title" key={title || ''}>
+          {isSubAgent && <Icon n="bot" size={15} className="title-bot" />}
           <Title text={title} fallback={hasActive ? t('drawer.newChat') : 'Hermux'} />
         </span>
         <span className="subtitle">
