@@ -3,12 +3,12 @@ import { haptic } from '../bridge'
 import { nearestMark, SCRUB_MAX_TICKS, type Mark } from '../scrub'
 
 /**
- * The rail on the right edge of a long chat: quiet evenly-spaced micro-dashes (capped at SCRUB_MAX_TICKS so long chats
- * stay airy) and an amber thumb that follows the scroll (a sleek dash on a message, morphing into a pill between
- * messages). Drag along it to browse through messages via the 2-line frosted preview card with a proximity index wave
- * without scrolling the page, then lift your finger to jump there; a tap jumps to the nearest message. Drag logic uses
- * pointer events (they also fire for touch because the rail has `touch-action: none`); the touch handlers only keep the
- * swipe/pull gestures and the list's own scrolling away from it.
+ * Dynamic index wave rail on the right edge of a scrollable chat: SCRUB_MAX_TICKS (30) evenly-spaced micro-dashes
+ * with an amber thumb that sits as a horizontal dash on a message and morphs into a vertical pill while scrolling
+ * between messages. Hovering with a mouse ripples the proximity wave under the cursor; dragging snaps the amber wave
+ * peak to the pointer and opens the 2-line frosted preview card without scrolling the page, then lifting jumps there.
+ * Drag logic uses pointer events (they also fire for touch because the rail has `touch-action: none`); the touch
+ * handlers only keep swipe/pull gestures and list scrolling away from it.
  */
 export function Scrubber({
   marks,
@@ -32,10 +32,28 @@ export function Scrubber({
   onHoverChange?: (hovering: boolean) => void
 }) {
   const [picked, setPicked] = useState<number | null>(null)
+  const [dragTick, setDragTick] = useState<number | null>(null)
+  const [hoverTick, setHoverTick] = useState<number | null>(null)
   const pickedRef = useRef<number | null>(null)
+  const dragTickRef = useRef<number | null>(null)
+  const hoverTickRef = useRef<number | null>(null)
   const pointerIdRef = useRef<number | null>(null)
   const rectRef = useRef<{ top: number; height: number } | null>(null)
   const n = marks.length
+  const tickCount = SCRUB_MAX_TICKS
+
+  const tickForY = (clientY: number, rect?: { top: number; height: number } | null): { frac: number; tick: number } | null => {
+    const r = rect ?? rail.current?.getBoundingClientRect()
+    if (!r || !r.height) return null
+    const frac = Math.min(1, Math.max(0, (clientY - r.top) / r.height))
+    const tick = Math.round(frac * (tickCount - 1))
+    return { frac, tick }
+  }
+  const setHover = (next: number | null) => {
+    if (hoverTickRef.current === next) return
+    hoverTickRef.current = next
+    setHoverTick(next)
+  }
 
   // Not React's onTouchMove: that listener is passive and cannot stop the chat scrolling under the finger.
   useEffect(() => {
@@ -57,13 +75,26 @@ export function Scrubber({
     document.documentElement.setAttribute('data-scrubbing', '')
     return () => document.documentElement.removeAttribute('data-scrubbing')
   }, [scrubbing])
-  // While a finger is on the rail the thumb sits on the picked tick; otherwise it follows the scroll.
-  useLayoutEffect(() => paintRail(rail.current, picked ?? pos.current ?? 0, marks.length, true), [picked, marks.length, rail, pos])
+  // While scrubbing, pin the amber wave peak directly onto the active wave tick; otherwise follow the scroll.
+  useLayoutEffect(() => {
+    const el = rail.current
+    if (!el) return
+    if (picked !== null && dragTick !== null) {
+      el.style.setProperty('--thumb', `${(dragTick / (tickCount - 1)) * 100}%`)
+      el.style.setProperty('--merge', '1')
+      return
+    }
+    paintRail(el, pos.current ?? 0, marks.length, true)
+  }, [picked, dragTick, marks.length, rail, pos, tickCount])
 
   const pickAt = (clientY: number) => {
-    const r = rectRef.current ?? rail.current?.getBoundingClientRect()
-    if (!r || !r.height) return
-    const k = nearestMark(marks, (clientY - r.top) / r.height)
+    const hit = tickForY(clientY, rectRef.current)
+    if (!hit) return
+    if (hit.tick !== dragTickRef.current) {
+      dragTickRef.current = hit.tick
+      setDragTick(hit.tick)
+    }
+    const k = nearestMark(marks, hit.frac)
     if (k !== pickedRef.current) {
       pickedRef.current = k
       setPicked(k)
@@ -73,22 +104,23 @@ export function Scrubber({
   const finish = (commit: boolean) => {
     const k = pickedRef.current
     pickedRef.current = null
+    dragTickRef.current = null
     pointerIdRef.current = null
     rectRef.current = null
     setPicked(null)
+    setDragTick(null)
     onWake?.()
     if (commit && k !== null) onPick(Math.min(k, marks.length - 1))
   }
 
   const shown = picked ?? current
-  const at = (k: number) => (n > 1 ? (k / (n - 1)) * 100 : 0)
-  const tickCount = Math.min(n, SCRUB_MAX_TICKS)
-  const activeTick = picked !== null && tickCount > 1 ? Math.round((picked / Math.max(1, n - 1)) * (tickCount - 1)) : 0
+  const waveCenter = picked !== null ? dragTick : hoverTick
+  const bubblePct = dragTick !== null ? (dragTick / (tickCount - 1)) * 100 : n > 1 ? (shown / (n - 1)) * 100 : 0
   const mark = marks[Math.min(shown, n - 1)]
   return (
     <div
       ref={rail}
-      className={`scrubber${picked !== null ? ' active' : ''}`}
+      className={`scrubber${picked !== null ? ' active' : ''}${picked === null && hoverTick !== null ? ' hovering' : ''}`}
       role="slider"
       tabIndex={0}
       aria-label="Jump to a message"
@@ -100,10 +132,17 @@ export function Scrubber({
       onTouchStart={e => e.stopPropagation()}
       onTouchEnd={e => e.stopPropagation()}
       onPointerEnter={e => {
-        if (e.pointerType === 'mouse') onHoverChange?.(true)
+        if (e.pointerType !== 'mouse') return
+        onHoverChange?.(true)
+        if (pointerIdRef.current === null) {
+          const hit = tickForY(e.clientY)
+          if (hit) setHover(hit.tick)
+        }
       }}
       onPointerLeave={e => {
-        if (e.pointerType === 'mouse') onHoverChange?.(false)
+        if (e.pointerType !== 'mouse') return
+        setHover(null)
+        onHoverChange?.(false)
       }}
       onDragStart={e => e.preventDefault()}
       onPointerDown={e => {
@@ -118,20 +157,33 @@ export function Scrubber({
         } catch {
           /* synthetic pointers can't be captured */
         }
+        setHover(null)
         pickedRef.current = null
+        dragTickRef.current = null
         pickAt(e.clientY)
       }}
       onPointerMove={e => {
-        if (pointerIdRef.current !== e.pointerId) return
-        e.stopPropagation()
-        if (pickedRef.current !== null) pickAt(e.clientY)
+        if (pointerIdRef.current === e.pointerId) {
+          e.stopPropagation()
+          if (pickedRef.current !== null) pickAt(e.clientY)
+          return
+        }
+        if (e.pointerType === 'mouse' && pointerIdRef.current === null) {
+          const hit = tickForY(e.clientY)
+          if (hit) setHover(hit.tick)
+        }
       }}
       onPointerUp={e => {
         if (pointerIdRef.current !== e.pointerId) return
         e.stopPropagation()
         if (e.pointerType === 'mouse') {
           const r = rail.current?.getBoundingClientRect()
-          if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+          const inside = Boolean(r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)
+          if (inside) {
+            const hit = tickForY(e.clientY, r)
+            setHover(hit ? hit.tick : null)
+          } else {
+            setHover(null)
             onHoverChange?.(false)
           }
         }
@@ -139,10 +191,12 @@ export function Scrubber({
       }}
       onPointerCancel={e => {
         if (pointerIdRef.current !== e.pointerId) return
+        setHover(null)
         finish(false)
       }}
       onLostPointerCapture={e => {
         if (pointerIdRef.current !== e.pointerId) return
+        setHover(null)
         finish(false)
       }}
       onKeyDown={e => {
@@ -158,14 +212,14 @@ export function Scrubber({
       <div className="scrub-rail" aria-hidden="true">
         {Array.from({ length: tickCount }, (_, i) => {
           const top = tickCount > 1 ? (i / (tickCount - 1)) * 100 : 0
-          const dist = picked !== null ? Math.abs(i - activeTick) : -1
-          const wave = dist >= 0 && dist <= 3 ? ` wave-${dist}` : ''
+          const dist = waveCenter !== null ? Math.abs(i - waveCenter) : -1
+          const wave = dist >= 0 && dist <= 4 ? ` wave-${dist}` : ''
           return <span key={i} className={`scrub-tick${wave}`} style={{ top: `${top}%` }} />
         })}
         <span className="scrub-thumb" />
       </div>
       {picked !== null && mark && (
-        <div className="scrub-bubble" style={{ top: `clamp(38px, ${at(picked)}%, calc(100% - 38px))` }} aria-hidden="true">
+        <div className="scrub-bubble" style={{ top: `clamp(38px, ${bubblePct}%, calc(100% - 38px))` }} aria-hidden="true">
           <div className="scrub-head">
             <span className="scrub-num">
               {picked + 1} / {n}
@@ -178,8 +232,9 @@ export function Scrubber({
   )
 }
 
-/** Moves the thumb to `pos` (in marks). Near a tick it is pulled onto it and turns into the tick's shape (`--merge` 1);
- * half way between two ticks it is a full pill. Skipped while a finger is on the rail unless `force`. */
+/** Moves the amber thumb to `pos` (in marks). Near a user message it pulls onto that position and melts into a
+ * horizontal dash (`--merge` 1); between messages it morphs into a vertical pill (`--merge` 0). Skipped while
+ * scrubbing unless `force`. */
 export function paintRail(el: HTMLElement | null, pos: number, n: number, force = false) {
   if (!el || n < 1 || (!force && el.classList.contains('active'))) return
   const p = Math.min(n - 1, Math.max(0, Number.isFinite(pos) ? pos : 0))

@@ -76,14 +76,28 @@ describe('Scrubber mouse hover and drag', () => {
     return { el, onPick, onWake, onHoverChange }
   }
 
-  test('mouse hover notifies onHoverChange while touch does not', () => {
+  test('mouse hover notifies onHoverChange and ripples the wave without setting data-scrubbing', () => {
     const { el, onHoverChange } = mountScrubber()
-    dispatchPointer(el, 'pointerover', { pointerType: 'touch' })
+    dispatchPointer(el, 'pointerover', { pointerType: 'touch', clientY: 300 })
     expect(onHoverChange).not.toHaveBeenCalled()
-    dispatchPointer(el, 'pointerover', { pointerType: 'mouse' })
+    expect(el.classList.contains('hovering')).toBe(false)
+    dispatchPointer(el, 'pointerover', { pointerType: 'mouse', clientY: 300 })
     expect(onHoverChange).toHaveBeenLastCalledWith(true)
-    dispatchPointer(el, 'pointerout', { pointerType: 'mouse' })
+    expect(el.classList.contains('hovering')).toBe(true)
+    expect(document.documentElement.hasAttribute('data-scrubbing')).toBe(false)
+    expect(el.querySelector('.scrub-bubble')).toBeNull()
+    expect(el.querySelectorAll('.scrub-tick.wave-0').length).toBe(1)
+    expect(el.querySelectorAll('.scrub-tick.wave-1').length).toBe(2)
+    expect(el.querySelectorAll('.scrub-tick.wave-2').length).toBe(2)
+    expect(el.querySelectorAll('.scrub-tick.wave-3').length).toBe(2)
+    dispatchPointer(el, 'pointermove', { pointerType: 'mouse', clientY: 100 })
+    const ticks = el.querySelectorAll<HTMLElement>('.scrub-tick')
+    expect(ticks[0].classList.contains('wave-0')).toBe(true)
+    expect(ticks[1].classList.contains('wave-1')).toBe(true)
+    dispatchPointer(el, 'pointerout', { pointerType: 'mouse', clientY: 100 })
     expect(onHoverChange).toHaveBeenLastCalledWith(false)
+    expect(el.classList.contains('hovering')).toBe(false)
+    expect(el.querySelector('.scrub-tick.wave-0')).toBeNull()
   })
 
   test('mouse click-drag prevents text selection, updates preview across ticks, and commits on release', () => {
@@ -133,11 +147,14 @@ describe('Scrubber mouse hover and drag', () => {
       left: 340, right: 368, top: 100, bottom: 500, width: 28, height: 400, x: 340, y: 100, toJSON: () => ({}),
     })
     const ticks = el.querySelectorAll<HTMLElement>('.scrub-tick')
-    expect(ticks.length).toBe(2)
+    expect(ticks.length).toBe(30)
     expect(ticks[0].style.top).toBe('0%')
-    expect(ticks[1].style.top).toBe('100%')
+    expect(ticks[29].style.top).toBe('100%')
     dispatchPointer(el, 'pointerdown', { pointerId: 2, clientX: 354, clientY: 490 })
     expect(el.querySelector('.scrub-bubble')?.textContent).toContain('2 / 2')
+    expect(el.querySelectorAll('.scrub-tick.wave-1').length).toBeGreaterThanOrEqual(1)
+    dispatchPointer(el, 'pointermove', { pointerId: 2, clientX: 354, clientY: 300 })
+    expect(ticks[15].classList.contains('wave-0') || ticks[14].classList.contains('wave-0')).toBe(true)
     dispatchPointer(el, 'pointermove', { pointerId: 2, clientX: 354, clientY: 110 })
     expect(el.querySelector('.scrub-bubble')?.textContent).toContain('1 / 2')
     dispatchPointer(el, 'pointerup', { pointerId: 2, clientX: 354, clientY: 110 })

@@ -4936,6 +4936,8 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   right: 0;
   top: 14px;
   bottom: 14px;
+  height: min(calc(100% - 28px), 440px);
+  margin-block: auto;
   width: 28px;
   z-index: 3;
   contain: layout style;
@@ -4953,8 +4955,8 @@ html[data-scrubbing] .chat {
   -webkit-user-select: none;
 }
 /* The ticks and thumb live in .scrub-rail (a sibling of the glass .scrub-bubble, never its ancestor so the fade never
-   cuts off the bubble's backdrop-filter). Hidden at rest; fades in quickly while scrolling/scrubbing and melts away
-   after scrolling stops. */
+   cuts off the bubble's backdrop-filter). Hidden at rest; fades in quickly while scrolling/hovering/scrubbing and melts
+   away after scrolling stops. */
 .scrub-rail {
   position: absolute;
   inset: 0;
@@ -4963,6 +4965,7 @@ html[data-scrubbing] .chat {
   transition: opacity var(--scrub-fade, var(--motion-settle)) var(--ease-fade);
 }
 .scrubber.visible .scrub-rail,
+.scrubber.hovering .scrub-rail,
 .scrubber.active .scrub-rail,
 .scrubber:focus-visible .scrub-rail {
   --scrub-fade: var(--motion-quick);
@@ -4977,30 +4980,47 @@ html[data-scrubbing] .chat {
   border-radius: 99px;
   background: var(--dim);
   opacity: 0.34;
-  transition: width 0.12s ease, opacity 0.12s ease;
+  transition: width 0.12s ease, height 0.12s ease, opacity 0.12s ease, background-color 0.12s ease;
   pointer-events: none;
 }
+.scrubber.hovering .scrub-tick,
 .scrubber.active .scrub-tick {
   opacity: 0.28;
 }
+.scrubber.hovering .scrub-tick.wave-4,
+.scrubber.active .scrub-tick.wave-4 {
+  width: 5px;
+  opacity: 0.38;
+}
+.scrubber.hovering .scrub-tick.wave-3,
 .scrubber.active .scrub-tick.wave-3 {
   width: 6.5px;
-  opacity: 0.46;
+  opacity: 0.5;
 }
+.scrubber.hovering .scrub-tick.wave-2,
 .scrubber.active .scrub-tick.wave-2 {
   width: 9px;
-  opacity: 0.66;
+  opacity: 0.7;
 }
+.scrubber.hovering .scrub-tick.wave-1,
 .scrubber.active .scrub-tick.wave-1 {
   width: 11.5px;
-  opacity: 0.85;
+  opacity: 0.88;
+}
+.scrubber.hovering .scrub-tick.wave-0 {
+  width: 14px;
+  height: 2.5px;
+  margin-top: -1.25px;
+  background: var(--text);
+  opacity: 0.94;
 }
 .scrubber.active .scrub-tick.wave-0 {
   opacity: 0;
 }
 .scrub-thumb {
-  /* Set on every scroll frame by paintRail: --thumb is the position, --merge 1 on a message (takes the dash
-     shape) down to 0 half way between two (a sleek pill). While scrubbing it widens into the wave peak. */
+  /* Set on every scroll frame by paintRail: --thumb is the position, --merge 1 on a message (takes the 12 x 2.5 px
+     dash shape) down to 0 half way between two (a sleek 3.5 x 15 px pill). While scrubbing it widens into the
+     15 x 3 px amber wave peak. */
   --m: var(--merge, 1);
   position: absolute;
   top: var(--thumb, 0%);
