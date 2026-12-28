@@ -26,6 +26,7 @@ import {
   folderOfChat,
   getOrder,
   hasChildFolders,
+  moveFolder,
   moveFolderByStep,
   nestFolder,
   nextFolderName,
@@ -189,5 +190,79 @@ describe('chat folders', () => {
     // Unnesting moves a subfolder back to root.
     const unnested = nestFolder(promoted, deep.id, undefined)
     expect(unnested.folders.find(f => f.id === deep.id)?.parentId).toBeUndefined()
+  })
+
+  test('moveFolder atomically reorders siblings, reparents at exact index, expands ancestors, and rejects invalid moves', () => {
+    const f1 = createFolder({ pinned: [], manual: null, folders: [] }, 'One', ['c-1'])
+    const f2 = createFolder(f1.order, 'Two', ['c-2'])
+    const f3 = createFolder(f2.order, 'Three', ['c-3'])
+    const p1 = createFolder(f3.order, 'ProjA', ['p-1'], 'proj-1')
+    const p2 = createFolder(p1.order, 'ProjB', ['p-2'], 'proj-1')
+    const rootIds = (o: typeof p2.order, parentId?: string) =>
+      o.folders.filter(f => !f.projectId && (f.parentId || undefined) === parentId).map(f => f.id)
+    const projIds = (o: typeof p2.order, parentId?: string) =>
+      o.folders.filter(f => f.projectId === 'proj-1' && (f.parentId || undefined) === parentId).map(f => f.id)
+
+    // Same-parent no-op returns identical reference.
+    expect(moveFolder(p2.order, f1.id, undefined, 0)).toBe(p2.order)
+    expect(moveFolder(p2.order, f2.id, undefined, 1)).toBe(p2.order)
+    expect(moveFolder(p2.order, f2.id, undefined)).toBe(p2.order)
+
+    // Same-parent reorder to exact target index (forward and backward), preserving other scopes.
+    const fwd = moveFolder(p2.order, f1.id, undefined, 1)
+    expect(rootIds(fwd)).toEqual([f2.id, f1.id, f3.id])
+    expect(projIds(fwd)).toEqual([p1.id, p2.id])
+
+    const toEnd = moveFolder(fwd, f2.id, undefined, 99)
+    expect(rootIds(toEnd)).toEqual([f1.id, f3.id, f2.id])
+
+    const toStart = moveFolder(toEnd, f2.id, undefined, -5)
+    expect(rootIds(toStart)).toEqual([f2.id, f1.id, f3.id])
+
+    // Nest into a collapsed parent with a collapsed grandparent: expands both target and ancestors.
+    const sub = createFolder(toStart, 'Sub', ['c-4'], undefined, f1.id)
+    const collapsedBoth = toggleFolderCollapsed(toggleFolderCollapsed(sub.order, f1.id, true), sub.id, true)
+    const nestedAtZero = moveFolder(collapsedBoth, f3.id, sub.id, 0)
+    expect(nestedAtZero.folders.find(f => f.id === f3.id)?.parentId).toBe(sub.id)
+    expect(nestedAtZero.folders.find(f => f.id === sub.id)?.collapsed).toBe(false)
+    expect(nestedAtZero.folders.find(f => f.id === f1.id)?.collapsed).toBe(false)
+    expect(rootIds(nestedAtZero, sub.id)).toEqual([f3.id])
+
+    // Insert second child at index 0 before existing child.
+    const nestedBefore = moveFolder(nestedAtZero, f2.id, sub.id, 0)
+    expect(rootIds(nestedBefore, sub.id)).toEqual([f2.id, f3.id])
+
+    // Reorder children inside the same parent.
+    const reorderedKids = moveFolder(nestedBefore, f2.id, sub.id, 1)
+    expect(rootIds(reorderedKids, sub.id)).toEqual([f3.id, f2.id])
+
+    // Unnest a deeply nested folder straight to root at an exact slot.
+    const unnestedTop = moveFolder(reorderedKids, f2.id, undefined, 0)
+    expect(unnestedTop.folders.find(f => f.id === f2.id)?.parentId).toBeUndefined()
+    expect(rootIds(unnestedTop)).toEqual([f2.id, f1.id])
+
+    // Unnest another subfolder after f1 (index 2).
+    const unnestedEnd = moveFolder(unnestedTop, f3.id, undefined, 2)
+    expect(rootIds(unnestedEnd)).toEqual([f2.id, f1.id, f3.id])
+
+    // Moving a parent folder keeps its subtree attached.
+    const movedParent = moveFolder(unnestedEnd, f1.id, undefined, 0)
+    expect(rootIds(movedParent)).toEqual([f1.id, f2.id, f3.id])
+    expect(rootIds(movedParent, f1.id)).toEqual([sub.id])
+
+    // Rejects missing folder, missing parent, self-nest, descendant-nest, and cross-project moves.
+    expect(moveFolder(movedParent, 'missing', undefined, 0)).toBe(movedParent)
+    expect(moveFolder(movedParent, f1.id, 'no-such-parent', 0)).toBe(movedParent)
+    expect(moveFolder(movedParent, f1.id, f1.id, 0)).toBe(movedParent)
+    expect(moveFolder(movedParent, f1.id, sub.id, 0)).toBe(movedParent)
+    expect(moveFolder(movedParent, f1.id, p1.id, 0)).toBe(movedParent)
+    expect(moveFolder(movedParent, p1.id, f1.id, 0)).toBe(movedParent)
+
+    // Project-scoped sibling reordering and nesting works within the same project.
+    const projNested = moveFolder(movedParent, p2.id, p1.id, 0)
+    expect(projIds(projNested)).toEqual([p1.id])
+    expect(projIds(projNested, p1.id)).toEqual([p2.id])
+    const projUnnested = moveFolder(projNested, p2.id, undefined, 0)
+    expect(projIds(projUnnested)).toEqual([p2.id, p1.id])
   })
 })

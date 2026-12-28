@@ -164,7 +164,7 @@ function Header() {
   return (
     <header className="topbar">
       <button className="icon-btn menu-btn" aria-label={menuLabel} onClick={() => (wide ? toggleSide() : setState({ drawer: true }))}>
-        <Icon n="menu" size={22} />
+        <Icon n="panelLeft" size={22} />
         {needing ? <span className="needs-dot on-menu" /> : unread && <span className="unread-dot on-menu" />}
       </button>
       <button className="title-btn" onClick={() => setState({ sheet: 'status' })}>

@@ -183,6 +183,7 @@ html[data-glass='off'] .drawer-top::before {
   flex-direction: column;
 }
 .drawer-list {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -643,7 +644,7 @@ html[data-glass='off'] .drawer-filter-opt-check {
   max-width: 100%;
   border-radius: 14px;
   border: 1px solid transparent;
-  transition: background var(--motion-quick) var(--ease-fade), border-color var(--motion-quick) var(--ease-fade), transform var(--motion-quick) var(--spring-gentle);
+  transition: background var(--motion-quick) var(--ease-fade), border-color var(--motion-quick) var(--ease-fade);
 }
 .folder-block.just-created {
   animation: folder-pop var(--motion-base) var(--spring-gentle);
@@ -751,21 +752,82 @@ html[data-glass='off'] .drawer-filter-opt-check {
   font-size: 0.87rem;
 }
 .folder-block.dragging {
-  z-index: 6;
-  position: relative;
-  border-radius: 14px;
-  background: var(--p-field);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-  transition: none !important;
+  opacity: 0.35;
+  pointer-events: none;
 }
-.folder-block.folder-merge-charging {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+.folder-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--border));
+  box-shadow: var(--glass-shadow);
+  color: var(--text);
+  box-sizing: border-box;
 }
-.folder-block.folder-merge-ready {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+.folder-drag-ghost.folder-drag-ghost--touch {
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--border));
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34), 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.folder-drag-ghost-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+.folder-drag-ghost-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-drag-ghost-count {
+  flex: none;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+.folder-drop-line {
+  position: absolute;
+  inset-inline-end: 12px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+  pointer-events: none;
+  z-index: 2;
+  transform: translateY(-50%);
+}
+.folder-drop-line::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -4px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+  transform: translateY(-50%);
+}
+.menu-row.folder-move-item {
+  min-height: 44px;
+  padding-inline-start: calc(14px + var(--move-depth, 0) * 16px);
+  text-align: start;
+}
+.menu-row.folder-move-root .menu-row-icon {
+  color: var(--accent);
 }
 .folder-chats > .drag-item,
 .drawer-list .drag-item,
@@ -876,8 +938,8 @@ html[data-motion='off'] .folder-charge-ring {
   font-variant-numeric: tabular-nums;
 }
 
-/* The bottom dock: balanced single-row trio (Settings on far left, compact bot switcher, wider gold-tinted New chat
-   pill) floating as translucent glass over the scrolling chat list. Its backdrop blur is only active while the panel is
+/* The bottom dock: balanced single-row trio (Settings on far left, expanding bot switcher taking remaining width,
+   content-sized gold-tinted New chat pill) floating as translucent glass over the scrolling chat list. Its backdrop blur is only active while the panel is
    open/moving or docked (so a closed off-screen drawer never consumes one of the chat screen's three blurred-surface slots). */
 .drawer-bar {
   position: absolute;
@@ -917,7 +979,7 @@ html[data-glass='off'] .drawer-bar::before {
 }
 .bot-btn {
   flex: 1 1 0;
-  min-width: 44px;
+  min-width: 76px;
   height: 44px;
   display: flex;
   align-items: center;
@@ -966,14 +1028,14 @@ html[data-glass='off'] .drawer-bar::before {
   background: var(--press);
 }
 .drawer-bar .new-chat {
-  flex: 1.18 1 0;
+  flex: 0 1 auto;
   min-width: 44px;
   height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0 11px;
+  padding: 0 10px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--glass-accent) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--glass-accent) 38%, transparent);
@@ -983,6 +1045,9 @@ html[data-glass='off'] .drawer-bar::before {
   line-height: 1.15;
   overflow: hidden;
   transition: transform 140ms var(--ease-out, ease), background 140ms ease, border-color 140ms ease;
+}
+.drawer-bar .new-chat svg {
+  flex: none;
 }
 .drawer-bar .new-chat-label {
   min-width: 0;
@@ -1005,6 +1070,7 @@ html[data-glass='off'] .drawer-bar .new-chat {
     gap: 5px;
   }
   .bot-btn {
+    min-width: 44px;
     padding: 0 6px;
     gap: 5px;
   }
