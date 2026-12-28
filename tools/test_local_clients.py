@@ -365,7 +365,16 @@ class Page(http.server.BaseHTTPRequestHandler):
 
 mock = http.server.HTTPServer(("127.0.0.1", 0), Page)
 threading.Thread(target=mock.serve_forever, daemon=True).start()
+key_file = tmp / "dev-event-key"
+key_file.write_text(V["key"] + "\n", encoding="utf-8")
 os.environ["HM_EVENT_KEY"] = ""
+os.environ["HM_EVENT_KEY_FILE"] = str(key_file)
+ts = TokenServer(la, V["key"], V["other_key"], honest_case)
+real_kf = ts.port
+ts.port = 9119
+check("HM_EVENT_KEY_FILE: loads the phone's key from a file when HM_EVENT_KEY is empty",
+      devtoken.dashboard_token(f"http://127.0.0.1:{real_kf}") == honest_case["token"])
+os.environ.pop("HM_EVENT_KEY_FILE", None)
 devtoken.KEY_FILE = str(tmp / "no-key-here")
 try:
     devtoken.dashboard_token(f"http://127.0.0.1:{mock.server_port}")

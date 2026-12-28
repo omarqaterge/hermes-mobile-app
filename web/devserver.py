@@ -45,20 +45,32 @@ var stt={chosen:'',language:'en',models:[
 ]};
 var voices={engines:[{name:'com.google.android.tts',label:'Speech Recognition & Synthesis from Google'}],engine:'com.google.android.tts',voices:[{name:'en-us-x-sfg-local',locale:'en-US',label:'English (United States)',quality:400,online:false}]};
 var noop=function(){};
+var watchId=null;
 var emitVoice=function(kind,val){setTimeout(function(){window.__hmVoice&&window.__hmVoice(kind,val);},0);};
 window.HermesAndroid={
   handshake:function(){if(taken)return '';taken=true;return key;},
   getBaseUrl:function(){return base;},
   getToken:function(){return tok;},
   getTokenAsync:function(_k,id){
-    fetch('/__token',{cache:'no-store'}).then(function(r){return r.ok?r.json():{token:tok};}).then(function(j){window.__hmToken&&window.__hmToken(id,(j&&j.token)||tok);},function(){window.__hmToken&&window.__hmToken(id,tok);});
+    fetch('/__token',{cache:'no-store'}).then(function(r){return r.ok?r.json():{token:tok};}).then(function(j){var t=(j&&typeof j.token==='string')?j.token:tok;if(t)tok=t;window.__hmToken&&window.__hmToken(id,t);},function(){window.__hmToken&&window.__hmToken(id,tok);});
   },
   httpAsync:function(_k,id,m,p,b){
     fetch('/__api'+p,{method:m,headers:b!=null?{'Content-Type':'application/json'}:undefined,body:b!=null?b:undefined}).then(function(r){return r.text().then(function(t){window.__hmHttp&&window.__hmHttp(id,r.status,t);});},function(e){window.__hmHttp&&window.__hmHttp(id,0,String(e));});
   },
   mediaBase:function(){return '';},
   startHermes:noop,
-  watchHermes:function(){setTimeout(function(){window.__hmHermesReady&&window.__hmHermesReady();},0);},
+  watchHermes:function(){
+    if(watchId)return;
+    var tries=0;
+    var poll=function(){
+      if(++tries>120){watchId=null;return;}
+      fetch('/__token',{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(j){
+        if(j&&j.token){tok=j.token;watchId=null;window.__hmHermesReady&&window.__hmHermesReady();}
+        else{watchId=setTimeout(poll,1500);}
+      },function(){watchId=setTimeout(poll,1500);});
+    };
+    watchId=setTimeout(poll,1500);
+  },
   isInForeground:function(){return !document.hidden;},
   appVersion:function(){return 'web-dev';},
   isSystemDark:function(){return !!(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);},
