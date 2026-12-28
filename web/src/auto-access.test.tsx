@@ -215,4 +215,25 @@ describe('AutoButton.pick live state after awaits', () => {
     expect(btn.dataset.accessIcon).toBe('hand')
     expect(btn.classList.contains('hermes-off')).toBe(false)
   })
+
+  it('shows the Approvals mode note in the picker only when chat Auto is Off', async () => {
+    setState({ conn: 'open', profile: 'default', active: chat(false), opening: null, toasts: [] })
+    mocks.api.mockResolvedValue({ approvals: { mode: 'smart' } })
+    await readProfileConfig('default')
+    await act(async () => { root.render(<AutoButton />) })
+    await act(async () => { (host.querySelector('button.auto-btn') as HTMLButtonElement).click() })
+    expect(host.textContent).toContain('Approvals mode · Smart')
+    await act(async () => { (host.querySelector('.picker-opt') as HTMLButtonElement).click() })
+
+    setState({ active: { ...chat(true), autoAccess: true } })
+    await act(async () => { root.render(<AutoButton />) })
+    await act(async () => { (host.querySelector('button.auto-btn') as HTMLButtonElement).click() })
+    expect(host.textContent).not.toContain('Approvals mode · Smart')
+    await act(async () => { (host.querySelector('.picker-opt.on') as HTMLButtonElement).click() })
+
+    setState({ active: { ...chat(true), autoAccess: false } })
+    await act(async () => { root.render(<AutoButton />) })
+    await act(async () => { (host.querySelector('button.auto-btn') as HTMLButtonElement).click() })
+    expect(host.textContent).not.toContain('Approvals mode · Smart')
+  })
 })
