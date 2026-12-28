@@ -177,7 +177,7 @@ activity banner, status bar, compress hint, read-aloud player, background-app ca
   🛡 Auto access, ⚡ Full access, Full asks to confirm); **context ring** (18 px, gold / amber ≥80 % / red ≥90 %)
   opening Context window.
 - **Input row**:
-  - **＋ Add** · opens picker: model row, 📷 Camera, 🖼 Photo, 📎 File (up to 20 MB), Stash draft, Stashed drafts (N).
+  - **＋ Add** · opens picker: model row, 📷 Camera, 🖼 Photo, 📎 File (up to 20 MB), Stash prompt, Stashed drafts (N).
   - **/ Commands** · inserts "/" and opens the slash menu.
   - **Text box** · grows to 180 px · placeholders "Message Hermux", "Queue or steer a follow-up…" (reply running),
     "Opening your chat…", "Offline: type now, it sends when Hermux is back", "Ask about the quote…"; live dictation
