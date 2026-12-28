@@ -61,6 +61,10 @@ html[data-motion='off'] {
   --motion-move: 0;
 }
 html[data-motion='off'] .hit-flash,
+html[data-motion='off'] .set-row.hit-flash,
+html[data-motion='off'] .set-section.hit-flash > .set-heading,
+html[data-motion='off'] .set-section.hit-flash > .set-card,
+html[data-motion='off'] .msg.user.scrub-flash > .bubble,
 html[data-motion='off'] .sheet,
 html[data-motion='off'] .canvas-panel,
 html[data-motion='off'] .tts-flash,

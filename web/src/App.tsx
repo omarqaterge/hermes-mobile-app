@@ -44,6 +44,7 @@ import { backTop } from './backstack'
 import { installSwipeToDrawer, openChatCanvas } from './swipe'
 import { installPullToBtw } from './pullbtw'
 import { findHit, findMatches, firstRange, hasExactHit, highlightWords } from './jump'
+import { flashClass } from './flash'
 import { useBackHandler } from './backstack'
 import { recentPrompts } from './recent'
 import { BACK_GRACE_MS, firstUnseen, lastBack, lastVisit, latestItemAt, newWhileAway, noteAway, noteBack, onBack } from './visit'
@@ -764,9 +765,8 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     if (!node) return
     stick.current = false
     node.scrollIntoView({ block: 'center' })
-    node.classList.add('hit-flash')
+    flashClass(node as HTMLElement, 'hit-flash', 2500)
     const unmark = highlightWords(node, jump.terms)
-    setTimeout(() => node.classList.remove('hit-flash'), 2500)
     setTimeout(unmark, 6000)
   }, [jump, items, sessionKey, start, folds, turnFolds, previewing, historyHasMore, loadingEarlier, firstOffset]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1140,8 +1140,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     if (!node) return
     stick.current = false
     el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - barInsets().top - 8
-    node.classList.add('hit-flash')
-    setTimeout(() => node.classList.remove('hit-flash'), 2500)
+    flashClass(node as HTMLElement, 'scrub-flash', 2200)
     trackTop()
   }, [scrubTo, items, sessionKey, start, folds, turnFolds, firstOffset, historyHasMore, loadingEarlier]) // eslint-disable-line react-hooks/exhaustive-deps
 

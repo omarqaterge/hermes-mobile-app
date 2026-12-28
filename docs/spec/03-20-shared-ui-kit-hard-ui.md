@@ -156,7 +156,7 @@ stops while the app is away (`setAppAway` sets `<html data-app-away>`) and while
 | `stt.ts` | The on-device model list from the shell (`listSttModels`, `stt-models` events), its actions, `fmtSize`, `chosenSttName`, `testSummary` |
 | `settings-search.ts` | Settings search: the list of everything in Settings and `searchSettings` (3.15) |
 | `settings-live.ts` | Settings search over what the running Hermes has: connectors, providers, config options, skills, bots (3.15) |
-| `flash.ts` | `findSettingsTarget` and `flashElement`: scroll to a Settings row and flash it |
+| `flash.ts` | `findSettingsTarget`, `flashElement` and `flashClass`: scroll to a Settings row or section and flash it, or apply a restartable CSS flash class with timer cleanup |
 | `hermes-update.ts` | The phone's Hermes version and its match with the version the app was made for |
 | `theme.ts` | The four themes and how they reach the page and Android |
 | `ui.tsx` | Sections, rows, switches, pickers, sliders, segmented control, `EmptyState`, `Collapse`, `Chevron` |

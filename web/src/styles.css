@@ -233,6 +233,69 @@ textarea {
   0%, 40% { box-shadow: 0 0 0 2px var(--accent); }
   100% { box-shadow: 0 0 0 2px transparent; }
 }
+/* Settings search: rows live inside overflow:hidden .set-card containers, so use an inset amber ring and soft
+   amber wash matched to the card's inner corner radius (15px) so nothing clips on single- or multi-row cards. */
+.set-row.hit-flash {
+  border-radius: 0;
+  animation: set-row-flash 2.5s ease-out;
+}
+.set-card > .set-row.hit-flash:first-child,
+.set-card > div:first-child > .set-row.hit-flash:first-child {
+  border-top-left-radius: 15px;
+  border-top-right-radius: 15px;
+}
+.set-card > .set-row.hit-flash:last-child,
+.set-card > div:last-child > .set-row.hit-flash:last-child {
+  border-bottom-left-radius: 15px;
+  border-bottom-right-radius: 15px;
+}
+@keyframes set-row-flash {
+  0%, 35% {
+    background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 2px transparent;
+  }
+}
+.set-section.hit-flash {
+  animation: none;
+}
+.set-section.hit-flash > .set-heading {
+  animation: set-heading-flash 2.5s ease-out;
+}
+.set-section.hit-flash > .set-card {
+  animation: set-card-flash 2.5s ease-out;
+}
+@keyframes set-heading-flash {
+  0%, 35% { color: var(--accent); }
+  100% { color: var(--dim); }
+}
+@keyframes set-card-flash {
+  0%, 35% {
+    background-color: color-mix(in srgb, var(--accent) 14%, var(--surface));
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  100% {
+    background-color: var(--surface);
+    box-shadow: inset 0 0 0 2px transparent;
+  }
+}
+/* Chat scrubber jump: the landed user message bubble turns amber and fades smoothly back to --user. */
+.msg.user.scrub-flash > .bubble {
+  animation: scrub-bubble-flash 2.2s ease-out;
+}
+@keyframes scrub-bubble-flash {
+  0%, 28% {
+    background-color: color-mix(in srgb, var(--accent) 58%, var(--user));
+    border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+  }
+  100% {
+    background-color: var(--user);
+    border-color: var(--user-border);
+  }
+}
 ::highlight(hm-find) {
   background-color: color-mix(in srgb, var(--accent) 35%, transparent);
   color: inherit;
