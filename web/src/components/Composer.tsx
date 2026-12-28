@@ -7,7 +7,8 @@ import { afterChatOpens, attachFile, clearAttachments, composerPrefill, detachAt
 import { getState, setState, toast, useStore, type Attachment } from '../store'
 import { haptic } from '../bridge'
 import { matchCommands, refreshCommands, useCommandCatalog, type CommandEntry } from '../commands'
-import { PickerSheet, type Option } from './ui'
+import { PickerSheet, type PickerQuickAction } from './ui'
+import { QuickConnectorsSheet } from './Connectors'
 import { getDraft, setDraft } from '../drafts'
 import { Spinner } from './Spinner'
 import { QuoteBar } from './QuoteBar'
@@ -32,24 +33,17 @@ import { useLang } from '../i18n'
 
 const EMPTY: Attachment[] = []
 
-const ATTACH_OPTIONS: Option[] = [
-  { value: 'camera', label: 'Camera', sub: 'Take a picture now', tone: 'gold', icon: 'camera' },
-  { value: 'photo', label: 'Photo', sub: 'From your gallery', tone: 'blue', icon: 'image' },
-  { value: 'file', label: 'File', sub: 'PDF, document, spreadsheet, text, code… (up to 20 MB)', tone: 'purple', icon: 'file' }
-]
-
 const EFFORT_SHORT: Record<string, string> = { medium: 'med', minimal: 'min', none: 'off' }
-
 
 /** A sub-agent outlives the reply that started it: the chat's Stop stays until they have ended. */
 const useSubAgentsRun = (): boolean => useNested(useStore(s => s.active?.storedId ?? '')).live > 0
 
 export function Composer({ injected, onInjected }: { injected: string | null; onInjected: () => void }) {
   const { t } = useLang()
-  const attachOptions: Option[] = [
-    { ...ATTACH_OPTIONS[0], label: t('composer.camera'), sub: t('composer.cameraSub') },
-    { ...ATTACH_OPTIONS[1], label: t('composer.photo'), sub: t('composer.photoSub') },
-    { ...ATTACH_OPTIONS[2], label: t('composer.file'), sub: t('composer.fileSub') }
+  const attachActions: PickerQuickAction[] = [
+    { value: 'camera', label: t('composer.camera'), icon: 'camera' },
+    { value: 'photo', label: t('composer.photo'), icon: 'image' },
+    { value: 'file', label: t('composer.file'), icon: 'file' }
   ]
   // Each chat keeps its own unsent text; the new-chat screen has one per profile.
   const draftKey = useStore(s => s.active?.storedId || `new:${s.profile}`)
@@ -96,6 +90,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
   const fileInput = useRef<HTMLInputElement>(null)
   const [attachMenu, setAttachMenu] = useState(false)
   const [stashMenu, setStashMenu] = useState(false)
+  const [connectorsMenu, setConnectorsMenu] = useState(false)
   const [attaching, setAttaching] = useState(0)
   const running = useStore(s => s.active?.running ?? false)
   const subAgentsRun = useSubAgentsRun()
@@ -563,21 +558,42 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
         {attachMenu && (
           <PickerSheet
             title={t('composer.add')}
+            quickActions={attachActions}
             options={[
               {
                 value: 'model',
                 label: model ? model.replace(/^.*\//, '') : t('composer.chooseModel'),
-                sub: `Model${effort ? ` · ${({ medium: 'medium', minimal: 'minimal' } as Record<string, string>)[effort] ?? effort} reasoning` : ''}: tap to change`,
-                tone: model && resolveModelBrand(model, provider) ? 'gray' : 'teal',
-                icon: model && resolveModelBrand(model, provider) ? <ModelLogo model={model} provider={provider} size={18} /> : 'sparkles'
+                sub: `Model${effort ? ` · ${({ medium: 'medium', minimal: 'minimal' } as Record<string, string>)[effort] ?? effort} reasoning` : ''}`,
+                icon: model && resolveModelBrand(model, provider) ? <ModelLogo model={model} provider={provider} size={18} /> : 'sparkles',
+                chevron: true
               },
-              ...attachOptions,
-              ...(text.trim() ? [{ value: 'stash', label: t('composer.stashDraft'), sub: t('composer.stashDraftSub'), tone: 'gray' as const, icon: 'archive' }] : []),
-              ...(stashList.length ? [{ value: 'stashes', label: t('composer.stashedDraftsCount', { count: stashList.length }), sub: stashList[0].text.trim().slice(0, 50), tone: 'gray' as const, icon: 'layers' }] : [])
+              {
+                value: 'connectors',
+                label: t('composer.connectors'),
+                sub: t('composer.connectorsSub'),
+                icon: 'plug',
+                chevron: true
+              },
+              ...(text.trim() ? [{ value: 'stash', label: t('composer.stashDraft'), sub: t('composer.stashDraftSub'), icon: 'archive' }] : []),
+              ...(stashList.length ? [{ value: 'stashes', label: t('composer.stashedDraftsCount', { count: stashList.length }), sub: stashList[0].text.trim().slice(0, 50), icon: 'layers', chevron: true }] : [])
             ]}
             value=""
-            onPick={v => (v === 'model' ? setState({ sheet: 'model' }) : v === 'stash' ? stashDraft() : v === 'stashes' ? setStashMenu(true) : (v === 'camera' ? cameraInput : v === 'photo' ? photoInput : fileInput).current?.click())}
+            onPick={v => {
+              if (v === 'model') setState({ sheet: 'model' })
+              else if (v === 'connectors') {
+                if (lockView()) askUnlock('Unlock the phone to manage connectors')
+                else setConnectorsMenu(true)
+              } else if (v === 'stash') stashDraft()
+              else if (v === 'stashes') setStashMenu(true)
+              else (v === 'camera' ? cameraInput : v === 'photo' ? photoInput : fileInput).current?.click()
+            }}
             onClose={() => setAttachMenu(false)}
+          />
+        )}
+        {connectorsMenu && (
+          <QuickConnectorsSheet
+            profile={getState().active?.profile || profile}
+            onClose={() => setConnectorsMenu(false)}
           />
         )}
         <button

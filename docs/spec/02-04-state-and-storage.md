@@ -66,7 +66,7 @@ profile. Every read is wrapped in try/catch: a missing or corrupt value gives th
 | `hm.textScale` | `textscale.ts` (read by `store.ts`), `components/Settings.tsx` | Text size factor the person picked (0.9, 1, 1.1, 1.2, 1.35; any positive number is read as before). Unset (Phone default, from task 12): the app follows Android's font size, clamped to 0.9 to 1.35. | No |
 | `hm.theme` | `theme.ts` | `default`, `oled`, `light` or `system`. | No |
 | `hm.reasoningSlider` | `reasoning-slider.ts` (`REASONING_SLIDER_KEY`), `components/ReasoningSlider.tsx` | Appearance → Reasoning slider preference (`{style, charset, palette, speed}`; default `block-quad` (`4B · Quadrant`), Quadrants charset `0`, molten `spectrum`, `normal` 24 FPS). | No |
-| `hm.emptyBg` | `empty-bg.ts` (`EMPTY_BG_KEY`), `components/EmptyBg.tsx` | Appearance → Empty chat background preference (`{style, motion, presence}`; default `braille`, `gentle`, `balanced`). | No |
+| `hm.emptyBg` | `empty-bg.ts` (`EMPTY_BG_KEY`), `components/EmptyBg.tsx` | Appearance → Empty chat background preference (`{style, motion, presence}`; default `molten`, `gentle`, `balanced`). | No |
 | `hm.profileAvatars.v1` | `profile-avatars.ts` (`PROFILE_AVATARS_KEY`), `components/ProfileAvatar.tsx` | Per-profile custom avatar map (`{<profile>: {kind: 'icon'|'emoji'|'image', value}}`); absent profile defaults to the first letter of its title. | No |
 | `hm.tts` | `voice.ts` (`TTS`) | Voice settings `{engine, voice, rate, pitch}` (rate and pitch 0.5–2). | No |
 | `hm.welcomeDone` | `components/Connect.tsx` | `'1'` once the Welcome screen was finished. | No |

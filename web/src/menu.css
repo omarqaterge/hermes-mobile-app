@@ -1,8 +1,8 @@
 /* The menus (components/ui.tsx MenuSheet, MenuHeader, MenuActions, MenuAction, MenuGroup, MenuRow, MenuNote; the chat's
    menu in components/ChatMenu.tsx and a chat row's menu in SessionList.tsx), and the rows of PickerSheet, which share
-   their look. A menu is a glass sheet (glass.css `.sheet`); everything inside it is a solid tint, never a second blur.
-   A menu that opens over the glass side panel is solid (`.menu-solid`). One line for every label and sub-line: a long
-   one is cut with an ellipsis, so a wider font never wraps a row or grows the sheet. Spec 3.20. */
+   their look. Every pop-up menu is a frosted glass sheet (glass.css `.sheet`); groups inside it use a faint tint,
+   never a second blur. One line for every label and sub-line: a long one is cut with an ellipsis, so a wider font never
+   wraps a row or grows the sheet. Spec 3.20. */
 
 .menu-sheet {
   gap: 12px;
@@ -192,6 +192,24 @@
 }
 
 /* ── the rows of a PickerSheet (Add, Auto, Copy reply): the same rows, on the same card ── */
+.picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.menu-actions .menu-action.picker-opt {
+  width: auto;
+  min-width: 0;
+  min-height: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 4px;
+  border-radius: 14px;
+  text-align: center;
+}
 .picker-card {
   border-radius: 16px;
   overflow: hidden;
@@ -207,55 +225,75 @@
 .picker-card .picker-opt + .picker-opt {
   border-top: 1px solid var(--glass-edge);
 }
+.picker-card .picker-opt .set-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 0;
+  font-size: 20px;
+  color: var(--text);
+  background: transparent;
+}
+.picker-card .picker-opt .set-icon.tone-red,
+.picker-card .picker-opt.danger {
+  color: var(--glass-err);
+}
 .picker-card .picker-opt .set-title {
   font-size: 1rem;
+}
+.picker-card .picker-opt .set-sub {
+  color: var(--glass-dim);
+}
+.picker-card .picker-opt .set-chev {
+  flex: none;
+  margin-left: 0;
+  color: var(--glass-dim);
 }
 
 /* ── presses, as every row and button (motion.css) ── */
 html[data-motion='full'] .menu-action,
-html[data-motion='full'] .menu-row {
+html[data-motion='full'] .menu-row,
+html[data-motion='full'] .picker-card .picker-opt {
   transition: scale var(--motion-bounce) var(--spring-bounce);
 }
 html[data-motion='full'] .menu-action:active {
   scale: 0.94;
   transition: scale var(--motion-quick) var(--ease-fade);
 }
-html[data-motion='full'] .menu-row:active:not(:disabled) {
+html[data-motion='full'] .menu-row:active:not(:disabled),
+html[data-motion='full'] .picker-card .picker-opt:active:not(:disabled) {
   scale: 0.98;
   transition: scale var(--motion-quick) var(--ease-fade);
 }
 
-/* ── solid: glass off, a WebView without backdrop blur, or a menu over the glass side panel. Plain selector lists, never
-   one ending in `:is()`: such a rule is tested against every element at every restyle (docs/performance-history.md). ── */
+/* ── solid: glass off or a WebView without backdrop blur. Plain selector lists, never one ending in `:is()`: such a
+   rule is tested against every element at every restyle (docs/performance-history.md). ── */
+.menu-action.active {
+  color: var(--glass-accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--glass-edge));
+}
+.menu-action.active .menu-action-icon {
+  color: var(--glass-accent);
+}
 html[data-glass='off'] .menu-action,
-html[data-glass='off'] .picker-card,
-.menu-solid .menu-action,
-.menu-solid .set-card {
+html[data-glass='off'] .picker-card {
   background: var(--surface-2);
   border-color: var(--border);
 }
+html[data-glass='off'] .menu-action.active,
+html[data-glass='off'] .menu-action.active .menu-action-icon {
+  color: var(--accent);
+}
+html[data-glass='off'] .picker-card .picker-opt .set-icon.tone-red,
+html[data-glass='off'] .picker-card .picker-opt.danger {
+  color: var(--err);
+}
+html[data-glass='off'] .picker-card .picker-opt .set-sub,
+html[data-glass='off'] .picker-card .picker-opt .set-chev {
+  color: var(--dim);
+}
 html[data-glass='off'] .menu-row + .menu-row,
-html[data-glass='off'] .picker-card .picker-opt + .picker-opt,
-.menu-solid .menu-row + .menu-row {
+html[data-glass='off'] .picker-card .picker-opt + .picker-opt {
   border-top-color: var(--border);
-}
-/* The words keep the glass colours (`--glass-dim`, `--glass-err`) in every form: they are a little stronger than `--dim`
-   and `--err`, which fall under 4.5:1 on the Light theme's solid card. */
-.menu-solid .dim {
-  color: var(--glass-dim);
-}
-.sheet.menu-solid {
-  border-color: var(--border);
-  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25);
-}
-.sheet.menu-solid::before {
-  background: var(--surface);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.menu-solid .sheet-input {
-  background-color: var(--bg);
-  border-color: var(--border);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .menu-action,

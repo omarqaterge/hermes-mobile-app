@@ -120,13 +120,17 @@ module.exports = async t => {
   const modelsArOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
   check(!modelsArOverflow, 'Settings -> Models screen has zero horizontal overflow in Arabic RTL')
 
-  // Open Add a provider from Models and verify its footer is translated with zero overflow
+  // Open Add a provider from Models and verify its sections are translated with zero overflow
   await page.locator('.models-add button', { hasText: 'إضافة مزوّد' }).click()
   await page.locator('.screen .topbar .title', { hasText: 'إضافة مزوّد' }).waitFor({ state: 'visible', timeout: 5000 })
+  await page.locator('.screen-body', { hasText: 'خادمك الخاص' }).waitFor({ state: 'visible', timeout: 5000 })
   const addProvArText = await page.locator('.screen-body').innerText()
   check(
-    addProvArText.includes('النماذج → كل المفاتيح') && !addProvArText.includes('Providers are shared with all bots'),
-    'Settings -> Models -> Add a provider translates its footer to Arabic'
+    addProvArText.includes('خادمك الخاص') &&
+      addProvArText.includes('إضافة نقطة نهاية متوافقة مع OpenAI') &&
+      !addProvArText.includes('Your own server') &&
+      !addProvArText.includes('Add an OpenAI-compatible endpoint'),
+    'Settings -> Models -> Add a provider translates its sections to Arabic'
   )
   const addProvOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
   check(!addProvOverflow, 'Settings -> Models -> Add a provider has zero horizontal overflow in Arabic RTL')

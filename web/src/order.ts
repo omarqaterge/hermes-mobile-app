@@ -9,6 +9,7 @@ export interface ChatFolder {
   name: string
   chatIds: string[]
   collapsed?: boolean
+  projectId?: string // optional: when set, this chat folder lives inside that project
 }
 
 export interface Order {
@@ -42,7 +43,8 @@ const cleanFolders = (raw: unknown): ChatFolder[] => {
         }
       }
     }
-    out.push({ id, name, chatIds, collapsed: Boolean(rec.collapsed) })
+    const projectId = typeof rec.projectId === 'string' && rec.projectId.trim() ? rec.projectId.trim() : undefined
+    out.push({ id, name, chatIds, collapsed: Boolean(rec.collapsed), ...(projectId ? { projectId } : {}) })
   }
   return out
 }
@@ -147,14 +149,21 @@ export function folderOfChat(folders: ChatFolder[], chatId: string): ChatFolder 
 }
 
 /** Create a new folder (expanded) containing `chatIds`, removing those chats from pins, other folders (deleting any that become empty) and section manual order. */
-export function createFolder(o: Order, name: string, chatIds: string[] = []): { order: Order; id: string } {
+export function createFolder(o: Order, name: string, chatIds: string[] = [], projectId?: string): { order: Order; id: string } {
   const id = `f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   const unique = [...new Set(chatIds.filter(Boolean))]
   const moved = new Set(unique)
   let manual = o.manual
   for (const cid of unique) manual = removeManualId(manual, cid)
   const folders = stripChatsFromFolders(o.folders, moved)
-  folders.push({ id, name: name.trim() || nextFolderName(o.folders), chatIds: unique, collapsed: false })
+  const scopeFolders = o.folders.filter(f => (f.projectId || undefined) === (projectId || undefined))
+  folders.push({
+    id,
+    name: name.trim() || nextFolderName(scopeFolders),
+    chatIds: unique,
+    collapsed: false,
+    ...(projectId ? { projectId } : {})
+  })
   return {
     id,
     order: { ...o, pinned: o.pinned.filter(x => !moved.has(x)), manual, folders }

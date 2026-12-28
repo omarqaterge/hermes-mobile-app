@@ -61,6 +61,7 @@ import { CronScreen, MemoryScreen, SkillsScreen } from './components/Screens'
 import { LibraryScreen } from './components/Library'
 import { SearchScreen } from './components/SearchScreen'
 import { refreshPanelValues } from './panelvalues'
+import { refreshProjects } from './projects'
 import { onAppResume } from './chatsnapshot'
 import { sideHidden } from './sidepanel'
 import { Spinner } from './components/Spinner'
@@ -109,7 +110,10 @@ window.hermesOpenSession = (id: string, draft?: string) => openSessionFromNotifi
 window.hermesResume = () => {
   setAppAway(false)
   sheetBackInView()
-  if (window.matchMedia('(min-width: 840px)').matches && !sideHidden()) refreshPanelValues() // the docked list's rows (at most once a minute)
+  if (window.matchMedia('(min-width: 840px)').matches && !sideHidden()) {
+    refreshPanelValues() // the docked list's rows (at most once a minute)
+    refreshProjects()
+  }
   onAppResume() // the docked list's order (chatsnapshot.ts)
   noteBack()
   if (getState().conn !== 'open') reconnectNow()
@@ -402,29 +406,31 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
   // as well, so the centred column doesn't move), with the way to Add a provider. Asked once per bot (model-ready.ts).
   const noModel = useModelReady() === false
   return (
-    <div className={noModel ? 'empty has-notice' : 'empty'}>
-      <div className="empty-mark">
-        <EmptyBg />
-        <HermuxMark className="logo" label="Hermux" />
-      </div>
-      <div className="empty-title">Hermux</div>
-      <div className="dim">{profile === 'default' ? t('empty.tagline') : t('empty.profile', { profile })}</div>
-      {noModel && (
-        <div className="empty-notice" role="group" aria-label="No model connected yet">
-          <span>No model connected yet</span>
-          <button className="btn primary" onClick={() => { haptic(); openSettingsOn('add') }}>
-            Connect a model
-          </button>
+    <div className="empty-wrap">
+      <div className={noModel ? 'empty has-notice' : 'empty'}>
+        <div className="empty-mark">
+          <EmptyBg />
+          <HermuxMark className="logo" label="Hermux" />
         </div>
-      )}
-      <div className="suggestions">
-        {picks.map(s => (
-          <button key={s.text} className="suggestion" dir="auto" onClick={() => onPick(s.text)}>
-            <Icon n={s.icon} size={19} strokeWidth={1.8} />
-            <span>{s.label}</span>
-            <Icon n="arrowDown" size={16} className="suggestion-insert" />
-          </button>
-        ))}
+        <div className="empty-title">Hermux</div>
+        <div className="dim">{profile === 'default' ? t('empty.tagline') : t('empty.profile', { profile })}</div>
+        {noModel && (
+          <div className="empty-notice" role="group" aria-label="No model connected yet">
+            <span>No model connected yet</span>
+            <button className="btn primary" onClick={() => { haptic(); openSettingsOn('add') }}>
+              Connect a model
+            </button>
+          </div>
+        )}
+        <div className="suggestions">
+          {picks.map(s => (
+            <button key={s.text} className="suggestion" dir="auto" onClick={() => onPick(s.text)}>
+              <Icon n={s.icon} size={19} strokeWidth={1.8} />
+              <span>{s.label}</span>
+              <Icon n="arrowDown" size={16} className="suggestion-insert" />
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   )
@@ -1482,7 +1488,7 @@ export function App() {
       {screen === 'cron' && <CronScreen />}
       {screen === 'library' && <LibraryScreen onUse={t => setInjected(t)} />}
       {screen === 'bots' && <BotsScreen />}
-      {screen === 'settings' && <SettingsScreen key={screenKey} />}
+      {screen === 'settings' && <SettingsScreen key={screenKey} onUse={t => setInjected(t)} />}
       {screen === 'setup' && <SetupScreen />}
       {screen === 'welcome' && <SetupFlow />}
       <Drawer />

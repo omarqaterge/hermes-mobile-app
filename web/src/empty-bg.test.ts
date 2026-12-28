@@ -39,25 +39,25 @@ describe('empty-bg preferences', () => {
     expect(EMPTY_BG_PRESENCES).toEqual(['subtle', 'balanced', 'vivid'])
   })
 
-  it('defaults to 5 Braille Starfield with gentle motion and balanced presence', () => {
+  it('defaults to 2 Molten ASCII Aura with gentle motion and balanced presence', () => {
     expect(savedEmptyBg()).toEqual(DEFAULT_EMPTY_BG_PREF)
     expect(DEFAULT_EMPTY_BG_PREF).toEqual({
-      style: 'braille',
+      style: 'molten',
       motion: 'gentle',
       presence: 'balanced',
     })
   })
 
   it('persists partial updates and rejects invalid values', () => {
-    setEmptyBg({ style: 'molten', motion: 'still', presence: 'vivid' })
+    setEmptyBg({ style: 'braille', motion: 'still', presence: 'vivid' })
     expect(savedEmptyBg()).toEqual({
-      style: 'molten',
+      style: 'braille',
       motion: 'still',
       presence: 'vivid',
     })
 
     setEmptyBg({ presence: 'subtle' })
-    expect(savedEmptyBg().style).toBe('molten')
+    expect(savedEmptyBg().style).toBe('braille')
     expect(savedEmptyBg().presence).toBe('subtle')
 
     expect(normalizeEmptyBgPref(null)).toBeNull()
@@ -69,17 +69,17 @@ describe('empty-bg preferences', () => {
   })
 
   it('steps cleanly forward and backward across all styles and wraps around', () => {
-    expect(savedEmptyBg().style).toBe('braille')
-    stepEmptyBgStyle(1)
-    expect(savedEmptyBg().style).toBe('horizon')
-    stepEmptyBgStyle(1)
-    expect(savedEmptyBg().style).toBe('dots')
-    stepEmptyBgStyle(1)
-    expect(savedEmptyBg().style).toBe('off')
-    stepEmptyBgStyle(1)
+    expect(savedEmptyBg().style).toBe('molten')
+    stepEmptyBgStyle(-1)
     expect(savedEmptyBg().style).toBe('contour')
     stepEmptyBgStyle(-1)
     expect(savedEmptyBg().style).toBe('off')
+    stepEmptyBgStyle(1)
+    expect(savedEmptyBg().style).toBe('contour')
+    stepEmptyBgStyle(1)
+    expect(savedEmptyBg().style).toBe('molten')
+    stepEmptyBgStyle(1)
+    expect(savedEmptyBg().style).toBe('blueprint')
   })
 
   it('round-trips through settings-sync mirror and restore', () => {

@@ -21,7 +21,7 @@ export function BackupSection() {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Section title={t('settings.section.backup')} footer={t('backup.footer')}>
+      <Section title={t('settings.section.backup')}>
         <Row
           icon="save"
           tone="blue"

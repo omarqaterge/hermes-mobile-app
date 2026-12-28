@@ -112,15 +112,26 @@ module.exports = async t => {
     }
     const library = async (p, part) => {
       await panelRow(p, /^Library$/)
-      await p.getByRole('button', { name: part, exact: true }).click()
+      await p.locator('.screen').getByRole('button', { name: part, exact: true }).click()
+    }
+    const skillsPage = async p => {
+      if (await p.getByRole('button', { name: /^Sessions/ }).count()) await p.getByRole('button', { name: /^Sessions/ }).click()
+      await p.getByRole('button', { name: 'Settings', exact: true }).click()
+      await p.getByRole('button', { name: /^Skills/ }).click()
     }
     const back = p => p.getByRole('button', { name: 'Back' }).last().click()
+    const backToChat = async p => {
+      for (let i = 0; i < 3 && (await p.locator('.screen').count()); i++) {
+        await back(p)
+        await p.locator('.screen').waitFor({ state: 'detached', timeout: 800 }).catch(() => {})
+      }
+    }
     const seen = (loc, what) => loc.waitFor({ timeout: 5000 }).then(() => check(true, what), () => check(false, what))
 
     // Empty lists say what the thing is and how to start, with one button that starts it.
     await mock({ empty: true })
     const e = await fresh(375, 812)
-    await panelRow(e, /^Skills/)
+    await skillsPage(e)
     const skillsEmpty = e.getByRole('group', { name: 'No skills yet' })
     await seen(skillsEmpty, 'empty Skills: says what a skill is')
     check((await skillsEmpty.getByText(/Skills teach Hermux how to do a job/).count()) === 1 && (await skillsEmpty.getByRole('button').count()) === 1, 'empty Skills: one sentence and one button')
@@ -143,7 +154,7 @@ module.exports = async t => {
     await openLibraryPart(e, 'Canvases')
     const canvasEmpty = e.getByRole('group', { name: 'No canvases yet' })
     await seen(canvasEmpty, 'empty Canvases: says what a canvas is')
-    await e.getByRole('button', { name: 'Projects', exact: true }).click()
+    await e.locator('.screen').getByRole('button', { name: 'Projects', exact: true }).click()
     const projEmpty = e.getByRole('group', { name: 'No projects yet' })
     await seen(projEmpty, 'empty Projects: says what a project is')
     await projEmpty.getByRole('button', { name: 'New project' }).click()
@@ -189,14 +200,14 @@ module.exports = async t => {
     // One bot: no bot in the top bar.
     check((await c.getByRole('note', { name: /^Bot:/ }).count()) === 0, 'one bot: the Scheduled top bar names no bot')
     await back(c)
-    await panelRow(c, /^Skills/)
+    await skillsPage(c)
     await c.locator('.list-row').first().waitFor({ timeout: 5000 })
     check((await c.getByRole('note', { name: /^Bot:/ }).count()) === 0, 'one bot: the Skills top bar names no bot')
     const sw = await hitArea(c.getByRole('button', { name: 'Enabled', exact: true }).nth(1))
     check(sw.h >= 44, `Skills: a skill's switch takes taps over 44 px of height (${JSON.stringify(sw)})`)
     const pill = await c.getByRole('button', { name: 'Enabled', exact: true }).first().boundingBox()
     check(pill.height >= 44, `Skills: the Enabled pill is at least 44 px tall (${Math.round(pill.height)})`)
-    await back(c)
+    await backToChat(c)
     // Several bots: the top bar names the bot the page applies to.
     await mock({ bots: true })
     await c.reload()
@@ -206,9 +217,9 @@ module.exports = async t => {
     const bar = await c.locator('.screen .topbar').boundingBox()
     check(Math.round(bar.height) <= 57, `several bots: the top bar keeps its height with the bot in it (${Math.round(bar.height)})`)
     await back(c)
-    await panelRow(c, /^Skills/)
+    await skillsPage(c)
     await seen(c.getByRole('note', { name: 'Bot: default' }), 'several bots: the Skills top bar names the bot')
-    await back(c)
+    await backToChat(c)
     await mock({ bots: false })
     await c.close()
 
@@ -216,7 +227,7 @@ module.exports = async t => {
     // centred maximum width.
     for (const [w, h] of [[320, 640], [1000, 760], [1400, 900]]) {
       const p = await fresh(w, h)
-      for (const [name, open] of [['Scheduled', () => panelRow(p, /^Scheduled/)], ['Skills', () => panelRow(p, /^Skills/)], ['Files', () => library(p, 'Files')]]) {
+      for (const [name, open] of [['Scheduled', () => panelRow(p, /^Scheduled/)], ['Skills', () => skillsPage(p)], ['Files', () => library(p, 'Files')]]) {
         await open()
         await p.locator('.screen .screen-body > *').first().waitFor({ timeout: 5000 })
         await sleep(300) // the page's slide-in ends before its box is measured
@@ -229,8 +240,7 @@ module.exports = async t => {
         })
         if (w <= 320) check(!m.over, `320 px: ${name} is no wider than the screen (${JSON.stringify(m)})`)
         else check(!m.over && m.width <= 720 && Math.abs(m.gapL - m.gapR) <= 24 && (w < 1400 || m.gapL > 100), `${w} px: ${name}'s content keeps a centred maximum width (${JSON.stringify(m)})`)
-        await back(p)
-        await p.locator('.screen').waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+        await backToChat(p)
       }
       if (w > 320) {
         // A sheet is centred at a maximum width too.
@@ -246,13 +256,12 @@ module.exports = async t => {
     for (const empty of [false, true]) {
       await mock({ empty })
       const p = await fresh(375, 812, { 'hm.theme': 'light' })
-      for (const [name, open] of [['Scheduled', () => panelRow(p, /^Scheduled/)], ['Skills', () => panelRow(p, /^Skills/)], ['Canvases', () => library(p, 'Canvases')], ['Files', () => library(p, 'Files')], ['Projects', () => library(p, 'Projects')]]) {
+      for (const [name, open] of [['Scheduled', () => panelRow(p, /^Scheduled/)], ['Skills', () => skillsPage(p)], ['Canvases', () => library(p, 'Canvases')], ['Files', () => library(p, 'Files')], ['Projects', () => library(p, 'Projects')]]) {
         await open()
         await sleep(800) // the page and its list have loaded and slid in before the colours are read
         const bad = await lowContrast(p, '.screen')
         check(bad.length === 0, `Light${empty ? ', empty' : ''}: ${name} has no text under 4.5:1 (${JSON.stringify(bad)})`)
-        await back(p)
-        await p.locator('.screen').waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+        await backToChat(p)
       }
       await p.close()
     }

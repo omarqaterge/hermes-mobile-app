@@ -103,27 +103,27 @@ module.exports = async t => {
     await p.getByRole('button', { name: 'Settings', exact: true }).click()
     await p.getByRole('textbox', { name: 'Search settings' }).waitFor({ timeout: 5000 })
   }
-  const EIGHT = ['Models', 'Connectors', 'Behaviour', 'Access & privacy', 'Appearance', 'Voice', 'Notifications', 'About & help']
+  const NINE = ['Models', 'Connectors', 'Skills', 'Behaviour', 'Access & privacy', 'Appearance', 'Voice', 'Notifications', 'About & help']
   const back = async p => {
     await p.locator('.screen').getByRole('button', { name: 'Back', exact: true }).click()
   }
   const title = p => p.locator('.screen .title').innerText()
   const card = (p, name) => p.getByRole('group', { name })
 
-  // ── the main page: eight rows in two sections, no switch, no card while all is well; Back from each page ──
+  // ── the main page: nine rows in two sections, no switch, no card while all is well; Back from each page ──
   {
     const p = await page()
     const opened = Date.now()
     await openMain(p)
     const heads = (await p.locator('.screen .set-heading').allInnerTexts()).map(h => h.toLowerCase())
     const rows = await p.locator('.screen .set-row .set-title').allInnerTexts()
-    check(JSON.stringify(heads) === '["hermux","this app"]' && JSON.stringify(rows) === JSON.stringify(EIGHT), `settings main page: eight rows in two sections, Hermux then This app (${heads.join(' | ')}: ${rows.join(', ')})`)
+    check(JSON.stringify(heads) === '["hermux","this app"]' && JSON.stringify(rows) === JSON.stringify(NINE), `settings main page: nine rows in two sections, Hermux then This app (${heads.join(' | ')}: ${rows.join(', ')})`)
     check((await p.locator('.screen').getByRole('switch').count()) === 0, 'settings main page: no switch on it')
     const value = name => p.getByRole('button', { name: new RegExp('^' + name) }).locator('.set-value').innerText().catch(() => '')
     const vals = { models: await value('Models'), access: await value('Access & privacy'), look: await value('Appearance'), about: await value('About & help') }
     check(vals.models.length > 0 && vals.models !== 'None yet' && vals.access === 'Auto off' && vals.look === 'Default' && vals.about === 'web-dev', `settings main page: the values say the model, the Auto mode, the theme and the app version (${JSON.stringify(vals)})`)
-    const subs = { connectors: await p.getByRole('button', { name: /^Connectors/ }).innerText(), behaviour: await p.getByRole('button', { name: /^Behaviour/ }).innerText(), voice: await p.getByRole('button', { name: /^Voice/ }).innerText() }
-    check(subs.connectors.includes('Mail, web search, apps and services') && subs.behaviour.includes('Memory, long chats, limits, sub-agents') && subs.voice.includes('Read aloud, dictation, Live mode'), `settings main page: each other row says what it holds (${JSON.stringify(subs)})`)
+    const subs = { connectors: await p.getByRole('button', { name: /^Connectors/ }).innerText(), skills: await p.getByRole('button', { name: /^Skills/ }).innerText(), behaviour: await p.getByRole('button', { name: /^Behaviour/ }).innerText(), voice: await p.getByRole('button', { name: /^Voice/ }).innerText() }
+    check(subs.connectors.includes('Mail, web search, apps and services') && subs.skills.includes('Reusable tasks and instructions') && subs.behaviour.includes('Memory, long chats, limits, sub-agents') && subs.voice.includes('Read aloud, dictation, Live mode'), `settings main page: each other row says what it holds (${JSON.stringify(subs)})`)
     // No card is an absence: wait until the page has asked whether a model is connected (the one question that could
     // bring a card here; the update check finds no release in this page), then two frames for its answer to draw.
     const asked = Date.now() + 5000
@@ -131,7 +131,7 @@ module.exports = async t => {
     await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
     check((await p.locator('.attn-card').count()) === 0, 'settings main page: no attention card while Hermux is online, has a model and the app is up to date')
     await expectIdle(p, 'settings main page')
-    for (const name of EIGHT) {
+    for (const name of NINE) {
       await settingsPage(p, name)
       const t = await title(p)
       await back(p)
@@ -300,7 +300,7 @@ module.exports = async t => {
     const tag = await p.addStyleTag({ content: '.screen * { letter-spacing: 2px !important }' })
     const after = await measure()
     await tag.evaluate(x => x.remove())
-    check(before.rows.length === 8 && JSON.stringify(before.rows) === JSON.stringify(after.rows) && !before.over && !after.over, `320 px: the eight rows keep one line each under a wider font and nothing is wider than the screen (${JSON.stringify(before.rows)} → ${JSON.stringify(after.rows)})`)
+    check(before.rows.length === 9 && JSON.stringify(before.rows) === JSON.stringify(after.rows) && !before.over && !after.over, `320 px: the nine rows keep one line each under a wider font and nothing is wider than the screen (${JSON.stringify(before.rows)} → ${JSON.stringify(after.rows)})`)
     const btnH = await card(p, 'Hermux is offline').getByRole('button', { name: 'Reconnect' }).evaluate(e => Math.round(e.getBoundingClientRect().height))
     check(btnH >= 44, `320 px: the card's button is at least 44 px tall (${btnH})`)
     for (const theme of ['default', 'oled', 'light']) {

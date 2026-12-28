@@ -162,7 +162,7 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
     </label>
   )
   const own = data && (
-    <Section title={t('providers.ownServer')} footer={t('providers.ownServerFooter')}>
+    <Section title={t('providers.ownServer')}>
       <Row icon="plus" tone="gold" title={t('providers.addEndpoint')} chevron onClick={ownServer} />
     </Section>
   )
@@ -196,7 +196,7 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
         <>
           {search}
           <Status loading={loading} error={error} empty={!loading && !error && !popular.length && !rest.length} emptyText={t('providers.empty')} onRetry={reload} />
-          {addSignIn.length > 0 && <Section title={t('providers.signInSection')} footer={t('providers.signInFooter')}>{addSignIn.map(e => row(e, true))}</Section>}
+          {addSignIn.length > 0 && <Section title={t('providers.signInSection')}>{addSignIn.map(e => row(e, true))}</Section>}
           {addPopular.length > 0 && <Section title={t('providers.useApiKey')}>{addPopular.map(e => row(e))}</Section>}
           {addRest.length > 0 && <Section title={q.trim() ? t('providers.more') : t('providers.allCount', { count: addRest.length })}>{addRest.map(e => row(e))}</Section>}
           {own}

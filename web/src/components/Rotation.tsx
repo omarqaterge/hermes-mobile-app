@@ -205,10 +205,7 @@ export function FallbackSection({ profile, version = 0 }: { profile: string; ver
           : t('settings.fallback.countMany', { count })
         : t('settings.fallback.none')
   return (
-    <Section
-      title={t('settings.fallback.title')}
-      footer={t('settings.fallback.footer')}
-    >
+    <Section title={t('settings.fallback.title')}>
       <button className="set-row fold-row" aria-expanded={open} onClick={() => { haptic(); setOpen(!open) }}>
         <span className="set-text">
           <span className="set-title">{t('settings.fallback.rowTitle')}</span>
@@ -399,10 +396,7 @@ export function KeyPoolSection({
   }
 
   return (
-    <Section
-      title={`Keys and logins · ${list.length}`}
-      footer="Hermux switches to another key here when one is rate-limited or out of credit, and to the next fallback model when none is left. Status is from each key’s last use."
-    >
+    <Section title={`Keys and logins · ${list.length}`}>
       {error && <LoadError error={error} onRetry={reload} />}
       {list.map(e => {
         const acctUsage = list.length > 1 ? findAccountUsage(providerUsage, e) : null

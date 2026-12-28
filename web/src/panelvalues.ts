@@ -1,8 +1,7 @@
-// The two short values on the side panel's rows ("Scheduled: next 07:00", "Skills: 12 on"). They ride on the calls the
-// old hub page made (`GET /api/cron/jobs`, `GET /api/skills`), read when the panel opens (and, while it is docked on a
-// wide screen, when the app returns to the foreground), at most once a minute per bot, with no timer. A value that has
-// not loaded or failed is left out and the row still works. The same jobs list gives the chat list the job names of
-// scheduled runs (`useJobName`).
+// The short value on the side panel's Scheduled row ("next 07:00"). It rides on `GET /api/cron/jobs`, read when the
+// panel opens (and, while it is docked on a wide screen, when the app returns to the foreground), at most once a minute
+// per bot, with no timer. A value that has not loaded or failed is left out and the row still works. The same jobs list
+// gives the chat list the job names of scheduled runs (`useJobName`).
 import { useMemo, useSyncExternalStore } from 'react'
 import { api } from './api'
 import { resolveLang, t, useLang } from './i18n'
@@ -11,8 +10,6 @@ import { getState } from './store'
 export interface PanelValues {
   /** "next 07:00", "next Mon 09:00", "None yet" or "Paused". */
   scheduled?: string
-  /** "12 on". */
-  skills?: string
 }
 
 export const PANEL_VALUES_TTL_MS = 60_000
@@ -28,7 +25,6 @@ interface Job {
 }
 
 let rawJobs: Job[] | { jobs?: Job[] } | undefined
-let skillsCount: number | undefined
 let ver = 0
 let jobNames: Record<string, string> = {}
 let loadedAt = 0
@@ -84,7 +80,6 @@ export function refreshPanelValues(force = false): void {
   if (!force && profile === loadedFor && Date.now() - loadedAt < PANEL_VALUES_TTL_MS) return
   if (profile !== loadedFor) {
     rawJobs = undefined
-    skillsCount = undefined
     jobNames = {}
     emit()
   }
@@ -95,11 +90,6 @@ export function refreshPanelValues(force = false): void {
     if (mine !== token) return
     jobNames = namesOf(r)
     rawJobs = r
-    emit()
-  }, () => {})
-  api<Array<{ enabled?: boolean }>>('GET', '/api/skills').then(r => {
-    if (mine !== token) return
-    skillsCount = r.filter(s => s.enabled !== false).length
     emit()
   }, () => {})
 }
@@ -143,8 +133,7 @@ export function usePanelValues(): PanelValues {
   const v = useSyncExternalStore(subscribe, () => ver)
   return useMemo(
     () => ({
-      scheduled: rawJobs !== undefined ? scheduledValue(rawJobs) : undefined,
-      skills: skillsCount !== undefined ? t('drawer.skillsOn', { count: skillsCount }) : undefined
+      scheduled: rawJobs !== undefined ? scheduledValue(rawJobs) : undefined
     }),
     [v, locale]
   )

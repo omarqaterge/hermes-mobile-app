@@ -34,7 +34,7 @@ Item menu (`ItemMenu`, a sheet titled with the item's title):
 |---|---|
 | Rename | Asks "Rename" (field Title); `POST /canvas/rename`, or `PUT /library/item` for an old copy; then reloads the list |
 | Section Share: Copy | Copies the text (shown once the text has loaded) |
-| Share… | Android share sheet; in a browser it copies |
+| Share | Shown only when `canShare()` is true (Android share sheet or browser Web Share API); shares the text without a trailing ellipsis |
 | Delete | Confirm `Delete “Title”?` with "This saved copy is removed. The chat is not touched." for an old copy, otherwise "It is removed from the canvas of “Chat title”. The chat itself is not touched." Then `DELETE /canvas/doc` (or `DELETE /library/item`), closes the viewer and reloads. |
 
 **Data:** `GET /gallery` (optional `q`), `GET /library/item?id=` and `DELETE /library/item?id=`, `PUT /library/item` for old copies, plus the `/canvas` routes of 3.7. The list refreshes by itself when Hermux creates a document and the list is already loaded (`galleryToolDone`), and after rename or delete (also the open canvas's list if the item belongs to the open chat). If a newer search is typed while one is in flight, the older answer is dropped. After a search, opening the screen again starts from an empty box and an empty list (so the leftover search result is not shown as "everything").

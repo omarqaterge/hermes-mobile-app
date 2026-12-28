@@ -299,7 +299,7 @@ const addFiles = async (page, option, files) => {
 const openLibraryPart = async (page, part) => {
   await page.getByRole('button', { name: /^Sessions/ }).click()
   await page.getByRole('button', { name: 'Library', exact: true }).click()
-  await page.getByRole('button', { name: part, exact: true }).click()
+  await page.locator('.screen').getByRole('button', { name: part, exact: true }).click()
 }
 
 // A menu (ui.tsx MenuSheet) and a wider font: measures each control in `dialog` (buttons and switches, found by element
@@ -350,7 +350,7 @@ const pageTitle = (pg, name) => openPage(pg).getByRole('heading', name === undef
 const pageHeadings = (pg, name) => openPage(pg).getByRole('heading', name === undefined ? { level: 3 } : { level: 3, name })
 const settingsSection = (pg, name) => pg.getByRole('group', { name })
 
-// Settings' main page → one of its eight rows (Models, Connectors, Behaviour, Access & privacy, Appearance, Voice, Notifications, About &
+// Settings' main page → one of its nine rows (Models, Connectors, Skills, Behaviour, Access & privacy, Appearance, Voice, Notifications, About &
 // help): taps the row by its role and name and waits for the page's title. Settings must be open on its main page.
 async function settingsPage(page, name) {
   await page.getByRole('button', { name: new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first().click()

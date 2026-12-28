@@ -4,13 +4,13 @@
 // MenuGroup, MenuRow). Archive and Delete go through chatactions.ts, as the chat list's do.
 import { useState, type ReactNode } from 'react'
 import { errText, loadAllChatItems, renameStored, undoLast } from '../gateway'
-import { openCanvas, useCanvas } from '../canvas'
 import { Title, keepBranch, plainTitle } from './Title'
 import { hasChatOverride, setAutoReadFor, setDraftRead, useAutoRead, useDraftAutoRead } from '../voice'
 import { setState, toast, useStore } from '../store'
-import { haptic, shareText } from '../bridge'
+import { canShare, copyText, shareText, haptic } from '../bridge'
 import { chatMarkdown, exportChatTranscript } from '../export'
-import { archiveChat, deleteChat } from '../chatactions'
+import { archiveChat, deleteChat, pinChat } from '../chatactions'
+import { useOrder } from '../order'
 import { Icon } from './icons'
 import { ModelLogo } from './BrandLogo'
 import { ProfileAvatarBadge } from './ProfileAvatar'
@@ -70,11 +70,13 @@ export function ChatMenuSheet() {
   const active = useStore(s => s.active)
   const running = useStore(s => s.active?.running ?? false)
   const profiles = useStore(s => s.profiles)
+  const activeProfile = useStore(s => s.active?.profile ?? s.profile)
   const reading = useAutoRead(active?.storedId)
-  const canvasCount = useCanvas(c => c.docs.length)
+  const [order] = useOrder(activeProfile)
   if (!active) return null
   const id = active.storedId
   const profile = active.profile
+  const pinned = order.pinned.includes(id)
   const close = () => setState({ sheet: null })
   const act = (fn: () => void) => () => {
     close()
@@ -101,26 +103,38 @@ export function ChatMenuSheet() {
       </span>
     ) : undefined
   const label = plainTitle(active.title)
+  const shareable = canShare()
   return (
     <MenuSheet label={t('header.chatOptions')} onClose={close}>
       <ChatMenuHeader id={id} title={active.title} fallback={t('drawer.newChat')} sub={sub} onDone={close} />
       <MenuActions>
         <MenuAction icon="search" label={t('chatMenu.search')} name={t('chatMenu.searchInChat')} onClick={act(() => setState({ find: { q: '', i: 0 } }))} />
         <MenuAction
-          icon="canvas"
-          label={t('chatMenu.canvas')}
-          name={canvasCount ? `Canvas (${canvasCount} document${canvasCount === 1 ? '' : 's'})` : t('chatMenu.canvas')}
-          count={canvasCount}
-          onClick={act(() => openCanvas())}
+          icon="pin"
+          label={pinned ? t('chatMenu.unpin') : t('chatMenu.pin')}
+          name={pinned ? t('drawer.unpin') : t('drawer.pinToTop')}
+          active={pinned}
+          onClick={act(() => pinChat(profile, id, !pinned))}
         />
-        <MenuAction
-          icon="share"
-          label={t('chatMenu.share')}
-          name={t('chatMenu.shareChat')}
-          onClick={act(() => {
-            if (!shareText(label || 'Chat', chatMarkdown(active))) toast('Copied as Markdown (sharing works in the phone app)')
-          })}
-        />
+        {shareable ? (
+          <MenuAction
+            icon="share"
+            label={t('chatMenu.share')}
+            name={t('chatMenu.shareChat')}
+            onClick={act(() => {
+              if (!shareText(label || 'Chat', chatMarkdown(active))) toast('Copied as Markdown')
+            })}
+          />
+        ) : (
+          <MenuAction
+            icon="copy"
+            label={t('chatMenu.copy')}
+            name={t('chatMenu.copyChat')}
+            onClick={act(() => {
+              void copyText(chatMarkdown(active)).then(() => toast('Copied as Markdown'))
+            })}
+          />
+        )}
         <MenuAction
           icon="download"
           label={t('chatMenu.export')}

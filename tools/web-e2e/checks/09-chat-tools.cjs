@@ -17,13 +17,31 @@ module.exports = async t => {
   await page.locator('.msg.assistant', { hasText: 'answer s-8' }).waitFor({ timeout: 5000 })
   check((await box.inputValue()) === 'eight', 'and the other one keeps its own')
 
-  // ── #16 share a chat as Markdown (browser: copied) ──
-  await page.evaluate(() => { window.__copied = null; navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve() } })
+  // ── #16 copy / share a chat as Markdown ──
+  await page.evaluate(() => {
+    window.__origShare = Object.getOwnPropertyDescriptor(Navigator.prototype, 'share') || Object.getOwnPropertyDescriptor(navigator, 'share')
+    Object.defineProperty(navigator, 'share', { value: undefined, configurable: true })
+    window.__copied = null
+    navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve() }
+  })
   await page.locator('header.topbar').getByRole('button', { name: 'Chat options' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Share chat' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Copy chat' }).click()
   await page.locator('.toast', { hasText: 'Copied as Markdown' }).waitFor({ timeout: 3000 }).catch(() => {})
   const md = await page.evaluate(() => window.__copied)
-  check(md && md.startsWith('# Chat 8\n') && md.includes('**You:**\n\nhello s-8') && md.includes('**Hermux:**\n\nanswer s-8'), `chat exported as Markdown (${JSON.stringify(md && md.slice(0, 90))})`)
+  check(md && md.startsWith('# Chat 8\n') && md.includes('**You:**\n\nhello s-8') && md.includes('**Hermux:**\n\nanswer s-8'), `chat copied as Markdown when Web Share unavailable (${JSON.stringify(md && md.slice(0, 90))})`)
+  await page.evaluate(() => {
+    window.__shared = null
+    Object.defineProperty(navigator, 'share', { value: async payload => { window.__shared = payload }, configurable: true })
+  })
+  await page.locator('header.topbar').getByRole('button', { name: 'Chat options' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Share chat' }).click()
+  await page.waitForFunction(() => Boolean(window.__shared), null, { timeout: 3000 }).catch(() => {})
+  const shared = await page.evaluate(() => {
+    const out = window.__shared
+    delete navigator.share
+    return out
+  })
+  check(shared && shared.title === 'Chat 8' && shared.text.startsWith('# Chat 8\n') && shared.text.includes('**Hermux:**\n\nanswer s-8'), `chat shared as Markdown via Web Share when available (${JSON.stringify(shared && shared.text?.slice(0, 90))})`)
 
   // ── #17 compress suggestion near a full context ──
   await page.evaluate(() => window.hermesOpenSession('s-full'))
@@ -226,14 +244,27 @@ module.exports = async t => {
     await mock({ bots: true })
     const hb = await at('s-46')
     let d = await menuOf(hb)
-    const head = await d.evaluate(el => el.innerText.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 2))
-    const tiles = await Promise.all(['Search in chat', 'Canvas', 'Share chat', 'Export transcript'].map(n => d.getByRole('button', { name: n, exact: true }).count()))
-    check(head[0] === 'Chat 46' && head[1] === 'mock-model · default' && tiles.every(n => n === 1), `chat menu: the header names the chat, its model and, with several bots, its bot; Search, Canvas, Share and Export are its quick actions (${JSON.stringify(head)}, ${tiles})`)
+    const readHead = el => {
+      const visible = node => {
+        if (!node) return ''
+        if (node.nodeType === 3) return node.nodeValue || ''
+        if (node.nodeType === 1 && node.getAttribute('aria-hidden') === 'true') return ''
+        return [...node.childNodes].map(visible).join(' ')
+      }
+      return [
+        visible(el.querySelector('.menu-head-title')).replace(/\s+/g, ' ').trim(),
+        visible(el.querySelector('.menu-head-sub')).replace(/\s+/g, ' ').trim()
+      ]
+    }
+    const head = await d.evaluate(readHead)
+    const shareOrCopy = (await hb.evaluate(() => typeof navigator.share === 'function')) ? 'Share chat' : 'Copy chat'
+    const tiles = await Promise.all(['Search in chat', 'Pin to top', shareOrCopy, 'Export transcript'].map(n => d.getByRole('button', { name: n, exact: true }).count()))
+    check(head[0] === 'Chat 46' && head[1] === 'mock-model · default' && tiles.every(n => n === 1), `chat menu: the header names the chat, its model and, with several bots, its bot; Search, Pin, ${shareOrCopy} and Export are its quick actions (${JSON.stringify(head)}, ${tiles})`)
     await hb.close()
     await mock({ bots: false })
     const hp = await at('s-46')
     d = await menuOf(hp)
-    const head1 = await d.evaluate(el => el.innerText.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 2))
+    const head1 = await d.evaluate(readHead)
     check(head1[1] === 'mock-model', `chat menu: with one bot the line under the title is the model alone (${JSON.stringify(head1)})`)
 
     // Export from the header: in a browser downloads the Markdown file and toasts "Transcript saved";
@@ -262,13 +293,16 @@ module.exports = async t => {
     await np.close()
     check(exportErrToast, `chat menu: failed Export surfaces error toast (${exportErrToast})`)
 
-    // Canvas opens the canvas beside the chat.
+    // Pin / Unpin toggles pinned state from the chat menu.
     d = await menuOf(hp)
-    await d.getByRole('button', { name: /^Canvas/ }).click()
-    const canvasOpen = await hp.getByRole('dialog', { name: 'Canvas' }).waitFor({ timeout: 3000 }).then(() => true, () => false)
-    check(canvasOpen && (await hp.getByRole('dialog', { name: 'Chat options' }).count()) === 0, 'chat menu: Canvas closes the menu and opens the canvas')
-    await hp.evaluate(() => window.hermesBack())
-    await hp.getByRole('dialog', { name: 'Canvas' }).waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+    await d.getByRole('button', { name: 'Pin to top', exact: true }).click()
+    const pinToast = await toastSays(hp, 'Pinned')
+    d = await menuOf(hp)
+    const unpinBtn = d.getByRole('button', { name: 'Unpin', exact: true })
+    const unpinActive = (await unpinBtn.count()) === 1 && (await unpinBtn.evaluate(el => el.classList.contains('active')))
+    await unpinBtn.click()
+    const unpinToast = await toastSays(hp, 'Unpinned')
+    check(pinToast && unpinActive && unpinToast, `chat menu: Pin / Unpin toggles pinned state (pin ${pinToast}, active ${unpinActive}, unpin ${unpinToast})`)
 
     // Chat details: grouped, in plain words, and its copy button copies the chat's id.
     await hp.evaluate(() => { window.__copied = null; navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve() } })
@@ -352,8 +386,8 @@ module.exports = async t => {
         const md = await menuOf(lp)
         const fit = await menuFits(lp, md, glass === '0')
         const rows = fit.names.map((n, i) => [n, fit.hs[i]]).filter(([n]) => n !== 'Rename')
-        const tilesH = rows.filter(([n]) => /^(Search in chat|Canvas|Share chat|Export transcript)/.test(n)).map(([, h]) => h)
-        const short = rows.filter(([n, h]) => h < (tilesH.length && /^(Search in chat|Canvas|Share chat|Export transcript)/.test(n) ? 64 : 52))
+        const tilesH = rows.filter(([n]) => /^(Search in chat|Pin to top|Unpin|Share chat|Copy chat|Export transcript)/.test(n)).map(([, h]) => h)
+        const short = rows.filter(([n, h]) => h < (tilesH.length && /^(Search in chat|Pin to top|Unpin|Share chat|Copy chat|Export transcript)/.test(n) ? 64 : 52))
         const low = fit.colours.map(([n, fg, bg]) => [n, contrast(fg, bg)]).filter(([, c]) => c < 4.5)
         check(!fit.over && fit.grew.length === 0 && short.length === 0 && low.length === 0 && (which === 'draft' || tilesH.length === 4), `chat menu at 320 px (${theme}, glass ${glass === '1' ? 'on' : 'off'}, the ${which} menu): no label wraps under a wider font, nothing overflows, rows 52 px and quick actions 64 px or more${glass === '0' ? ', words 4.5:1' : ''} (grew ${JSON.stringify(fit.grew)}, short ${JSON.stringify(short)}, low ${JSON.stringify(low.map(([n, c]) => `${n} ${c.toFixed(2)}`))}, over ${fit.over})`)
       }
