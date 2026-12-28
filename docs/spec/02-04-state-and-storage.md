@@ -43,9 +43,12 @@ profile. Every read is wrapped in try/catch: a missing or corrupt value gives th
 | `hm.oled` | `theme.ts` | Legacy OLED switch (`'1'`), read only when `hm.theme` is absent. | No |
 | `hm.queue.v1` | `queue.ts` | Follow-ups queued while Hermes works: `{storedChatId: [{id, text, at}]}`, oldest first, at most 10 per chat; a deleted chat's entry is removed. | No |
 | `hm.openui.v1` | `openui-msg.ts` | Card form/variable state: `{"<chatId>:<hash of card code>": {at, s}}`; newest 150 cards, ≤ 300,000 characters. | No (chat ids) |
+| `hm.nestedCounts.v1` (suffix `.<profile>`) | `subagents.ts` | Cached per-profile sub-agent counts (capped to 200 entries) for instant sub-agent badges before `GET /nested-counts` refreshes. | Yes |
 | `hm.order.v1` (suffix `.<profile>`) | `order.ts` | Drawer pins, persistent folders and custom order `{pinned, manual, folders, at}`; mirrored to the plugin's `/prefs` (newest `at` wins). | Yes |
 | `hm.outbox.v1` | `gateway.ts`, `store.ts` | The one message queued while offline: `{chat, text, atts?, runtime?}`. | No |
+| `hm.panelvalues.v1` (suffix `.<profile>`) | `panelvalues.ts` | Cached per-profile cron jobs summary for instant Scheduled row value and job-name hydration (still 0 network reads while the panel is closed). | Yes |
 | `hm.profile` | `store.ts`, `gateway.ts` (`switchProfile`) | The open Hermes profile (default `default`). | — |
+| `hm.projects.v1` (suffix `.<profile>`) | `projects.ts` | Cached per-profile Projects list, active project ID, and loaded project sessions (capped to 20 projects x 50 sessions) for instant side-panel hydration on boot and profile switches. | Yes |
 | `hm.recent.v1` (suffix `.<profile>`) | `recent.ts` | Recent prompts for the empty screen, newest 20, 4–200 characters. | Yes |
 | `hm.seen.v1` (suffix `.<profile>`) | `unread.ts` | Unread tracking `{chatId: {n: seen, c: listed, t: changed-at}}` plus `#since`; newest 1,500 chats. | Yes |
 | `hm.sessions.v1` (suffix `.<profile>`) | `gateway.ts` (`SESSIONS_CACHE`) | The last chat list (first 80 rows), shown while Hermes (re)starts. | Yes |

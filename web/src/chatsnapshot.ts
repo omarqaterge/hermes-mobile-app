@@ -18,7 +18,7 @@ import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
 import { getState, subscribe as onStore } from './store'
 import { lastActive } from './unread'
 import { activityTimes, createdMs, mergeListed, sameTimes } from './chatorder'
-import { sideHidden } from './sidepanel'
+import { isDocked } from './sidepanel'
 
 export interface ChatSnapshot {
   profile: string
@@ -41,7 +41,7 @@ let openGesture = false // a swipe that pulls the panel in took the snapshot alr
 let restoring = false // a chat was restored: the list that brings it back takes a snapshot
 let pendingSent = '' // an off-page chat the user just sent a message to: snapshot once it arrives in the list
 let firstList = true // no list has come from Hermes yet in this run
-const docked = () => window.matchMedia('(min-width: 840px)').matches && !sideHidden()
+const docked = isDocked
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()
 const publish = (next: ChatSnapshot) => {
   snap = next

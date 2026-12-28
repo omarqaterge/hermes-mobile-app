@@ -1787,7 +1787,8 @@ textarea {
   touch-action: none;
   cursor: grab;
 }
-.drag-item {
+.drag-item.dragging,
+.drawer-list.is-dragging .drag-item {
   will-change: transform;
 }
 .drag-item.dragging .swipe-row {

@@ -1,5 +1,6 @@
 import { btwDone, openBtw } from './btw'
 import { bootMark } from './boot'
+import { PANEL_VALUES_TTL_MS } from './panelvalues'
 import { fmtDuration } from './text'
 import { markSeen, noteSessions, touchSession } from './unread'
 import { onChatSent } from './chatsnapshot'
@@ -399,7 +400,7 @@ let sessionLimit = SESSIONS_PAGE
 export const moreSessionsMayExist = (): boolean => getState().sessions.length >= sessionLimit
 export function loadMoreSessions(): Promise<void> {
   sessionLimit += 100
-  return loadSessions()
+  return loadSessions(true)
 }
 export function loadSessionsSoon(): void {
   if (sessionsTimer) return
@@ -411,23 +412,100 @@ export function loadSessionsSoon(): void {
 
 const SESSIONS_CACHE = (p: string) => `hm.sessions.v1.${p}`
 let sessionsSeq = 0
+const sessionsCacheMem = new Map<string, { raw: string | null; rows: SessionListRow[] }>()
+const pendingSessionsCache = new Map<string, SessionListRow[]>()
+let sessionsCacheTimer: ReturnType<typeof setTimeout> | null = null
 
 /** The last chat list we saw, so the drawer isn't empty while Hermes is (re)starting. */
 export function cachedSessions(profile: string): SessionListRow[] {
   try {
-    const v = JSON.parse(localStorage.getItem(SESSIONS_CACHE(profile)) || '[]')
-    return Array.isArray(v) ? v : []
+    const raw = localStorage.getItem(SESSIONS_CACHE(profile))
+    const hit = sessionsCacheMem.get(profile)
+    if (hit && hit.raw === raw) return hit.rows
+    const v = JSON.parse(raw || '[]')
+    const rows = Array.isArray(v) ? v : []
+    sessionsCacheMem.set(profile, { raw, rows })
+    return rows
   } catch {
     return []
   }
 }
 
 function writeSessionsCache(profile: string, rows: SessionListRow[]): void {
+  pendingSessionsCache.delete(profile)
+  const sliced = rows.slice(0, SESSIONS_PAGE)
   try {
-    localStorage.setItem(SESSIONS_CACHE(profile), JSON.stringify(rows.slice(0, SESSIONS_PAGE)))
+    const raw = JSON.stringify(sliced)
+    const hit = sessionsCacheMem.get(profile)
+    if (hit && hit.raw === raw) {
+      sessionsCacheMem.set(profile, { raw, rows: sliced })
+      return
+    }
+    localStorage.setItem(SESSIONS_CACHE(profile), raw)
+    sessionsCacheMem.set(profile, { raw, rows: sliced })
   } catch {
     /* ignore */
   }
+}
+
+function flushSessionsCache(): void {
+  if (sessionsCacheTimer) {
+    clearTimeout(sessionsCacheTimer)
+    sessionsCacheTimer = null
+  }
+  if (!pendingSessionsCache.size) return
+  const entries = [...pendingSessionsCache.entries()]
+  pendingSessionsCache.clear()
+  for (const [profile, rows] of entries) writeSessionsCache(profile, rows)
+}
+
+function scheduleSessionsCacheWrite(profile: string, rows: SessionListRow[]): void {
+  pendingSessionsCache.set(profile, rows)
+  if (sessionsCacheTimer) return
+  sessionsCacheTimer = setTimeout(flushSessionsCache, 150)
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushSessionsCache)
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushSessionsCache()
+  })
+}
+
+type SessionRowExt = SessionListRow & {
+  last_active?: unknown
+  parent_session_id?: unknown
+  model?: unknown
+  archived?: unknown
+  hidden?: unknown
+}
+
+function sameSessionRows(a: SessionListRow[], b: SessionListRow[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i] as SessionRowExt
+    const y = b[i] as SessionRowExt
+    if (
+      x.id !== y.id ||
+      x.resolved_id !== y.resolved_id ||
+      x.title !== y.title ||
+      x.preview !== y.preview ||
+      x.started_at !== y.started_at ||
+      x.last_active !== y.last_active ||
+      x.message_count !== y.message_count ||
+      x.source !== y.source ||
+      x.parent_session_id !== y.parent_session_id ||
+      x.model !== y.model ||
+      x.archived !== y.archived ||
+      x.hidden !== y.hidden
+    ) {
+      return false
+    }
+  }
+  return true
 }
 
 function removeFromSessionsCache(profile: string, storedId: string): void {
@@ -455,24 +533,31 @@ export async function loadDefaultModel(fresh = false): Promise<void> {
   }
 }
 
-export async function loadSessions(): Promise<void> {
+export async function loadSessions(showLoading = false): Promise<void> {
   const seq = ++sessionsSeq
   const profile = getState().profile
-  setState({ sessionsLoading: true })
+  if (showLoading || getState().sessions.length === 0) setState({ sessionsLoading: true })
   try {
     const r = await rpc<SessionListResult>('session.list', { limit: sessionLimit, profile })
     // Discard stale responses overtaken by a delete, archive, rename, profile switch or newer load.
     if (seq !== sessionsSeq || getState().profile !== profile) return
     bootMark('sessions')
     const rows = r.sessions ?? []
-    setState({ sessions: rows })
-    for (const row of rows) noteListRow(row) // the chat's other ids, for the phone-data record (lineage.ts)
-    noteSessions(rows)
-    writeSessionsCache(profile, rows)
+    const unchanged = sameSessionRows(getState().sessions, rows)
+    if (!unchanged) {
+      setState({ sessions: rows, sessionsLoading: false })
+      for (const row of rows) noteListRow(row) // the chat's other ids, for the phone-data record (lineage.ts)
+      noteSessions(rows)
+      scheduleSessionsCacheWrite(profile, rows)
+    } else {
+      if (getState().sessionsLoading) setState({ sessionsLoading: false })
+      for (const row of rows) noteListRow(row)
+      noteSessions(rows)
+    }
   } catch {
     /* keep old list */
   } finally {
-    if (seq === sessionsSeq) setState({ sessionsLoading: false })
+    if (seq === sessionsSeq && getState().sessionsLoading) setState({ sessionsLoading: false })
   }
 }
 
@@ -489,9 +574,12 @@ export async function switchProfile(profile: string): Promise<void> {
   if (profile === getState().profile) return
   openSeq++
   sessionsSeq++
-  keepPreview(getState().active)
+  const prev = getState().active
+  const prevWaiting = prev ? getState().waiting.some(w => sameChat(w.session, prev.storedId)) : false
+  const prevStreaming = prev ? Boolean(prev.openAssistantId) || prev.items.some(i => i.kind === 'assistant' && i.streaming) : false
+  keepPreview(prev)
   for (const w of warm.splice(0)) closeLater(w.runtimeId, 0, w.storedId, w.profile)
-  await closeActiveIfIdle()
+  invalidateArchivedCache()
   try {
     localStorage.setItem('hm.profile', profile)
   } catch {
@@ -502,6 +590,9 @@ export async function switchProfile(profile: string): Promise<void> {
   setState({ profile, active: null, opening: null, sessions: cachedSessions(profile), sessionsLoading: false, drawer: false, defaultModel: '', ...closeSubSheetIf() })
   void loadSessions()
   void loadDefaultModel(true)
+  if (prev && !stillWorking(prev) && !prevStreaming && !prevWaiting) {
+    closeLater(prev.runtimeId, 300, prev.storedId, prev.profile)
+  }
 }
 
 // Chats you just left stay live in Hermes for a while: switching back is then Hermes's instant "already live"
@@ -580,17 +671,6 @@ onNestedChange(() => releaseKept())
 
 function keepPreview(a: ActiveSession | null): void {
   if (a) rememberChat(a.profile, a.storedId, a.title, a.items)
-}
-
-async function closeActiveIfIdle(): Promise<void> {
-  const a = getState().active
-  if (a && !stillWorking(a)) {
-    try {
-      await rpc('session.close', { session_id: a.runtimeId })
-    } catch {
-      /* ignore */
-    }
-  }
 }
 
 function baseActive(
@@ -1137,6 +1217,7 @@ export async function deleteSession(storedId: string, targetProfile?: string): P
   }
   unwarm(storedId, profile)
   forgetChat(profile, storedId)
+  invalidateArchivedCache(profile)
   const sameProfile = getState().profile === profile
   if (sameProfile) forgetNestedChat(storedId)
   if (sameProfile && sameChat(getState().opening, storedId)) {
@@ -1352,13 +1433,13 @@ onChatOpen('access', ({ chat, kind }) => {
   if (kind === 'new') {
     const want = lockView() ? 'off' : defaultAccess() // Settings → Auto for all chats; over the lock screen: talking only
     if (want === 'off') return
-    if (want === 'auto') updateActive(x => (x.runtimeId === chat.runtimeId ? { autoAccess: true } : {}))
+    if (want === 'auto') updateActive(x => (x.runtimeId === chat.runtimeId ? { autoAccess: true } : null))
     void setAccess(chat, want, false).catch(() => {})
     return
   }
   // Hermes (b8a8be18) forgets a chat's YOLO when it is resumed: put it back (Auto access: the plugin's list first).
   const want = rememberedAccess(chat.storedId)
-  if (want === 'auto') updateActive(x => (x.runtimeId === chat.runtimeId ? { autoAccess: true } : {}))
+  if (want === 'auto') updateActive(x => (x.runtimeId === chat.runtimeId ? { autoAccess: true } : null))
   if (want !== 'off' && !chat.info.yolo) void setAccess(chat, want, yoloChats()[chat.storedId] !== undefined).catch(() => {})
   else if (want === 'auto')
     // Hermes still has /yolo on: without the plugin's entry the chat would be in Full access while the screen says Auto.
@@ -1459,7 +1540,7 @@ async function setAccessNow(a: ActiveSession, mode: Access, remember: boolean, s
   if (got === 'full' && was !== 'full') beforeFull.set(a.storedId, was)
   else if (got !== 'full') beforeFull.delete(a.storedId)
   setPhoneDataFullAccess(a.runtimeId, mode === 'full' && on) // the phone-data pass: only what the user asked for (Full), confirmed by Hermes; keyed by the live session id the plugin reads from Hermes
-  updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, yolo: on }, autoAccess: got === 'auto' } : {}))
+  updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, yolo: on }, autoAccess: got === 'auto' } : null))
   if (remember) rememberYolo(a.storedId, got) // the default from Settings isn't the chat's own choice: it follows the default
   return got
 }
@@ -1483,7 +1564,7 @@ async function settleAccess(a: ActiveSession): Promise<Access> {
       () => 'full' as const
     )
   }
-  updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, yolo: got !== 'off' }, autoAccess: got === 'auto' } : {}))
+  updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, yolo: got !== 'off' }, autoAccess: got === 'auto' } : null))
   accessNotice(a, got === 'off' ? accessUnsureOff(lockView() ? null : currentApprovalsMode(a.profile)) : ACCESS_UNSURE[got])
   return got
 }
@@ -1493,7 +1574,7 @@ const ACCESS_UNSURE: Record<Exclude<Access, 'off'>, string> = {
 }
 /** An error notice in the chat, if it is still the one on screen. */
 function accessNotice(a: ActiveSession, text: string): void {
-  updateActive(x => (x.runtimeId === a.runtimeId ? { items: [...x.items, { kind: 'notice', id: newId('n'), text, level: 'error' }] } : {}))
+  updateActive(x => (x.runtimeId === a.runtimeId ? { items: [...x.items, { kind: 'notice', id: newId('n'), text, level: 'error' }] } : null))
 }
 
 /** YOLO for one chat, Hermes Desktop's way (config.set, in-process, instant). Through slash.exec it ran in the
@@ -2029,7 +2110,7 @@ export async function setModel(provider: string, model: string, effort?: string)
   if (pendingNew) await pendingNew.catch(() => {}) // a second quick pick goes to the chat the first one made
   const cur = getState().active
   if (!cur || replaceableForModel(cur)) {
-    if (cur) updateActive(x => (x.runtimeId === cur.runtimeId ? { info: { ...x.info, model, provider } } : {}))
+    if (cur) updateActive(x => (x.runtimeId === cur.runtimeId ? { info: { ...x.info, model, provider } } : null))
     const run = (async () => {
       const a = await newSession({ cwd: cur ? chosenCwd.get(cur.runtimeId) : undefined, model, provider, effort })
       if (cur) {
@@ -2043,7 +2124,7 @@ export async function setModel(provider: string, model: string, effort?: string)
     try {
       await run
     } catch (e) {
-      if (cur) updateActive(x => (x.runtimeId === cur.runtimeId ? { info: { ...x.info, model: cur.info.model, provider: cur.info.provider } } : {}))
+      if (cur) updateActive(x => (x.runtimeId === cur.runtimeId ? { info: { ...x.info, model: cur.info.model, provider: cur.info.provider } } : null))
       throw e
     } finally {
       if (pendingNew === run) pendingNew = null
@@ -2056,7 +2137,7 @@ export async function setModel(provider: string, model: string, effort?: string)
   // With no switch in flight the screen shows what the chat runs on (it may have changed since the last pick: a slash
   // command, a fallback): take it afresh. While one is in flight the screen shows a pick, so keep what was confirmed.
   if (agents.buildState(a.runtimeId) !== 'switching' || !appliedModel.has(a.runtimeId)) appliedModel.set(a.runtimeId, { model: a.info.model, provider: a.info.provider })
-  updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, model, provider } } : {}))
+  updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, model, provider } } : null))
   try {
     await agents.runSwitch(a.runtimeId, async () => {
       await agents.whenBuilt(a.runtimeId)
@@ -2067,10 +2148,10 @@ export async function setModel(provider: string, model: string, effort?: string)
   } catch (e) {
     // Back to what the chat really runs on, but only if the screen still shows this pick: a newer pick made meanwhile owns it.
     const ran = appliedModel.get(a.runtimeId)
-    updateActive(x => (x.runtimeId === a.runtimeId && x.info.model === model && x.info.provider === provider ? { info: { ...x.info, ...ran } } : {}))
+    updateActive(x => (x.runtimeId === a.runtimeId && x.info.model === model && x.info.provider === provider ? { info: { ...x.info, ...ran } } : null))
     throw e
   }
-  if (effort) updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, reasoning_effort: effort } } : {}))
+  if (effort) updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, reasoning_effort: effort } } : null))
   toast(`Model: ${model}`)
 }
 
@@ -2576,10 +2657,18 @@ client.onEvent((ev: GatewayEvent) => {
   }
 })
 
+const archivedCache = new Map<string, { at: number; rows: SessionListResult['sessions'] }>()
+
+function invalidateArchivedCache(profile?: string): void {
+  if (profile) archivedCache.delete(profile)
+  else archivedCache.clear()
+}
+
 // ── archive (Hermes "hidden" sessions, same flag Desktop uses) ──
 export async function setArchived(storedId: string, archived: boolean): Promise<void> {
   const profile = getState().profile
   await rpc('session.set_hidden', { session_id: storedId, hidden: archived, profile })
+  invalidateArchivedCache(profile)
   if (getState().profile === profile) {
     sessionsSeq++
     if (archived) {
@@ -2597,13 +2686,26 @@ export async function setArchived(storedId: string, archived: boolean): Promise<
 }
 
 /** Archived = listed with include_hidden but not in the normal list. */
-export async function loadArchived(): Promise<SessionListResult['sessions']> {
-  const [all, visible] = await Promise.all([
-    rpc<SessionListResult>('session.list', { limit: 200, include_hidden: true }),
-    rpc<SessionListResult>('session.list', { limit: 200 })
-  ])
-  const shown = new Set((visible.sessions || []).map(s => s.id))
-  return (all.sessions || []).filter(s => !shown.has(s.id))
+export async function loadArchived(force = false): Promise<SessionListResult['sessions']> {
+  const profile = getState().profile
+  const cached = archivedCache.get(profile)
+  if (!force && cached && Date.now() - cached.at < PANEL_VALUES_TTL_MS) return cached.rows
+  const cur = getState().sessions
+  let rows: SessionListResult['sessions']
+  if (!moreSessionsMayExist() && cur.length > 0) {
+    const all = await rpc<SessionListResult>('session.list', { limit: 200, include_hidden: true, profile })
+    const shown = new Set(cur.map(s => s.id))
+    rows = (all.sessions || []).filter(s => !shown.has(s.id))
+  } else {
+    const [all, visible] = await Promise.all([
+      rpc<SessionListResult>('session.list', { limit: 200, include_hidden: true, profile }),
+      rpc<SessionListResult>('session.list', { limit: 200, profile })
+    ])
+    const shown = new Set((visible.sessions || []).map(s => s.id))
+    rows = (all.sessions || []).filter(s => !shown.has(s.id))
+  }
+  if (getState().profile === profile) archivedCache.set(profile, { at: Date.now(), rows })
+  return rows
 }
 
 function setUserRowId(itemId: string, rowId: number | null | undefined): void {

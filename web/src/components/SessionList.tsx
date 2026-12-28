@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
 import { errText, loadArchived, loadMoreSessions, moreSessionsMayExist, resumeSession, searchMessages, type MessageHit } from '../gateway'
@@ -20,7 +20,7 @@ import {
   useOrder,
   type ChatFolder
 } from '../order'
-import { setState, toast, useStore } from '../store'
+import { setState, toast, useStore, type AppState } from '../store'
 import { parseSnippet } from '../jump'
 import { haptic } from '../bridge'
 import { choiceDialog, confirmDialog, promptDialog } from '../dialog'
@@ -31,7 +31,7 @@ import { holdChatSnapshot, useChatSnapshot } from '../chatsnapshot'
 import { aimAtNeed, needParts, useListedNeeds, type Need } from '../needsyou'
 import { archiveChat, deleteChat, deleteChatsBulk, pinChat } from '../chatactions'
 import { cronJobId, runName, useJobName } from '../panelvalues'
-import { deleteProject, loadProjectSessions, resolveProjectIcon, shortProjectPath, startProjectChat, useProjects, type Project } from '../projects'
+import { deleteProject, loadProjectSessions, resolveProjectIcon, shortProjectPath, startProjectChat, useProjects, type Project, type ProjectSession } from '../projects'
 import { openLibrary } from '../library'
 import { MenuGroup, MenuHeader, MenuRow, MenuSheet } from './ui'
 import { ChatMenuHeader } from './ChatMenu'
@@ -58,39 +58,64 @@ type RightAction = 'archive' | 'unarchive'
 const ARCHIVE_AT = 0.3 // fraction of row width
 const DELETE_AT = 0.3
 
+let rowRenderObserver: ((id: string) => void) | null = null
+/** For perf tests: observe individual SwipeRow renders. */
+export function setRowRenderObserverForTest(fn: ((id: string) => void) | null): void {
+  rowRenderObserver = fn
+}
+
+function selectActiveLiveMsgs(st: AppState): number {
+  const a = st.active
+  if (!a || a.historyHasMore) return 0
+  let n = 0
+  for (const it of a.items) {
+    if (it.kind === 'user' || (it.kind === 'assistant' && (!it.error || it.text))) n++
+  }
+  return n
+}
+
+function selectActivityWorkingKey(st: AppState): string {
+  if (!st.activity.length) return ''
+  let single = ''
+  let set: Set<string> | null = null
+  for (const a of st.activity) {
+    if (a.review || !a.session) continue
+    if (!single) {
+      single = a.session
+    } else if (set) {
+      set.add(a.session)
+    } else if (a.session !== single) {
+      set = new Set([single, a.session])
+    }
+  }
+  if (!single) return ''
+  if (!set) return single
+  return [...set].sort().join('\0')
+}
+
 interface RowProps {
   s: SessionListRow
+  list: ListName | null
   active: boolean
   pinned: boolean
   archived?: boolean
   /** The row stands in the Needs you group: what the chat waits for replaces the working and unread states. */
   need?: Need
-  /** It has sub-agents / one of them runs (`useChatsWithAgents`): only such a row does anything about them. */
+  working: boolean
+  unread: boolean
+  liveMsgs: number
+  /** It has sub-agents (`useChatsWithAgents`): only such a row does anything about them. */
   hasAgents: boolean
-  agentsRun: boolean
-  onOpen: () => void
-  onRight: (a: RightAction) => void
-  onDelete: () => void
-  onLongPress: (pointerY: number, pointerId: number, rowTop: number, initialY?: number) => boolean
-  onMenu: () => void
+  onOpen: (s: SessionListRow, need?: Need) => void
+  onRight: (s: SessionListRow, a: RightAction) => void
+  onDelete: (s: SessionListRow) => void
+  onLongPress: (s: SessionListRow, list: ListName | null, pointerY: number, pointerId: number, rowTop: number, initialY?: number) => boolean
+  onMenu: (s: SessionListRow, archived: boolean) => void
 }
 
-function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onOpen, onRight, onDelete, onLongPress, onMenu }: RowProps) {
+const SwipeRow = memo(function SwipeRow({ s, list, active, pinned, archived, need, working, unread, liveMsgs, hasAgents, onOpen, onRight, onDelete, onLongPress, onMenu }: RowProps) {
+  if (rowRenderObserver) rowRenderObserver(s.id)
   const { t } = useLang()
-  // Working right now: the open chat's own turn, or any chat in the plugin's activity feed (a background
-  // memory/skills review after a reply doesn't count: the answer is already in).
-  const working = (useStore(
-    st => (st.active?.storedId === s.id && !!st.active?.running) || st.activity.some(a => a.session === s.id && !a.review)
-  ) || agentsRun) && !need
-  const unread = useStore(st => !active && st.unread.includes(s.id)) && !working && !need
-  const liveMsgs = useStore(st => {
-    if (!active || !st.active || st.active.storedId !== s.id || st.active.historyHasMore) return 0
-    let n = 0
-    for (const it of st.active.items) {
-      if (it.kind === 'user' || (it.kind === 'assistant' && (!it.error || it.text))) n++
-    }
-    return n
-  })
   const ref = useRef<HTMLDivElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const g = useRef({
@@ -177,7 +202,7 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
         }
       } else if (ev.pointerType === 'mouse' && Math.abs(y) > 8) {
         // On desktop mice (wheel/trackpad scrolls), vertical click-and-drag lifts the row immediately.
-        if (onLongPress(g.current.y0, g.current.id, g.current.rowTop, ev.clientY)) {
+        if (onLongPress(s, list, g.current.y0, g.current.id, g.current.rowTop, ev.clientY)) {
           g.current.mode = 'drag'
           g.current.down = false
           disarm()
@@ -237,7 +262,7 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
         g.current.down = false
         disarm()
         haptic()
-        onLongPress(g.current.y, g.current.id, ref.current?.getBoundingClientRect().top ?? g.current.y)
+        onLongPress(s, list, g.current.y, g.current.id, ref.current?.getBoundingClientRect().top ?? g.current.y)
       }
     }, 450)
   }
@@ -254,9 +279,9 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
     const z = zoneOf(g.current.dx, g.current.w)
     if (z === 'delete') {
       settle(0)
-      onDelete()
+      onDelete(s)
     } else if (z === 'archive' || z === 'unarchive') {
-      settle(g.current.w, () => onRight(z))
+      settle(g.current.w, () => onRight(s, z))
     } else settle(0)
   }
 
@@ -288,7 +313,7 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
           if (g.current.mode === 'swipe') settle(0)
         }}
         onClick={() => {
-          if (!g.current.moved) onOpen()
+          if (!g.current.moved) onOpen(s, need)
         }}
       >
         <span className="session-main">
@@ -310,7 +335,7 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
             onClick={e => {
               e.stopPropagation()
               haptic()
-              onMenu()
+              onMenu(s, Boolean(archived))
             }}
           >
             <Icon n="dots" />
@@ -318,7 +343,7 @@ function SwipeRow({ s, active, pinned, archived, need, hasAgents, agentsRun, onO
       </div>
     </div>
   )
-}
+})
 
 /** Effective message count for a chat row: `session.list`'s `message_count`, raised to the open chat's loaded
  *  user+assistant count when the full history is on screen so newly sent or received messages appear immediately. */
@@ -497,6 +522,8 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
     active.current?.()
     const from = ids.indexOf(id)
     if (from < 0) return
+    const drawerListEl = container.closest('.drawer-list') as HTMLElement | null
+    drawerListEl?.classList.add('is-dragging')
     holdChatSnapshot(true) // the list's order is not read again until the row is dropped (chatsnapshot.ts)
     const grab = pointerY - rowTop
     let d: { tops: number[]; hs: number[]; scroll0: number; scroller: HTMLElement; scrollerRect: DOMRect; dragEl: HTMLElement } | null = null
@@ -653,6 +680,7 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
       cancelAnimationFrame(raf)
       clearMerge()
       if (d) d.dragEl.style.transform = ''
+      drawerListEl?.classList.remove('is-dragging')
       document.body.style.cursor = prevCursor
       document.body.style.userSelect = prevSelect
       window.removeEventListener('pointermove', onMove)
@@ -1367,8 +1395,12 @@ function useFolderTreeDrag() {
       return buildFolderDragSnapshot(measureNodes(tree), folder.id, draggedProjectId, excludedDescendants)
     }
 
+    scroller.classList.add('is-dragging')
     let snapshot = measureSnapshot()
-    if (!hasValidFolderDestination(snapshot)) return false
+    if (!hasValidFolderDestination(snapshot)) {
+      scroller.classList.remove('is-dragging')
+      return false
+    }
 
     holdChatSnapshot(true)
     const prevCursor = document.body.style.cursor
@@ -1542,6 +1574,7 @@ function useFolderTreeDrag() {
       cancelAnimationFrame(raf)
       clearDwellTimers()
       springExpandedIds.clear()
+      scroller.classList.remove('is-dragging')
       document.body.style.cursor = prevCursor
       document.body.style.userSelect = prevSelect
       window.removeEventListener('pointermove', onMove)
@@ -1888,10 +1921,11 @@ function ProjectMenu({
   )
 }
 
-function FolderToggleButton({
+const FolderToggleButton = memo(function FolderToggleButton({
   folder,
   open,
   totalRows,
+  scopeTree,
   dropHot,
   draggingFromHere,
   hover,
@@ -1903,13 +1937,23 @@ function FolderToggleButton({
   folder: ChatFolder
   open: boolean
   totalRows: number
+  scopeTree: FolderNode[]
   dropHot: boolean
   draggingFromHere: boolean
   hover: '' | 'pin' | 'unpin' | 'unfolder'
   nestPhase: '' | 'charging' | 'ready'
   canReorder: boolean
-  onToggle: () => void
-  onStartDrag: (pointerX: number, pointerY: number, pointerId: number, pointerType: string) => boolean
+  onToggle: (folderId: string) => void
+  onStartDrag: (
+    folder: ChatFolder,
+    totalRows: number,
+    open: boolean,
+    scopeTree: FolderNode[],
+    pointerX: number,
+    pointerY: number,
+    pointerId: number,
+    pointerType: string
+  ) => boolean
 }) {
   const { t } = useLang()
   const g = useRef({
@@ -1950,7 +1994,7 @@ function FolderToggleButton({
     }
     if (!g.current.mode) {
       if (ev.pointerType === 'mouse' && Math.abs(dy) > FOLDER_DRAG_THRESHOLD_PX) {
-        if (onStartDrag(ev.clientX, ev.clientY, g.current.id, ev.pointerType)) {
+        if (onStartDrag(folder, totalRows, open, scopeTree, ev.clientX, ev.clientY, g.current.id, ev.pointerType)) {
           g.current.mode = 'drag'
           g.current.moved = true
           g.current.dragStarted = true
@@ -2000,7 +2044,7 @@ function FolderToggleButton({
     if (pType !== 'mouse') {
       g.current.timer = setTimeout(() => {
         if (!g.current.down || g.current.moved) return
-        if (onStartDrag(g.current.x, g.current.y, g.current.id, pType)) {
+        if (onStartDrag(folder, totalRows, open, scopeTree, g.current.x, g.current.y, g.current.id, pType)) {
           g.current.mode = 'drag'
           g.current.moved = true
           g.current.dragStarted = true
@@ -2030,7 +2074,7 @@ function FolderToggleButton({
           g.current.dragStarted = false
           return
         }
-        onToggle()
+        onToggle(folder.id)
       }}
     >
       <span className="folder-icon" aria-hidden="true">
@@ -2050,7 +2094,7 @@ function FolderToggleButton({
       )}
     </button>
   )
-}
+})
 
 // ── the list ─────────────────────────────────────────────────
 /** The Needs you group. While the open chat works (its text box's light moves) the first row's ring stands still
@@ -2071,16 +2115,101 @@ function NeedsGroup({ children }: { children: ReactNode }) {
   )
 }
 
+const EMPTY_ROWS: SessionListRow[] = []
+const EMPTY_SECTIONS: ReturnType<typeof groupByDate<SessionListRow>> = []
+const EMPTY_PROJECT_FOLDER_LIST: { folder: ChatFolder; rows: SessionListRow[] }[] = []
+const EMPTY_PROJECT_FOLDERS = new Map<string, { folder: ChatFolder; rows: SessionListRow[] }[]>()
+
+function MoreChatsButton() {
+  const { t } = useLang()
+  const loading = useStore(s => s.sessionsLoading)
+  return (
+    <button
+      className="archived-toggle more-chats"
+      disabled={loading}
+      onClick={() => {
+        haptic()
+        loadMoreSessions().catch(e => toast(errText(e), 'error'))
+      }}
+    >
+      {loading ? t('common.loading') : t('drawer.showOlderChats')}
+    </button>
+  )
+}
+
+function ProjectBody({
+  project,
+  pFolders,
+  rawSessions,
+  pLoading,
+  byId,
+  needle,
+  renderFolderBlock,
+  renderRow
+}: {
+  project: Project
+  pFolders: { folder: ChatFolder; rows: SessionListRow[] }[]
+  rawSessions: ProjectSession[] | undefined
+  pLoading: boolean
+  byId: Map<string, SessionListRow>
+  needle: string
+  renderFolderBlock: (node: FolderNode, scopeTree: FolderNode[]) => ReactNode
+  renderRow: (s: SessionListRow, list: ListName | null, idx: number) => ReactNode
+}) {
+  const { t } = useLang()
+  const pFolderTree = useMemo(() => buildFolderTree(pFolders, needle), [pFolders, needle])
+  const pRows = useMemo<SessionListRow[]>(() => {
+    if (!rawSessions?.length) return EMPTY_ROWS
+    const pFolderChatIds = new Set<string>()
+    for (const e of pFolders) for (const id of e.folder.chatIds) pFolderChatIds.add(id)
+    return rawSessions
+      .filter(ps => !pFolderChatIds.has(ps.id))
+      .map(
+        ps =>
+          byId.get(ps.id) ??
+          ({ id: ps.id, title: ps.title || ps.label || '', last_active: ps.last_active } as SessionListRow)
+      )
+  }, [rawSessions, pFolders, byId])
+  return (
+    <div className="project-body">
+      {pFolderTree.length > 0 && (
+        <div className="folders-group" role="group" aria-label={t('drawer.folders')}>
+          {pFolderTree.map(node => renderFolderBlock(node, pFolderTree))}
+        </div>
+      )}
+      {pLoading && !rawSessions && <div className="project-empty">{t('common.loading')}</div>}
+      {pRows.map((s, i) => renderRow(s, null, i))}
+      {!pLoading && pFolders.length === 0 && pRows.length === 0 && (
+        <>
+          <div className="project-empty">{t('drawer.noProjectChats')}</div>
+          <button
+            type="button"
+            className="project-new-chat"
+            onClick={() => {
+              haptic()
+              void startProjectChat(project)
+            }}
+          >
+            <Icon n="compose" size={13} />
+            <span>{t('drawer.newProjectChat')}</span>
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
 type ChatFilter = 'all' | 'active' | 'scheduled' | 'archived'
 
 export function SessionList({ query = '' }: { query?: string }) {
   const sessions = useStore(s => s.sessions)
-  const loading = useStore(s => s.sessionsLoading)
+  const initialLoading = useStore(s => s.sessions.length === 0 && s.sessionsLoading)
   const profile = useStore(s => s.profile)
   const { t } = useLang()
   const activeId = useStore(s => s.active?.storedId)
   const activeRunningId = useStore(s => (s.active?.running ? s.active.storedId : null))
-  const liveActivity = useStore(s => s.activity)
+  const activeLiveMsgs = useStore(selectActiveLiveMsgs)
+  const activityWorkingKey = useStore(selectActivityWorkingKey)
   const unreadIds = useStore(s => s.unread)
   const needs = useListedNeeds()
   const runningChats = useRunningChats()
@@ -2210,20 +2339,24 @@ export function SessionList({ query = '' }: { query?: string }) {
     return map
   }, [projectsSnap.projects])
 
+  const pinnedSet = useMemo(() => new Set(order.pinned), [order.pinned])
+  const runningSet = useMemo(() => new Set(runningChats), [runningChats])
+
   // Persistent per-profile top-level folders (and their nested subfolders), placed directly after Pinned.
   const folderEntries = useMemo(() => {
     return order.folders
       .filter(folder => !folder.projectId)
       .map(folder => {
         const rows = folder.chatIds
-          .filter(id => !needIds.has(id) && !order.pinned.includes(id))
+          .filter(id => !needIds.has(id) && !pinnedSet.has(id))
           .map(id => byId.get(id))
           .filter((s): s is SessionListRow => Boolean(s) && match(s!))
         return { folder, rows }
       })
-  }, [order.folders, order.pinned, byId, needIds, needle, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [order.folders, pinnedSet, byId, needIds, needle, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
   const rootFolderTree = useMemo(() => buildFolderTree(folderEntries, needle), [folderEntries, needle])
   const projectFoldersByProject = useMemo(() => {
+    if (projectsCollapsed || Boolean(query)) return EMPTY_PROJECT_FOLDERS
     const map = new Map<string, { folder: ChatFolder; rows: SessionListRow[] }[]>()
     for (const folder of order.folders) {
       if (!folder.projectId) continue
@@ -2242,23 +2375,23 @@ export function SessionList({ query = '' }: { query?: string }) {
       map.set(folder.projectId, list)
     }
     return map
-  }, [order.folders, byId, projectsSnap.sessions, needle, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectsCollapsed, query, order.folders, byId, projectsSnap.sessions, needle, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
   const folderChatIds = useMemo(
     () => new Set(order.folders.filter(f => !f.projectId).flatMap(f => f.chatIds)),
     [order.folders]
   )
 
-  const asOf = snap.at || Date.now()
+  const fallbackAsOf = useRef(Date.now())
+  const asOf = snap.at || fallbackAsOf.current
   const sections = useMemo(() => {
-    const others = sessions.filter(s => !order.pinned.includes(s.id) && !folderChatIds.has(s.id) && match(s))
+    const others = sessions.filter(s => !pinnedSet.has(s.id) && !folderChatIds.has(s.id) && match(s))
     // Always grouped by date (Today → Older) by last activity from the snapshot; custom drags stay inside each section.
     return groupByDate(others, order.manual, activity, asOf)
-  }, [sessions, order.pinned, folderChatIds, order.manual, needle, activity, asOf, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessions, pinnedSet, folderChatIds, order.manual, needle, activity, asOf, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
   const visibleSections = useMemo(
     () => sections.map(sec => ({ ...sec, rows: sec.rows.filter(s => !needIds.has(s.id)) })).filter(sec => sec.rows.length > 0),
     [sections, needIds]
   )
-  const chats = useMemo(() => visibleSections.flatMap(sec => sec.rows), [visibleSections])
 
   const drag = useDrag((list, ids) => {
     if (list === 'pinned') setOrder(o => ({ ...o, pinned: restoreAside([...ids, ...o.pinned.filter(x => !ids.includes(x))], o.pinned, needIds) }))
@@ -2299,21 +2432,31 @@ export function SessionList({ query = '' }: { query?: string }) {
   const workingIds = useMemo(() => {
     const ids = new Set<string>(runningChats)
     if (activeRunningId) ids.add(activeRunningId)
-    for (const a of liveActivity) if (!a.review) ids.add(a.session)
+    if (activityWorkingKey) {
+      for (const id of activityWorkingKey.split('\0')) if (id) ids.add(id)
+    }
     return ids
-  }, [runningChats, activeRunningId, liveActivity])
+  }, [runningChats, activeRunningId, activityWorkingKey])
   const unreadSet = useMemo(() => new Set(unreadIds), [unreadIds])
+  const needActiveRows = effectiveFilter === 'active' || filterOpen
   const activeUnneededRows = useMemo(() => {
+    if (!needActiveRows) return EMPTY_ROWS
     return sessions
       .filter(s => !needIds.has(s.id) && (workingIds.has(s.id) || (s.id !== activeId && unreadSet.has(s.id))) && match(s))
       .sort((a, b) => activity(b) - activity(a))
-  }, [sessions, needIds, workingIds, activeId, unreadSet, needle, agentsFound, activity]) // eslint-disable-line react-hooks/exhaustive-deps
-  const activeCount = needRows.length + activeUnneededRows.length
+  }, [needActiveRows, sessions, needIds, workingIds, activeId, unreadSet, needle, agentsFound, activity]) // eslint-disable-line react-hooks/exhaustive-deps
+  const activeCount = needActiveRows ? needRows.length + activeUnneededRows.length : 0
   const scheduledSections = useMemo(() => {
+    if (effectiveFilter !== 'scheduled') return EMPTY_SECTIONS
     const rows = sessions.filter(s => s.source === 'cron' && match(s))
     return groupByDate(rows, [], activity, asOf)
-  }, [sessions, needle, agentsFound, activity, asOf]) // eslint-disable-line react-hooks/exhaustive-deps
-  const scheduledCount = useMemo(() => sessions.filter(s => s.source === 'cron').length, [sessions])
+  }, [effectiveFilter, sessions, needle, agentsFound, activity, asOf]) // eslint-disable-line react-hooks/exhaustive-deps
+  const scheduledCount = useMemo(() => {
+    if (!filterOpen) return 0
+    let n = 0
+    for (const s of sessions) if (s.source === 'cron') n++
+    return n
+  }, [filterOpen, sessions])
 
   const pin = (id: string, on: boolean) => pinChat(profile, id, on)
   const archive = (id: string, on: boolean) => {
@@ -2405,7 +2548,7 @@ export function SessionList({ query = '' }: { query?: string }) {
   }
 
   const removeFolder = async (folder: ChatFolder) => {
-    const chatIds = folder.chatIds.filter(id => !order.pinned.includes(id) && (byId.has(id) || moreSessionsMayExist()))
+    const chatIds = folder.chatIds.filter(id => !pinnedSet.has(id) && (byId.has(id) || moreSessionsMayExist()))
     const count = chatIds.length
     const title = t('drawer.deleteFolderTitle', { name: folder.name })
     if (count === 0) {
@@ -2567,7 +2710,211 @@ export function SessionList({ query = '' }: { query?: string }) {
   }
 
   // Only one ring turns in the list, on the first chat that has something running (at most two repeating animations).
-  const turningChat = [...needRows.map(r => r.s), ...pinnedRows, ...folderEntries.flatMap(e => e.rows), ...chats].find(s => runningChats.includes(s.id))?.id
+  const turningChat = useMemo(() => {
+    if (runningSet.size === 0) return undefined
+    for (const r of needRows) if (runningSet.has(r.s.id)) return r.s.id
+    for (const s of pinnedRows) if (runningSet.has(s.id)) return s.id
+    for (const e of folderEntries) {
+      for (const s of e.rows) if (runningSet.has(s.id)) return s.id
+    }
+    for (const sec of visibleSections) {
+      for (const s of sec.rows) if (runningSet.has(s.id)) return s.id
+    }
+    return undefined
+  }, [runningSet, needRows, pinnedRows, folderEntries, visibleSections])
+
+  const handleRowLongPress = (
+    s: SessionListRow,
+    list: ListName | null,
+    y: number,
+    pid: number,
+    top: number,
+    initialY?: number
+  ): boolean => {
+    // Hold + move (or click-and-drag vertically with a mouse) to rearrange, pin/unpin, drop into a folder, or hold over another chat to create a folder.
+    if (!list || !canReorder) return false
+    const isDateRow = list !== 'pinned' && !isFolderList(list)
+    const ownFolderId = isFolderList(list) ? folderListId(list) : null
+    const pinnedBottom = () => pinnedRef.current?.getBoundingClientRect().bottom ?? -1
+    const resolveCross = (cy: number): { kind: 'pin' } | { kind: 'unpin' } | { kind: 'unfolder' } | { kind: 'folder'; folderId: string } | null => {
+      const pb = pinnedBottom()
+      if (list !== 'pinned' && pb > 0 && cy < pb - 4) return { kind: 'pin' }
+      const fid = hitFolderAt(cy, ownFolderId)
+      if (fid) return { kind: 'folder', folderId: fid }
+      if (list === 'pinned' && pb > 0 && cy > pb + 12) return { kind: 'unpin' }
+      if (ownFolderId) {
+        const ownEl = folderBlockRefs.current[ownFolderId]
+        if (ownEl) {
+          const r = ownEl.getBoundingClientRect()
+          if (r.height > 0 && (cy < r.top - 14 || cy > r.bottom + 14)) return { kind: 'unfolder' }
+        }
+      }
+      return null
+    }
+    return startDrag(list, s.id, y, pid, top, {
+      immediate: initialY !== undefined,
+      initialY,
+      free: list === 'pinned' ? 'down' : 'both',
+      onLift: () => {
+        if (list !== 'pinned') setPinZone(true)
+      },
+      cross: {
+        over: cy => resolveCross(cy) !== null,
+        onHover: (o, cy) => {
+          const target = o ? resolveCross(cy) : null
+          if (!target) {
+            setHover('')
+            setHoverFolderId(null)
+            lastHoverFolderRef.current = null
+            setGap(null)
+            return
+          }
+          if (target.kind === 'pin') {
+            setHover('pin')
+            setHoverFolderId(null)
+            lastHoverFolderRef.current = null
+            showGap('pinned', dropIndex(pinnedRef.current, cy, s.id))
+          } else if (target.kind === 'folder') {
+            setHover('')
+            if (lastHoverFolderRef.current !== target.folderId) {
+              if (lastHoverFolderRef.current !== null) haptic()
+              lastHoverFolderRef.current = target.folderId
+            }
+            setHoverFolderId(target.folderId)
+            const folderEl = folderRefs.current[target.folderId]
+            if (folderEl) {
+              showGap(folderListKey(target.folderId), folderDropIndex(folderEl, cy, s.id))
+            } else {
+              setGap(null)
+            }
+          } else if (target.kind === 'unpin') {
+            setHover('unpin')
+            setHoverFolderId(null)
+            lastHoverFolderRef.current = null
+            setGap(null)
+          } else {
+            setHover('unfolder')
+            setHoverFolderId(null)
+            lastHoverFolderRef.current = null
+            setGap(null)
+          }
+        },
+        onDrop: cy => {
+          const target = resolveCross(cy)
+          if (!target) return
+          if (target.kind === 'pin') {
+            const at = dropIndex(pinnedRef.current, cy, s.id)
+            setOrder(o => {
+              const rest = o.pinned.filter(x => x !== s.id && !needIds.has(x)) // `at` counts the rows on show
+              rest.splice(Math.min(at, rest.length), 0, s.id)
+              return {
+                ...o,
+                pinned: restoreAside(rest, o.pinned, needIds),
+                folders: stripChatFromFolders(o.folders, s.id),
+                manual: removeManualId(o.manual, s.id)
+              }
+            })
+            toast('Pinned')
+          } else if (target.kind === 'folder') {
+            const folderEl = folderRefs.current[target.folderId]
+            const at = folderEl ? folderDropIndex(folderEl, cy, s.id) : undefined
+            moveChatToFolder(s.id, target.folderId, at)
+          } else if (target.kind === 'unpin') {
+            setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id) }))
+            toast('Unpinned')
+          } else {
+            takeChatOutOfFolder(s.id)
+          }
+        }
+      },
+      merge: isDateRow
+        ? {
+            hit: (cy, sameRects) => {
+              for (const r of sameRects) {
+                if (r.id === s.id || r.h <= 0) continue
+                const pad = r.h * 0.2
+                if (cy >= r.top + pad && cy <= r.top + r.h - pad) return r.id
+              }
+              const scroller = sectionRefs.current[list as DayGroup]?.closest('.drawer-list')
+              if (!scroller) return null
+              for (const el of scroller.querySelectorAll<HTMLElement>('[data-date-row="1"]')) {
+                const tid = el.dataset.id
+                if (!tid || tid === s.id || sameRects.some(r => r.id === tid)) continue
+                const rect = el.getBoundingClientRect()
+                if (rect.height <= 0) continue
+                const pad = rect.height * 0.2
+                if (cy >= rect.top + pad && cy <= rect.bottom - pad) return tid
+              }
+              return null
+            },
+            onState: st => setMergeHover(st),
+            onCreate: targetId => {
+              let createdId = ''
+              setOrder(o => {
+                const res = createFolder(o, nextFolderName(o.folders), [targetId, s.id])
+                createdId = res.id
+                return res.order
+              })
+              if (createdId) setJustCreatedFolderId(createdId)
+              toast(t('drawer.folderCreated'))
+            }
+          }
+        : undefined
+    })
+  }
+
+  const callbacksRef = useRef({
+    archive,
+    remove,
+    handleRowLongPress,
+    setOrder,
+    startFolderDrag
+  })
+  callbacksRef.current = {
+    archive,
+    remove,
+    handleRowLongPress,
+    setOrder,
+    startFolderDrag
+  }
+
+  const onRowOpen = useCallback((s: SessionListRow, need?: Need) => {
+    haptic()
+    const opening = resumeSession(s.id)
+    if (need) aimAtNeed(s.id)
+    opening.catch(e => toast(errText(e), 'error'))
+  }, [])
+  const onRowRight = useCallback((s: SessionListRow, a: RightAction) => {
+    callbacksRef.current.archive(s.id, a === 'archive')
+  }, [])
+  const onRowDelete = useCallback((s: SessionListRow) => {
+    void callbacksRef.current.remove(s)
+  }, [])
+  const onRowLongPress = useCallback(
+    (s: SessionListRow, list: ListName | null, y: number, pid: number, top: number, initialY?: number) =>
+      callbacksRef.current.handleRowLongPress(s, list, y, pid, top, initialY),
+    []
+  )
+  const onRowMenu = useCallback((s: SessionListRow, archivedRow: boolean) => {
+    setMenu({ s, archived: archivedRow })
+  }, [])
+  const onFolderToggle = useCallback((folderId: string) => {
+    haptic()
+    callbacksRef.current.setOrder(o => toggleFolderCollapsed(o, folderId))
+  }, [])
+  const onFolderStartDrag = useCallback(
+    (
+      folder: ChatFolder,
+      totalRows: number,
+      open: boolean,
+      scopeTree: FolderNode[],
+      px: number,
+      py: number,
+      pid: number,
+      pType: string
+    ) => callbacksRef.current.startFolderDrag(folder, totalRows, open, scopeTree, px, py, pid, pType),
+    []
+  )
 
   const row = (s: SessionListRow, list: ListName | null, idx: number, need?: Need, archivedRow = false) => {
     const isDateRow = Boolean(list && list !== 'pinned' && !isFolderList(list))
@@ -2575,6 +2922,10 @@ export function SessionList({ query = '' }: { query?: string }) {
     const mergePhase = isMergeTarget ? mergeHover.phase : ''
     const isDraggingThis = drag.view?.id === s.id
     const mergeArmedDrag = isDraggingThis && mergeHover?.phase === 'ready'
+    const active = s.id === activeId
+    const working = !need && workingIds.has(s.id)
+    const unread = !active && !working && !need && unreadSet.has(s.id)
+    const liveMsgs = active ? activeLiveMsgs : 0
     return (
       <div
         key={s.id}
@@ -2585,152 +2936,20 @@ export function SessionList({ query = '' }: { query?: string }) {
       >
         <SwipeRow
           s={s}
-          active={s.id === activeId}
-          pinned={order.pinned.includes(s.id)}
+          list={list}
+          active={active}
+          pinned={pinnedSet.has(s.id)}
           archived={archivedRow}
           need={need}
+          working={working}
+          unread={unread}
+          liveMsgs={liveMsgs}
           hasAgents={withAgents.has(s.id)}
-          agentsRun={runningChats.includes(s.id)}
-          onOpen={() => {
-            haptic()
-            const opening = resumeSession(s.id)
-            if (need) aimAtNeed(s.id)
-            opening.catch(e => toast(errText(e), 'error'))
-          }}
-          onRight={a => archive(s.id, a === 'archive')}
-          onDelete={() => remove(s)}
-          onLongPress={(y, pid, top, initialY) => {
-            // Hold + move (or click-and-drag vertically with a mouse) to rearrange, pin/unpin, drop into a folder, or hold over another chat to create a folder.
-            if (!list || !canReorder) return false
-            const ownFolderId = isFolderList(list) ? folderListId(list) : null
-            const pinnedBottom = () => pinnedRef.current?.getBoundingClientRect().bottom ?? -1
-            const resolveCross = (cy: number): { kind: 'pin' } | { kind: 'unpin' } | { kind: 'unfolder' } | { kind: 'folder'; folderId: string } | null => {
-              const pb = pinnedBottom()
-              if (list !== 'pinned' && pb > 0 && cy < pb - 4) return { kind: 'pin' }
-              const fid = hitFolderAt(cy, ownFolderId)
-              if (fid) return { kind: 'folder', folderId: fid }
-              if (list === 'pinned' && pb > 0 && cy > pb + 12) return { kind: 'unpin' }
-              if (ownFolderId) {
-                const ownEl = folderBlockRefs.current[ownFolderId]
-                if (ownEl) {
-                  const r = ownEl.getBoundingClientRect()
-                  if (r.height > 0 && (cy < r.top - 14 || cy > r.bottom + 14)) return { kind: 'unfolder' }
-                }
-              }
-              return null
-            }
-            return startDrag(list, s.id, y, pid, top, {
-              immediate: initialY !== undefined,
-              initialY,
-              free: list === 'pinned' ? 'down' : 'both',
-              onLift: () => {
-                if (list !== 'pinned') setPinZone(true)
-              },
-              cross: {
-                over: cy => resolveCross(cy) !== null,
-                onHover: (o, cy) => {
-                  const target = o ? resolveCross(cy) : null
-                  if (!target) {
-                    setHover('')
-                    setHoverFolderId(null)
-                    lastHoverFolderRef.current = null
-                    setGap(null)
-                    return
-                  }
-                  if (target.kind === 'pin') {
-                    setHover('pin')
-                    setHoverFolderId(null)
-                    lastHoverFolderRef.current = null
-                    showGap('pinned', dropIndex(pinnedRef.current, cy, s.id))
-                  } else if (target.kind === 'folder') {
-                    setHover('')
-                    if (lastHoverFolderRef.current !== target.folderId) {
-                      if (lastHoverFolderRef.current !== null) haptic()
-                      lastHoverFolderRef.current = target.folderId
-                    }
-                    setHoverFolderId(target.folderId)
-                    const folderEl = folderRefs.current[target.folderId]
-                    if (folderEl) {
-                      showGap(folderListKey(target.folderId), folderDropIndex(folderEl, cy, s.id))
-                    } else {
-                      setGap(null)
-                    }
-                  } else if (target.kind === 'unpin') {
-                    setHover('unpin')
-                    setHoverFolderId(null)
-                    lastHoverFolderRef.current = null
-                    setGap(null)
-                  } else {
-                    setHover('unfolder')
-                    setHoverFolderId(null)
-                    lastHoverFolderRef.current = null
-                    setGap(null)
-                  }
-                },
-                onDrop: cy => {
-                  const target = resolveCross(cy)
-                  if (!target) return
-                  if (target.kind === 'pin') {
-                    const at = dropIndex(pinnedRef.current, cy, s.id)
-                    setOrder(o => {
-                      const rest = o.pinned.filter(x => x !== s.id && !needIds.has(x)) // `at` counts the rows on show
-                      rest.splice(Math.min(at, rest.length), 0, s.id)
-                      return {
-                        ...o,
-                        pinned: restoreAside(rest, o.pinned, needIds),
-                        folders: stripChatFromFolders(o.folders, s.id),
-                        manual: removeManualId(o.manual, s.id)
-                      }
-                    })
-                    toast('Pinned')
-                  } else if (target.kind === 'folder') {
-                    const folderEl = folderRefs.current[target.folderId]
-                    const at = folderEl ? folderDropIndex(folderEl, cy, s.id) : undefined
-                    moveChatToFolder(s.id, target.folderId, at)
-                  } else if (target.kind === 'unpin') {
-                    setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id) }))
-                    toast('Unpinned')
-                  } else {
-                    takeChatOutOfFolder(s.id)
-                  }
-                }
-              },
-              merge: isDateRow
-                ? {
-                    hit: (cy, sameRects) => {
-                      for (const r of sameRects) {
-                        if (r.id === s.id || r.h <= 0) continue
-                        const pad = r.h * 0.2
-                        if (cy >= r.top + pad && cy <= r.top + r.h - pad) return r.id
-                      }
-                      const scroller = sectionRefs.current[list as DayGroup]?.closest('.drawer-list')
-                      if (!scroller) return null
-                      for (const el of scroller.querySelectorAll<HTMLElement>('[data-date-row="1"]')) {
-                        const tid = el.dataset.id
-                        if (!tid || tid === s.id || sameRects.some(r => r.id === tid)) continue
-                        const rect = el.getBoundingClientRect()
-                        if (rect.height <= 0) continue
-                        const pad = rect.height * 0.2
-                        if (cy >= rect.top + pad && cy <= rect.bottom - pad) return tid
-                      }
-                      return null
-                    },
-                    onState: st => setMergeHover(st),
-                    onCreate: targetId => {
-                      let createdId = ''
-                      setOrder(o => {
-                        const res = createFolder(o, nextFolderName(o.folders), [targetId, s.id])
-                        createdId = res.id
-                        return res.order
-                      })
-                      if (createdId) setJustCreatedFolderId(createdId)
-                      toast(t('drawer.folderCreated'))
-                    }
-                  }
-                : undefined
-            })
-          }}
-          onMenu={() => setMenu({ s, archived: archivedRow })}
+          onOpen={onRowOpen}
+          onRight={onRowRight}
+          onDelete={onRowDelete}
+          onLongPress={onRowLongPress}
+          onMenu={onRowMenu}
         />
         {mergePhase && (
           <div className={`folder-merge-pill ${mergePhase}`} aria-live="polite">
@@ -2801,16 +3020,14 @@ export function SessionList({ query = '' }: { query?: string }) {
             folder={folder}
             open={open}
             totalRows={totalRows}
+            scopeTree={scopeTree}
             dropHot={dropHot}
             draggingFromHere={draggingFromHere}
             hover={hover}
             nestPhase={folderNestPhase}
             canReorder={canReorder}
-            onToggle={() => {
-              haptic()
-              setOrder(o => toggleFolderCollapsed(o, folder.id))
-            }}
-            onStartDrag={(px, py, pid, pType) => startFolderDrag(folder, totalRows, open, scopeTree, px, py, pid, pType)}
+            onToggle={onFolderToggle}
+            onStartDrag={onFolderStartDrag}
           />
           <button
             type="button"
@@ -2886,18 +3103,6 @@ export function SessionList({ query = '' }: { query?: string }) {
               ) : (
                 projectsSnap.projects.map(p => {
                   const open = Boolean(expandedProjects[p.id])
-                  const pFolders = projectFoldersByProject.get(p.id) ?? []
-                  const pFolderTree = buildFolderTree(pFolders, needle)
-                  const pFolderChatIds = new Set(pFolders.flatMap(e => e.folder.chatIds))
-                  const rawSessions = projectsSnap.sessions[p.id]
-                  const pLoading = Boolean(projectsSnap.loadingSessions[p.id])
-                  const pRows: SessionListRow[] = (rawSessions ?? [])
-                    .filter(ps => !pFolderChatIds.has(ps.id))
-                    .map(
-                      ps =>
-                        byId.get(ps.id) ??
-                        ({ id: ps.id, title: ps.title || ps.label || '', last_active: ps.last_active } as SessionListRow)
-                    )
                   const shortPath = shortProjectPath(p)
                   const isActive = projectsSnap.activeId === p.id
                   return (
@@ -2938,31 +3143,16 @@ export function SessionList({ query = '' }: { query?: string }) {
                         </button>
                       </div>
                       {open && (
-                        <div className="project-body">
-                          {pFolderTree.length > 0 && (
-                            <div className="folders-group" role="group" aria-label={t('drawer.folders')}>
-                              {pFolderTree.map(node => renderFolderBlock(node, pFolderTree))}
-                            </div>
-                          )}
-                          {pLoading && !rawSessions && <div className="project-empty">{t('common.loading')}</div>}
-                          {pRows.map((s, i) => row(s, null, i))}
-                          {!pLoading && pFolders.length === 0 && pRows.length === 0 && (
-                            <>
-                              <div className="project-empty">{t('drawer.noProjectChats')}</div>
-                              <button
-                                type="button"
-                                className="project-new-chat"
-                                onClick={() => {
-                                  haptic()
-                                  void startProjectChat(p)
-                                }}
-                              >
-                                <Icon n="compose" size={13} />
-                                <span>{t('drawer.newProjectChat')}</span>
-                              </button>
-                            </>
-                          )}
-                        </div>
+                        <ProjectBody
+                          project={p}
+                          pFolders={projectFoldersByProject.get(p.id) ?? EMPTY_PROJECT_FOLDER_LIST}
+                          rawSessions={projectsSnap.sessions[p.id]}
+                          pLoading={Boolean(projectsSnap.loadingSessions[p.id])}
+                          byId={byId}
+                          needle={needle}
+                          renderFolderBlock={renderFolderBlock}
+                          renderRow={row}
+                        />
                       )}
                     </div>
                   )
@@ -3045,8 +3235,8 @@ export function SessionList({ query = '' }: { query?: string }) {
       )}
       {effectiveFilter === 'active' && (
         <>
-          {loading && sessions.length === 0 && <div className="dim pad">{t('drawer.loadingChats')}</div>}
-          {!loading && needRows.length === 0 && activeUnneededRows.length === 0 && (
+          {initialLoading && <div className="dim pad">{t('drawer.loadingChats')}</div>}
+          {!initialLoading && needRows.length === 0 && activeUnneededRows.length === 0 && (
             <div className="dim pad">{t('drawer.noActiveChats')}</div>
           )}
           {needRows.length > 0 && (
@@ -3057,8 +3247,8 @@ export function SessionList({ query = '' }: { query?: string }) {
       )}
       {effectiveFilter === 'scheduled' && (
         <>
-          {loading && sessions.length === 0 && <div className="dim pad">{t('drawer.loadingChats')}</div>}
-          {!loading && scheduledSections.length === 0 && (
+          {initialLoading && <div className="dim pad">{t('drawer.loadingChats')}</div>}
+          {!initialLoading && scheduledSections.length === 0 && (
             <div className="dim pad">{t('drawer.noScheduledRuns')}</div>
           )}
           {scheduledSections.map(sec => (
@@ -3073,8 +3263,8 @@ export function SessionList({ query = '' }: { query?: string }) {
       )}
       {effectiveFilter === 'all' && (
         <>
-          {loading && sessions.length === 0 && <div className="dim pad">{t('drawer.loadingChats')}</div>}
-          {!loading && sessions.length === 0 && <div className="dim pad">{t('drawer.noChats')}</div>}
+          {initialLoading && <div className="dim pad">{t('drawer.loadingChats')}</div>}
+          {!initialLoading && sessions.length === 0 && <div className="dim pad">{t('drawer.noChats')}</div>}
           {needRows.length > 0 && (
             <NeedsGroup>{needRows.map(({ s, need }, i) => row(s, null, i, need))}</NeedsGroup>
           )}
@@ -3139,18 +3329,7 @@ export function SessionList({ query = '' }: { query?: string }) {
               ))}
             </>
           )}
-          {moreSessionsMayExist() && (
-            <button
-              className="archived-toggle more-chats"
-              disabled={loading}
-              onClick={() => {
-                haptic()
-                loadMoreSessions().catch(e => toast(errText(e), 'error'))
-              }}
-            >
-              {loading ? t('common.loading') : t('drawer.showOlderChats')}
-            </button>
-          )}
+          {moreSessionsMayExist() && <MoreChatsButton />}
         </>
       )}
       {menu &&
@@ -3158,7 +3337,7 @@ export function SessionList({ query = '' }: { query?: string }) {
           <SessionMenu
             s={menu.s}
             archived={menu.archived}
-            pinned={order.pinned.includes(menu.s.id)}
+            pinned={pinnedSet.has(menu.s.id)}
             folders={order.folders}
             projectNames={projectNames}
             currentFolder={folderOfChat(order.folders, menu.s.id)}

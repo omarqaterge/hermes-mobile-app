@@ -28,6 +28,14 @@ export function sideHidden(): boolean {
   return hidden
 }
 
+export function isWideScreen(): boolean {
+  return WIDE.matches
+}
+
+export function isDocked(): boolean {
+  return WIDE.matches && !hidden
+}
+
 export function setSideHidden(v: boolean) {
   hidden = v
   try {

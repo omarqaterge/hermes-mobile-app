@@ -11,6 +11,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -149,30 +150,60 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from devtoken import dashboard_token  # noqa: E402
 
 
-def hermes_token() -> str:
-    """With the phone's key (HM_EVENT_KEY, or on the phone its key file): a verified dashboard's token only (the key is
-    never sent). Without one, the page's token as served (tools/web-e2e's mock, a throwaway Hermes)."""
+_token_lock = threading.Lock()
+_token_cache = ""
+
+
+def _fetch_hermes_token() -> str:
     try:
         return dashboard_token(HERMES, plain=True, timeout=5)
     except (Exception, SystemExit):
         return ""
 
 
+def hermes_token(*, refresh: bool = False, stale: str = "") -> str:
+    """With the phone's key (HM_EVENT_KEY, or on the phone its key file): a verified dashboard's token only (the key is
+    never sent). Without one, the page's token as served (tools/web-e2e's mock, a throwaway Hermes).
+    Cached in-process; pass refresh=True to fetch fresh (or stale=<tok> to refresh only if unchanged)."""
+    global _token_cache
+    if not refresh:
+        with _token_lock:
+            if _token_cache:
+                return _token_cache
+    with _token_lock:
+        if not refresh and _token_cache:
+            return _token_cache
+        if refresh and stale and _token_cache and _token_cache != stale:
+            return _token_cache
+        tok = _fetch_hermes_token()
+        _token_cache = tok
+        return tok
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
+    def _send_upstream(self, url: str, body, token: str):
+        req = urllib.request.Request(url, data=body, method=self.command,
+                                     headers={"X-Hermes-Session-Token": token,
+                                              "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+        except Exception as e:  # unreachable
+            return 502, json.dumps({"detail": str(e)}).encode()
+
     def _proxy(self):
         """/__api/<path> → Hermes dashboard with the session token (the bridge's httpAsync job)."""
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
-        req = urllib.request.Request(HERMES + self.path[len("/__api"):], data=body, method=self.command,
-                                     headers={"X-Hermes-Session-Token": hermes_token(),
-                                              "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                status, data = r.status, r.read()
-        except urllib.error.HTTPError as e:
-            status, data = e.code, e.read()
-        except Exception as e:  # unreachable
-            status, data = 502, json.dumps({"detail": str(e)}).encode()
+        url = HERMES + self.path[len("/__api"):]
+        token = hermes_token()
+        status, data = self._send_upstream(url, body, token)
+        if status in (401, 403):
+            refreshed = hermes_token(refresh=True, stale=token)
+            if refreshed:
+                status, data = self._send_upstream(url, body, refreshed)
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -197,7 +228,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         path = self.path.split("?")[0]
         if path == "/__token":  # fresh token per connect, like the Android bridge
-            body = json.dumps({"token": hermes_token()}).encode()
+            body = json.dumps({"token": hermes_token(refresh=True)}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")

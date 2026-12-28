@@ -5,6 +5,7 @@ file locks, character limits and threat scanning as the agent's memory tool — 
 sync script sees ordinary, canonical files.
 """
 
+import copy
 import hmac
 import json
 import logging
@@ -1344,21 +1345,26 @@ def _delegate_config(raw):
     return cfg if isinstance(cfg, dict) and cfg.get("_delegate_from") else None
 
 
+def _file_stamp(path: Path):
+    """(inode, mtime_ns, size) for ``path``, or None when it cannot be stat'd."""
+    try:
+        st = os.stat(path)
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def _is_continuation(raw) -> bool:
     """Whether a child row's model_config can belong to a compression continuation (never a branch, sub-agent, or damaged JSON)."""
-    import json
-
     if raw is None or raw == "":
         return True
     if not isinstance(raw, str):
-        return False
-    if _delegate_config(raw) is not None:
         return False
     try:
         cfg = json.loads(raw)
     except (ValueError, RecursionError):
         return False
-    return isinstance(cfg, dict) and not cfg.get("_branched_from")
+    return isinstance(cfg, dict) and not cfg.get("_delegate_from") and not cfg.get("_branched_from")
 
 
 def _nested_effort(cfg: dict) -> str:
@@ -1398,13 +1404,48 @@ def _chat_segments(con, session: str) -> list:
     return out
 
 
+def _format_subagent_goal(content, title) -> str:
+    if _is_text(content) and content.strip() and not content.lstrip().startswith(("[", "{")):
+        return content.strip()
+    return _title_goal(title)
+
+
 def _subagent_goal(con, sid: str, title) -> str:
     """Its first message is the goal it was given; the stored title ("Subagent: <goal> #2") when that can't be read."""
-    row = con.execute("SELECT substr(content, 1, 400) FROM messages WHERE session_id = ? AND role = 'user' "
-                      "ORDER BY id LIMIT 1", (sid,)).fetchone()
-    if row and _is_text(row[0]) and row[0].strip() and not row[0].lstrip().startswith(("[", "{")):
-        return row[0].strip()
-    return _title_goal(title)
+    import sqlite3
+
+    try:
+        row = con.execute("SELECT substr(content, 1, 400) FROM messages WHERE session_id = ? AND role = 'user' "
+                          "ORDER BY id LIMIT 1", (sid,)).fetchone()
+    except sqlite3.Error:
+        row = None
+    return _format_subagent_goal(row[0] if row else None, title)
+
+
+_DEFAULT_SUBAGENT_GOAL = _subagent_goal
+
+
+def _batch_first_user_messages(con, sids: list) -> dict:
+    """Batch-fetch substr(content, 1, 400) of the first user message for each session id in ``sids``."""
+    import sqlite3
+
+    out: dict = {}
+    if not sids:
+        return out
+    try:
+        for i in range(0, len(sids), 500):
+            chunk = sids[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            for sid, content in con.execute(
+                f"SELECT session_id, substr(content, 1, 400) FROM messages "
+                f"WHERE id IN (SELECT MIN(id) FROM messages WHERE session_id IN ({marks}) AND role = 'user' "
+                f"GROUP BY session_id)",
+                chunk,
+            ):
+                out[sid] = content
+    except sqlite3.Error:
+        return {}
+    return out
 
 
 def _title_goal(title) -> str:
@@ -1445,14 +1486,34 @@ def get_nested(session: str, profile: Optional[str] = None):
                 (NESTED_TITLE_MAX, NESTED_MODEL_MAX, NESTED_REASON_MAX,
                  *frontier, NESTED_ID_MAX, NESTED_ID_MAX, NESTED_CONFIG_MAX, NESTED_ROWS)).fetchall()
             frontier = []
+            pending = []
+            pending_seen: set = set()
             for sid, parent, title, model, raw, started, ended, reason, messages in rows:
                 try:   # one damaged row costs only that row
                     cfg = _delegate_config(raw)
-                    if (cfg is None or sid in seen or not _is_text(sid) or not _is_text(parent)
-                            or len(sid) > NESTED_ID_MAX or len(parent) > NESTED_ID_MAX or len(children) >= NESTED_ROWS):
+                    if (cfg is None or sid in seen or sid in pending_seen or not _is_text(sid) or not _is_text(parent)
+                            or len(sid) > NESTED_ID_MAX or len(parent) > NESTED_ID_MAX):
                         continue
+                    pending_seen.add(sid)
+                    pending.append((sid, parent, title, model, cfg, started, ended, reason, messages))
+                except Exception:
+                    continue
+            first_msgs = (
+                _batch_first_user_messages(con, [p[0] for p in pending])
+                if pending and _subagent_goal is _DEFAULT_SUBAGENT_GOAL
+                else None
+            )
+            for sid, parent, title, model, cfg, started, ended, reason, messages in pending:
+                if len(children) >= NESTED_ROWS:
+                    break
+                try:   # one damaged row costs only that row
+                    goal = (
+                        _format_subagent_goal(first_msgs.get(sid), title)
+                        if first_msgs is not None
+                        else _subagent_goal(con, sid, title)
+                    )
                     child = {"id": sid, "parent": session if parent in segments else parent,
-                             "goal": _subagent_goal(con, sid, title), "model": model if _is_text(model) else "",
+                             "goal": goal, "model": model if _is_text(model) else "",
                              "effort": _nested_effort(cfg), "started": started if _is_number(started) else 0,
                              "ended": ended if _is_number(ended) else 0, "reason": reason if _is_text(reason) else "",
                              "messages": messages if isinstance(messages, int) and not isinstance(messages, bool) else 0}
@@ -1518,27 +1579,59 @@ def _top_chat(sid: str, parents: dict, after: dict) -> str:
     return chat
 
 
+_NESTED_INDEX_CACHE_MAX = 32
+_nested_index_lock = threading.Lock()
+_nested_index_cache: dict = {}
+
+
+def _nested_index_cached(profile: Optional[str]):
+    """Cached (parents, after, titles, counts) keyed by db path and (db, db-wal) file stamps."""
+    db_path = _home(profile) / "state.db"
+    key = str(db_path)
+    db_stamp = _file_stamp(db_path)
+    if db_stamp is None:
+        with _nested_index_lock:
+            _nested_index_cache.pop(key, None)
+        return None
+    stamp = (db_stamp, _file_stamp(Path(f"{db_path}-wal")))
+    with _nested_index_lock:
+        entry = _nested_index_cache.get(key)
+        if entry is not None and entry[0] == stamp:
+            del _nested_index_cache[key]
+            _nested_index_cache[key] = entry
+            return entry[1], entry[2], entry[3], entry[4]
+    con = _nested_con(profile)
+    if con is None:
+        return None
+    try:
+        parents, after, titles = _nested_index(con)
+    finally:
+        con.close()
+    counts: dict = {}
+    for sid in parents:
+        chat = _top_chat(sid, parents, after)
+        counts[chat] = counts.get(chat, 0) + 1
+    with _nested_index_lock:
+        _nested_index_cache.pop(key, None)
+        if len(_nested_index_cache) >= _NESTED_INDEX_CACHE_MAX:
+            _nested_index_cache.pop(next(iter(_nested_index_cache)))
+        _nested_index_cache[key] = (stamp, parents, after, titles, counts)
+    return parents, after, titles, counts
+
+
 @router.get("/nested-counts")
 def get_nested_counts(profile: Optional[str] = None):
     """How many sub-agents each chat has had, for the chat list's "3 sub-agents". Numbers only."""
     import sqlite3
 
-    counts: dict = {}
-    con = None
     try:
-        con = _nested_con(profile)
-        if con is None:
-            return {"counts": counts}
-        parents, after, _titles = _nested_index(con)
-        for sid in parents:
-            chat = _top_chat(sid, parents, after)
-            counts[chat] = counts.get(chat, 0) + 1
+        cached = _nested_index_cached(profile)
     except sqlite3.Error:
         return {"counts": {}}
-    finally:
-        if con is not None:
-            con.close()
-    return {"counts": counts}
+    if cached is None:
+        return {"counts": {}}
+    _parents, _after, _titles, counts = cached
+    return {"counts": dict(counts)}
 
 
 @router.get("/nested-search")
@@ -1550,23 +1643,19 @@ def get_nested_search(q: str, profile: Optional[str] = None):
     hits: list = []
     if len(needle) < 2:
         return {"hits": hits}
-    con = None
     try:
-        con = _nested_con(profile)
-        if con is None:
-            return {"hits": hits}
-        parents, after, titles = _nested_index(con)
-        for sid, title in titles.items():
-            goal = _title_goal(title)
-            if needle in goal.lower():
-                hits.append({"chat": _top_chat(sid, parents, after), "child": sid, "goal": goal})
-                if len(hits) >= 20:
-                    break
+        cached = _nested_index_cached(profile)
     except sqlite3.Error:
         return {"hits": []}
-    finally:
-        if con is not None:
-            con.close()
+    if cached is None:
+        return {"hits": hits}
+    parents, after, titles, _counts = cached
+    for sid, title in titles.items():
+        goal = _title_goal(title)
+        if needle in goal.lower():
+            hits.append({"chat": _top_chat(sid, parents, after), "child": sid, "goal": goal})
+            if len(hits) >= 20:
+                break
     return {"hits": hits}
 
 
@@ -1856,13 +1945,57 @@ async def phone_access():
 # ── app preferences that should follow the user across installs (pins + custom chat order) ──
 
 _PREFS = Path.home() / ".hermes" / "mobile" / "prefs.json"
+_prefs_lock = threading.Lock()
+_prefs_cache_path: Optional[str] = None
+_prefs_cache_stamp = None
+_prefs_cache_data: dict = {}
+
+
+def _clone_json(v):
+    t = type(v)
+    if t is dict:
+        return {
+            k: (val if type(val) in (str, int, float, bool) or val is None else _clone_json(val))
+            for k, val in v.items()
+        }
+    if t is list:
+        return [
+            item if type(item) in (str, int, float, bool) or item is None else _clone_json(item)
+            for item in v
+        ]
+    return copy.deepcopy(v) if isinstance(v, (dict, list)) else v
+
+
+def _read_prefs_unlocked(copy_data: bool = True) -> dict:
+    global _prefs_cache_path, _prefs_cache_stamp, _prefs_cache_data
+    path = _PREFS
+    stamp = _file_stamp(path)
+    path_s = str(path)
+    if stamp is None:
+        _prefs_cache_path = None
+        _prefs_cache_stamp = None
+        _prefs_cache_data = {}
+        return {}
+    if _prefs_cache_path == path_s and _prefs_cache_stamp == stamp:
+        return _clone_json(_prefs_cache_data) if copy_data else _prefs_cache_data
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("prefs root must be an object")
+    except Exception:
+        _prefs_cache_path = None
+        _prefs_cache_stamp = None
+        _prefs_cache_data = {}
+        return {}
+    _prefs_cache_path = path_s
+    _prefs_cache_stamp = stamp
+    _prefs_cache_data = raw
+    return _clone_json(raw) if copy_data else raw
 
 
 def _read_prefs() -> dict:
-    try:
-        return json.loads(_PREFS.read_text())
-    except Exception:
-        return {}
+    with _prefs_lock:
+        return _read_prefs_unlocked(copy_data=True)
 
 
 class ChatFolderPrefs(BaseModel):
@@ -1900,22 +2033,46 @@ async def refresh_logins(profile: Optional[str] = None):
 
 
 @router.get("/prefs")
-async def get_prefs(profile: Optional[str] = None):
-    return {"order": _read_prefs().get(profile or "default", {}).get("order")}
+def get_prefs(profile: Optional[str] = None):
+    key = profile or "default"
+    with _prefs_lock:
+        data = _read_prefs_unlocked(copy_data=False)
+        entry = data.get(key)
+        order = entry.get("order") if isinstance(entry, dict) else None
+        return {"order": _clone_json(order) if order is not None else None}
 
 
 @router.put("/prefs")
-async def put_prefs(body: OrderPrefs, profile: Optional[str] = None):
-    data = _read_prefs()
+def put_prefs(body: OrderPrefs, profile: Optional[str] = None):
+    global _prefs_cache_path, _prefs_cache_stamp, _prefs_cache_data
     key = profile or "default"
-    cur = data.get(key, {}).get("order") or {}
-    if body.at >= int(cur.get("at", 0)):
-        data[key] = {"order": body.model_dump()}
-        _PREFS.parent.mkdir(parents=True, exist_ok=True)
-        tmp = _PREFS.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data))
-        tmp.replace(_PREFS)
-    return {"order": data.get(key, {}).get("order")}
+    with _prefs_lock:
+        data = _read_prefs_unlocked()
+        entry = data.get(key)
+        cur = (entry.get("order") if isinstance(entry, dict) else None) or {}
+        try:
+            cur_at = int(cur.get("at", 0)) if isinstance(cur, dict) else 0
+        except (TypeError, ValueError):
+            cur_at = 0
+        if body.at >= cur_at:
+            data[key] = {"order": body.model_dump()}
+            _PREFS.parent.mkdir(parents=True, exist_ok=True)
+            tmp = _PREFS.with_name(f"{_PREFS.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                tmp.write_text(json.dumps(data), encoding="utf-8")
+                tmp.replace(_PREFS)
+            except Exception:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            _prefs_cache_path = str(_PREFS)
+            _prefs_cache_stamp = _file_stamp(_PREFS)
+            _prefs_cache_data = _clone_json(data)
+        out_entry = data.get(key)
+        order = out_entry.get("order") if isinstance(out_entry, dict) else None
+        return {"order": _clone_json(order) if order is not None else None}
 
 
 # ── background apps (the phone_app tool's settings) ──

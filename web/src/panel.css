@@ -57,6 +57,9 @@
   border-radius: inherit;
   pointer-events: none;
   background: var(--glass-tint);
+}
+html:not([data-glass='off']) .drawer.open::before,
+html:not([data-glass='off']) .drawer.drawer-moving::before {
   -webkit-backdrop-filter: var(--glass-panel-filter);
   backdrop-filter: var(--glass-panel-filter);
 }
@@ -190,9 +193,17 @@ html[data-glass='off'] .drawer-top::before {
   overflow-x: hidden;
   overscroll-behavior: contain;
   touch-action: pan-y;
+  contain: layout style;
   padding: 68px 8px 72px;
   scroll-padding-top: 68px;
   scroll-padding-bottom: 72px;
+}
+.drawer-list [data-section] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+.drawer-list.is-dragging [data-section] {
+  content-visibility: visible;
 }
 .drawer-list::-webkit-scrollbar {
   width: 3px;
@@ -534,8 +545,10 @@ html[data-glass='off'] .drawer-filter-opt-check {
   text-align: left;
   color: var(--text);
 }
-.project-row:hover,
-.project-row:has(.project-toggle:active) {
+.project-row:hover {
+  background: var(--p-group);
+}
+.project-toggle:active {
   background: var(--p-group);
 }
 .project-chev {
@@ -860,6 +873,9 @@ html[data-glass='off'] .drawer-filter-opt-check {
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
+}
+.drawer-list .swipe-row {
+  contain: layout style;
 }
 .folder-empty {
   padding: 8px 10px;

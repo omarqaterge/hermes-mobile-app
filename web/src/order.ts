@@ -1,6 +1,6 @@
 // Pins, folders + custom chat order, per profile: kept in localStorage, mirrored to the phone's Hermes
 // (plugin /prefs, newest wins) and shared by everything that shows or changes them (drawer, chat menu).
-import { useEffect, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { api } from './api'
 import { removeManualId, SECTION_ORDER_TAG } from './chatorder'
 
@@ -451,6 +451,6 @@ export function useOrder(profile: string) {
     () => getOrder(profile)
   )
   useEffect(() => syncOrder(profile), [profile])
-  const setOrder = (fn: (o: Order) => Order) => updateOrder(profile, fn)
+  const setOrder = useCallback((fn: (o: Order) => Order) => updateOrder(profile, fn), [profile])
   return [order, setOrder] as const
 }
