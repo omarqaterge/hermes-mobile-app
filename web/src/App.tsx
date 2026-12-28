@@ -825,7 +825,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   }
   const hideScroll = () => {
     scrollFadeTimer.current = 0
-    if ((hoveringRail.current || hoveringJump.current || focusedJump.current) && scrollVisible.current) return
+    if ((hoveringRail.current || hoveringJump.current || focusedJump.current) && (scrollVisible.current || rail.current?.classList.contains('visible'))) return
     if (rail.current?.classList.contains('active')) return
     scrollVisible.current = false
     scroller.current?.classList.remove('scrolling')
@@ -834,7 +834,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     setScrollShown(false)
   }
   const scheduleHideScroll = () => {
-    if (scrollVisible.current && !scrollFadeTimer.current && !hoveringRail.current && !hoveringJump.current && !focusedJump.current) {
+    if ((scrollVisible.current || rail.current?.classList.contains('visible')) && !scrollFadeTimer.current && !hoveringRail.current && !hoveringJump.current && !focusedJump.current) {
       scrollFadeTimer.current = window.setTimeout(hideScroll, SCROLL_FADE_MS)
     }
   }
@@ -863,7 +863,13 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   }
   const onRailHover = (hovering: boolean) => {
     hoveringRail.current = hovering
-    if (!hovering) scheduleHideScroll()
+    if (hovering) {
+      clearTimeout(scrollFadeTimer.current)
+      scrollFadeTimer.current = 0
+      rail.current?.classList.add('visible')
+    } else {
+      scheduleHideScroll()
+    }
   }
   const onJumpHover = (hovering: boolean) => {
     hoveringJump.current = hovering

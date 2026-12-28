@@ -4939,10 +4939,18 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   width: 28px;
   z-index: 3;
   contain: layout style;
+  cursor: grab;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   outline: none;
+}
+.scrubber.active {
+  cursor: grabbing;
+}
+html[data-scrubbing] .chat {
+  user-select: none;
+  -webkit-user-select: none;
 }
 /* The ticks and thumb live in .scrub-rail (a sibling of the glass .scrub-bubble, never its ancestor so the fade never
    cuts off the bubble's backdrop-filter). Hidden at rest; fades in quickly while scrolling/scrubbing and melts away

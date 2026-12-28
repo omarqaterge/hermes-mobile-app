@@ -28,7 +28,7 @@ export function Scrubber({
   onPick: (markIndex: number) => void
   /** Keeps the rail visible briefly after a drag/tap or keyboard move before fading away. */
   onWake?: () => void
-  /** Tracks desktop mouse hover over the rail so an already-visible bar does not fade under the pointer. */
+  /** Reveals the rail on desktop mouse hover and keeps it visible while the pointer stays over it. */
   onHoverChange?: (hovering: boolean) => void
 }) {
   const [picked, setPicked] = useState<number | null>(null)
@@ -105,8 +105,10 @@ export function Scrubber({
       onPointerLeave={e => {
         if (e.pointerType === 'mouse') onHoverChange?.(false)
       }}
+      onDragStart={e => e.preventDefault()}
       onPointerDown={e => {
         if (e.button !== 0 || pointerIdRef.current !== null) return
+        e.preventDefault()
         e.stopPropagation()
         pointerIdRef.current = e.pointerId
         const r = rail.current?.getBoundingClientRect()
@@ -127,9 +129,19 @@ export function Scrubber({
       onPointerUp={e => {
         if (pointerIdRef.current !== e.pointerId) return
         e.stopPropagation()
+        if (e.pointerType === 'mouse') {
+          const r = rail.current?.getBoundingClientRect()
+          if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+            onHoverChange?.(false)
+          }
+        }
         finish(true)
       }}
       onPointerCancel={e => {
+        if (pointerIdRef.current !== e.pointerId) return
+        finish(false)
+      }}
+      onLostPointerCapture={e => {
         if (pointerIdRef.current !== e.pointerId) return
         finish(false)
       }}
