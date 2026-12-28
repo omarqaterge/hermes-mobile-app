@@ -254,6 +254,9 @@ html[data-motion='full'] .model-refresh-btn,
 html[data-motion='full'] .setup-lang-btn {
   transition: scale var(--motion-bounce) var(--spring-bounce);
 }
+html[data-motion='full'] .codeblock-btn {
+  transition: scale var(--motion-bounce) var(--spring-bounce), background var(--motion-quick) var(--ease-fade), border-color var(--motion-quick) var(--ease-fade), color var(--motion-quick) var(--ease-fade);
+}
 html[data-motion='full'] .icon-btn:active:not(:disabled),
 html[data-motion='full'] .btn:active:not(:disabled),
 html[data-motion='full'] .send:active:not(:disabled),
@@ -262,9 +265,13 @@ html[data-motion='full'] .seg button:active:not(:disabled),
 html[data-motion='full'] .compress-go:active:not(:disabled),
 html[data-motion='full'] .usage-refresh-btn:active:not(:disabled),
 html[data-motion='full'] .model-refresh-btn:active:not(:disabled),
-html[data-motion='full'] .setup-lang-btn:active:not(:disabled) {
+html[data-motion='full'] .setup-lang-btn:active:not(:disabled),
+html[data-motion='full'] .codeblock-btn:active:not(:disabled) {
   scale: 0.92;
   transition: scale var(--motion-quick) var(--ease-fade);
+}
+html[data-motion='reduced'] .codeblock-btn {
+  transition: background var(--motion-quick) var(--ease-fade), border-color var(--motion-quick) var(--ease-fade), color var(--motion-quick) var(--ease-fade);
 }
 html[data-motion='full'] .set-row:active:not(:disabled),
 html[data-motion='full'] .picker-opt:active:not(:disabled),

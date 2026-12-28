@@ -609,19 +609,112 @@ textarea {
 }
 .codeblock {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   overflow: hidden;
-  margin: 0.6em 0;
+  margin: 0.65em 0;
   background: var(--code-bg);
 }
 .codeblock-bar {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  padding: 5px 10px;
-  font-size: 0.72rem;
-  color: var(--dim);
+  gap: 6px;
+  min-height: 38px;
+  padding-block: 5px;
+  padding-inline: 11px 7px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+}
+.codeblock-lang {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.codeblock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-inline-start: auto;
+  padding-block: 5px;
+  margin-block: -5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.codeblock-actions::-webkit-scrollbar {
+  display: none;
+}
+.codeblock-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3.5px;
+  flex: none;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  color: var(--dim);
+  font-size: 0.71rem;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+}
+.codeblock-btn::after {
+  content: '';
+  position: absolute;
+  inset: -5px 0;
+}
+.codeblock-btn .ico {
+  flex: none;
+  opacity: 0.85;
+}
+.codeblock-btn.codeblock-copy {
+  color: var(--text);
+}
+.codeblock-btn.codeblock-copy .ico {
+  opacity: 0.9;
+}
+@media (hover: hover) {
+  .codeblock-btn:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface-2);
+    border-color: color-mix(in srgb, var(--dim) 45%, var(--border));
+  }
+}
+.codeblock-btn:active:not(:disabled) {
+  background: var(--press);
+  color: var(--text);
+}
+.codeblock-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.codeblock-btn.on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+}
+.codeblock-btn.on .ico {
+  opacity: 1;
+}
+.codeblock-btn.copied {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--border));
+}
+.codeblock-btn.copied .ico {
+  opacity: 1;
 }
 .codeblock pre {
   margin: 0;
@@ -3391,6 +3484,23 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   --press: rgba(0, 0, 0, 0.07);
 }
 :root[data-theme='light'] .pill.on { background: var(--surface-2); }
+:root[data-theme='light'] .codeblock-btn {
+  background: var(--raised);
+  border-color: var(--border);
+}
+:root[data-theme='light'] .codeblock-btn.on {
+  color: var(--glass-accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--raised));
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+:root[data-theme='light'] .codeblock-btn.copied {
+  color: color-mix(in srgb, var(--ok) 75%, var(--text));
+  background: color-mix(in srgb, var(--ok) 12%, var(--raised));
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+:root[data-theme='light'] .codeblock-more {
+  color: var(--glass-accent);
+}
 :root[data-theme='light'] .sheet-backdrop { background: rgba(20, 18, 12, 0.35); }
 :root[data-theme='light'] .toast { box-shadow: 0 6px 20px rgba(60, 50, 20, 0.18); }
 :root[data-theme='light'] .btn.primary,
@@ -3448,10 +3558,13 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 .md code:not(pre code):active { background: color-mix(in srgb, var(--accent) 25%, var(--surface-2)); }
 .md .katex-display, .md .katex { cursor: copy; }
 
-.codeblock-bar button.on { color: var(--accent); }
 .codeblock.collapsed pre { max-height: 24em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); }
 .codeblock.wrap pre, .codeblock.wrap pre code { white-space: pre-wrap; word-break: break-word; }
-.codeblock-more { display: block; width: 100%; padding: 9px; font-size: 0.82rem; font-weight: 600; color: var(--accent); border-top: 1px solid var(--border); }
+.codeblock-more { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 9px 12px; font-size: 0.8rem; font-weight: 600; color: var(--accent); background: var(--surface); border-top: 1px solid var(--border); }
+@media (hover: hover) {
+  .codeblock-more:hover { background: var(--surface-2); }
+}
+.codeblock-more:active { background: var(--press); }
 
 .table-block {
   display: flex;

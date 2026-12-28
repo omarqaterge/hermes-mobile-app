@@ -743,6 +743,18 @@ describe('DocView code/json Canvas button suppression', () => {
     })
     const mdBtns = [...host.querySelectorAll('.codeblock-bar button')].map(b => b.textContent?.trim())
     expect(mdBtns).toEqual(['Wrap', 'Canvas', 'Copy'])
+    expect(host.querySelector('.codeblock-bar .codeblock-lang')?.textContent).toBe('json')
+    expect(host.querySelectorAll('.codeblock-actions .codeblock-btn svg.ico').length).toBe(3)
+    const wrapBtn = host.querySelector('.codeblock-actions .codeblock-btn') as HTMLButtonElement
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { wrapBtn.click() })
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(wrapBtn.classList.contains('on')).toBe(true)
+    expect(host.querySelector('.codeblock')?.classList.contains('wrap')).toBe(true)
+    const copyBtn = host.querySelector('.codeblock-btn.codeblock-copy') as HTMLButtonElement
+    await act(async () => { copyBtn.click() })
+    expect(copyBtn.textContent?.trim()).toBe('Copied')
+    expect(copyBtn.classList.contains('copied')).toBe(true)
   })
 
   it('renders web addresses in CSV canvas tables as clickable auto-links', async () => {

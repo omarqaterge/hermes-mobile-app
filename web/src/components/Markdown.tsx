@@ -116,7 +116,7 @@ function Mermaid({ code }: { code: string }) {
     return (
       <div className="codeblock">
         <div className="codeblock-bar">
-          <span>mermaid (not drawn: it names an image or an address)</span>
+          <span className="codeblock-lang">mermaid (not drawn: it names an image or an address)</span>
         </div>
         <pre>{code}</pre>
       </div>
@@ -131,7 +131,7 @@ function Mermaid({ code }: { code: string }) {
   return (
     <div className="codeblock">
       <div className="codeblock-bar">
-        <span>mermaid{failed ? ' (not rendered)' : ''}</span>
+        <span className="codeblock-lang">mermaid{failed ? ' (not rendered)' : ''}</span>
       </div>
       <pre>{code}</pre>
     </div>
@@ -229,6 +229,10 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const [copied, setCopied] = useState(false)
   const [open, setOpen] = useState(false)
   const [wrap, setWrap] = useState(false)
+  const copyTimer = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (copyTimer.current != null) window.clearTimeout(copyTimer.current)
+  }, [])
   const lang = langOf(children)
   const lower = lang.toLowerCase()
   if (lower === 'mermaid') return <Mermaid code={textOf(children)} />
@@ -239,7 +243,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
         code={src}
         fallback={
           <div className="codeblock">
-            <div className="codeblock-bar"><span>openui-lang (not shown)</span></div>
+            <div className="codeblock-bar"><span className="codeblock-lang">openui-lang (not shown)</span></div>
             <pre>{src}</pre>
           </div>
         }
@@ -258,39 +262,64 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   return (
     <div className={`codeblock${long && !open ? ' collapsed' : ''}${wrap ? ' wrap' : ''}`}>
       <div className="codeblock-bar">
-        <span>{lang || (isDiff ? 'diff' : 'code')}</span>
-        {!isDiff && (
-          <button className={wrap ? 'on' : ''} onClick={() => { haptic(); setWrap(w => !w) }}>
-            Wrap
-          </button>
-        )}
-        {previewable && (
-          <button className={showing ? 'on' : ''} disabled={streaming} onClick={() => { haptic(); setPreview(p => !p) }}>
-            {showing ? 'Code' : 'Preview'}
-          </button>
-        )}
-        {allowCanvas && !isDiff && lines >= 3 && (
+        <span className="codeblock-lang">{lang || (isDiff ? 'diff' : 'code')}</span>
+        <div className="codeblock-actions">
+          {!isDiff && (
+            <button
+              type="button"
+              className={`codeblock-btn${wrap ? ' on' : ''}`}
+              aria-pressed={wrap}
+              onClick={() => { haptic(); setWrap(w => !w) }}
+            >
+              <Icon n="wrapText" size={12} />
+              <span>Wrap</span>
+            </button>
+          )}
+          {previewable && (
+            <button
+              type="button"
+              className={`codeblock-btn${showing ? ' on' : ''}`}
+              aria-pressed={showing}
+              disabled={streaming}
+              onClick={() => { haptic(); setPreview(p => !p) }}
+            >
+              <Icon n={showing ? 'code' : 'eye'} size={12} />
+              <span>{showing ? 'Code' : 'Preview'}</span>
+            </button>
+          )}
+          {allowCanvas && !isDiff && lines >= 3 && (
+            <button
+              type="button"
+              className="codeblock-btn"
+              onClick={() => {
+                haptic()
+                const type = isHtml ? 'html' : isSvg ? 'svg' : lower === 'markdown' || lower === 'md' ? 'markdown' : lower === 'json' ? 'json' : lower === 'csv' ? 'csv' : 'code'
+                const title = type === 'code' ? `${lang || 'code'} snippet` : type === 'html' ? 'Web page' : `${type} snippet`
+                void createDoc(title, code, type, type === 'code' ? lang : '').then(d => d && toast('Opened in the canvas'))
+              }}
+            >
+              <Icon n="canvas" size={12} />
+              <span>Canvas</span>
+            </button>
+          )}
           <button
+            type="button"
+            className={`codeblock-btn codeblock-copy${copied ? ' copied' : ''}`}
             onClick={() => {
+              void copyText(code)
               haptic()
-              const type = isHtml ? 'html' : isSvg ? 'svg' : lower === 'markdown' || lower === 'md' ? 'markdown' : lower === 'json' ? 'json' : lower === 'csv' ? 'csv' : 'code'
-              const title = type === 'code' ? `${lang || 'code'} snippet` : type === 'html' ? 'Web page' : `${type} snippet`
-              void createDoc(title, code, type, type === 'code' ? lang : '').then(d => d && toast('Opened in the canvas'))
+              setCopied(true)
+              if (copyTimer.current != null) window.clearTimeout(copyTimer.current)
+              copyTimer.current = window.setTimeout(() => {
+                copyTimer.current = null
+                setCopied(false)
+              }, 1200)
             }}
           >
-            Canvas
+            <Icon n={copied ? 'check' : 'copy'} size={12} />
+            <span>{copied ? 'Copied' : 'Copy'}</span>
           </button>
-        )}
-        <button
-          onClick={() => {
-            void copyText(code)
-            haptic()
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1200)
-          }}
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        </div>
       </div>
       {htmlHeld && (
         <div className="html-note">This chat has read data from your phone, so HTML previews are off here. The source is shown instead; nothing was run.</div>
@@ -301,14 +330,18 @@ function CodeBlock({ children }: { children?: ReactNode }) {
         ) : (
           <>
             <HtmlFrame html={code} network={false} autoHeight={{ min: 160, max: Math.round(window.innerHeight * 0.6) }} className="inline-frame" />
-            <button className="codeblock-more" onClick={() => { haptic(); setViewer(true) }} aria-label="Open preview full screen">Full screen</button>
+            <button type="button" className="codeblock-more" onClick={() => { haptic(); setViewer(true) }} aria-label="Open preview full screen">
+              <Icon n="expand" size={13} />
+              <span>Full screen</span>
+            </button>
             {viewer && <HtmlViewer html={code} onClose={() => setViewer(false)} />}
           </>
         )
       ) : isDiff ? <DiffView text={code} /> : <pre>{children}</pre>}
       {long && !showing && (
-        <button className="codeblock-more" onClick={() => { haptic(); setOpen(o => !o) }}>
-          {open ? 'Show less' : `Show all ${lines} lines`}
+        <button type="button" className="codeblock-more" onClick={() => { haptic(); setOpen(o => !o) }}>
+          <Icon n={open ? 'up' : 'down'} size={14} />
+          <span>{open ? 'Show less' : `Show all ${lines} lines`}</span>
         </button>
       )}
     </div>
