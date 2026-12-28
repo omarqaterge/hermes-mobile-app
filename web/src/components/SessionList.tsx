@@ -4,7 +4,6 @@ import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
 import { errText, loadArchived, loadMoreSessions, moreSessionsMayExist, resumeSession, searchMessages, type MessageHit } from '../gateway'
 import {
   addChatToFolder,
-  ancestorFolderIds,
   createFolder,
   deleteFolder,
   descendantFolderIds,
@@ -38,9 +37,25 @@ import { ChatMenuHeader } from './ChatMenu'
 import { ProjectSheet } from './ProjectSheet'
 import { Icon, type IconName } from './icons'
 import { NestedRows, NestedToggle } from './SubAgentsCore'
-import { forgetChat, noteStored, searchNested, useChatsWithAgents, useNested, useRunningChats, type NestedHit } from '../subagents'
+import { forgetChat, nestedOf, noteStored, searchNested, useChatsWithAgents, useNested, useRunningChats, type NestedHit } from '../subagents'
 import { t, useLang } from '../i18n'
 import { motionLevel } from '../motion'
+import {
+  buildChatDragSnapshot,
+  buildDragTreeSnapshot,
+  CHAT_MERGE_ANCHOR_RADIUS_PX,
+  CHAT_SPRING_EXPAND_MS,
+  computeIntraListStep,
+  findChatMergeTarget,
+  resolveChatDropZone,
+  resolveFolderInsertDisplacement,
+  TreeDragDisplacer,
+  type ChatDragSnapshot,
+  type ChatDragSource,
+  type ChatDropZone,
+  type DisplacementPlan,
+  type DragTreeSnapshot
+} from '../dragtree'
 
 /** A scheduled job's run (source "cron"): a clock and the job's name. */
 function RunSource({ s }: { s: SessionListRow }) {
@@ -109,7 +124,7 @@ interface RowProps {
   onOpen: (s: SessionListRow, need?: Need) => void
   onRight: (s: SessionListRow, a: RightAction) => void
   onDelete: (s: SessionListRow) => void
-  onLongPress: (s: SessionListRow, list: ListName | null, pointerY: number, pointerId: number, rowTop: number, initialY?: number) => boolean
+  onLongPress: (s: SessionListRow, list: ListName | null, pointerY: number, pointerId: number, rowTop: number, initialY?: number, pointerType?: string) => boolean
   onMenu: (s: SessionListRow, archived: boolean) => void
 }
 
@@ -130,6 +145,7 @@ const SwipeRow = memo(function SwipeRow({ s, list, active, pinned, archived, nee
     moved: false,
     y: 0,
     id: 0,
+    pointerType: '',
     timer: 0 as unknown as ReturnType<typeof setTimeout>,
     settleTimer: 0 as unknown as ReturnType<typeof setTimeout>,
     actionTimer: 0 as unknown as ReturnType<typeof setTimeout>,
@@ -202,7 +218,7 @@ const SwipeRow = memo(function SwipeRow({ s, list, active, pinned, archived, nee
         }
       } else if (ev.pointerType === 'mouse' && Math.abs(y) > 8) {
         // On desktop mice (wheel/trackpad scrolls), vertical click-and-drag lifts the row immediately.
-        if (onLongPress(s, list, g.current.y0, g.current.id, g.current.rowTop, ev.clientY)) {
+        if (onLongPress(s, list, g.current.y0, g.current.id, g.current.rowTop, ev.clientY, ev.pointerType)) {
           g.current.mode = 'drag'
           g.current.down = false
           disarm()
@@ -235,7 +251,7 @@ const SwipeRow = memo(function SwipeRow({ s, list, active, pinned, archived, nee
     if (rowRef.current) rowRef.current.style.transition = ''
     const w = ref.current?.offsetWidth || 320
     const rowTop = ref.current?.getBoundingClientRect().top ?? e.clientY
-    g.current = { ...g.current, down: true, x0: e.clientX, swipeX0: e.clientX, y0: e.clientY, rowTop, w, y: e.clientY, id: e.pointerId, mode: '', moved: false, zone: '' }
+    g.current = { ...g.current, down: true, x0: e.clientX, swipeX0: e.clientX, y0: e.clientY, rowTop, w, y: e.clientY, id: e.pointerId, pointerType: e.pointerType, mode: '', moved: false, zone: '' }
     const isMouse = e.pointerType === 'mouse'
     const onWinMove = (ev: PointerEvent) => handleMove(ev)
     const onWinEnd = (ev: PointerEvent) => {
@@ -262,7 +278,7 @@ const SwipeRow = memo(function SwipeRow({ s, list, active, pinned, archived, nee
         g.current.down = false
         disarm()
         haptic()
-        onLongPress(s, list, g.current.y, g.current.id, ref.current?.getBoundingClientRect().top ?? g.current.y)
+        onLongPress(s, list, g.current.y, g.current.id, ref.current?.getBoundingClientRect().top ?? g.current.y, undefined, g.current.pointerType)
       }
     }, 450)
   }
@@ -476,75 +492,128 @@ interface MergeState {
   targetId: string
   phase: 'charging' | 'ready'
 }
-/** cross: dragging onto Pinned, a folder, or out of Pinned/a folder. merge: holding over another chat to form a folder. */
 interface DragOpts {
   immediate?: boolean
   initialY?: number
+  pointerType?: string
   onLift?: () => void
   onStill?: () => void
   onCancel?: () => void
-  free?: 'up' | 'down' | 'both'
-  cross?: { free?: 'up' | 'down' | 'both'; over: (y: number) => boolean; onHover: (over: boolean, y: number) => void; onDrop: (y: number) => void }
-  merge?: {
-    hit: (y: number, sameRects: { id: string; top: number; h: number }[]) => string | null
-    onState: (state: MergeState | null) => void
-    onCreate: (targetId: string) => void
-  }
+  onEnd?: () => void
+  onHoverChange?: (hover: '' | 'pin' | 'unpin' | 'unfolder', folderId: string | null) => void
+  onSpringExpand?: (folderId: string) => void
+  onMergeState?: (state: MergeState | null) => void
+  onMergeCreate?: (targetId: string) => void
+  onDrop: (zone: ChatDropZone) => void
 }
 interface DragView {
   list: ListName
   id: string
-  from: number
-  to: number
-  h: number
-  hold?: boolean
+  lifted: boolean
+  isTouch: boolean
+  ghostLeft: number
+  ghostWidth: number
+  ghostHeight: number
 }
 
 const MERGE_CHARGE_MS = 110
 const MERGE_READY_MS = 460
 
-function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: ListName; at: number } | null = null) {
+function useDrag() {
   const [view, setView] = useState<DragView | null>(null)
+  const ghostRef = useRef<HTMLDivElement | null>(null)
+  const ghostYRef = useRef(0)
+  const displacerRef = useRef<TreeDragDisplacer | null>(null)
   const active = useRef<(() => void) | null>(null)
-  useEffect(() => () => active.current?.(), [])
+  useEffect(
+    () => () => {
+      active.current?.()
+      displacerRef.current?.destroy()
+      displacerRef.current = null
+    },
+    []
+  )
 
   // opts.onLift: a long-press only becomes a drag once the finger moves; onStill: released without moving.
   const begin = (
     list: ListName,
     container: HTMLElement,
-    ids: string[],
     id: string,
     pointerY: number,
     pointerId: number,
     rowTop: number,
-    opts: DragOpts = {}
+    opts: DragOpts
   ) => {
     active.current?.()
-    const from = ids.indexOf(id)
-    if (from < 0) return
-    const drawerListEl = container.closest('.drawer-list') as HTMLElement | null
-    drawerListEl?.classList.add('is-dragging')
+    const scroller = (container.closest('.drawer-list') as HTMLElement | null) || container
+    const displacer = (displacerRef.current ??= new TreeDragDisplacer())
     holdChatSnapshot(true) // the list's order is not read again until the row is dropped (chatsnapshot.ts)
-    const grab = pointerY - rowTop
-    let d: { tops: number[]; hs: number[]; scroll0: number; scroller: HTMLElement; scrollerRect: DOMRect; dragEl: HTMLElement } | null = null
+
+    const source: ChatDragSource =
+      list === 'pinned'
+        ? { chatId: id, kind: 'pinned' }
+        : isFolderList(list)
+          ? { chatId: id, kind: 'folder', folderId: folderListId(list) }
+          : { chatId: id, kind: 'section', sectionGroup: list }
+
+    const isTouch = opts.pointerType === 'touch'
     let lastY = opts.initialY ?? pointerY
-    let to = from
-    let viewH = 0
+    let ghostLeft = 0
+    let ghostWidth = 0
+    let ghostHeight = 44
+    let grabOffsetY = Math.max(8, pointerY - rowTop)
+    let treeSnap: DragTreeSnapshot | null = null
+    let chatSnap: ChatDragSnapshot | null = null
+    let prevZone: ChatDropZone | null = null
+    let activeZone: ChatDropZone | null = null
+    let lastHoverKind: '' | 'pin' | 'unpin' | 'unfolder' = ''
+    let lastHoverFolderId: string | null = null
     let raf = 0
     let done = false
-    let lifted = !opts.onLift || Boolean(opts.immediate)
-    let crossing = false
+    let lifted = false
+    let suppressInitialPin = false
+    let pinSuppressAnchorY = 0
     let sawPointerMove = false
     let mergeId: string | null = null
     let mergePhase: '' | 'charging' | 'ready' = ''
+    let mergeAnchorY = 0
     let chargeTimer: ReturnType<typeof setTimeout> | null = null
     let readyTimer: ReturnType<typeof setTimeout> | null = null
+    let springFolderId: string | null = null
+    let springAnchorY = 0
+    let springTimer: ReturnType<typeof setTimeout> | null = null
+    const springExpandedIds = new Set<string>()
     const prevCursor = document.body.style.cursor
     const prevSelect = document.body.style.userSelect
     document.body.style.cursor = 'grabbing'
     document.body.style.userSelect = 'none'
 
-    const clearMerge = () => {
+    const computeGhostY = (clientY: number) => {
+      if (isTouch) {
+        const h = ghostRef.current?.offsetHeight || ghostHeight
+        return Math.max(8, Math.round(clientY - h - FOLDER_TOUCH_GHOST_CLEARANCE_PX))
+      }
+      return Math.round(clientY - grabOffsetY)
+    }
+
+    const moveGhost = () => {
+      const y = computeGhostY(lastY)
+      ghostYRef.current = y
+      const el = ghostRef.current
+      if (el) el.style.transform = `translate3d(${ghostLeft}px, ${y}px, 0)`
+    }
+
+    const makeHoldPlan = (): DisplacementPlan => {
+      const dn = chatSnap?.draggedNode ?? null
+      return {
+        draggedLeaves: dn ? { leafStart: dn.leafStart, leafEnd: dn.leafEnd } : null,
+        vacate: null,
+        insert: null,
+        highlight: null
+      }
+    }
+
+    const clearMergeTimers = () => {
       if (chargeTimer) {
         clearTimeout(chargeTimer)
         chargeTimer = null
@@ -553,104 +622,203 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
         clearTimeout(readyTimer)
         readyTimer = null
       }
+    }
+
+    const clearMerge = () => {
+      clearMergeTimers()
       if (mergeId !== null || mergePhase !== '') {
+        const hadState = mergePhase !== ''
         mergeId = null
         mergePhase = ''
-        opts.merge?.onState(null)
+        if (hadState) opts.onMergeState?.(null)
       }
     }
 
-    const measure = () => {
-      const els = ids.map(i => container.querySelector<HTMLElement>(`[data-id="${CSS.escape(i)}"]`))
-      if (els.some(e => !e)) return
-      const rects = els.map(e => e!.getBoundingClientRect())
-      const scroller = (container.closest('.drawer-list') as HTMLElement) || container
-      d = {
-        tops: rects.map(r => r.top),
-        hs: rects.map(r => r.height),
-        scroll0: scroller.scrollTop,
-        scroller,
-        scrollerRect: scroller.getBoundingClientRect(),
-        dragEl: els[from]!
+    const scheduleMergeTimers = (hitId: string) => {
+      clearMergeTimers()
+      chargeTimer = setTimeout(() => {
+        chargeTimer = null
+        if (done || mergeId !== hitId) return
+        mergePhase = 'charging'
+        opts.onMergeState?.({ targetId: hitId, phase: 'charging' })
+        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan())
+      }, MERGE_CHARGE_MS)
+      readyTimer = setTimeout(() => {
+        readyTimer = null
+        if (done || mergeId !== hitId) return
+        mergePhase = 'ready'
+        haptic()
+        opts.onMergeState?.({ targetId: hitId, phase: 'ready' })
+        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan())
+      }, MERGE_READY_MS)
+    }
+
+    const clearSpring = () => {
+      if (springTimer) {
+        clearTimeout(springTimer)
+        springTimer = null
+      }
+      springFolderId = null
+    }
+
+    const scheduleSpring = (folderId: string, py: number) => {
+      clearSpring()
+      springFolderId = folderId
+      springAnchorY = py
+      springTimer = setTimeout(() => {
+        springTimer = null
+        if (done || !lifted || springFolderId !== folderId) return
+        if (springExpandedIds.has(folderId)) return
+        springExpandedIds.add(folderId)
+        springFolderId = null
+        displacer.clearImmediate()
+        flushSync(() => {
+          opts.onSpringExpand?.(folderId)
+        })
+        treeSnap = buildDragTreeSnapshot(scroller)
+        chatSnap = buildChatDragSnapshot(treeSnap, source)
+        prevZone = null
+        activeZone = null
+        haptic()
+        update()
+      }, CHAT_SPRING_EXPAND_MS)
+    }
+
+    const doLift = () => {
+      lifted = true
+      const hadPinList = Boolean(scroller.querySelector('.pin-list'))
+      scroller.classList.add('is-dragging')
+      const dragEl = container.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)
+      const rowEl = dragEl?.querySelector<HTMLElement>('.session-row') ?? dragEl
+      const dragRect = dragEl?.getBoundingClientRect()
+      const scrollerRect = scroller.getBoundingClientRect()
+      ghostLeft = Math.round(dragRect && dragRect.width > 0 ? dragRect.left : scrollerRect.left + 12)
+      ghostWidth = Math.max(160, Math.round(dragRect && dragRect.width > 0 ? dragRect.width : scrollerRect.width - 24))
+      const measuredH = (rowEl && rowEl.offsetHeight > 0 ? rowEl.offsetHeight : dragRect?.height) || 44
+      ghostHeight = Math.max(40, Math.round(measuredH))
+      const baseTop = dragRect ? dragRect.top : rowTop
+      grabOffsetY = Math.max(8, Math.min(ghostHeight - 8, pointerY - baseTop))
+      ghostYRef.current = computeGhostY(lastY)
+      flushSync(() => {
+        opts.onLift?.()
+        setView({ list, id, lifted: true, isTouch, ghostLeft, ghostWidth, ghostHeight })
+      })
+      treeSnap = buildDragTreeSnapshot(scroller)
+      chatSnap = buildChatDragSnapshot(treeSnap, source)
+      if (!hadPinList && Boolean(treeSnap.pinList) && source.kind !== 'pinned' && lastY >= pointerY - 4) {
+        suppressInitialPin = true
+        pinSuppressAnchorY = lastY
       }
     }
+
     const update = () => {
       if (!lifted) {
         if (Math.abs(lastY - pointerY) < 10) return
-        lifted = true
-        flushSync(() => opts.onLift!()) // layout switches now, so measure after
-        d = null
+        doLift()
+        raf = requestAnimationFrame(frame)
       }
-      if (!d) measure()
-      if (!d) return
-      const scrolled = d.scroller.scrollTop - d.scroll0
-      const h = d.hs[from]
-      const last = d.tops.length - 1
-      let dy = lastY - grab - d.tops[from] + scrolled
-      const free = opts.free ?? opts.cross?.free
-      const lo = free === 'up' || free === 'both' ? -1e6 : d.tops[0] - d.tops[from] - 8
-      const hi = free === 'down' || free === 'both' ? 1e6 : d.tops[last] + d.hs[last] - h - d.tops[from] + 8
-      dy = Math.max(lo, Math.min(hi, dy))
-      // Move the lifted row directly on its DOM node (synchronously, before paint) so mounting pinZone never causes a
-      // single-frame jump and dragging never re-renders the whole list per pixel.
-      d.dragEl.style.transform = `translateY(${dy}px)`
-      if (opts.cross) {
-        const now = opts.cross.over(lastY)
-        if (now || now !== crossing) opts.cross.onHover(now, lastY)
-        if (now !== crossing) {
-          crossing = now
-          haptic()
-        }
-      }
-      if (crossing) {
-        clearMerge()
-      } else if (opts.merge) {
-        const sameRects = ids.map((rid, j) => ({ id: rid, top: d!.tops[j] - scrolled, h: d!.hs[j] }))
-        const hitId = opts.merge.hit(lastY, sameRects)
-        if (hitId !== mergeId) {
-          clearMerge()
-          if (hitId) {
-            mergeId = hitId
-            chargeTimer = setTimeout(() => {
-              if (done || mergeId !== hitId) return
-              mergePhase = 'charging'
-              opts.merge?.onState({ targetId: hitId, phase: 'charging' })
-              to = from
-              setView({ list, id, from, to: from, h: viewH || h, hold: true })
-            }, MERGE_CHARGE_MS)
-            readyTimer = setTimeout(() => {
-              if (done || mergeId !== hitId) return
-              mergePhase = 'ready'
-              haptic()
-              opts.merge?.onState({ targetId: hitId, phase: 'ready' })
-              to = from
-              setView({ list, id, from, to: from, h: viewH || h, hold: true })
-            }, MERGE_READY_MS)
+      moveGhost()
+      if (!treeSnap || !chatSnap) return
+
+      const py = lastY - treeSnap.scrollerTop + scroller.scrollTop
+      const rawZone = resolveChatDropZone(py, chatSnap, prevZone)
+      let zone = rawZone
+      if (suppressInitialPin) {
+        if (rawZone.kind !== 'pin' || lastY < pinSuppressAnchorY - 12) {
+          suppressInitialPin = false
+        } else {
+          zone = {
+            kind: 'none',
+            minY: rawZone.minY,
+            maxY: rawZone.maxY,
+            isNoOp: true,
+            plan: makeHoldPlan()
           }
         }
       }
-      const center = d.tops[from] + dy + h / 2
-      const holdingMerge = Boolean(mergePhase)
-      let next = crossing || holdingMerge ? from : 0
-      if (!crossing && !holdingMerge) {
-        for (let j = 0; j < d.tops.length; j++) if (j !== from && d.tops[j] + d.hs[j] / 2 < center) next++
+
+      // Monotonic spring-expand for collapsed folders
+      if (
+        zone.kind === 'folder' &&
+        zone.isCollapsedTarget &&
+        !zone.isNoOp &&
+        zone.folderId &&
+        !springExpandedIds.has(zone.folderId)
+      ) {
+        if (springFolderId !== zone.folderId) {
+          scheduleSpring(zone.folderId, py)
+        } else if (Math.abs(py - springAnchorY) > CHAT_MERGE_ANCHOR_RADIUS_PX) {
+          scheduleSpring(zone.folderId, py)
+        }
+      } else {
+        clearSpring()
       }
-      if (next !== to || h !== viewH) {
-        if (next !== to && !holdingMerge) haptic()
-        to = next
-        viewH = h
-        setView({ list, id, from, to, h, hold: holdingMerge })
+
+      // Hold-to-create-folder merge for unpinned/unfoldered date chats
+      const canMerge = source.kind === 'section' && (zone.kind === 'section' || zone.kind === 'none') && Boolean(opts.onMergeCreate)
+      if (!canMerge) {
+        clearMerge()
+      } else {
+        const hitId = findChatMergeTarget(py, chatSnap)
+        if (!hitId) {
+          clearMerge()
+        } else if (hitId !== mergeId) {
+          clearMerge()
+          mergeId = hitId
+          mergeAnchorY = py
+          scheduleMergeTimers(hitId)
+        } else if (mergePhase === '' && Math.abs(py - mergeAnchorY) > CHAT_MERGE_ANCHOR_RADIUS_PX) {
+          mergeAnchorY = py
+          scheduleMergeTimers(hitId)
+        }
+      }
+
+      const plan = mergePhase === 'charging' || mergePhase === 'ready' ? makeHoldPlan() : zone.plan
+      displacer.apply(treeSnap, plan)
+
+      const nextHover: '' | 'pin' | 'unpin' | 'unfolder' =
+        zone.kind === 'pin' && source.kind !== 'pinned'
+          ? 'pin'
+          : zone.kind === 'unpin'
+            ? 'unpin'
+            : zone.kind === 'unfolder'
+              ? 'unfolder'
+              : ''
+      const nextFolderId =
+        zone.kind === 'folder' && zone.folderId && !(source.kind === 'folder' && source.folderId === zone.folderId)
+          ? zone.folderId
+          : null
+
+      if (prevZone && zone !== prevZone && !mergePhase) {
+        if (
+          nextFolderId !== lastHoverFolderId ||
+          nextHover !== lastHoverKind ||
+          (!zone.isNoOp && zone.index !== prevZone.index)
+        ) {
+          haptic()
+        }
+      }
+
+      prevZone = suppressInitialPin ? null : zone
+      activeZone = zone
+
+      if (nextHover !== lastHoverKind || nextFolderId !== lastHoverFolderId) {
+        lastHoverKind = nextHover
+        lastHoverFolderId = nextFolderId
+        opts.onHoverChange?.(nextHover, nextFolderId)
       }
     }
+
     const frame = () => {
       if (done) return
-      if (d && lifted) {
-        const prev = d.scroller.scrollTop
-        const r = d.scrollerRect
+      if (lifted && treeSnap) {
+        const prev = scroller.scrollTop
+        const sTop = treeSnap.scrollerTop
+        const sBottom = sTop + treeSnap.scrollerHeight
         const edge = 72
-        if (lastY < r.top + edge) d.scroller.scrollTop -= Math.ceil((r.top + edge - lastY) / 6)
-        else if (lastY > r.bottom - edge) d.scroller.scrollTop += Math.ceil((lastY - (r.bottom - edge)) / 6)
-        if (d.scroller.scrollTop !== prev) update()
+        if (lastY < sTop + edge) scroller.scrollTop -= Math.ceil((sTop + edge - lastY) / 6)
+        else if (lastY > sBottom - edge) scroller.scrollTop += Math.ceil((lastY - (sBottom - edge)) / 6)
+        if (scroller.scrollTop !== prev) update()
       }
       raf = requestAnimationFrame(frame)
     }
@@ -669,99 +837,93 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
         update()
       }
     }
-    const onPointerEnd = (e: PointerEvent) => {
-      if (e.pointerId === pointerId) finish()
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId === pointerId) finish(true)
+    }
+    const onPointerCancel = (e: PointerEvent) => {
+      if (e.pointerId === pointerId) finish(false)
     }
     const onTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length === 0) finish()
+      if (e.touches.length === 0) finish(true)
+    }
+    const onCancel = () => finish(false)
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') finish(false)
     }
     const cleanup = () => {
+      if (done) return
       done = true
       cancelAnimationFrame(raf)
+      clearSpring()
       clearMerge()
-      if (d) d.dragEl.style.transform = ''
-      drawerListEl?.classList.remove('is-dragging')
+      displacer.clearImmediate()
+      scroller.classList.remove('is-dragging')
       document.body.style.cursor = prevCursor
       document.body.style.userSelect = prevSelect
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onPointerEnd)
-      window.removeEventListener('pointercancel', onPointerEnd)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerCancel)
       window.removeEventListener('touchmove', onTouch)
       window.removeEventListener('touchend', onTouchEnd)
-      window.removeEventListener('touchcancel', finish)
+      window.removeEventListener('touchcancel', onCancel)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('blur', onCancel)
       active.current = null
       holdChatSnapshot(false)
     }
-    function finish() {
+    function finish(doCommit: boolean) {
       if (done) return
+      const wasLifted = lifted
       const finalMergeId = mergeId
       const finalMergePhase = mergePhase
+      const finalZone = activeZone
+      const finalSnap = chatSnap
+      const finalTree = treeSnap
       cleanup()
-      if (!lifted) opts.onStill?.()
-      else if (crossing && opts.cross) opts.cross.onDrop(lastY)
-      else if (finalMergePhase === 'ready' && finalMergeId && opts.merge) opts.merge.onCreate(finalMergeId)
-      else {
-        let finalTo = to
-        if (d && finalMergePhase === 'charging') {
-          const scrolled = d.scroller.scrollTop - d.scroll0
-          const h = d.hs[from]
-          const dy = lastY - grab - d.tops[from] + scrolled
-          const center = d.tops[from] + dy + h / 2
-          finalTo = 0
-          for (let j = 0; j < d.tops.length; j++) if (j !== from && d.tops[j] + d.hs[j] / 2 < center) finalTo++
-        }
-        if (!d || finalTo === from) opts.onCancel?.()
-        else {
-          const next = ids.filter(x => x !== id)
-          next.splice(finalTo, 0, id)
-          commit(list, next)
-        }
-      }
       setView(null)
+      opts.onEnd?.()
+      if (!doCommit) {
+        opts.onCancel?.()
+        return
+      }
+      if (!wasLifted) {
+        opts.onStill?.()
+        return
+      }
+      if (finalMergePhase === 'ready' && finalMergeId && opts.onMergeCreate) {
+        opts.onMergeCreate(finalMergeId)
+        return
+      }
+      let dropZone = finalZone
+      if (!dropZone && finalTree && finalSnap) {
+        const py = lastY - finalTree.scrollerTop + scroller.scrollTop
+        dropZone = resolveChatDropZone(py, finalSnap, prevZone)
+      }
+      if (!dropZone || dropZone.isNoOp || dropZone.kind === 'none') {
+        opts.onCancel?.()
+        return
+      }
+      opts.onDrop(dropZone)
     }
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onPointerEnd)
-    window.addEventListener('pointercancel', onPointerEnd)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerCancel)
     window.addEventListener('touchmove', onTouch, { passive: false })
     window.addEventListener('touchend', onTouchEnd)
-    window.addEventListener('touchcancel', finish)
+    window.addEventListener('touchcancel', onCancel)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('blur', onCancel)
     active.current = cleanup
-    if (opts.immediate) {
-      if (opts.onLift) flushSync(() => opts.onLift!())
-      measure()
+    if (opts.immediate || !opts.onLift) {
+      doLift()
       update()
-      if (!d) setView({ list, id, from, to: from, h: 0 })
       raf = requestAnimationFrame(frame)
     } else {
-      setView({ list, id, from, to: from, h: 0 }) // held: show it lifted right away
-      // Measure after the layout settles.
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          if (done) return
-          if (!d) measure()
-          update()
-          raf = requestAnimationFrame(frame)
-        })
-      )
+      setView({ list, id, lifted: false, isTouch, ghostLeft: 0, ghostWidth: 0, ghostHeight: 0 }) // held: show it lifted in place right away
     }
   }
 
-  const styleFor = (list: ListName, id: string, idx: number): React.CSSProperties | undefined => {
-    const moveTransition = 'transform var(--motion-base) var(--spring-gentle)'
-    if (view && view.list !== list && gap?.list === list && idx >= gap.at && view.h) {
-      // The dragged row is over this list: rows from the drop point slide down to open a gap.
-      return { transform: `translateY(${view.h}px)`, transition: moveTransition }
-    }
-    if (view && view.list !== list && gap?.list === list) return { transition: moveTransition }
-    if (!view || view.list !== list) return undefined
-    if (id === view.id) return { zIndex: 5, position: 'relative' }
-    let shift = 0
-    if (view.from < view.to && idx > view.from && idx <= view.to) shift = -view.h
-    if (view.from > view.to && idx >= view.to && idx < view.from) shift = view.h
-    return { transform: shift ? `translateY(${shift}px)` : undefined, transition: moveTransition }
-  }
-
-  return { view, begin, styleFor }
+  return { view, ghostRef, ghostYRef, begin }
 }
 
 // ── static-tree full-scope folder drag ───────────────────────
@@ -1305,6 +1467,7 @@ interface FolderTreeDragState {
   maxLineInset: number
   intent: FolderDropIntent
   fallbackInsert: FolderInsertIntent | null
+  visualLineY: number | null
   springExpandedIds: ReadonlySet<string>
 }
 
@@ -1312,8 +1475,16 @@ function useFolderTreeDrag() {
   const [state, setState] = useState<FolderTreeDragState | null>(null)
   const ghostRef = useRef<HTMLDivElement | null>(null)
   const ghostYRef = useRef(0)
+  const displacerRef = useRef<TreeDragDisplacer | null>(null)
   const active = useRef<(() => void) | null>(null)
-  useEffect(() => () => active.current?.(), [])
+  useEffect(
+    () => () => {
+      active.current?.()
+      displacerRef.current?.destroy()
+      displacerRef.current = null
+    },
+    []
+  )
 
   const begin = (params: {
     folder: ChatFolder
@@ -1334,10 +1505,9 @@ function useFolderTreeDrag() {
     const scrollerEl = (draggedBlock?.closest('.drawer-list') as HTMLElement | null) ?? null
     if (!draggedBlock || !scrollerEl) return false
     const scroller: HTMLElement = scrollerEl
+    const displacer = (displacerRef.current ??= new TreeDragDisplacer())
 
     const scrollerRect = scroller.getBoundingClientRect()
-    const scrollerTop = scrollerRect.top + scroller.clientTop
-    const scrollerLeft = scrollerRect.left + scroller.clientLeft
     const draggedHeader = draggedBlock.querySelector<HTMLElement>(':scope > .folder-row') ?? draggedBlock
     const draggedHeaderRect = draggedHeader.getBoundingClientRect()
     const ghostLeft = Math.round(scrollerRect.left + 12)
@@ -1350,6 +1520,14 @@ function useFolderTreeDrag() {
     const draggedProjectId = folder.projectId || undefined
     const excludedDescendants = descendantFolderIds(allFolders, folder.id)
     const springExpandedIds = new Set<string>()
+
+    const computeGhostY = (clientY: number) => {
+      if (isTouch) {
+        const h = ghostRef.current?.offsetHeight || initialGhostHeight
+        return Math.max(8, Math.round(clientY - h - FOLDER_TOUCH_GHOST_CLEARANCE_PX))
+      }
+      return Math.round(clientY - grabOffsetY)
+    }
 
     const measureSnapshot = (): FolderDragSnapshot => {
       const sRect = scroller.getBoundingClientRect()
@@ -1370,7 +1548,7 @@ function useFolderTreeDrag() {
           const chatsRect = chatsEl ? chatsEl.getBoundingClientRect() : null
           const subfoldersEl = chatsEl?.querySelector<HTMLElement>(':scope > .folder-subfolders') ?? null
           const subRect = subfoldersEl ? subfoldersEl.getBoundingClientRect() : null
-          const isOpen = springExpandedIds.has(node.folder.id) || !node.folder.collapsed
+          const isOpen = node.folder.id !== folder.id && (springExpandedIds.has(node.folder.id) || !node.folder.collapsed)
           const measuredChildren = isOpen && chatsEl ? measureNodes(node.children) : []
           out.push({
             id: node.folder.id,
@@ -1395,12 +1573,42 @@ function useFolderTreeDrag() {
       return buildFolderDragSnapshot(measureNodes(tree), folder.id, draggedProjectId, excludedDescendants)
     }
 
+    ghostYRef.current = computeGhostY(pointerY)
     scroller.classList.add('is-dragging')
+    const baseState: FolderTreeDragState = {
+      folderId: folder.id,
+      name: folder.name,
+      count: totalRows,
+      open,
+      isTouch,
+      scroller,
+      ghostLeft,
+      ghostWidth,
+      lineBaseInset,
+      maxLineInset,
+      intent: null,
+      fallbackInsert: null,
+      visualLineY: null,
+      springExpandedIds: new Set()
+    }
+    if (open) {
+      flushSync(() => {
+        setState(baseState)
+      })
+    }
     let snapshot = measureSnapshot()
     if (!hasValidFolderDestination(snapshot)) {
       scroller.classList.remove('is-dragging')
+      if (open) flushSync(() => setState(null))
       return false
     }
+    let treeSnap = buildDragTreeSnapshot(scroller)
+    const scrollerTop = treeSnap.scrollerTop
+    const scrollerLeft = treeSnap.scrollerLeft
+    const initialDraggedNode = treeSnap.foldersById.get(folder.id) ?? null
+    const draggedStep = initialDraggedNode
+      ? computeIntraListStep(initialDraggedNode, initialDraggedNode.parent)
+      : initialGhostHeight
 
     holdChatSnapshot(true)
     const prevCursor = document.body.style.cursor
@@ -1421,6 +1629,7 @@ function useFolderTreeDrag() {
     let prevInsertZone: FolderIntentZone | null = null
     let currentIntent: FolderDropIntent = null
     let currentFallbackInsert: FolderInsertIntent | null = null
+    let currentVisualLineY: number | null = null
 
     const clearDwellTimers = () => {
       if (chargeTimer) {
@@ -1436,15 +1645,6 @@ function useFolderTreeDrag() {
         springTimer = null
       }
     }
-
-    const computeGhostY = (clientY: number) => {
-      if (isTouch) {
-        const h = ghostRef.current?.offsetHeight || initialGhostHeight
-        return Math.max(8, Math.round(clientY - h - FOLDER_TOUCH_GHOST_CLEARANCE_PX))
-      }
-      return Math.round(clientY - grabOffsetY)
-    }
-    ghostYRef.current = computeGhostY(lastY)
 
     const moveGhost = () => {
       const y = computeGhostY(lastY)
@@ -1490,10 +1690,12 @@ function useFolderTreeDrag() {
       if (res.shouldSpringExpandId && !springExpandedIds.has(res.shouldSpringExpandId)) {
         springExpandedIds.add(res.shouldSpringExpandId)
         const expandedCopy = new Set(springExpandedIds)
+        displacer.clearImmediate()
         flushSync(() => {
           setState(cur => (cur ? { ...cur, springExpandedIds: expandedCopy } : cur))
         })
         snapshot = measureSnapshot()
+        treeSnap = buildDragTreeSnapshot(scroller)
         prevInsertZone = null
       }
       if (res.anchorChanged) scheduleDwellTimers()
@@ -1510,13 +1712,95 @@ function useFolderTreeDrag() {
         ? resolveFolderDropIntent(py, snapshot, prevInsertZone, activeNest)
         : insertZone
       const nextIntent = resolvedZone.intent
+
+      const draggedNode = treeSnap.foldersById.get(folder.id) ?? null
+      const draggedLeaves = draggedNode
+        ? { leafStart: draggedNode.leafStart, leafEnd: draggedNode.leafEnd }
+        : null
+      let plan: DisplacementPlan = { draggedLeaves, vacate: null, insert: null, highlight: null }
+      let nextVisualLineY: number | null = null
+
+      if (nextIntent?.kind === 'nest') {
+        const targetNode = treeSnap.foldersById.get(nextIntent.targetFolderId) ?? null
+        plan = {
+          draggedLeaves,
+          vacate: null,
+          insert: null,
+          highlight: targetNode
+            ? {
+                key: `folder:${nextIntent.targetFolderId}`,
+                kind: 'folder',
+                tone: nextIntent.phase,
+                node: targetNode
+              }
+            : null
+        }
+        if (nextIntent.phase === 'charging' && nextFallbackInsert) {
+          nextVisualLineY = nextFallbackInsert.lineY
+        }
+      } else if (nextIntent?.kind === 'insert') {
+        const candidatePlan = resolveFolderInsertDisplacement(
+          treeSnap,
+          folder.id,
+          draggedStep,
+          nextIntent,
+          draggedProjectId
+        )
+        let holdForDwell = false
+        if (dwell.targetId && dwell.phase === '') {
+          const dwellNode = treeSnap.foldersById.get(dwell.targetId) ?? null
+          if (dwellNode) {
+            let topShift = 0
+            if (
+              candidatePlan.vacate &&
+              candidatePlan.vacate.delta !== 0 &&
+              candidatePlan.vacate.leafEnd <= dwellNode.leafStart
+            ) {
+              topShift -= candidatePlan.vacate.delta
+            }
+            const ins = candidatePlan.insert
+            const insDelta = ins ? Math.max(0, ins.delta - (ins.emptyReplaceH ?? 0)) : 0
+            if (ins && insDelta > 0 && ins.cutLeafIdx <= dwellNode.leafStart) {
+              topShift += insDelta
+            }
+            if (Math.abs(topShift) > 0.001) {
+              holdForDwell = true
+            }
+          }
+        }
+        if (holdForDwell) {
+          plan = { draggedLeaves, vacate: null, insert: null, highlight: null }
+          nextVisualLineY = nextIntent.lineY
+        } else {
+          plan = candidatePlan
+          const ins = candidatePlan.insert
+          const insertDelta = ins ? Math.max(0, ins.delta - (ins.emptyReplaceH ?? 0)) : 0
+          if (ins && insertDelta > 0) {
+            const vac = candidatePlan.vacate && candidatePlan.vacate.delta !== 0 ? candidatePlan.vacate : null
+            const sAbove = vac && vac.leafEnd <= ins.cutLeafIdx ? -vac.delta : 0
+            nextVisualLineY = nextIntent.lineY + sAbove + insertDelta / 2
+          } else {
+            nextVisualLineY = nextIntent.lineY
+          }
+        }
+      } else {
+        plan = { draggedLeaves, vacate: null, insert: null, highlight: null }
+        nextVisualLineY = null
+      }
+
+      displacer.apply(treeSnap, plan)
+
       const intentChanged = !sameFolderIntent(nextIntent, currentIntent)
       const fallbackChanged = !sameFolderIntent(nextFallbackInsert, currentFallbackInsert)
+      const lineYChanged =
+        (nextVisualLineY === null) !== (currentVisualLineY === null) ||
+        (nextVisualLineY !== null && currentVisualLineY !== null && Math.abs(nextVisualLineY - currentVisualLineY) > 0.01)
       currentIntent = nextIntent
       currentFallbackInsert = nextFallbackInsert
-      if (emitState && (intentChanged || fallbackChanged)) {
+      currentVisualLineY = nextVisualLineY
+      if (emitState && (intentChanged || fallbackChanged || lineYChanged)) {
         setState(cur =>
-          cur ? { ...cur, intent: nextIntent, fallbackInsert: nextFallbackInsert } : cur
+          cur ? { ...cur, intent: nextIntent, fallbackInsert: nextFallbackInsert, visualLineY: nextVisualLineY } : cur
         )
       }
     }
@@ -1574,6 +1858,7 @@ function useFolderTreeDrag() {
       cancelAnimationFrame(raf)
       clearDwellTimers()
       springExpandedIds.clear()
+      displacer.clearImmediate()
       scroller.classList.remove('is-dragging')
       document.body.style.cursor = prevCursor
       document.body.style.userSelect = prevSelect
@@ -1616,18 +1901,10 @@ function useFolderTreeDrag() {
     active.current = cleanup
 
     setState({
-      folderId: folder.id,
-      name: folder.name,
-      count: totalRows,
-      open,
-      isTouch,
-      scroller,
-      ghostLeft,
-      ghostWidth,
-      lineBaseInset,
-      maxLineInset,
+      ...baseState,
       intent: currentIntent,
       fallbackInsert: currentFallbackInsert,
+      visualLineY: currentVisualLineY,
       springExpandedIds: new Set(springExpandedIds)
     })
     raf = requestAnimationFrame(frame)
@@ -2240,14 +2517,13 @@ export function SessionList({ query = '' }: { query?: string }) {
   const [pinZone, setPinZone] = useState(false) // a chat is being dragged: show the Pinned target even if empty
   const [hover, setHover] = useState<'' | 'pin' | 'unpin' | 'unfolder'>('')
   const [hoverFolderId, setHoverFolderId] = useState<string | null>(null)
+  const [chatSpringExpandedIds, setChatSpringExpandedIds] = useState<ReadonlySet<string>>(() => new Set())
   const [mergeHover, setMergeHover] = useState<MergeState | null>(null)
   const [justCreatedFolderId, setJustCreatedFolderId] = useState<string | null>(null)
-  const [gap, setGap] = useState<{ list: ListName; at: number } | null>(null)
   const pinnedRef = useRef<HTMLDivElement>(null)
   const sectionRefs = useRef<Partial<Record<DayGroup, HTMLDivElement | null>>>({})
   const folderRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const folderBlockRefs = useRef<Record<string, HTMLDivElement | null>>({})
-  const lastHoverFolderRef = useRef<string | null>(null)
 
   useEffect(() => {
     setFilter('all')
@@ -2393,30 +2669,16 @@ export function SessionList({ query = '' }: { query?: string }) {
     [sections, needIds]
   )
 
-  const drag = useDrag((list, ids) => {
-    if (list === 'pinned') setOrder(o => ({ ...o, pinned: restoreAside([...ids, ...o.pinned.filter(x => !ids.includes(x))], o.pinned, needIds) }))
-    else if (isFolderList(list)) {
-      const fid = folderListId(list)
-      setOrder(o => reorderFolderChats(o, fid, ids))
-    } else {
-      const fullSec = sections.find(g => g.group === list)?.rows.map(s => s.id) ?? []
-      setOrder(o => ({ ...o, manual: replaceSectionOrder(o.manual, restoreAside(ids, fullSec, needIds)) }))
-    }
-  }, gap)
+  const drag = useDrag()
   const folderDrag = useFolderTreeDrag()
-  const hoverFolderAncestors = useMemo(
-    () => (hoverFolderId ? ancestorFolderIds(order.folders, hoverFolderId) : null),
-    [order.folders, hoverFolderId]
-  )
 
   useEffect(() => {
     if (!drag.view) {
       setPinZone(false)
       setHover('')
       setHoverFolderId(null)
-      lastHoverFolderRef.current = null
+      setChatSpringExpandedIds(prev => (prev.size === 0 ? prev : new Set()))
       setMergeHover(null)
-      setGap(null)
     }
   }, [drag.view])
 
@@ -2626,50 +2888,15 @@ export function SessionList({ query = '' }: { query?: string }) {
     toast(folderRemoved ? t('drawer.folderDeleted') : t('drawer.removedFromFolder'))
   }
 
-  /** Where (0-based) a row dropped at height y would land among the rows of a list, ignoring the dragged one. */
-  const dropIndex = (container: HTMLElement | null, y: number, skip: string) =>
-    [...(container?.querySelectorAll<HTMLElement>('[data-id]') ?? [])].filter(e => e.dataset.id !== skip).filter(e => e.getBoundingClientRect().top + e.offsetHeight / 2 < y).length
-  /** Where (0-based) a chat row dropped at height y would land among direct chat rows of a folder, skipping subfolders. */
-  const folderDropIndex = (container: HTMLElement | null, y: number, skip: string) =>
-    [...(container?.querySelectorAll<HTMLElement>(':scope > .drag-item[data-id]') ?? [])]
-      .filter(e => e.dataset.id !== skip)
-      .filter(e => e.getBoundingClientRect().top + e.offsetHeight / 2 < y).length
-  const showGap = (list: ListName, at: number) => setGap(g => (g && g.list === list && g.at === at ? g : { list, at }))
-
-  const hitFolderAt = (y: number, excludeId: string | null): string | null => {
-    const ownEl = excludeId ? folderBlockRefs.current[excludeId] : null
-    const ownRect = ownEl ? ownEl.getBoundingClientRect() : null
-    const insideOwn = Boolean(ownRect && ownRect.height > 0 && y >= ownRect.top && y <= ownRect.bottom)
-    let best: { id: string; height: number } | null = null
-    for (const { folder } of folderEntries) {
-      if (folder.id === excludeId) continue
-      const el = folderBlockRefs.current[folder.id]
-      if (!el) continue
-      const r = el.getBoundingClientRect()
-      if (r.height > 0 && y >= r.top - 4 && y <= r.bottom + 4) {
-        if (insideOwn && ownRect && r.height >= ownRect.height) continue
-        if (!best || r.height < best.height) best = { id: folder.id, height: r.height }
-      }
-    }
-    return best ? best.id : null
-  }
-
-  const startDrag = (list: ListName, id: string, y: number, pointerId: number, rowTop: number, opts?: DragOpts) => {
+  const startDrag = (list: ListName, id: string, y: number, pointerId: number, rowTop: number, opts: DragOpts) => {
     const container =
       list === 'pinned'
         ? pinnedRef.current
         : isFolderList(list)
           ? folderRefs.current[folderListId(list)]
           : sectionRefs.current[list]
-    const ids = (
-      list === 'pinned'
-        ? pinnedRows
-        : isFolderList(list)
-          ? folderEntries.find(e => e.folder.id === folderListId(list))?.rows ?? []
-          : visibleSections.find(g => g.group === list)?.rows ?? []
-    ).map(s => s.id)
     if (!container) return false
-    drag.begin(list, container, ids, id, y, pointerId, rowTop, opts)
+    drag.begin(list, container, id, y, pointerId, rowTop, opts)
     return true
   }
 
@@ -2729,84 +2956,67 @@ export function SessionList({ query = '' }: { query?: string }) {
     y: number,
     pid: number,
     top: number,
-    initialY?: number
+    initialY?: number,
+    pointerType?: string
   ): boolean => {
     // Hold + move (or click-and-drag vertically with a mouse) to rearrange, pin/unpin, drop into a folder, or hold over another chat to create a folder.
     if (!list || !canReorder) return false
     const isDateRow = list !== 'pinned' && !isFolderList(list)
     const ownFolderId = isFolderList(list) ? folderListId(list) : null
-    const pinnedBottom = () => pinnedRef.current?.getBoundingClientRect().bottom ?? -1
-    const resolveCross = (cy: number): { kind: 'pin' } | { kind: 'unpin' } | { kind: 'unfolder' } | { kind: 'folder'; folderId: string } | null => {
-      const pb = pinnedBottom()
-      if (list !== 'pinned' && pb > 0 && cy < pb - 4) return { kind: 'pin' }
-      const fid = hitFolderAt(cy, ownFolderId)
-      if (fid) return { kind: 'folder', folderId: fid }
-      if (list === 'pinned' && pb > 0 && cy > pb + 12) return { kind: 'unpin' }
-      if (ownFolderId) {
-        const ownEl = folderBlockRefs.current[ownFolderId]
-        if (ownEl) {
-          const r = ownEl.getBoundingClientRect()
-          if (r.height > 0 && (cy < r.top - 14 || cy > r.bottom + 14)) return { kind: 'unfolder' }
-        }
-      }
-      return null
-    }
     return startDrag(list, s.id, y, pid, top, {
       immediate: initialY !== undefined,
       initialY,
-      free: list === 'pinned' ? 'down' : 'both',
+      pointerType,
       onLift: () => {
         if (list !== 'pinned') setPinZone(true)
       },
-      cross: {
-        over: cy => resolveCross(cy) !== null,
-        onHover: (o, cy) => {
-          const target = o ? resolveCross(cy) : null
-          if (!target) {
-            setHover('')
-            setHoverFolderId(null)
-            lastHoverFolderRef.current = null
-            setGap(null)
-            return
-          }
-          if (target.kind === 'pin') {
-            setHover('pin')
-            setHoverFolderId(null)
-            lastHoverFolderRef.current = null
-            showGap('pinned', dropIndex(pinnedRef.current, cy, s.id))
-          } else if (target.kind === 'folder') {
-            setHover('')
-            if (lastHoverFolderRef.current !== target.folderId) {
-              if (lastHoverFolderRef.current !== null) haptic()
-              lastHoverFolderRef.current = target.folderId
-            }
-            setHoverFolderId(target.folderId)
-            const folderEl = folderRefs.current[target.folderId]
-            if (folderEl) {
-              showGap(folderListKey(target.folderId), folderDropIndex(folderEl, cy, s.id))
-            } else {
-              setGap(null)
-            }
-          } else if (target.kind === 'unpin') {
-            setHover('unpin')
-            setHoverFolderId(null)
-            lastHoverFolderRef.current = null
-            setGap(null)
-          } else {
-            setHover('unfolder')
-            setHoverFolderId(null)
-            lastHoverFolderRef.current = null
-            setGap(null)
-          }
-        },
-        onDrop: cy => {
-          const target = resolveCross(cy)
-          if (!target) return
-          if (target.kind === 'pin') {
-            const at = dropIndex(pinnedRef.current, cy, s.id)
+      onEnd: () => {
+        setPinZone(false)
+        setHover('')
+        setHoverFolderId(null)
+        setChatSpringExpandedIds(prev => (prev.size === 0 ? prev : new Set()))
+        setMergeHover(null)
+      },
+      onHoverChange: (nextHover, nextFolderId) => {
+        setHover(nextHover)
+        setHoverFolderId(nextFolderId)
+      },
+      onSpringExpand: folderId => {
+        setChatSpringExpandedIds(prev => {
+          if (prev.has(folderId)) return prev
+          const next = new Set(prev)
+          next.add(folderId)
+          return next
+        })
+      },
+      onMergeState: isDateRow ? st => setMergeHover(st) : undefined,
+      onMergeCreate: isDateRow
+        ? targetId => {
+            let createdId = ''
             setOrder(o => {
-              const rest = o.pinned.filter(x => x !== s.id && !needIds.has(x)) // `at` counts the rows on show
-              rest.splice(Math.min(at, rest.length), 0, s.id)
+              const res = createFolder(o, nextFolderName(o.folders), [targetId, s.id])
+              createdId = res.id
+              return res.order
+            })
+            if (createdId) setJustCreatedFolderId(createdId)
+            toast(t('drawer.folderCreated'))
+          }
+        : undefined,
+      onDrop: zone => {
+        if (zone.kind === 'pin') {
+          if (list === 'pinned') {
+            const next = pinnedRows.map(r => r.id).filter(x => x !== s.id)
+            const at = Math.max(0, Math.min(zone.index ?? next.length, next.length))
+            next.splice(at, 0, s.id)
+            setOrder(o => ({
+              ...o,
+              pinned: restoreAside([...next, ...o.pinned.filter(x => !next.includes(x))], o.pinned, needIds)
+            }))
+          } else {
+            const at = zone.index ?? 0
+            setOrder(o => {
+              const rest = o.pinned.filter(x => x !== s.id && !needIds.has(x))
+              rest.splice(Math.max(0, Math.min(at, rest.length)), 0, s.id)
               return {
                 ...o,
                 pinned: restoreAside(rest, o.pinned, needIds),
@@ -2815,51 +3025,31 @@ export function SessionList({ query = '' }: { query?: string }) {
               }
             })
             toast('Pinned')
-          } else if (target.kind === 'folder') {
-            const folderEl = folderRefs.current[target.folderId]
-            const at = folderEl ? folderDropIndex(folderEl, cy, s.id) : undefined
-            moveChatToFolder(s.id, target.folderId, at)
-          } else if (target.kind === 'unpin') {
-            setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id) }))
-            toast('Unpinned')
+          }
+        } else if (zone.kind === 'folder' && zone.folderId) {
+          if (ownFolderId && zone.folderId === ownFolderId) {
+            const curIds = (folderEntries.find(e => e.folder.id === ownFolderId)?.rows ?? []).map(r => r.id)
+            const next = curIds.filter(x => x !== s.id)
+            const at = Math.max(0, Math.min(zone.index ?? next.length, next.length))
+            next.splice(at, 0, s.id)
+            setOrder(o => reorderFolderChats(o, ownFolderId, next))
           } else {
-            takeChatOutOfFolder(s.id)
+            moveChatToFolder(s.id, zone.folderId, zone.isCollapsedTarget ? undefined : zone.index)
           }
+        } else if (zone.kind === 'section' && isDateRow) {
+          const curIds = (visibleSections.find(g => g.group === list)?.rows ?? []).map(r => r.id)
+          const next = curIds.filter(x => x !== s.id)
+          const at = Math.max(0, Math.min(zone.index ?? next.length, next.length))
+          next.splice(at, 0, s.id)
+          const fullSec = sections.find(g => g.group === list)?.rows.map(r => r.id) ?? []
+          setOrder(o => ({ ...o, manual: replaceSectionOrder(o.manual, restoreAside(next, fullSec, needIds)) }))
+        } else if (zone.kind === 'unpin') {
+          setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id) }))
+          toast('Unpinned')
+        } else if (zone.kind === 'unfolder') {
+          takeChatOutOfFolder(s.id)
         }
-      },
-      merge: isDateRow
-        ? {
-            hit: (cy, sameRects) => {
-              for (const r of sameRects) {
-                if (r.id === s.id || r.h <= 0) continue
-                const pad = r.h * 0.2
-                if (cy >= r.top + pad && cy <= r.top + r.h - pad) return r.id
-              }
-              const scroller = sectionRefs.current[list as DayGroup]?.closest('.drawer-list')
-              if (!scroller) return null
-              for (const el of scroller.querySelectorAll<HTMLElement>('[data-date-row="1"]')) {
-                const tid = el.dataset.id
-                if (!tid || tid === s.id || sameRects.some(r => r.id === tid)) continue
-                const rect = el.getBoundingClientRect()
-                if (rect.height <= 0) continue
-                const pad = rect.height * 0.2
-                if (cy >= rect.top + pad && cy <= rect.bottom - pad) return tid
-              }
-              return null
-            },
-            onState: st => setMergeHover(st),
-            onCreate: targetId => {
-              let createdId = ''
-              setOrder(o => {
-                const res = createFolder(o, nextFolderName(o.folders), [targetId, s.id])
-                createdId = res.id
-                return res.order
-              })
-              if (createdId) setJustCreatedFolderId(createdId)
-              toast(t('drawer.folderCreated'))
-            }
-          }
-        : undefined
+      }
     })
   }
 
@@ -2891,8 +3081,8 @@ export function SessionList({ query = '' }: { query?: string }) {
     void callbacksRef.current.remove(s)
   }, [])
   const onRowLongPress = useCallback(
-    (s: SessionListRow, list: ListName | null, y: number, pid: number, top: number, initialY?: number) =>
-      callbacksRef.current.handleRowLongPress(s, list, y, pid, top, initialY),
+    (s: SessionListRow, list: ListName | null, y: number, pid: number, top: number, initialY?: number, pointerType?: string) =>
+      callbacksRef.current.handleRowLongPress(s, list, y, pid, top, initialY, pointerType),
     []
   )
   const onRowMenu = useCallback((s: SessionListRow, archivedRow: boolean) => {
@@ -2916,11 +3106,12 @@ export function SessionList({ query = '' }: { query?: string }) {
     []
   )
 
-  const row = (s: SessionListRow, list: ListName | null, idx: number, need?: Need, archivedRow = false) => {
+  const row = (s: SessionListRow, list: ListName | null, _idx: number, need?: Need, archivedRow = false) => {
     const isDateRow = Boolean(list && list !== 'pinned' && !isFolderList(list))
     const isMergeTarget = mergeHover?.targetId === s.id
     const mergePhase = isMergeTarget ? mergeHover.phase : ''
     const isDraggingThis = drag.view?.id === s.id
+    const isGhosted = isDraggingThis && Boolean(drag.view?.lifted)
     const mergeArmedDrag = isDraggingThis && mergeHover?.phase === 'ready'
     const active = s.id === activeId
     const working = !need && workingIds.has(s.id)
@@ -2931,8 +3122,7 @@ export function SessionList({ query = '' }: { query?: string }) {
         key={s.id}
         data-id={s.id}
         data-date-row={isDateRow ? '1' : undefined}
-        className={`drag-item${isDraggingThis ? ' dragging' : ''}${mergeArmedDrag ? ' merge-armed' : ''}${mergePhase === 'charging' ? ' folder-merge-charging' : ''}${mergePhase === 'ready' ? ' folder-merge-ready' : ''}${need ? ' motion-in' : ''}`}
-        style={list ? drag.styleFor(list, s.id, idx) : undefined}
+        className={`drag-item${isDraggingThis ? ' dragging' : ''}${isGhosted ? ' dragging-ghosted' : ''}${mergeArmedDrag ? ' merge-armed' : ''}${mergePhase === 'charging' ? ' folder-merge-charging' : ''}${mergePhase === 'ready' ? ' folder-merge-ready' : ''}${need ? ' motion-in' : ''}`}
       >
         <SwipeRow
           s={s}
@@ -2994,16 +3184,19 @@ export function SessionList({ query = '' }: { query?: string }) {
 
   const renderFolderBlock = (node: FolderNode, scopeTree: FolderNode[]) => {
     const { folder, rows, children, totalRows, depth } = node
-    const dropHot = hoverFolderId === folder.id
-    const hasHotDescendant = Boolean(hoverFolderAncestors && hoverFolderAncestors.has(folder.id))
+    const chatDropHot = hoverFolderId === folder.id
+    const folderInsertHot =
+      folderDrag.state?.intent?.kind === 'insert' && folderDrag.state.intent.parentId === folder.id
+    const blockDropHot = chatDropHot || folderInsertHot
     const folderNestPhase: '' | 'charging' | 'ready' =
       folderDrag.state?.intent?.kind === 'nest' && folderDrag.state.intent.targetFolderId === folder.id
         ? folderDrag.state.intent.phase
         : ''
-    const springExpanded = Boolean(folderDrag.state?.springExpandedIds.has(folder.id))
-    const open = dropHot || hasHotDescendant || springExpanded || !folder.collapsed || Boolean(needle)
+    const springExpanded =
+      Boolean(folderDrag.state?.springExpandedIds.has(folder.id)) || chatSpringExpandedIds.has(folder.id)
     const draggingFromHere = drag.view?.list === folderListKey(folder.id)
     const draggingThis = folderDrag.state?.folderId === folder.id
+    const open = !draggingThis && (springExpanded || !folder.collapsed || Boolean(needle))
     const chatListKey = folder.projectId ? null : folderListKey(folder.id)
     return (
       <div
@@ -3013,7 +3206,7 @@ export function SessionList({ query = '' }: { query?: string }) {
         }}
         data-id={folder.id}
         data-folder-id={folder.id}
-        className={`folder-block${depth > 0 ? ' nested' : ''}${open ? ' open' : ''}${dropHot ? ' folder-drop-hot' : ''}${draggingThis ? ' dragging' : ''}${folderNestPhase === 'charging' ? ' folder-merge-charging' : ''}${folderNestPhase === 'ready' ? ' folder-merge-ready' : ''}${justCreatedFolderId === folder.id ? ' just-created' : ''}`}
+        className={`folder-block${depth > 0 ? ' nested' : ''}${open ? ' open' : ''}${blockDropHot ? ' folder-drop-hot' : ''}${draggingThis ? ' dragging' : ''}${folderNestPhase === 'charging' ? ' folder-merge-charging' : ''}${folderNestPhase === 'ready' ? ' folder-merge-ready' : ''}${justCreatedFolderId === folder.id ? ' just-created' : ''}`}
       >
         <div className="folder-row">
           <FolderToggleButton
@@ -3021,7 +3214,7 @@ export function SessionList({ query = '' }: { query?: string }) {
             open={open}
             totalRows={totalRows}
             scopeTree={scopeTree}
-            dropHot={dropHot}
+            dropHot={chatDropHot}
             draggingFromHere={draggingFromHere}
             hover={hover}
             nestPhase={folderNestPhase}
@@ -3426,6 +3619,49 @@ export function SessionList({ query = '' }: { query?: string }) {
           />,
           document.body
         )}
+      {drag.view?.lifted &&
+        (() => {
+          const ghostChat = byId.get(drag.view.id)
+          if (!ghostChat) return null
+          const ghostPinned = pinnedSet.has(ghostChat.id)
+          const ghostAgentCount = withAgents.has(ghostChat.id) ? nestedOf(ghostChat.id).total : 0
+          const ghostMergeArmed = mergeHover?.phase === 'ready'
+          const when = ago(lastActive(ghostChat))
+          const msgs = formatMessageCount(
+            resolveMessageCount(ghostChat.message_count, ghostChat.id === activeId ? activeLiveMsgs : 0),
+            t
+          )
+          const sub = [when, msgs].filter(Boolean).join(' · ')
+          return createPortal(
+            <div
+              ref={drag.ghostRef}
+              className={`chat-drag-ghost${drag.view.isTouch ? ' chat-drag-ghost--touch' : ''}${ghostMergeArmed ? ' chat-drag-ghost--merge-armed' : ''}`}
+              aria-hidden="true"
+              style={{
+                width: `${drag.view.ghostWidth}px`,
+                transform: `translate3d(${drag.view.ghostLeft}px, ${drag.ghostYRef.current}px, 0)`
+              }}
+            >
+              <span className="chat-drag-ghost-main">
+                <span className="chat-drag-ghost-title">
+                  {ghostPinned && (
+                    <span className="pin-dot">
+                      <Icon n="pin" />{' '}
+                    </span>
+                  )}
+                  {ghostChat.title ? <Title text={ghostChat.title} /> : ghostChat.preview || t('drawer.untitled')}
+                </span>
+                {sub && <span className="chat-drag-ghost-sub">{sub}</span>}
+              </span>
+              {ghostAgentCount > 0 && (
+                <span className="chat-drag-ghost-badge">
+                  <Icon n="bot" size={12} /> {ghostAgentCount}
+                </span>
+              )}
+            </div>,
+            document.body
+          )
+        })()}
       {(() => {
         const dragState = folderDrag.state
         if (!dragState || !dragState.scroller.isConnected) return null
@@ -3436,15 +3672,17 @@ export function SessionList({ query = '' }: { query?: string }) {
               ? dragState.fallbackInsert
               : null
         if (!dropLineIntent) return null
+        const lineTop = dragState.visualLineY ?? dropLineIntent.lineY
         return createPortal(
           <div
             className="folder-drop-line"
             aria-hidden="true"
+            data-drag-overlay="1"
             data-parent-id={dropLineIntent.parentId ?? ''}
             data-index={String(dropLineIntent.index)}
             data-depth={String(dropLineIntent.depth)}
             style={{
-              top: `${dropLineIntent.lineY}px`,
+              top: `${lineTop}px`,
               insetInlineStart: `${Math.min(dragState.maxLineInset, dragState.lineBaseInset + dropLineIntent.depth * 20)}px`
             }}
           />,

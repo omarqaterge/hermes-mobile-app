@@ -202,8 +202,17 @@ html[data-glass='off'] .drawer-top::before {
   content-visibility: auto;
   contain-intrinsic-size: auto 320px;
 }
+.drawer-list.is-dragging {
+  isolation: isolate;
+}
 .drawer-list.is-dragging [data-section] {
   content-visibility: visible;
+}
+.drawer-list.is-dragging [data-drag-shifting='1'] {
+  will-change: transform;
+}
+html:not([data-motion='off']) .drawer-list.is-dragging [data-drag-shifting='1'] {
+  transition: transform var(--motion-base) var(--spring-gentle);
 }
 .drawer-list::-webkit-scrollbar {
   width: 3px;
@@ -677,6 +686,110 @@ html[data-glass='off'] .drawer-filter-opt-check {
   border-color: color-mix(in srgb, var(--accent) 62%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
 }
+/* When dragtree's compositor .drag-drop-frame is active, suppress static background/border/shadow
+   on the hot folder/pinned container (keeping .folder-icon highlight and static fallback intact). */
+.drawer-list.is-dragging[data-drop-frame='1'] .folder-block.folder-drop-hot,
+.drawer-list.is-dragging[data-drop-frame='1'] .folder-block.folder-merge-charging,
+.drawer-list.is-dragging[data-drop-frame='1'] .folder-block.folder-merge-ready,
+.drawer-list.is-dragging[data-drop-frame='1'] .pin-list.drop-hot {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+/* Pure-compositor 3-piece drop highlight frame (web/src/dragtree.ts): solid var(--accent) pieces
+   composited under group opacity so 1px cap overlap produces zero double-alpha seam and zero
+   fractional-DPI hairline crack. */
+.drag-drop-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  box-sizing: border-box;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.drag-drop-fill,
+.drag-drop-border {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.drag-drop-piece {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  will-change: transform;
+}
+.drag-drop-piece.drag-drop-top {
+  height: 15px;
+  border-radius: 14px 14px 0 0;
+}
+.drag-drop-piece.drag-drop-mid {
+  height: 1px;
+  transform-origin: 50% 0;
+}
+.drag-drop-piece.drag-drop-bot {
+  height: 15px;
+  border-radius: 0 0 14px 14px;
+}
+.drag-drop-fill {
+  opacity: 0.12;
+}
+.drag-drop-frame[data-tone='charging'] .drag-drop-fill {
+  opacity: 0.08;
+}
+.drag-drop-frame[data-tone='ready'] .drag-drop-fill {
+  opacity: 0.16;
+}
+.drag-drop-fill .drag-drop-piece {
+  background: var(--accent);
+}
+.drag-drop-border {
+  opacity: 0.62;
+}
+.drag-drop-frame[data-kind='pinned'] .drag-drop-border {
+  opacity: 1;
+}
+.drag-drop-frame[data-tone='charging'] .drag-drop-border {
+  opacity: 0.36;
+}
+.drag-drop-frame[data-tone='ready'] .drag-drop-border {
+  opacity: 0.72;
+}
+.drag-drop-border .drag-drop-piece {
+  border: 0 solid var(--accent);
+}
+.drag-drop-border .drag-drop-top {
+  border-width: 1.5px 1.5px 0 1.5px;
+}
+.drag-drop-border .drag-drop-mid {
+  border-width: 0 1.5px;
+}
+.drag-drop-border .drag-drop-bot {
+  border-width: 0 1.5px 1.5px 1.5px;
+}
+.drag-drop-frame[data-kind='pinned'] .drag-drop-border .drag-drop-top {
+  border-width: 2px 2px 0 2px;
+}
+.drag-drop-frame[data-kind='pinned'] .drag-drop-border .drag-drop-mid {
+  border-width: 0 2px;
+}
+.drag-drop-frame[data-kind='pinned'] .drag-drop-border .drag-drop-bot {
+  border-width: 0 2px 2px 2px;
+}
+html:not([data-motion='off']) .drag-drop-frame[data-frame-animate='1'] {
+  transition: transform var(--motion-base) var(--spring-gentle), opacity var(--motion-quick) var(--ease-fade);
+}
+html:not([data-motion='off']) .drag-drop-frame[data-frame-animate='1'] .drag-drop-piece {
+  transition: transform var(--motion-base) var(--spring-gentle);
+}
+html:not([data-motion='off']) .drag-drop-frame[data-frame-animate='1'] .drag-drop-fill,
+html:not([data-motion='off']) .drag-drop-frame[data-frame-animate='1'] .drag-drop-border {
+  transition: opacity var(--motion-quick) var(--ease-fade);
+}
 .folder-row {
   display: flex;
   align-items: center;
@@ -758,10 +871,20 @@ html[data-glass='off'] .drawer-filter-opt-check {
   color: var(--text);
   border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
 }
+@property --folder-rail-y {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --folder-rail-sy {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
 .folder-chats {
+  position: relative;
   margin-inline-start: 12px;
-  padding-inline-start: 8px;
-  border-inline-start: 1px solid var(--p-edge);
+  padding-inline-start: 9px;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -769,6 +892,26 @@ html[data-glass='off'] .drawer-filter-opt-check {
   min-width: 0;
   max-width: calc(100% - 12px);
   box-sizing: border-box;
+}
+.folder-chats::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--p-edge);
+  pointer-events: none;
+  transform-origin: 50% 0;
+}
+.drawer-list.is-dragging .folder-chats[data-rail-active='1']::before {
+  --folder-rail-y: inherit;
+  --folder-rail-sy: inherit;
+  transform: translate3d(0, var(--folder-rail-y, 0px), 0) scaleY(var(--folder-rail-sy, 1));
+  will-change: transform;
+}
+html:not([data-motion='off']) .drawer-list.is-dragging .folder-chats[data-rail-active='1']::before {
+  transition: transform var(--motion-base) var(--spring-gentle);
 }
 .folder-subfolders {
   display: flex;
@@ -789,7 +932,7 @@ html[data-glass='off'] .drawer-filter-opt-check {
   font-size: 0.87rem;
 }
 .folder-block.dragging {
-  opacity: 0.35;
+  opacity: 0;
   pointer-events: none;
 }
 .folder-drag-ghost {
@@ -834,6 +977,72 @@ html[data-glass='off'] .drawer-filter-opt-check {
   font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
   color: var(--dim);
+}
+.chat-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--border));
+  box-shadow: var(--glass-shadow);
+  color: var(--text);
+  text-align: start;
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform;
+}
+html:not([data-motion='off']) .chat-drag-ghost {
+  transition: scale var(--motion-quick) var(--spring-gentle), opacity var(--motion-quick) var(--ease-fade);
+}
+.chat-drag-ghost.chat-drag-ghost--touch {
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--border));
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34), 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.chat-drag-ghost.chat-drag-ghost--merge-armed {
+  scale: 0.96;
+  opacity: 0.92;
+  border-color: var(--accent);
+}
+.chat-drag-ghost-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chat-drag-ghost-title {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-drag-ghost-sub {
+  font-size: 0.78rem;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-drag-ghost-badge {
+  flex: none;
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  color: var(--accent);
+  white-space: nowrap;
 }
 .folder-drop-line {
   position: absolute;
@@ -880,6 +1089,14 @@ html[data-glass='off'] .drawer-filter-opt-check {
 .folder-empty {
   padding: 8px 10px;
 }
+html:not([data-motion='off']) .drawer-list.is-dragging .folder-empty,
+html:not([data-motion='off']) .drawer-list.is-dragging .pin-empty {
+  transition: opacity var(--motion-quick) var(--ease-fade);
+}
+.drawer-list.is-dragging .folder-block.folder-drop-hot > .folder-chats > .folder-empty,
+.drawer-list.is-dragging .pin-list.drop-hot > .pin-empty {
+  opacity: 0;
+}
 
 /* Hold-to-create-folder drag target animation on a chat row. */
 .drag-item {
@@ -902,6 +1119,16 @@ html[data-glass='off'] .drawer-filter-opt-check {
 .drag-item.dragging.merge-armed .session-row {
   transform: scale(0.96);
   opacity: 0.92;
+}
+.drag-item.dragging-ghosted {
+  opacity: 0;
+  pointer-events: none;
+}
+.drag-item.dragging-ghosted .session-row,
+.drag-item.dragging.dragging-ghosted .session-row {
+  box-shadow: none;
+  transform: none;
+  transition: none;
 }
 .folder-merge-pill {
   position: absolute;
