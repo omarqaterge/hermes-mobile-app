@@ -5045,15 +5045,13 @@ html[data-scrubbing] .chat {
   top: 50%;
   transform: translate(-50%, -50%);
   z-index: 4;
-  width: fit-content;
-  min-width: 140px;
-  max-width: min(calc(100% - 76px), 320px);
-  max-height: min(calc(100% - 64px), 260px);
+  width: min(calc(100% - 76px), 320px);
+  height: min(calc(100% - 64px), 176px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 16px;
+  gap: 6px;
+  padding: 14px 16px;
   border-radius: 20px;
   background: var(--surface-2);
   border: 0;
@@ -5089,7 +5087,7 @@ html[data-scrubbing] .chat {
   line-height: 1.42;
   color: var(--text);
   display: -webkit-box;
-  -webkit-line-clamp: 8;
+  -webkit-line-clamp: 6;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
