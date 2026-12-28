@@ -917,7 +917,7 @@ html[data-glass='off'] .drawer-bar::before {
 }
 .bot-btn {
   flex: 1 1 0;
-  min-width: 44px;
+  min-width: 76px;
   height: 44px;
   display: flex;
   align-items: center;
@@ -1008,6 +1008,7 @@ html[data-glass='off'] .drawer-bar .new-chat {
     gap: 5px;
   }
   .bot-btn {
+    min-width: 44px;
     padding: 0 6px;
     gap: 5px;
   }
