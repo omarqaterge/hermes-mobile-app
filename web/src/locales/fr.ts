@@ -128,6 +128,7 @@ export const fr: Messages = {
   'drawer.moveFolderDown': 'Descendre',
   'drawer.moveFolderInto': 'Déplacer dans un dossier',
   'drawer.moveFolderOut': 'Sortir du dossier',
+  'drawer.moveFolderTopLevel': 'Niveau supérieur',
   'drawer.folderMoved': 'Dossier déplacé',
   'drawer.holdToNestFolder': 'Maintenir pour imbriquer',
   'drawer.dropToNestFolder': 'Relâcher pour imbriquer',

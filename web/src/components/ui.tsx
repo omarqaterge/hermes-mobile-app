@@ -1,6 +1,6 @@
 // The app's own form controls. Nothing here uses the browser/Android defaults (no <select>, no native
 // range or checkbox): every picker, slider and switch is drawn in the app's visual language.
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { haptic } from '../bridge'
 import { useBackHandler } from '../backstack'
 import { useSheetDrag } from './useSheetDrag'
@@ -311,7 +311,9 @@ export function MenuRow({
   danger,
   disabled,
   on,
-  onSwitch
+  onSwitch,
+  className,
+  style
 }: {
   icon: IconName | ReactNode
   title: string
@@ -323,12 +325,15 @@ export function MenuRow({
   disabled?: boolean
   on?: boolean
   onSwitch?: (v: boolean) => void
+  className?: string
+  style?: CSSProperties
 }) {
   const subId = useId()
   const isSwitch = onSwitch != null
   return (
     <button
-      className={`menu-row${danger ? ' danger' : ''}`}
+      className={`menu-row${danger ? ' danger' : ''}${className ? ` ${className}` : ''}`}
+      style={style}
       disabled={disabled}
       {...(isSwitch ? { role: 'switch', 'aria-checked': Boolean(on) } : {})}
       aria-describedby={sub != null ? subId : undefined}

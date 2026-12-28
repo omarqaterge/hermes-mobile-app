@@ -337,33 +337,61 @@ export function moveFolderByStep(o: Order, folderId: string, delta: -1 | 1): Ord
   return reorderFolders(o, reordered)
 }
 
-/** Nest a folder inside `newParentId` (or unnest to top level of its scope when `newParentId` is omitted). Prevents cycles and cross-project nesting. */
-export function nestFolder(o: Order, folderId: string, newParentId?: string): Order {
+/** Atomically move a folder to `newParentId` (or root of its project scope when omitted) and insert it at `atIndex`
+ *  within the target `(projectId, parentId)` sibling group (appending when `atIndex` is omitted). Validates same
+ *  `projectId`, non-self, and non-descendant; expands `newParentId` and its ancestors when nesting. */
+export function moveFolder(o: Order, folderId: string, newParentId?: string, atIndex?: number): Order {
   const target = o.folders.find(f => f.id === folderId)
   if (!target) return o
+  const scopeProject = target.projectId || undefined
+  const oldParent = target.parentId || undefined
   const cleanParent = newParentId?.trim() || undefined
-  if ((target.parentId || undefined) === cleanParent) return o
   if (cleanParent) {
     if (cleanParent === folderId) return o
     const parent = o.folders.find(f => f.id === cleanParent)
     if (!parent) return o
-    if ((parent.projectId || undefined) !== (target.projectId || undefined)) return o
+    if ((parent.projectId || undefined) !== scopeProject) return o
     if (descendantFolderIds(o.folders, folderId).has(cleanParent)) return o
   }
-  const expand = cleanParent ? new Set([cleanParent, ...ancestorFolderIds(o.folders, cleanParent)]) : null
-  return {
-    ...o,
-    folders: o.folders.map(f => {
-      if (f.id === folderId) {
-        const updated: ChatFolder = { ...f }
-        if (cleanParent) updated.parentId = cleanParent
-        else delete updated.parentId
-        return updated
-      }
-      if (expand && expand.has(f.id)) return { ...f, collapsed: false }
-      return f
-    })
+  const oldSiblings = o.folders.filter(
+    f => (f.projectId || undefined) === scopeProject && (f.parentId || undefined) === oldParent
+  )
+  const oldIdx = oldSiblings.findIndex(f => f.id === folderId)
+  const rest = o.folders.filter(f => f.id !== folderId)
+  const targetSiblingIndices: number[] = []
+  for (let i = 0; i < rest.length; i++) {
+    const f = rest[i]
+    if ((f.projectId || undefined) === scopeProject && (f.parentId || undefined) === cleanParent) {
+      targetSiblingIndices.push(i)
+    }
   }
+  const hasIndex = typeof atIndex === 'number' && Number.isFinite(atIndex)
+  let pos: number
+  if (!hasIndex) {
+    if (oldParent === cleanParent) return o
+    pos = targetSiblingIndices.length
+  } else {
+    pos = Math.max(0, Math.min(Math.floor(atIndex), targetSiblingIndices.length))
+    if (oldParent === cleanParent && pos === oldIdx) return o
+  }
+  const insertAt =
+    targetSiblingIndices.length === 0
+      ? rest.length
+      : pos < targetSiblingIndices.length
+        ? targetSiblingIndices[pos]
+        : targetSiblingIndices[targetSiblingIndices.length - 1] + 1
+  const moved: ChatFolder = { ...target }
+  if (cleanParent) moved.parentId = cleanParent
+  else delete moved.parentId
+  const expand = cleanParent ? new Set([cleanParent, ...ancestorFolderIds(o.folders, cleanParent)]) : null
+  const nextFolders = rest.map(f => (expand && expand.has(f.id) ? { ...f, collapsed: false } : f))
+  nextFolders.splice(insertAt, 0, moved)
+  return { ...o, folders: nextFolders }
+}
+
+/** Nest a folder inside `newParentId` (or unnest to top level of its scope when `newParentId` is omitted). Prevents cycles and cross-project nesting. */
+export function nestFolder(o: Order, folderId: string, newParentId?: string): Order {
+  return moveFolder(o, folderId, newParentId)
 }
 
 /** Expand or collapse a folder (persisted). */

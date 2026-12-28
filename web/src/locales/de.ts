@@ -128,6 +128,7 @@ export const de: Messages = {
   'drawer.moveFolderDown': 'Nach unten',
   'drawer.moveFolderInto': 'In Ordner verschieben',
   'drawer.moveFolderOut': 'Aus Ordner herausbewegen',
+  'drawer.moveFolderTopLevel': 'Oberste Ebene',
   'drawer.folderMoved': 'Ordner verschoben',
   'drawer.holdToNestFolder': 'Halten zum Verschachteln',
   'drawer.dropToNestFolder': 'Loslassen zum Verschachteln',

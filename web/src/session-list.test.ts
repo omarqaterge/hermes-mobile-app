@@ -3,7 +3,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
-import { RowLine, formatMessageCount, resolveMessageCount } from './components/SessionList'
+import { RowLine, formatMessageCount, resolveFolderDropIntent, resolveMessageCount, type FolderDragCandidate } from './components/SessionList'
 import { applyLang } from './i18n'
 
 function row(overrides: Partial<SessionListRow> = {}): SessionListRow {
@@ -128,5 +128,75 @@ describe('RowLine', () => {
     applyLang('ar')
     act(() => root.render(createElement(RowLine, { s: row({ message_count: 14 }), state: '' })))
     expect(host.querySelector('.session-sub')?.textContent).toBe('2 ي · 14 رسالة')
+  })
+})
+
+describe('resolveFolderDropIntent', () => {
+  const mixedCandidates: FolderDragCandidate[] = [
+    { id: 'f1', projectId: undefined, parentId: undefined, siblingIndex: 0, depth: 0, blockTop: 100, blockBottom: 140 },
+    { id: 'f2', projectId: undefined, parentId: undefined, siblingIndex: 1, depth: 0, blockTop: 146, blockBottom: 280 },
+    { id: 'f2a', projectId: undefined, parentId: 'f2', siblingIndex: 0, depth: 1, blockTop: 190, blockBottom: 226 },
+    { id: 'f3', projectId: undefined, parentId: undefined, siblingIndex: 2, depth: 0, blockTop: 286, blockBottom: 400 },
+    { id: 'p1f1', projectId: 'p1', parentId: undefined, siblingIndex: 0, depth: 0, blockTop: 40, blockBottom: 80 }
+  ]
+
+  it('splits same-level siblings cleanly by vertical midpoint and never emits nest intent', () => {
+    // Root siblings after excluding dragged f4 (original index 3):
+    // f1 mid=120, f2 mid=213, f3 mid=343
+    const beforeF1 = resolveFolderDropIntent(115, mixedCandidates, undefined, undefined, 3, null)
+    expect(beforeF1.intent).toEqual({ kind: 'insert', parentId: undefined, index: 0, lineY: 100, depth: 0 })
+
+    const betweenF1F2 = resolveFolderDropIntent(160, mixedCandidates, undefined, undefined, 3, null)
+    expect(betweenF1F2.intent).toEqual({ kind: 'insert', parentId: undefined, index: 1, lineY: 143, depth: 0 })
+
+    const betweenF2F3 = resolveFolderDropIntent(220, mixedCandidates, undefined, undefined, 3, null)
+    expect(betweenF2F3.intent).toEqual({ kind: 'insert', parentId: undefined, index: 2, lineY: 283, depth: 0 })
+
+    // Below f3 midpoint for original index 3 is a no-op
+    expect(resolveFolderDropIntent(360, mixedCandidates, undefined, undefined, 3, null).intent).toBeNull()
+    // Below f3 midpoint for original index 0 inserts after f3
+    const afterF3 = resolveFolderDropIntent(360, mixedCandidates, undefined, undefined, 0, null)
+    expect(afterF3.intent).toEqual({ kind: 'insert', parentId: undefined, index: 3, lineY: 400, depth: 0 })
+  })
+
+  it('applies a 4px hysteresis deadband around sibling midpoints', () => {
+    // f2 midpoint is 213: start below it (index 2)
+    const belowMid = resolveFolderDropIntent(220, mixedCandidates, undefined, undefined, 3, null)
+    expect(belowMid.intent).toEqual({ kind: 'insert', parentId: undefined, index: 2, lineY: 283, depth: 0 })
+    // Crossing midpoint 213 upward by only 3px (to 210) holds index 2
+    const held = resolveFolderDropIntent(210, mixedCandidates, undefined, undefined, 3, belowMid)
+    expect(held.intent).toEqual({ kind: 'insert', parentId: undefined, index: 2, lineY: 283, depth: 0 })
+    // Crossing beyond 4px (to 208) switches to index 1
+    const switched = resolveFolderDropIntent(208, mixedCandidates, undefined, undefined, 3, held)
+    expect(switched.intent).toEqual({ kind: 'insert', parentId: undefined, index: 1, lineY: 143, depth: 0 })
+    // Jittering +-1px back toward 209..217 stays locked on index 1
+    const jittered = resolveFolderDropIntent(215, mixedCandidates, undefined, undefined, 3, switched)
+    expect(jittered.intent).toEqual({ kind: 'insert', parentId: undefined, index: 1, lineY: 143, depth: 0 })
+  })
+
+  it('clamps nested subfolder drag inside its parent sibling list and filters cross-project/no-op slots', () => {
+    // Dragging f2b (originally index 1 under f2) well above parent f2 header still clamps to f2 index 0 depth 1
+    const farAboveParent = resolveFolderDropIntent(20, mixedCandidates, undefined, 'f2', 1, null)
+    expect(farAboveParent.intent).toEqual({ kind: 'insert', parentId: 'f2', index: 0, lineY: 190, depth: 1 })
+
+    // Below f2a midpoint (208) resolves to index 1 under f2, which is a no-op for original index 1
+    const sameSlot = resolveFolderDropIntent(360, mixedCandidates, undefined, 'f2', 1, null)
+    expect(sameSlot.intent).toBeNull()
+
+    // Dragging f2a (index 0) below sibling f2b inserts at index 1 under f2
+    const nestedSiblings: FolderDragCandidate[] = [
+      { id: 'f2b', projectId: undefined, parentId: 'f2', siblingIndex: 0, depth: 1, blockTop: 230, blockBottom: 270 }
+    ]
+    const afterF2b = resolveFolderDropIntent(400, nestedSiblings, undefined, 'f2', 0, null)
+    expect(afterF2b.intent).toEqual({ kind: 'insert', parentId: 'f2', index: 1, lineY: 270, depth: 1 })
+
+    // Strictly scopes by projectId: dragging a p1 folder only sees p1 siblings, never root folders
+    const projOnly = resolveFolderDropIntent(350, mixedCandidates, 'p1', undefined, 1, null)
+    expect(projOnly.intent).toBeNull()
+    const projBefore = resolveFolderDropIntent(50, mixedCandidates, 'p1', undefined, 1, null)
+    expect(projBefore.intent).toEqual({ kind: 'insert', parentId: undefined, index: 0, lineY: 40, depth: 0 })
+
+    // Empty compatible sibling set returns null
+    expect(resolveFolderDropIntent(100, [], undefined, undefined, 0, null).intent).toBeNull()
   })
 })
