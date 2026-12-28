@@ -642,6 +642,7 @@ html[data-glass='off'] .drawer-filter-opt-check {
 .folder-block {
   min-width: 0;
   max-width: 100%;
+  box-sizing: border-box;
   border-radius: 14px;
   border: 1px solid transparent;
   transition: background var(--motion-quick) var(--ease-fade), border-color var(--motion-quick) var(--ease-fade);
@@ -654,6 +655,15 @@ html[data-glass='off'] .drawer-filter-opt-check {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
 }
+.folder-block.folder-merge-charging {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+.folder-block.folder-merge-ready {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
 .folder-row {
   display: flex;
   align-items: center;
@@ -661,6 +671,7 @@ html[data-glass='off'] .drawer-filter-opt-check {
   min-height: 40px;
   min-width: 0;
   max-width: 100%;
+  box-sizing: border-box;
   border-radius: 12px;
 }
 .folder-row .row-menu-btn {
@@ -691,10 +702,13 @@ html[data-glass='off'] .drawer-filter-opt-check {
   transition: color var(--motion-quick) var(--ease-fade), transform var(--motion-quick) var(--spring-gentle);
 }
 .folder-block.open .folder-icon,
-.folder-block.folder-drop-hot .folder-icon {
+.folder-block.folder-drop-hot .folder-icon,
+.folder-block.folder-merge-charging .folder-icon,
+.folder-block.folder-merge-ready .folder-icon {
   color: var(--accent);
 }
-.folder-block.folder-drop-hot .folder-icon {
+.folder-block.folder-drop-hot .folder-icon,
+.folder-block.folder-merge-ready .folder-icon {
   transform: scale(1.12);
 }
 .folder-name {
@@ -713,13 +727,23 @@ html[data-glass='off'] .drawer-filter-opt-check {
   color: var(--p-dim);
 }
 .folder-drop-pill {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 58%;
   font-size: 0.72rem;
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: var(--accent);
   color: var(--accent-ink);
+}
+.folder-drop-pill.folder-nest-pill.charging {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
 }
 .folder-chats {
   margin-inline-start: 12px;
@@ -922,6 +946,16 @@ html[data-motion='reduced'] .folder-merge-pill.ready,
 html[data-motion='off'] .folder-merge-pill.ready,
 html[data-motion='off'] .folder-charge-ring {
   animation: none;
+}
+html[data-motion='reduced'] .folder-block.folder-drop-hot .folder-icon,
+html[data-motion='off'] .folder-block.folder-drop-hot .folder-icon,
+html[data-motion='reduced'] .folder-block.folder-merge-ready .folder-icon,
+html[data-motion='off'] .folder-block.folder-merge-ready .folder-icon {
+  transform: none;
+}
+html[data-motion='off'] .folder-block,
+html[data-motion='off'] .folder-icon {
+  transition: none;
 }
 
 /* Rows are plain on the glass; a row that moves under a swipe is solid so the strip behind it stays covered. */

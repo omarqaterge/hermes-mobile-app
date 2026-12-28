@@ -736,27 +736,44 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
   return { view, begin, styleFor }
 }
 
-// ── static-tree same-level folder drag ───────────────────────
-// Tree DOM stays 100% stationary during folder drag (zero sibling shifting, zero mid-drag auto-expansion,
-// zero drag-to-nest/merge state). Only sibling folders sharing both projectId and parentId are eligible;
-// geometry is snapshotted once on drag start in scroll-content coordinates, split cleanly by each sibling's
-// vertical midpoint with a 4px hysteresis deadband and clamped to the parent's sibling list.
-export type FolderDropIntent = {
-  kind: 'insert'
+// ── static-tree full-scope folder drag ───────────────────────
+// Tree DOM stays stationary during folder drag (zero sibling shifting, zero transform transition on
+// .folder-block). Full-scope geometry is snapshotted once on drag start (and re-snapshotted once after
+// monotonic spring-load expand commits) in scroll-content coordinates into a contiguous, non-overlapping
+// slot partition across every visible depth, plus stationary dwell-to-nest targets.
+export type FolderDropIntent =
+  | { kind: 'insert'; parentId?: string; index: number; lineY: number; depth: number }
+  | { kind: 'nest'; targetFolderId: string; phase: 'charging' | 'ready'; depth: number }
+  | null
+
+export interface FolderInsertSlot {
   parentId?: string
   index: number
   lineY: number
   depth: number
-} | null
+  minY: number
+  maxY: number
+}
 
-export interface FolderDragCandidate {
+export interface FolderNestTarget {
   id: string
-  projectId?: string
   parentId?: string
-  siblingIndex: number
   depth: number
-  blockTop: number
-  blockBottom: number
+  headerTop: number
+  headerBottom: number
+  dwellMinY: number
+  dwellMaxY: number
+  collapsed: boolean
+  hasChildrenOrChats: boolean
+}
+
+export interface FolderDragSnapshot {
+  draggedId: string
+  draggedProjectId?: string
+  draggedParentId?: string
+  draggedOriginalSiblingIndex: number
+  slots: FolderInsertSlot[]
+  nestTargets: FolderNestTarget[]
 }
 
 export interface FolderIntentZone {
@@ -765,107 +782,486 @@ export interface FolderIntentZone {
   maxY: number
 }
 
-const FOLDER_DRAG_HYSTERESIS_PX = 4
+export interface MeasuredFolderNode {
+  id: string
+  projectId?: string
+  parentId?: string
+  depth: number
+  collapsed: boolean
+  hasChildrenOrChats: boolean
+  blockTop: number
+  blockBottom: number
+  headerTop: number
+  headerBottom: number
+  chatsTop?: number
+  chatsBottom?: number
+  subfoldersBottom?: number
+  children: MeasuredFolderNode[]
+}
+
+export interface FolderNestDwellState {
+  targetId: string | null
+  phase: '' | 'charging' | 'ready'
+  anchorX: number
+  anchorY: number
+  anchorAt: number
+  springTriggered: boolean
+}
+
+export interface FolderNestDwellResult {
+  dwell: FolderNestDwellState
+  shouldSpringExpandId: string | null
+  anchorChanged: boolean
+  becameReady: boolean
+}
+
+export const FOLDER_DRAG_HYSTERESIS_PX = 4
+export const FOLDER_NEST_ANCHOR_RADIUS_PX = 6
+export const FOLDER_NEST_CHARGE_MS = 120
+export const FOLDER_NEST_READY_MS = 320
+export const FOLDER_NEST_EXIT_HYSTERESIS_PX = 4
+export const FOLDER_SPRING_EXPAND_MS = 650
+
 const FOLDER_TOUCH_LONG_PRESS_MS = 320
+const FOLDER_TOUCH_CANCEL_PX = 10
 const FOLDER_DRAG_THRESHOLD_PX = 8
 const FOLDER_TOUCH_GHOST_CLEARANCE_PX = 28
+const FOLDER_EDGE_AUTOSCROLL_PX = 72
+const FOLDER_EXIT_STRIP_PX = 12
+const FOLDER_MIN_EXIT_SLOT_PX = 10
+
+type FolderInsertIntent = Extract<NonNullable<FolderDropIntent>, { kind: 'insert' }>
 
 function sameFolderIntent(a: FolderDropIntent, b: FolderDropIntent): boolean {
   if (a === b) return true
   if (!a || !b) return false
-  return (a.parentId || undefined) === (b.parentId || undefined) && a.index === b.index
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'nest' && b.kind === 'nest') {
+    return a.targetFolderId === b.targetFolderId && a.phase === b.phase
+  }
+  if (a.kind === 'insert' && b.kind === 'insert') {
+    return (
+      (a.parentId || undefined) === (b.parentId || undefined) &&
+      a.index === b.index &&
+      a.depth === b.depth &&
+      Math.abs(a.lineY - b.lineY) < 0.5
+    )
+  }
+  return false
 }
 
-function resolveFolderDropIntentRaw(
-  py: number,
-  candidates: readonly FolderDragCandidate[],
-  draggedProjectId: string | undefined,
+export function isNoOpFolderInsertSlot(
+  slot: Pick<FolderInsertSlot, 'parentId' | 'index'>,
   draggedParentId: string | undefined,
   draggedOriginalSiblingIndex: number
-): FolderIntentZone {
-  const normProject = draggedProjectId || undefined
-  const normParent = draggedParentId || undefined
-  const siblings = candidates.filter(
-    c => (c.projectId || undefined) === normProject && (c.parentId || undefined) === normParent
+): boolean {
+  return (slot.parentId || undefined) === (draggedParentId || undefined) && slot.index === draggedOriginalSiblingIndex
+}
+
+export function hasValidFolderDestination(snapshot: FolderDragSnapshot): boolean {
+  if (snapshot.draggedOriginalSiblingIndex < 0) return false
+  return (
+    snapshot.nestTargets.length > 0 ||
+    snapshot.slots.some(s => !isNoOpFolderInsertSlot(s, snapshot.draggedParentId, snapshot.draggedOriginalSiblingIndex))
   )
-  if (siblings.length === 0) return { intent: null, minY: -Infinity, maxY: Infinity }
+}
 
-  const filterNoOp = (intent: NonNullable<FolderDropIntent>): FolderDropIntent =>
-    intent.index === draggedOriginalSiblingIndex ? null : intent
+function spreadExitBoundaries(lo: number, hi: number, ideals: number[]): number[] {
+  const k = ideals.length
+  if (k === 0) return []
+  const finiteHi = Number.isFinite(hi)
+  const span = finiteHi ? hi - lo : Infinity
+  const step = finiteHi ? (span > 0 ? Math.min(FOLDER_MIN_EXIT_SLOT_PX, span / (k + 1)) : 0) : FOLDER_MIN_EXIT_SLOT_PX
+  const blocks: { sum: number; count: number }[] = []
+  for (let i = 0; i < k; i++) {
+    const w = ideals[i] - (i + 1) * step
+    blocks.push({ sum: w, count: 1 })
+    while (blocks.length >= 2) {
+      const b = blocks[blocks.length - 1]
+      const a = blocks[blocks.length - 2]
+      if (a.sum / a.count > b.sum / b.count) {
+        a.sum += b.sum
+        a.count += b.count
+        blocks.pop()
+      } else {
+        break
+      }
+    }
+  }
+  const hiBound = finiteHi ? hi - (k + 1) * step : Infinity
+  const out: number[] = []
+  let idx = 0
+  for (const blk of blocks) {
+    const avg = blk.sum / blk.count
+    const clamped = Math.max(lo, Math.min(hiBound, avg))
+    for (let j = 0; j < blk.count; j++) {
+      out.push(clamped + (idx + 1) * step)
+      idx++
+    }
+  }
+  return out
+}
 
-  const depth = siblings[0].depth
-  const mids = siblings.map(c => (c.blockTop + c.blockBottom) / 2)
+export function buildFolderDragSnapshot(
+  tree: readonly MeasuredFolderNode[],
+  draggedId: string,
+  draggedProjectId?: string,
+  extraExcludedIds?: ReadonlySet<string>,
+  fallbackOrigin?: { parentId?: string; siblingIndex: number }
+): FolderDragSnapshot {
+  const normProject = draggedProjectId || undefined
+  let draggedParentId: string | undefined
+  let draggedOriginalSiblingIndex = -1
+  const excludedIds = new Set<string>([draggedId])
+  if (extraExcludedIds) {
+    for (const id of extraExcludedIds) excludedIds.add(id)
+  }
 
-  if (py < mids[0]) {
-    const first = siblings[0]
-    return {
-      intent: filterNoOp({
-        kind: 'insert',
-        parentId: normParent,
-        index: first.siblingIndex,
-        lineY: first.blockTop,
-        depth
-      }),
-      minY: -Infinity,
-      maxY: mids[0]
+  const markSubtreeExcluded = (nodes: readonly MeasuredFolderNode[]) => {
+    for (const n of nodes) {
+      excludedIds.add(n.id)
+      markSubtreeExcluded(n.children)
     }
   }
 
-  for (let i = 0; i < siblings.length - 1; i++) {
-    if (py < mids[i + 1]) {
-      const cur = siblings[i]
-      const nxt = siblings[i + 1]
-      return {
-        intent: filterNoOp({
-          kind: 'insert',
-          parentId: normParent,
-          index: cur.siblingIndex + 1,
-          lineY: (cur.blockBottom + nxt.blockTop) / 2,
-          depth
-        }),
-        minY: mids[i],
-        maxY: mids[i + 1]
+  const findDragged = (nodes: readonly MeasuredFolderNode[], parentId: string | undefined): boolean => {
+    const scoped = nodes.filter(n => (n.projectId || undefined) === normProject)
+    const idx = scoped.findIndex(n => n.id === draggedId)
+    if (idx >= 0) {
+      draggedParentId = parentId
+      draggedOriginalSiblingIndex = idx
+      markSubtreeExcluded(scoped[idx].children)
+      return true
+    }
+    for (const n of scoped) {
+      if (findDragged(n.children, n.id)) return true
+    }
+    return false
+  }
+  if (!findDragged(tree, undefined) && fallbackOrigin) {
+    draggedParentId = fallbackOrigin.parentId || undefined
+    draggedOriginalSiblingIndex = fallbackOrigin.siblingIndex
+  }
+
+  interface RawSlotEntry {
+    parentId?: string
+    index: number
+    lineY: number
+    depth: number
+    boundaryFromPrev?: { y: number; isAnchor: boolean }
+  }
+
+  const rawSlots: RawSlotEntry[] = []
+  const nestTargets: FolderNestTarget[] = []
+
+  const walkSiblings = (
+    nodes: readonly MeasuredFolderNode[],
+    parentNode: MeasuredFolderNode | undefined,
+    depth: number,
+    pendingBoundary: { y: number; isAnchor: boolean } | undefined
+  ): { y: number; isAnchor: boolean } | undefined => {
+    const siblings = nodes.filter(n => (n.projectId || undefined) === normProject && !excludedIds.has(n.id))
+    if (siblings.length === 0) {
+      if (parentNode) {
+        rawSlots.push({
+          parentId: parentNode.id,
+          index: 0,
+          lineY: parentNode.chatsTop ?? parentNode.headerBottom,
+          depth,
+          boundaryFromPrev: pendingBoundary
+        })
+        return { y: parentNode.blockBottom - FOLDER_EXIT_STRIP_PX, isAnchor: false }
+      }
+      return undefined
+    }
+
+    let curBoundary = pendingBoundary
+    for (let i = 0; i < siblings.length; i++) {
+      const node = siblings[i]
+      if (node.id !== draggedParentId) {
+        const headerH = Math.max(0, node.headerBottom - node.headerTop)
+        const pad = Math.min(8, headerH * 0.22)
+        nestTargets.push({
+          id: node.id,
+          parentId: parentNode?.id,
+          depth,
+          headerTop: node.headerTop,
+          headerBottom: node.headerBottom,
+          dwellMinY: node.headerTop + pad,
+          dwellMaxY: node.headerBottom - pad,
+          collapsed: node.collapsed,
+          hasChildrenOrChats: node.hasChildrenOrChats
+        })
+      }
+      const lineY = i === 0 ? node.blockTop : (siblings[i - 1].blockBottom + node.blockTop) / 2
+      rawSlots.push({
+        parentId: parentNode?.id,
+        index: i,
+        lineY,
+        depth,
+        boundaryFromPrev: curBoundary
+      })
+      const headerMid = (node.headerTop + node.headerBottom) / 2
+      if (node.collapsed) {
+        curBoundary = { y: headerMid, isAnchor: true }
+      } else {
+        curBoundary = walkSiblings(node.children, node, depth + 1, { y: headerMid, isAnchor: true })
+      }
+    }
+
+    const lastSibling = siblings[siblings.length - 1]
+    const trailingLineY = parentNode
+      ? (parentNode.subfoldersBottom ?? lastSibling.blockBottom)
+      : lastSibling.blockBottom
+    rawSlots.push({
+      parentId: parentNode?.id,
+      index: siblings.length,
+      lineY: trailingLineY,
+      depth,
+      boundaryFromPrev: curBoundary
+    })
+
+    if (parentNode) {
+      const hasBodyBelowSubfolders = parentNode.blockBottom - lastSibling.blockBottom > 18
+      const exitY = hasBodyBelowSubfolders ? parentNode.blockBottom - FOLDER_EXIT_STRIP_PX : parentNode.blockBottom
+      return { y: exitY, isAnchor: false }
+    }
+    return undefined
+  }
+
+  walkSiblings(tree, undefined, 0, undefined)
+
+  if (rawSlots.length === 0) {
+    return {
+      draggedId,
+      draggedProjectId: normProject,
+      draggedParentId,
+      draggedOriginalSiblingIndex,
+      slots: [],
+      nestTargets
+    }
+  }
+
+  const rawBounds = rawSlots.slice(1).map(r => r.boundaryFromPrev ?? { y: r.lineY, isAnchor: false })
+  const resolved = new Array<number>(rawBounds.length)
+  for (let i = 0; i < rawBounds.length; i++) {
+    if (rawBounds[i].isAnchor) {
+      resolved[i] = rawBounds[i].y
+      continue
+    }
+    let j = i
+    while (j + 1 < rawBounds.length && !rawBounds[j + 1].isAnchor) j++
+    const lo = i > 0 ? resolved[i - 1] : -Infinity
+    const hi = j + 1 < rawBounds.length ? rawBounds[j + 1].y : Infinity
+    const spread = spreadExitBoundaries(
+      lo,
+      hi,
+      rawBounds.slice(i, j + 1).map(b => b.y)
+    )
+    for (let k = 0; k < spread.length; k++) {
+      resolved[i + k] = spread[k]
+    }
+    i = j
+  }
+
+  const slots: FolderInsertSlot[] = rawSlots.map((r, idx) => ({
+    parentId: r.parentId,
+    index: r.index,
+    lineY: r.lineY,
+    depth: r.depth,
+    minY: idx === 0 ? -Infinity : resolved[idx - 1],
+    maxY: idx === rawSlots.length - 1 ? Infinity : resolved[idx]
+  }))
+
+  return {
+    draggedId,
+    draggedProjectId: normProject,
+    draggedParentId,
+    draggedOriginalSiblingIndex,
+    slots,
+    nestTargets
+  }
+}
+
+export function createFolderNestDwellState(): FolderNestDwellState {
+  return { targetId: null, phase: '', anchorX: 0, anchorY: 0, anchorAt: 0, springTriggered: false }
+}
+
+export function evaluateFolderNestDwell(
+  prev: FolderNestDwellState,
+  px: number,
+  py: number,
+  now: number,
+  snapshot: FolderDragSnapshot,
+  springExpandedIds: ReadonlySet<string>
+): FolderNestDwellResult {
+  if (prev.phase === 'ready' && prev.targetId) {
+    const locked = snapshot.nestTargets.find(t => t.id === prev.targetId)
+    if (
+      locked &&
+      py >= locked.headerTop - FOLDER_NEST_EXIT_HYSTERESIS_PX &&
+      py <= locked.headerBottom + FOLDER_NEST_EXIT_HYSTERESIS_PX
+    ) {
+      const dist = Math.hypot(px - prev.anchorX, py - prev.anchorY)
+      if (dist > FOLDER_NEST_ANCHOR_RADIUS_PX) {
+        return {
+          dwell: { ...prev, anchorX: px, anchorY: py, anchorAt: now },
+          shouldSpringExpandId: null,
+          anchorChanged: true,
+          becameReady: false
+        }
+      }
+      const canSpring =
+        !prev.springTriggered &&
+        locked.collapsed &&
+        locked.hasChildrenOrChats &&
+        !springExpandedIds.has(locked.id)
+      if (canSpring && now - prev.anchorAt >= FOLDER_SPRING_EXPAND_MS) {
+        return {
+          dwell: { ...prev, springTriggered: true },
+          shouldSpringExpandId: locked.id,
+          anchorChanged: false,
+          becameReady: false
+        }
+      }
+      return { dwell: prev, shouldSpringExpandId: null, anchorChanged: false, becameReady: false }
+    }
+  }
+
+  let hit: FolderNestTarget | null = null
+  let bestDist = Infinity
+  for (const t of snapshot.nestTargets) {
+    if (py >= t.dwellMinY && py <= t.dwellMaxY) {
+      const center = (t.headerTop + t.headerBottom) / 2
+      const d = Math.abs(py - center)
+      if (d < bestDist) {
+        bestDist = d
+        hit = t
       }
     }
   }
 
-  const last = siblings[siblings.length - 1]
+  if (!hit) {
+    const cleared = prev.targetId !== null || prev.phase !== ''
+    return {
+      dwell: cleared ? { targetId: null, phase: '', anchorX: px, anchorY: py, anchorAt: now, springTriggered: false } : prev,
+      shouldSpringExpandId: null,
+      anchorChanged: cleared,
+      becameReady: false
+    }
+  }
+
+  if (prev.targetId === hit.id && prev.phase !== 'ready') {
+    const dist = Math.hypot(px - prev.anchorX, py - prev.anchorY)
+    if (dist > FOLDER_NEST_ANCHOR_RADIUS_PX) {
+      return {
+        dwell: { targetId: hit.id, phase: '', anchorX: px, anchorY: py, anchorAt: now, springTriggered: false },
+        shouldSpringExpandId: null,
+        anchorChanged: true,
+        becameReady: false
+      }
+    }
+    const elapsed = now - prev.anchorAt
+    if (elapsed >= FOLDER_NEST_READY_MS) {
+      const canSpring =
+        !prev.springTriggered &&
+        hit.collapsed &&
+        hit.hasChildrenOrChats &&
+        !springExpandedIds.has(hit.id)
+      const springNow = canSpring && elapsed >= FOLDER_SPRING_EXPAND_MS
+      return {
+        dwell: { ...prev, phase: 'ready', springTriggered: prev.springTriggered || springNow },
+        shouldSpringExpandId: springNow ? hit.id : null,
+        anchorChanged: false,
+        becameReady: true
+      }
+    }
+    if (elapsed >= FOLDER_NEST_CHARGE_MS) {
+      if (prev.phase === 'charging') {
+        return { dwell: prev, shouldSpringExpandId: null, anchorChanged: false, becameReady: false }
+      }
+      return {
+        dwell: { ...prev, phase: 'charging' },
+        shouldSpringExpandId: null,
+        anchorChanged: false,
+        becameReady: false
+      }
+    }
+    return { dwell: prev, shouldSpringExpandId: null, anchorChanged: false, becameReady: false }
+  }
+
   return {
-    intent: filterNoOp({
-      kind: 'insert',
-      parentId: normParent,
-      index: last.siblingIndex + 1,
-      lineY: last.blockBottom,
-      depth
-    }),
-    minY: mids[mids.length - 1],
-    maxY: Infinity
+    dwell: { targetId: hit.id, phase: '', anchorX: px, anchorY: py, anchorAt: now, springTriggered: false },
+    shouldSpringExpandId: null,
+    anchorChanged: true,
+    becameReady: false
   }
 }
 
 export function resolveFolderDropIntent(
   py: number,
-  candidates: readonly FolderDragCandidate[],
-  draggedProjectId: string | undefined,
-  draggedParentId: string | undefined,
-  draggedOriginalSiblingIndex: number,
-  prevZone: FolderIntentZone | null
+  snapshot: FolderDragSnapshot,
+  prevZone: FolderIntentZone | null,
+  activeNest?: { targetFolderId: string; phase: 'charging' | 'ready' } | null
 ): FolderIntentZone {
-  const raw = resolveFolderDropIntentRaw(
-    py,
-    candidates,
-    draggedProjectId,
-    draggedParentId,
-    draggedOriginalSiblingIndex
-  )
-  if (!prevZone) return raw
-  if (sameFolderIntent(raw.intent, prevZone.intent)) {
-    return { intent: prevZone.intent, minY: raw.minY, maxY: raw.maxY }
+  if (activeNest) {
+    const target = snapshot.nestTargets.find(t => t.id === activeNest.targetFolderId)
+    if (target) {
+      if (activeNest.phase === 'ready') {
+        const minY = target.headerTop - FOLDER_NEST_EXIT_HYSTERESIS_PX
+        const maxY = target.headerBottom + FOLDER_NEST_EXIT_HYSTERESIS_PX
+        if (py >= minY && py <= maxY) {
+          return {
+            intent: { kind: 'nest', targetFolderId: target.id, phase: 'ready', depth: target.depth },
+            minY,
+            maxY
+          }
+        }
+      } else if (py >= target.dwellMinY && py <= target.dwellMaxY) {
+        return {
+          intent: { kind: 'nest', targetFolderId: target.id, phase: 'charging', depth: target.depth },
+          minY: target.dwellMinY,
+          maxY: target.dwellMaxY
+        }
+      }
+    }
+  }
+
+  if (snapshot.slots.length === 0) {
+    return { intent: null, minY: -Infinity, maxY: Infinity }
+  }
+
+  let slot = snapshot.slots[snapshot.slots.length - 1]
+  for (const s of snapshot.slots) {
+    if (py < s.maxY) {
+      slot = s
+      break
+    }
+  }
+
+  const isNoOp = isNoOpFolderInsertSlot(slot, snapshot.draggedParentId, snapshot.draggedOriginalSiblingIndex)
+  const rawZone: FolderIntentZone = {
+    intent: isNoOp
+      ? null
+      : {
+          kind: 'insert',
+          parentId: slot.parentId,
+          index: slot.index,
+          lineY: slot.lineY,
+          depth: slot.depth
+        },
+    minY: slot.minY,
+    maxY: slot.maxY
+  }
+
+  if (!prevZone || prevZone.intent?.kind === 'nest') return rawZone
+  if (sameFolderIntent(rawZone.intent, prevZone.intent)) {
+    return { intent: prevZone.intent, minY: rawZone.minY, maxY: rawZone.maxY }
   }
   if (py >= prevZone.minY - FOLDER_DRAG_HYSTERESIS_PX && py <= prevZone.maxY + FOLDER_DRAG_HYSTERESIS_PX) {
     return prevZone
   }
-  return raw
+  return rawZone
 }
 
 interface FolderTreeDragState {
@@ -878,7 +1274,10 @@ interface FolderTreeDragState {
   ghostLeft: number
   ghostWidth: number
   lineBaseInset: number
+  maxLineInset: number
   intent: FolderDropIntent
+  fallbackInsert: FolderInsertIntent | null
+  springExpandedIds: ReadonlySet<string>
 }
 
 function useFolderTreeDrag() {
@@ -890,70 +1289,86 @@ function useFolderTreeDrag() {
 
   const begin = (params: {
     folder: ChatFolder
+    allFolders: ChatFolder[]
     totalRows: number
     open: boolean
     tree: FolderNode[]
     blockRefs: Record<string, HTMLDivElement | null>
+    pointerX: number
     pointerY: number
     pointerId: number
     pointerType: string
     onCommit: (intent: NonNullable<FolderDropIntent>) => void
   }): boolean => {
     active.current?.()
-    const { folder, totalRows, open, tree, blockRefs, pointerY, pointerId, pointerType, onCommit } = params
+    const { folder, allFolders, totalRows, open, tree, blockRefs, pointerX, pointerY, pointerId, pointerType, onCommit } = params
     const draggedBlock = blockRefs[folder.id]
-    const scroller = (draggedBlock?.closest('.drawer-list') as HTMLElement | null) ?? null
-    if (!draggedBlock || !scroller) return false
+    const scrollerEl = (draggedBlock?.closest('.drawer-list') as HTMLElement | null) ?? null
+    if (!draggedBlock || !scrollerEl) return false
+    const scroller: HTMLElement = scrollerEl
 
-    // Snapshot sibling geometry ONCE on drag start in scroll-content coordinates.
     const scrollerRect = scroller.getBoundingClientRect()
     const scrollerTop = scrollerRect.top + scroller.clientTop
-    const scrollTop0 = scroller.scrollTop
-    const toContentY = (viewportY: number) => viewportY - scrollerTop + scrollTop0
+    const scrollerLeft = scrollerRect.left + scroller.clientLeft
     const draggedHeader = draggedBlock.querySelector<HTMLElement>(':scope > .folder-row') ?? draggedBlock
     const draggedHeaderRect = draggedHeader.getBoundingClientRect()
     const ghostLeft = Math.round(scrollerRect.left + 12)
     const ghostWidth = Math.max(160, Math.round(scrollerRect.width - 24))
     const lineBaseInset = folder.projectId ? 34 : 12
+    const maxLineInset = Math.max(lineBaseInset, Math.round(scrollerRect.width - 48))
     const grabOffsetY = Math.max(12, Math.min(36, draggedHeaderRect.height / 2))
     const isTouch = pointerType === 'touch'
     const initialGhostHeight = Math.max(40, Math.round(draggedHeaderRect.height))
     const draggedProjectId = folder.projectId || undefined
-    const draggedParentId = folder.parentId || undefined
+    const excludedDescendants = descendantFolderIds(allFolders, folder.id)
+    const springExpandedIds = new Set<string>()
 
-    const findSiblingNodes = (nodes: FolderNode[]): FolderNode[] | null => {
-      if (nodes.some(n => n.folder.id === folder.id)) return nodes
-      for (const node of nodes) {
-        const found = findSiblingNodes(node.children)
-        if (found) return found
+    const measureSnapshot = (): FolderDragSnapshot => {
+      const sRect = scroller.getBoundingClientRect()
+      const sTop = sRect.top + scroller.clientTop
+      const sScrollTop = scroller.scrollTop
+      const toY = (viewportY: number) => viewportY - sTop + sScrollTop
+
+      const measureNodes = (list: FolderNode[]): MeasuredFolderNode[] => {
+        const out: MeasuredFolderNode[] = []
+        for (const node of list) {
+          const block = blockRefs[node.folder.id]
+          if (!block) continue
+          const bRect = block.getBoundingClientRect()
+          if (bRect.height <= 0) continue
+          const header = block.querySelector<HTMLElement>(':scope > .folder-row') ?? block
+          const hRect = header.getBoundingClientRect()
+          const chatsEl = block.querySelector<HTMLElement>(':scope > .folder-chats')
+          const chatsRect = chatsEl ? chatsEl.getBoundingClientRect() : null
+          const subfoldersEl = chatsEl?.querySelector<HTMLElement>(':scope > .folder-subfolders') ?? null
+          const subRect = subfoldersEl ? subfoldersEl.getBoundingClientRect() : null
+          const isOpen = springExpandedIds.has(node.folder.id) || !node.folder.collapsed
+          const measuredChildren = isOpen && chatsEl ? measureNodes(node.children) : []
+          out.push({
+            id: node.folder.id,
+            projectId: node.folder.projectId || undefined,
+            parentId: node.folder.parentId || undefined,
+            depth: node.depth,
+            collapsed: !isOpen || !chatsEl,
+            hasChildrenOrChats: node.children.length > 0 || node.rows.length > 0,
+            blockTop: toY(bRect.top),
+            blockBottom: toY(bRect.bottom),
+            headerTop: toY(hRect.top),
+            headerBottom: toY(hRect.bottom),
+            chatsTop: chatsRect && chatsRect.height > 0 ? toY(chatsRect.top) : undefined,
+            chatsBottom: chatsRect && chatsRect.height > 0 ? toY(chatsRect.bottom) : undefined,
+            subfoldersBottom: subRect && subRect.height > 0 ? toY(subRect.bottom) : undefined,
+            children: measuredChildren
+          })
+        }
+        return out
       }
-      return null
+
+      return buildFolderDragSnapshot(measureNodes(tree), folder.id, draggedProjectId, excludedDescendants)
     }
-    const siblingNodes = findSiblingNodes(tree) ?? []
-    const draggedOriginalSiblingIndex = siblingNodes.findIndex(n => n.folder.id === folder.id)
-    const candidates: FolderDragCandidate[] = []
-    let postIdx = 0
-    for (const node of siblingNodes) {
-      if (node.folder.id === folder.id) continue
-      if ((node.folder.projectId || undefined) !== draggedProjectId) continue
-      if ((node.folder.parentId || undefined) !== draggedParentId) continue
-      const siblingIndex = postIdx++
-      const block = blockRefs[node.folder.id]
-      if (!block) continue
-      const bRect = block.getBoundingClientRect()
-      if (bRect.height <= 0) continue
-      candidates.push({
-        id: node.folder.id,
-        projectId: node.folder.projectId || undefined,
-        parentId: node.folder.parentId || undefined,
-        siblingIndex,
-        depth: node.depth,
-        blockTop: toContentY(bRect.top),
-        blockBottom: toContentY(bRect.bottom)
-      })
-    }
-    // Lone-folder guard: do not start a drag when there are no compatible siblings at this level.
-    if (draggedOriginalSiblingIndex < 0 || candidates.length === 0) return false
+
+    let snapshot = measureSnapshot()
+    if (!hasValidFolderDestination(snapshot)) return false
 
     holdChatSnapshot(true)
     const prevCursor = document.body.style.cursor
@@ -962,10 +1377,33 @@ function useFolderTreeDrag() {
     document.body.style.userSelect = 'none'
     haptic()
 
+    let lastX = pointerX
     let lastY = pointerY
     let done = false
     let raf = 0
     let sawPointerMove = false
+    let chargeTimer: ReturnType<typeof setTimeout> | null = null
+    let readyTimer: ReturnType<typeof setTimeout> | null = null
+    let springTimer: ReturnType<typeof setTimeout> | null = null
+    let dwell = createFolderNestDwellState()
+    let prevInsertZone: FolderIntentZone | null = null
+    let currentIntent: FolderDropIntent = null
+    let currentFallbackInsert: FolderInsertIntent | null = null
+
+    const clearDwellTimers = () => {
+      if (chargeTimer) {
+        clearTimeout(chargeTimer)
+        chargeTimer = null
+      }
+      if (readyTimer) {
+        clearTimeout(readyTimer)
+        readyTimer = null
+      }
+      if (springTimer) {
+        clearTimeout(springTimer)
+        springTimer = null
+      }
+    }
 
     const computeGhostY = (clientY: number) => {
       if (isTouch) {
@@ -976,15 +1414,6 @@ function useFolderTreeDrag() {
     }
     ghostYRef.current = computeGhostY(lastY)
 
-    let prevZone: FolderIntentZone | null = resolveFolderDropIntent(
-      lastY - scrollerTop + scroller.scrollTop,
-      candidates,
-      draggedProjectId,
-      draggedParentId,
-      draggedOriginalSiblingIndex,
-      null
-    )
-
     const moveGhost = () => {
       const y = computeGhostY(lastY)
       ghostYRef.current = y
@@ -992,31 +1421,83 @@ function useFolderTreeDrag() {
       if (el) el.style.transform = `translate3d(${ghostLeft}px, ${y}px, 0)`
     }
 
-    const updateIntent = () => {
-      const py = lastY - scrollerTop + scroller.scrollTop
-      const nextZone = resolveFolderDropIntent(
-        py,
-        candidates,
-        draggedProjectId,
-        draggedParentId,
-        draggedOriginalSiblingIndex,
-        prevZone
-      )
-      const changed = !sameFolderIntent(nextZone.intent, prevZone?.intent ?? null)
-      prevZone = nextZone
-      if (changed) {
-        setState(cur => (cur ? { ...cur, intent: nextZone.intent } : cur))
+    const scheduleDwellTimers = () => {
+      clearDwellTimers()
+      if (done || !dwell.targetId) return
+      const targetId = dwell.targetId
+      const anchorAt = dwell.anchorAt
+      const target = snapshot.nestTargets.find(t => t.id === targetId)
+      if (!target) return
+      if (dwell.phase === '') {
+        chargeTimer = setTimeout(() => {
+          chargeTimer = null
+          if (done || dwell.targetId !== targetId || dwell.anchorAt !== anchorAt) return
+          updateIntent(Math.max(performance.now(), anchorAt + FOLDER_NEST_CHARGE_MS))
+        }, FOLDER_NEST_CHARGE_MS)
+        readyTimer = setTimeout(() => {
+          readyTimer = null
+          if (done || dwell.targetId !== targetId || dwell.anchorAt !== anchorAt) return
+          updateIntent(Math.max(performance.now(), anchorAt + FOLDER_NEST_READY_MS))
+        }, FOLDER_NEST_READY_MS)
+      }
+      if (target.collapsed && target.hasChildrenOrChats && !springExpandedIds.has(targetId) && !dwell.springTriggered) {
+        springTimer = setTimeout(() => {
+          springTimer = null
+          if (done || dwell.targetId !== targetId || dwell.anchorAt !== anchorAt) return
+          updateIntent(Math.max(performance.now(), anchorAt + FOLDER_SPRING_EXPAND_MS))
+        }, FOLDER_SPRING_EXPAND_MS)
       }
     }
+
+    const updateIntent = (now = performance.now(), emitState = true) => {
+      const px = lastX - scrollerLeft + scroller.scrollLeft
+      const py = lastY - scrollerTop + scroller.scrollTop
+      const res = evaluateFolderNestDwell(dwell, px, py, now, snapshot, springExpandedIds)
+      dwell = res.dwell
+      if (res.becameReady) haptic()
+      if (res.shouldSpringExpandId && !springExpandedIds.has(res.shouldSpringExpandId)) {
+        springExpandedIds.add(res.shouldSpringExpandId)
+        const expandedCopy = new Set(springExpandedIds)
+        flushSync(() => {
+          setState(cur => (cur ? { ...cur, springExpandedIds: expandedCopy } : cur))
+        })
+        snapshot = measureSnapshot()
+        prevInsertZone = null
+      }
+      if (res.anchorChanged) scheduleDwellTimers()
+
+      const insertZone = resolveFolderDropIntent(py, snapshot, prevInsertZone)
+      prevInsertZone = insertZone
+      const nextFallbackInsert: FolderInsertIntent | null =
+        insertZone.intent?.kind === 'insert' ? insertZone.intent : null
+      const activeNest =
+        dwell.targetId && (dwell.phase === 'charging' || dwell.phase === 'ready')
+          ? { targetFolderId: dwell.targetId, phase: dwell.phase }
+          : null
+      const resolvedZone = activeNest
+        ? resolveFolderDropIntent(py, snapshot, prevInsertZone, activeNest)
+        : insertZone
+      const nextIntent = resolvedZone.intent
+      const intentChanged = !sameFolderIntent(nextIntent, currentIntent)
+      const fallbackChanged = !sameFolderIntent(nextFallbackInsert, currentFallbackInsert)
+      currentIntent = nextIntent
+      currentFallbackInsert = nextFallbackInsert
+      if (emitState && (intentChanged || fallbackChanged)) {
+        setState(cur =>
+          cur ? { ...cur, intent: nextIntent, fallbackInsert: nextFallbackInsert } : cur
+        )
+      }
+    }
+
+    updateIntent(performance.now(), false)
 
     const frame = () => {
       if (done) return
       const prev = scroller.scrollTop
-      const edge = 72
-      if (lastY < scrollerRect.top + edge) {
-        scroller.scrollTop -= Math.ceil((scrollerRect.top + edge - lastY) / 6)
-      } else if (lastY > scrollerRect.bottom - edge) {
-        scroller.scrollTop += Math.ceil((lastY - (scrollerRect.bottom - edge)) / 6)
+      if (lastY < scrollerRect.top + FOLDER_EDGE_AUTOSCROLL_PX) {
+        scroller.scrollTop -= Math.ceil((scrollerRect.top + FOLDER_EDGE_AUTOSCROLL_PX - lastY) / 6)
+      } else if (lastY > scrollerRect.bottom - FOLDER_EDGE_AUTOSCROLL_PX) {
+        scroller.scrollTop += Math.ceil((lastY - (scrollerRect.bottom - FOLDER_EDGE_AUTOSCROLL_PX)) / 6)
       }
       if (scroller.scrollTop !== prev) updateIntent()
       raf = requestAnimationFrame(frame)
@@ -1025,6 +1506,7 @@ function useFolderTreeDrag() {
     const onMove = (e: PointerEvent) => {
       if (e.pointerId !== pointerId) return
       sawPointerMove = true
+      lastX = e.clientX
       lastY = e.clientY
       moveGhost()
       updateIntent()
@@ -1034,6 +1516,7 @@ function useFolderTreeDrag() {
       if (sawPointerMove) return
       const touch = e.touches[0]
       if (touch) {
+        lastX = touch.clientX
         lastY = touch.clientY
         moveGhost()
         updateIntent()
@@ -1057,6 +1540,8 @@ function useFolderTreeDrag() {
       if (done) return
       done = true
       cancelAnimationFrame(raf)
+      clearDwellTimers()
+      springExpandedIds.clear()
       document.body.style.cursor = prevCursor
       document.body.style.userSelect = prevSelect
       window.removeEventListener('pointermove', onMove)
@@ -1073,7 +1558,12 @@ function useFolderTreeDrag() {
 
     function finish(commit: boolean) {
       if (done) return
-      const finalIntent = prevZone?.intent ?? null
+      let finalIntent: FolderDropIntent = currentIntent
+      if (finalIntent?.kind === 'nest' && finalIntent.phase === 'charging') {
+        const py = lastY - scrollerTop + scroller.scrollTop
+        const fallbackZone = resolveFolderDropIntent(py, snapshot, prevInsertZone)
+        finalIntent = fallbackZone.intent
+      }
       cleanup()
       setState(null)
       if (commit && finalIntent) {
@@ -1102,7 +1592,10 @@ function useFolderTreeDrag() {
       ghostLeft,
       ghostWidth,
       lineBaseInset,
-      intent: prevZone.intent
+      maxLineInset,
+      intent: currentIntent,
+      fallbackInsert: currentFallbackInsert,
+      springExpandedIds: new Set(springExpandedIds)
     })
     raf = requestAnimationFrame(frame)
     return true
@@ -1344,7 +1837,7 @@ function FolderMenu({
             {targetParents.length > 0 && (
               <MenuRow icon="folder" title={t('drawer.moveFolderInto')} chevron onClick={() => setPickingParent(true)} />
             )}
-            {folder.parentId && targetParents.length === 0 && (
+            {folder.parentId && (
               <MenuRow icon="folderMinus" title={t('drawer.moveFolderOut')} onClick={act(onMoveOut)} />
             )}
           </MenuGroup>
@@ -1402,6 +1895,7 @@ function FolderToggleButton({
   dropHot,
   draggingFromHere,
   hover,
+  nestPhase,
   canReorder,
   onToggle,
   onStartDrag
@@ -1412,15 +1906,17 @@ function FolderToggleButton({
   dropHot: boolean
   draggingFromHere: boolean
   hover: '' | 'pin' | 'unpin' | 'unfolder'
+  nestPhase: '' | 'charging' | 'ready'
   canReorder: boolean
   onToggle: () => void
-  onStartDrag: (pointerY: number, pointerId: number, pointerType: string) => boolean
+  onStartDrag: (pointerX: number, pointerY: number, pointerId: number, pointerType: string) => boolean
 }) {
   const { t } = useLang()
   const g = useRef({
     down: false,
     x0: 0,
     y0: 0,
+    x: 0,
     y: 0,
     id: 0,
     moved: false,
@@ -1442,17 +1938,19 @@ function FolderToggleButton({
   )
   const handleMove = (ev: { pointerId: number; pointerType: string; clientX: number; clientY: number }) => {
     if (!g.current.down || ev.pointerId !== g.current.id) return
+    g.current.x = ev.clientX
     g.current.y = ev.clientY
     if (g.current.mode === 'drag') return
     const dx = ev.clientX - g.current.x0
     const dy = ev.clientY - g.current.y0
-    if (Math.abs(dx) > FOLDER_DRAG_THRESHOLD_PX || Math.abs(dy) > FOLDER_DRAG_THRESHOLD_PX) {
+    const threshold = ev.pointerType === 'mouse' ? FOLDER_DRAG_THRESHOLD_PX : FOLDER_TOUCH_CANCEL_PX
+    if (Math.abs(dx) > threshold || Math.abs(dy) > threshold) {
       g.current.moved = true
       clearTimeout(g.current.timer)
     }
     if (!g.current.mode) {
       if (ev.pointerType === 'mouse' && Math.abs(dy) > FOLDER_DRAG_THRESHOLD_PX) {
-        if (onStartDrag(ev.clientY, g.current.id, ev.pointerType)) {
+        if (onStartDrag(ev.clientX, ev.clientY, g.current.id, ev.pointerType)) {
           g.current.mode = 'drag'
           g.current.moved = true
           g.current.dragStarted = true
@@ -1461,7 +1959,7 @@ function FolderToggleButton({
           return
         }
         g.current.mode = 'scroll'
-      } else if (Math.abs(dy) > FOLDER_DRAG_THRESHOLD_PX || Math.abs(dx) > FOLDER_DRAG_THRESHOLD_PX) {
+      } else if (Math.abs(dy) > threshold || Math.abs(dx) > threshold) {
         g.current.mode = 'scroll'
       }
     }
@@ -1476,6 +1974,7 @@ function FolderToggleButton({
       down: true,
       x0: e.clientX,
       y0: e.clientY,
+      x: e.clientX,
       y: e.clientY,
       id: e.pointerId,
       moved: false,
@@ -1501,7 +2000,7 @@ function FolderToggleButton({
     if (pType !== 'mouse') {
       g.current.timer = setTimeout(() => {
         if (!g.current.down || g.current.moved) return
-        if (onStartDrag(g.current.y, g.current.id, pType)) {
+        if (onStartDrag(g.current.x, g.current.y, g.current.id, pType)) {
           g.current.mode = 'drag'
           g.current.moved = true
           g.current.dragStarted = true
@@ -1538,7 +2037,11 @@ function FolderToggleButton({
         <Icon n={open ? 'folderOpen' : 'folder'} size={16} />
       </span>
       <span className="folder-name" dir="auto">{folder.name}</span>
-      {dropHot ? (
+      {nestPhase === 'charging' ? (
+        <span className="folder-drop-pill folder-nest-pill charging">{t('drawer.holdToNestFolder')}</span>
+      ) : nestPhase === 'ready' ? (
+        <span className="folder-drop-pill folder-nest-pill ready">{t('drawer.dropToNestFolder')}</span>
+      ) : dropHot ? (
         <span className="folder-drop-pill">{t('drawer.dropToAddFolder')}</span>
       ) : draggingFromHere && hover === 'unfolder' ? (
         <span className="pin-hint">{t('drawer.releaseToRemoveFolder')}</span>
@@ -1963,9 +2466,9 @@ export function SessionList({ query = '' }: { query?: string }) {
     }
   }
 
-  const moveChatToFolder = (chatId: string, folderId: string) => {
+  const moveChatToFolder = (chatId: string, folderId: string, atIndex?: number) => {
     const target = order.folders.find(f => f.id === folderId)
-    setOrder(o => addChatToFolder(o, folderId, chatId))
+    setOrder(o => addChatToFolder(o, folderId, chatId, atIndex))
     if (target) toast(t('drawer.addedToFolder', { name: target.name }))
   }
 
@@ -1983,9 +2486,17 @@ export function SessionList({ query = '' }: { query?: string }) {
   /** Where (0-based) a row dropped at height y would land among the rows of a list, ignoring the dragged one. */
   const dropIndex = (container: HTMLElement | null, y: number, skip: string) =>
     [...(container?.querySelectorAll<HTMLElement>('[data-id]') ?? [])].filter(e => e.dataset.id !== skip).filter(e => e.getBoundingClientRect().top + e.offsetHeight / 2 < y).length
+  /** Where (0-based) a chat row dropped at height y would land among direct chat rows of a folder, skipping subfolders. */
+  const folderDropIndex = (container: HTMLElement | null, y: number, skip: string) =>
+    [...(container?.querySelectorAll<HTMLElement>(':scope > .drag-item[data-id]') ?? [])]
+      .filter(e => e.dataset.id !== skip)
+      .filter(e => e.getBoundingClientRect().top + e.offsetHeight / 2 < y).length
   const showGap = (list: ListName, at: number) => setGap(g => (g && g.list === list && g.at === at ? g : { list, at }))
 
   const hitFolderAt = (y: number, excludeId: string | null): string | null => {
+    const ownEl = excludeId ? folderBlockRefs.current[excludeId] : null
+    const ownRect = ownEl ? ownEl.getBoundingClientRect() : null
+    const insideOwn = Boolean(ownRect && ownRect.height > 0 && y >= ownRect.top && y <= ownRect.bottom)
     let best: { id: string; height: number } | null = null
     for (const { folder } of folderEntries) {
       if (folder.id === excludeId) continue
@@ -1993,6 +2504,7 @@ export function SessionList({ query = '' }: { query?: string }) {
       if (!el) continue
       const r = el.getBoundingClientRect()
       if (r.height > 0 && y >= r.top - 4 && y <= r.bottom + 4) {
+        if (insideOwn && ownRect && r.height >= ownRect.height) continue
         if (!best || r.height < best.height) best = { id: folder.id, height: r.height }
       }
     }
@@ -2023,6 +2535,7 @@ export function SessionList({ query = '' }: { query?: string }) {
     totalRows: number,
     open: boolean,
     tree: FolderNode[],
+    pointerX: number,
     pointerY: number,
     pointerId: number,
     pointerType: string
@@ -2030,15 +2543,25 @@ export function SessionList({ query = '' }: { query?: string }) {
     if (!canReorder) return false
     return folderDrag.begin({
       folder,
+      allFolders: order.folders,
       totalRows,
       open,
       tree,
       blockRefs: folderBlockRefs.current,
+      pointerX,
       pointerY,
       pointerId,
       pointerType,
       onCommit: intent => {
-        setOrder(o => moveFolder(o, folder.id, intent.parentId, intent.index))
+        if (intent.kind === 'nest') {
+          if (intent.phase !== 'ready') return
+          setOrder(o => moveFolder(o, folder.id, intent.targetFolderId))
+          toast(t('drawer.folderMoved'))
+        } else {
+          const parentChanged = (intent.parentId || undefined) !== (folder.parentId || undefined)
+          setOrder(o => moveFolder(o, folder.id, intent.parentId, intent.index))
+          if (parentChanged) toast(t('drawer.folderMoved'))
+        }
       }
     })
   }
@@ -2126,7 +2649,12 @@ export function SessionList({ query = '' }: { query?: string }) {
                       lastHoverFolderRef.current = target.folderId
                     }
                     setHoverFolderId(target.folderId)
-                    setGap(null)
+                    const folderEl = folderRefs.current[target.folderId]
+                    if (folderEl) {
+                      showGap(folderListKey(target.folderId), folderDropIndex(folderEl, cy, s.id))
+                    } else {
+                      setGap(null)
+                    }
                   } else if (target.kind === 'unpin') {
                     setHover('unpin')
                     setHoverFolderId(null)
@@ -2156,7 +2684,9 @@ export function SessionList({ query = '' }: { query?: string }) {
                     })
                     toast('Pinned')
                   } else if (target.kind === 'folder') {
-                    moveChatToFolder(s.id, target.folderId)
+                    const folderEl = folderRefs.current[target.folderId]
+                    const at = folderEl ? folderDropIndex(folderEl, cy, s.id) : undefined
+                    moveChatToFolder(s.id, target.folderId, at)
                   } else if (target.kind === 'unpin') {
                     setOrder(o => ({ ...o, pinned: o.pinned.filter(x => x !== s.id) }))
                     toast('Unpinned')
@@ -2247,7 +2777,12 @@ export function SessionList({ query = '' }: { query?: string }) {
     const { folder, rows, children, totalRows, depth } = node
     const dropHot = hoverFolderId === folder.id
     const hasHotDescendant = Boolean(hoverFolderAncestors && hoverFolderAncestors.has(folder.id))
-    const open = dropHot || hasHotDescendant || !folder.collapsed || Boolean(needle)
+    const folderNestPhase: '' | 'charging' | 'ready' =
+      folderDrag.state?.intent?.kind === 'nest' && folderDrag.state.intent.targetFolderId === folder.id
+        ? folderDrag.state.intent.phase
+        : ''
+    const springExpanded = Boolean(folderDrag.state?.springExpandedIds.has(folder.id))
+    const open = dropHot || hasHotDescendant || springExpanded || !folder.collapsed || Boolean(needle)
     const draggingFromHere = drag.view?.list === folderListKey(folder.id)
     const draggingThis = folderDrag.state?.folderId === folder.id
     const chatListKey = folder.projectId ? null : folderListKey(folder.id)
@@ -2259,7 +2794,7 @@ export function SessionList({ query = '' }: { query?: string }) {
         }}
         data-id={folder.id}
         data-folder-id={folder.id}
-        className={`folder-block${depth > 0 ? ' nested' : ''}${open ? ' open' : ''}${dropHot ? ' folder-drop-hot' : ''}${draggingThis ? ' dragging' : ''}${justCreatedFolderId === folder.id ? ' just-created' : ''}`}
+        className={`folder-block${depth > 0 ? ' nested' : ''}${open ? ' open' : ''}${dropHot ? ' folder-drop-hot' : ''}${draggingThis ? ' dragging' : ''}${folderNestPhase === 'charging' ? ' folder-merge-charging' : ''}${folderNestPhase === 'ready' ? ' folder-merge-ready' : ''}${justCreatedFolderId === folder.id ? ' just-created' : ''}`}
       >
         <div className="folder-row">
           <FolderToggleButton
@@ -2269,12 +2804,13 @@ export function SessionList({ query = '' }: { query?: string }) {
             dropHot={dropHot}
             draggingFromHere={draggingFromHere}
             hover={hover}
+            nestPhase={folderNestPhase}
             canReorder={canReorder}
             onToggle={() => {
               haptic()
               setOrder(o => toggleFolderCollapsed(o, folder.id))
             }}
-            onStartDrag={(py, pid, pType) => startFolderDrag(folder, totalRows, open, scopeTree, py, pid, pType)}
+            onStartDrag={(px, py, pid, pType) => startFolderDrag(folder, totalRows, open, scopeTree, px, py, pid, pType)}
           />
           <button
             type="button"
@@ -2711,22 +3247,31 @@ export function SessionList({ query = '' }: { query?: string }) {
           />,
           document.body
         )}
-      {folderDrag.state?.intent?.kind === 'insert' &&
-        folderDrag.state.scroller.isConnected &&
-        createPortal(
+      {(() => {
+        const dragState = folderDrag.state
+        if (!dragState || !dragState.scroller.isConnected) return null
+        const dropLineIntent =
+          dragState.intent?.kind === 'insert'
+            ? dragState.intent
+            : dragState.intent?.kind === 'nest' && dragState.intent.phase === 'charging'
+              ? dragState.fallbackInsert
+              : null
+        if (!dropLineIntent) return null
+        return createPortal(
           <div
             className="folder-drop-line"
             aria-hidden="true"
-            data-parent-id={folderDrag.state.intent.parentId ?? ''}
-            data-index={String(folderDrag.state.intent.index)}
-            data-depth={String(folderDrag.state.intent.depth)}
+            data-parent-id={dropLineIntent.parentId ?? ''}
+            data-index={String(dropLineIntent.index)}
+            data-depth={String(dropLineIntent.depth)}
             style={{
-              top: `${folderDrag.state.intent.lineY}px`,
-              insetInlineStart: `${folderDrag.state.lineBaseInset + folderDrag.state.intent.depth * 20}px`
+              top: `${dropLineIntent.lineY}px`,
+              insetInlineStart: `${Math.min(dragState.maxLineInset, dragState.lineBaseInset + dropLineIntent.depth * 20)}px`
             }}
           />,
-          folderDrag.state.scroller
-        )}
+          dragState.scroller
+        )
+      })()}
       {folderDrag.state &&
         createPortal(
           <div
