@@ -698,7 +698,9 @@ html[data-glass='off'] .drawer-filter-opt-check {
 }
 /* Pure-compositor 3-piece drop highlight frame (web/src/dragtree.ts): solid var(--accent) pieces
    composited under group opacity so 1px cap overlap produces zero double-alpha seam and zero
-   fractional-DPI hairline crack. */
+   fractional-DPI hairline crack. .drag-drop-mid uses a target-sized base height (>= 100px, set
+   once on target change) so fractional-DPI or browser-zoom pixel snapping is never magnified into
+   side/bottom border overshoot past the rounded caps. */
 .drag-drop-frame {
   position: absolute;
   top: 0;
@@ -728,7 +730,7 @@ html[data-glass='off'] .drawer-filter-opt-check {
   border-radius: 14px 14px 0 0;
 }
 .drag-drop-piece.drag-drop-mid {
-  height: 1px;
+  height: 100px;
   transform-origin: 50% 0;
 }
 .drag-drop-piece.drag-drop-bot {

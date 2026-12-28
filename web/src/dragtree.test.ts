@@ -1023,16 +1023,19 @@ describe('TreeDragDisplacer DOM contract, 3-piece frame animation, motion=off, a
     expect(borderPieces.length).toBe(3)
 
     const expectedH = pinRes.frameRect!.bottom - pinRes.frameRect!.top
+    const expectedBaseH = Math.max(100, Math.round(pinRes.frameRect!.restHeight - 28))
+    expect(fillPieces[1].style.height).toBe(`${expectedBaseH}px`)
+    expect(borderPieces[1].style.height).toBe(`${expectedBaseH}px`)
     expect(fillPieces[0].style.transform).toBe(`translate3d(0, ${pinRes.frameRect!.top}px, 0)`)
     expect(fillPieces[1].style.transform).toBe(
-      `translate3d(0, ${pinRes.frameRect!.top + 14}px, 0) scaleY(${Math.max(1, expectedH - 28)})`
+      `translate3d(0, ${pinRes.frameRect!.top + 14}px, 0) scaleY(${Math.max(0, expectedH - 28) / expectedBaseH})`
     )
     expect(fillPieces[2].style.transform).toBe(`translate3d(0, ${pinRes.frameRect!.bottom - 15}px, 0)`)
     expect(borderPieces[0].style.transform).toBe(fillPieces[0].style.transform)
     expect(borderPieces[1].style.transform).toBe(fillPieces[1].style.transform)
     expect(borderPieces[2].style.transform).toBe(fillPieces[2].style.transform)
 
-    // 2. Clamp cleanly when visualH < 30
+    // 2. Clamp cleanly when visualH < 30 (middle piece collapses to scaleY(0), never protrudes)
     const tinyNode: TreeNode = {
       ...tree.foldersById.get('f_collapsed')!,
       top: 100,
@@ -1043,8 +1046,24 @@ describe('TreeDragDisplacer DOM contract, 3-piece frame animation, motion=off, a
       highlight: { key: 'folder:tiny', kind: 'folder', tone: 'charging', node: tinyNode }
     })
     expect(frame.dataset.tone).toBe('charging')
-    expect(fillPieces[1].style.transform).toBe('translate3d(0, 114px, 0) scaleY(1)')
+    expect(fillPieces[1].style.height).toBe('100px')
+    expect(fillPieces[1].style.transform).toBe('translate3d(0, 114px, 0) scaleY(0)')
     expect(fillPieces[2].style.transform).toBe('translate3d(0, 107px, 0)')
+
+    // 2b. Tall target sizes .drag-drop-mid base height to target rest span so scaleY stays near 1
+    //     (preventing fractional-DPI / browser-zoom pixel snapping from overflowing past bottom caps).
+    const tallNode: TreeNode = {
+      ...tree.foldersById.get('f1')!,
+      top: 40,
+      bottom: 640,
+      height: 600
+    }
+    displacer.apply(tree, {
+      highlight: { key: 'folder:tall', kind: 'folder', tone: 'hot', node: tallNode }
+    })
+    expect(fillPieces[1].style.height).toBe('572px')
+    expect(borderPieces[1].style.height).toBe('572px')
+    expect(fillPieces[1].style.transform).toBe('translate3d(0, 54px, 0) scaleY(1)')
 
     // 3. When motion is enabled, target key change forces one offsetHeight reflow while data-frame-animate is off,
     //    and re-applying the same target key performs zero extra reflows.

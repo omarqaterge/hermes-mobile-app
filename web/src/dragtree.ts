@@ -13,6 +13,8 @@ export const CHAT_SPRING_EXPAND_MS = 500
 export const CHAT_MERGE_ANCHOR_RADIUS_PX = 6
 
 const DROP_FRAME_CAP_PX = 15
+const DROP_FRAME_CAP_INSET_PX = 14
+const DROP_FRAME_MID_BASE_PX = 100
 const SHIFT_EPSILON = 0.001
 const RAIL_EPSILON = 0.0005
 const OUTSIDE_EXIT_PAD_PX = 14
@@ -805,12 +807,17 @@ function createDropFrameEl(): FramePieces {
   }
 }
 
-function writeFramePieces(pieces: FramePieces, topY: number, bottomY: number): void {
+function computeDropFrameMidBaseHeight(restHeight: number): number {
+  return Math.max(DROP_FRAME_MID_BASE_PX, Math.round(restHeight - DROP_FRAME_CAP_INSET_PX * 2))
+}
+
+function writeFramePieces(pieces: FramePieces, topY: number, bottomY: number, midBaseH: number): void {
   const visualH = Math.max(0, bottomY - topY)
   const botY = Math.max(topY, bottomY - DROP_FRAME_CAP_PX)
-  const midScale = Math.max(1, visualH - 28)
+  const midH = Math.max(0, visualH - DROP_FRAME_CAP_INSET_PX * 2)
+  const midScale = midBaseH > 0 ? midH / midBaseH : 0
   const topTf = `translate3d(0, ${topY}px, 0)`
-  const midTf = `translate3d(0, ${topY + 14}px, 0) scaleY(${midScale})`
+  const midTf = `translate3d(0, ${topY + DROP_FRAME_CAP_INSET_PX}px, 0) scaleY(${midScale})`
   const botTf = `translate3d(0, ${botY}px, 0)`
   pieces.tops[0].style.transform = topTf
   pieces.tops[1].style.transform = topTf
@@ -834,6 +841,7 @@ export class TreeDragDisplacer {
   private frameKind: string | null = null
   private frameLeft: number | null = null
   private frameWidth: number | null = null
+  private frameMidBaseH: number | null = null
   private frameTop: number | null = null
   private frameBottom: number | null = null
 
@@ -915,6 +923,7 @@ export class TreeDragDisplacer {
       this.frameKind = null
       this.frameLeft = null
       this.frameWidth = null
+      this.frameMidBaseH = null
       this.frameTop = null
       this.frameBottom = null
     }
@@ -940,15 +949,21 @@ export class TreeDragDisplacer {
     if (targetChanged) {
       this.frameKey = rect.key
       delete pieces.el.dataset.frameAnimate
+      const midBaseH = computeDropFrameMidBaseHeight(rect.restHeight)
+      if (this.frameMidBaseH !== midBaseH) {
+        pieces.mids[0].style.height = `${midBaseH}px`
+        pieces.mids[1].style.height = `${midBaseH}px`
+        this.frameMidBaseH = midBaseH
+      }
       if (motionOff) {
-        writeFramePieces(pieces, rect.top, rect.bottom)
+        writeFramePieces(pieces, rect.top, rect.bottom, midBaseH)
       } else {
         // Snap frame to target's rest height at visualTop, flush once, then animate to visualBottom
         // in lockstep with the pushed-apart rows.
-        writeFramePieces(pieces, rect.top, rect.top + rect.restHeight)
+        writeFramePieces(pieces, rect.top, rect.top + rect.restHeight, midBaseH)
         void pieces.el.offsetHeight
         pieces.el.dataset.frameAnimate = '1'
-        writeFramePieces(pieces, rect.top, rect.bottom)
+        writeFramePieces(pieces, rect.top, rect.bottom, midBaseH)
       }
       this.frameTop = rect.top
       this.frameBottom = rect.bottom
@@ -961,13 +976,14 @@ export class TreeDragDisplacer {
       pieces.el.dataset.frameAnimate = '1'
     }
 
+    const midBaseH = this.frameMidBaseH ?? computeDropFrameMidBaseHeight(rect.restHeight)
     if (
       this.frameTop === null ||
       this.frameBottom === null ||
       Math.abs(this.frameTop - rect.top) > SHIFT_EPSILON ||
       Math.abs(this.frameBottom - rect.bottom) > SHIFT_EPSILON
     ) {
-      writeFramePieces(pieces, rect.top, rect.bottom)
+      writeFramePieces(pieces, rect.top, rect.bottom, midBaseH)
       this.frameTop = rect.top
       this.frameBottom = rect.bottom
     }
@@ -986,6 +1002,7 @@ export class TreeDragDisplacer {
     this.frameKind = null
     this.frameLeft = null
     this.frameWidth = null
+    this.frameMidBaseH = null
     this.frameTop = null
     this.frameBottom = null
   }
