@@ -480,11 +480,9 @@ export const autoReadFor = (storedId?: string | null): boolean =>
   storedId != null && storedId in auto.chats ? auto.chats[storedId] : auto.global
 export const hasChatOverride = (storedId?: string | null): boolean => storedId != null && storedId in auto.chats
 
-/** Turn read-aloud on/off for one chat. Choosing what the global setting already is clears the override. */
+/** Turn read-aloud on/off for one chat. Always persists the per-chat choice so later global changes do not flip it. */
 export function setAutoReadFor(storedId: string, on: boolean): void {
-  const chats = { ...auto.chats }
-  if (on === auto.global) delete chats[storedId]
-  else chats[storedId] = on
+  const chats = { ...auto.chats, [storedId]: on }
   auto = { ...auto, chats }
   pushAuto()
 }

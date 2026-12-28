@@ -5,7 +5,7 @@
 import { useState, type ReactNode } from 'react'
 import { errText, loadAllChatItems, renameStored, undoLast } from '../gateway'
 import { Title, keepBranch, plainTitle } from './Title'
-import { hasChatOverride, setAutoReadFor, setDraftRead, useAutoRead, useDraftAutoRead } from '../voice'
+import { setAutoReadFor, setDraftRead, useAutoRead, useDraftAutoRead } from '../voice'
 import { setState, toast, useStore } from '../store'
 import { canShare, copyText, shareText, haptic } from '../bridge'
 import { chatMarkdown, exportChatTranscript } from '../export'
@@ -153,7 +153,7 @@ export function ChatMenuSheet() {
         <MenuRow
           icon="speaker"
           title={t('chatMenu.readRepliesAloud')}
-          sub={hasChatOverride(id) ? 'Only this chat' : 'Follows the setting for all chats'}
+          sub="This chat only"
           on={reading}
           onSwitch={on => {
             setAutoReadFor(id, on)
