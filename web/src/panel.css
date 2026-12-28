@@ -876,8 +876,8 @@ html[data-motion='off'] .folder-charge-ring {
   font-variant-numeric: tabular-nums;
 }
 
-/* The bottom dock: balanced single-row trio (Settings on far left, compact bot switcher, wider gold-tinted New chat
-   pill) floating as translucent glass over the scrolling chat list. Its backdrop blur is only active while the panel is
+/* The bottom dock: balanced single-row trio (Settings on far left, expanding bot switcher taking remaining width,
+   content-sized gold-tinted New chat pill) floating as translucent glass over the scrolling chat list. Its backdrop blur is only active while the panel is
    open/moving or docked (so a closed off-screen drawer never consumes one of the chat screen's three blurred-surface slots). */
 .drawer-bar {
   position: absolute;
@@ -917,7 +917,7 @@ html[data-glass='off'] .drawer-bar::before {
 }
 .bot-btn {
   flex: 1 1 0;
-  min-width: 44px;
+  min-width: 76px;
   height: 44px;
   display: flex;
   align-items: center;
@@ -966,14 +966,14 @@ html[data-glass='off'] .drawer-bar::before {
   background: var(--press);
 }
 .drawer-bar .new-chat {
-  flex: 1.18 1 0;
+  flex: 0 1 auto;
   min-width: 44px;
   height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0 11px;
+  padding: 0 10px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--glass-accent) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--glass-accent) 38%, transparent);
@@ -983,6 +983,9 @@ html[data-glass='off'] .drawer-bar::before {
   line-height: 1.15;
   overflow: hidden;
   transition: transform 140ms var(--ease-out, ease), background 140ms ease, border-color 140ms ease;
+}
+.drawer-bar .new-chat svg {
+  flex: none;
 }
 .drawer-bar .new-chat-label {
   min-width: 0;
@@ -1005,6 +1008,7 @@ html[data-glass='off'] .drawer-bar .new-chat {
     gap: 5px;
   }
   .bot-btn {
+    min-width: 44px;
     padding: 0 6px;
     gap: 5px;
   }
