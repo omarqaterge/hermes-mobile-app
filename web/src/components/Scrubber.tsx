@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { haptic } from '../bridge'
-import { nearestMark, SCRUB_DEFAULT_TICKS, scrubTickCount, stepScrubDrag, type Mark } from '../scrub'
+import { SCRUB_DEFAULT_TICKS, scrubTickCount, stepScrubDrag, type Mark } from '../scrub'
 
 /**
  * Full-height dynamic index wave rail on the right edge of a scrollable chat: evenly-spaced micro-dashes sized to
  * the rail height (~15 px pitch via `scrubTickCount`) with no vertical bar. While scrolling, the dashes themselves
  * carry a travelling amber wave crest (`data-crest` 0..2)
- * tracking the reading position. Hovering with a mouse ripples the proximity wave under the cursor; dragging widens
- * the active dash into an amber wave peak (`wave-0`) and opens the 2-line frosted preview card without scrolling the
- * page, then lifting jumps there. Drag logic uses pointer events (they also fire for touch because the rail has
- * `touch-action: none`); the touch handlers only keep swipe/pull gestures and list scrolling away from it.
+ * tracking the reading position. Hovering with a mouse ripples the proximity wave under the cursor; touching anchors
+ * relative scrubbing at the current message and opens a centered borderless glass preview card without scrolling the
+ * page, then dragging steps relative to the touch point and lifting commits only if the user scrubbed. Drag logic uses
+ * pointer events (they also fire for touch because the rail has `touch-action: none`); the touch handlers only keep
+ * swipe/pull gestures and list scrolling away from it.
  */
 export function Scrubber({
   marks,
@@ -37,6 +38,7 @@ export function Scrubber({
   const [hoverTick, setHoverTick] = useState<number | null>(null)
   const [tickCount, setTickCount] = useState<number>(SCRUB_DEFAULT_TICKS)
   const pickedRef = useRef<number | null>(null)
+  const scrubbedRef = useRef(false)
   const dragTickRef = useRef<number | null>(null)
   const hoverTickRef = useRef<number | null>(null)
   const pointerIdRef = useRef<number | null>(null)
@@ -109,8 +111,9 @@ export function Scrubber({
       dragTickRef.current = hit.tick
       setDragTick(hit.tick)
     }
-    const k = nearestMark(marks, hit.frac)
+    const k = Math.max(0, Math.min(marks.length - 1, current))
     anchorYRef.current = clientY
+    scrubbedRef.current = false
     if (k !== pickedRef.current) {
       pickedRef.current = k
       setPicked(k)
@@ -125,19 +128,22 @@ export function Scrubber({
       dragTickRef.current = hit.tick
       setDragTick(hit.tick)
     }
-    const cur = pickedRef.current ?? nearestMark(marks, hit.frac)
+    const cur = pickedRef.current ?? Math.max(0, Math.min(marks.length - 1, current))
     const anchor = anchorYRef.current ?? clientY
     const stepped = stepScrubDrag(anchor, cur, clientY, r.top, r.height, marks.length)
     anchorYRef.current = stepped.anchorY
     if (stepped.mark !== pickedRef.current) {
       pickedRef.current = stepped.mark
+      scrubbedRef.current = true
       setPicked(stepped.mark)
       haptic()
     }
   }
   const finish = (commit: boolean) => {
     const k = pickedRef.current
+    const scrubbed = scrubbedRef.current
     pickedRef.current = null
+    scrubbedRef.current = false
     dragTickRef.current = null
     pointerIdRef.current = null
     rectRef.current = null
@@ -145,118 +151,119 @@ export function Scrubber({
     setPicked(null)
     setDragTick(null)
     onWake?.()
-    if (commit && k !== null) onPick(Math.min(k, marks.length - 1))
+    if (commit && scrubbed && k !== null) onPick(Math.min(k, marks.length - 1))
   }
 
   const shown = picked ?? current
   const rawCenter = picked !== null ? dragTick : hoverTick
   const waveCenter = rawCenter !== null ? Math.min(tickCount - 1, Math.max(0, rawCenter)) : null
-  const clampedDrag = dragTick !== null ? Math.min(tickCount - 1, Math.max(0, dragTick)) : null
-  const bubblePct = clampedDrag !== null ? (clampedDrag / (tickCount - 1)) * 100 : n > 1 ? (shown / (n - 1)) * 100 : 0
   const mark = marks[Math.min(shown, n - 1)]
   return (
-    <div
-      ref={rail}
-      className={`scrubber${picked !== null ? ' active' : ''}${picked === null && hoverTick !== null ? ' hovering' : ''}`}
-      role="slider"
-      tabIndex={0}
-      aria-label="Jump to a message"
-      aria-orientation="vertical"
-      aria-valuemin={1}
-      aria-valuemax={n}
-      aria-valuenow={shown + 1}
-      aria-valuetext={mark?.text}
-      onTouchStart={e => e.stopPropagation()}
-      onTouchEnd={e => e.stopPropagation()}
-      onPointerEnter={e => {
-        if (e.pointerType !== 'mouse') return
-        onHoverChange?.(true)
-        if (pointerIdRef.current === null) {
-          const hit = tickForY(e.clientY)
-          if (hit) setHover(hit.tick)
-        }
-      }}
-      onPointerLeave={e => {
-        if (e.pointerType !== 'mouse') return
-        setHover(null)
-        onHoverChange?.(false)
-      }}
-      onDragStart={e => e.preventDefault()}
-      onPointerDown={e => {
-        if (e.button !== 0 || pointerIdRef.current !== null) return
-        e.preventDefault()
-        e.stopPropagation()
-        pointerIdRef.current = e.pointerId
-        const r = rail.current?.getBoundingClientRect()
-        rectRef.current = r && r.height ? { top: r.top, height: r.height } : null
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId)
-        } catch {
-          /* synthetic pointers can't be captured */
-        }
-        setHover(null)
-        pickedRef.current = null
-        dragTickRef.current = null
-        anchorYRef.current = null
-        pickStart(e.clientY)
-      }}
-      onPointerMove={e => {
-        if (pointerIdRef.current === e.pointerId) {
-          e.stopPropagation()
-          if (pickedRef.current !== null) pickMove(e.clientY)
-          return
-        }
-        if (e.pointerType === 'mouse' && pointerIdRef.current === null) {
-          const hit = tickForY(e.clientY)
-          if (hit) setHover(hit.tick)
-        }
-      }}
-      onPointerUp={e => {
-        if (pointerIdRef.current !== e.pointerId) return
-        e.stopPropagation()
-        if (e.pointerType === 'mouse') {
-          const r = rail.current?.getBoundingClientRect()
-          const inside = Boolean(r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)
-          if (inside) {
-            const hit = tickForY(e.clientY, r)
-            setHover(hit ? hit.tick : null)
-          } else {
-            setHover(null)
-            onHoverChange?.(false)
+    <>
+      <div
+        ref={rail}
+        className={`scrubber${picked !== null ? ' active' : ''}${picked === null && hoverTick !== null ? ' hovering' : ''}`}
+        role="slider"
+        tabIndex={0}
+        aria-label="Jump to a message"
+        aria-orientation="vertical"
+        aria-valuemin={1}
+        aria-valuemax={n}
+        aria-valuenow={shown + 1}
+        aria-valuetext={mark?.text}
+        onTouchStart={e => e.stopPropagation()}
+        onTouchEnd={e => e.stopPropagation()}
+        onPointerEnter={e => {
+          if (e.pointerType !== 'mouse') return
+          onHoverChange?.(true)
+          if (pointerIdRef.current === null) {
+            const hit = tickForY(e.clientY)
+            if (hit) setHover(hit.tick)
           }
-        }
-        finish(true)
-      }}
-      onPointerCancel={e => {
-        if (pointerIdRef.current !== e.pointerId) return
-        setHover(null)
-        finish(false)
-      }}
-      onLostPointerCapture={e => {
-        if (pointerIdRef.current !== e.pointerId) return
-        setHover(null)
-        finish(false)
-      }}
-      onKeyDown={e => {
-        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
-        e.preventDefault()
-        onWake?.()
-        // Part way through a reply, ArrowUp goes back to the start of that message first.
-        const back = (pos.current ?? 0) - current > 0.02 ? 0 : -1
-        const k = Math.min(n - 1, Math.max(0, current + (e.key === 'ArrowUp' ? back : 1)))
-        if (k !== current || back === 0) onPick(k)
-      }}
-    >
-      <div className="scrub-rail" aria-hidden="true">
-        {Array.from({ length: tickCount }, (_, i) => {
-          const top = tickCount > 1 ? (i / (tickCount - 1)) * 100 : 0
-          const dist = waveCenter !== null ? Math.abs(i - waveCenter) : -1
-          const wave = dist >= 0 && dist <= 4 ? ` wave-${dist}` : ''
-          return <span key={i} className={`scrub-tick${wave}`} style={{ top: `${top}%` }} />
-        })}
+        }}
+        onPointerLeave={e => {
+          if (e.pointerType !== 'mouse') return
+          setHover(null)
+          onHoverChange?.(false)
+        }}
+        onDragStart={e => e.preventDefault()}
+        onPointerDown={e => {
+          if (e.button !== 0 || pointerIdRef.current !== null) return
+          e.preventDefault()
+          e.stopPropagation()
+          pointerIdRef.current = e.pointerId
+          const r = rail.current?.getBoundingClientRect()
+          rectRef.current = r && r.height ? { top: r.top, height: r.height } : null
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId)
+          } catch {
+            /* synthetic pointers can't be captured */
+          }
+          setHover(null)
+          pickedRef.current = null
+          scrubbedRef.current = false
+          dragTickRef.current = null
+          anchorYRef.current = null
+          pickStart(e.clientY)
+        }}
+        onPointerMove={e => {
+          if (pointerIdRef.current === e.pointerId) {
+            e.stopPropagation()
+            if (pickedRef.current !== null) pickMove(e.clientY)
+            return
+          }
+          if (e.pointerType === 'mouse' && pointerIdRef.current === null) {
+            const hit = tickForY(e.clientY)
+            if (hit) setHover(hit.tick)
+          }
+        }}
+        onPointerUp={e => {
+          if (pointerIdRef.current !== e.pointerId) return
+          e.stopPropagation()
+          if (e.pointerType === 'mouse') {
+            const r = rail.current?.getBoundingClientRect()
+            const inside = Boolean(r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)
+            if (inside) {
+              const hit = tickForY(e.clientY, r)
+              setHover(hit ? hit.tick : null)
+            } else {
+              setHover(null)
+              onHoverChange?.(false)
+            }
+          }
+          finish(true)
+        }}
+        onPointerCancel={e => {
+          if (pointerIdRef.current !== e.pointerId) return
+          setHover(null)
+          finish(false)
+        }}
+        onLostPointerCapture={e => {
+          if (pointerIdRef.current !== e.pointerId) return
+          setHover(null)
+          finish(false)
+        }}
+        onKeyDown={e => {
+          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+          e.preventDefault()
+          onWake?.()
+          // Part way through a reply, ArrowUp goes back to the start of that message first.
+          const back = (pos.current ?? 0) - current > 0.02 ? 0 : -1
+          const k = Math.min(n - 1, Math.max(0, current + (e.key === 'ArrowUp' ? back : 1)))
+          if (k !== current || back === 0) onPick(k)
+        }}
+      >
+        <div className="scrub-rail" aria-hidden="true">
+          {Array.from({ length: tickCount }, (_, i) => {
+            const top = tickCount > 1 ? (i / (tickCount - 1)) * 100 : 0
+            const dist = waveCenter !== null ? Math.abs(i - waveCenter) : -1
+            const wave = dist >= 0 && dist <= 4 ? ` wave-${dist}` : ''
+            return <span key={i} className={`scrub-tick${wave}`} style={{ top: `${top}%` }} />
+          })}
+        </div>
       </div>
       {picked !== null && mark && (
-        <div className="scrub-bubble" style={{ top: `clamp(38px, ${bubblePct}%, calc(100% - 38px))` }} aria-hidden="true">
+        <div className="scrub-bubble" aria-hidden="true">
           <div className="scrub-head">
             <span className="scrub-num">
               {picked + 1} / {n}
@@ -265,7 +272,7 @@ export function Scrubber({
           <div className="scrub-text">{mark.text}</div>
         </div>
       )}
-    </div>
+    </>
   )
 }
 

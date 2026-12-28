@@ -95,12 +95,18 @@
 }
 .toast,
 .slash-menu,
-.scrub-bubble,
 .tray-hint {
   background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
   border-color: var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+}
+.scrub-bubble {
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 0;
   box-shadow: var(--glass-shadow);
 }
 /* Text that is dim, gold or red elsewhere is a little stronger on glass, so it reads over anything. */
@@ -171,13 +177,19 @@ html[data-glass='off'] .sheet {
 }
 html[data-glass='off'] .toast,
 html[data-glass='off'] .slash-menu,
-html[data-glass='off'] .scrub-bubble,
 html[data-glass='off'] .tray-hint {
   background: var(--surface-2);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border-color: var(--border);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+html[data-glass='off'] .scrub-bubble {
+  background: var(--surface-2);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
+  box-shadow: var(--glass-shadow);
 }
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .dim,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .group-title,
@@ -414,6 +426,9 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
   bottom: var(--bar-bottom, 0px);
 }
 .chat-wrap .scrubber {
+  z-index: 4;
+}
+.chat-wrap > .scrub-bubble {
   z-index: 4;
 }
 

@@ -42,17 +42,16 @@ export function scrubTickCount(heightPx: number): number {
   return Math.min(SCRUB_MAX_TICKS, Math.max(SCRUB_MIN_TICKS, count))
 }
 
-/** Vertical drag distance (px) needed to step one message on a rail of `heightPx` with `markCount` user messages. */
-export function scrubStepPx(heightPx: number, markCount: number): number {
-  if (!Number.isFinite(heightPx) || heightPx <= 0 || markCount <= 1) return SCRUB_MAX_STEP_PX
-  const span = Math.max(1, heightPx - 8)
-  return Math.min(SCRUB_MAX_STEP_PX, Math.max(1, span / (markCount - 1)))
+/** Vertical drag distance (px) needed to step one message given `availPx` of travel room and `remainingSteps` left. */
+export function scrubStepPx(availPx: number, remainingSteps: number): number {
+  if (!Number.isFinite(availPx) || availPx <= 0 || remainingSteps <= 0) return SCRUB_MAX_STEP_PX
+  return Math.min(SCRUB_MAX_STEP_PX, Math.max(1, availPx / remainingSteps))
 }
 
 /** Advance a finger-anchored scrub drag from `(anchorY, mark)` to `clientY`, returning the updated `(anchorY, mark)`.
- *  Stepping is relative to where the finger landed (and advances the anchor on each step) so short chats need only
- *  `SCRUB_MAX_STEP_PX` per message and reversing at either end has no dead zone, while reaching the rail's top/bottom
- *  edge always lands on the first/last message. */
+ *  Stepping is relative to where the finger landed (and advances the anchor on each step) with a directional step
+ *  size based on remaining messages and remaining rail room, so short chats use crisp `SCRUB_MAX_STEP_PX` steps,
+ *  long chats scale smoothly to reach 0/max from any touch point, and reversing at either end has zero dead zone. */
 export function stepScrubDrag(
   anchorY: number,
   mark: number,
@@ -67,13 +66,14 @@ export function stepScrubDrag(
   const edge = Math.min(2, railHeight * 0.05)
   if (clientY <= railTop + edge && clientY < anchorY) return { anchorY: clientY, mark: 0 }
   if (clientY >= railTop + railHeight - edge && clientY > anchorY) return { anchorY: clientY, mark: max }
-  const step = scrubStepPx(railHeight, markCount)
   const dy = clientY - anchorY
+  if (dy === 0) return { anchorY, mark: cur }
+  if ((cur === 0 && dy < 0) || (cur === max && dy > 0)) return { anchorY: clientY, mark: cur }
+  const avail = dy < 0 ? Math.max(1, anchorY - railTop - 4) : Math.max(1, railTop + railHeight - anchorY - 4)
+  const rem = dy < 0 ? cur : max - cur
+  const step = scrubStepPx(avail, rem)
   const delta = Math.trunc(dy / step)
-  if (delta === 0) {
-    if ((cur === 0 && dy < 0) || (cur === max && dy > 0)) return { anchorY: clientY, mark: cur }
-    return { anchorY, mark: cur }
-  }
+  if (delta === 0) return { anchorY, mark: cur }
   const next = Math.min(max, Math.max(0, cur + delta))
   if (next === 0 && cur + delta <= 0) return { anchorY: clientY, mark: 0 }
   if (next === max && cur + delta >= max) return { anchorY: clientY, mark: max }

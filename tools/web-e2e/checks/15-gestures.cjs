@@ -142,6 +142,25 @@ module.exports = async t => {
     check(Math.abs(scrollDuringDrag - scrollBeforeDrag) < 2, `scrubber: dragging browses previews without scrolling the page (${Math.round(scrollBeforeDrag)} -> ${Math.round(scrollDuringDrag)})`)
     const bub = (await page.locator('.scrub-bubble').textContent()) || ''
     check(bub.includes('question 1') && bub.includes('1 / 30'), `scrubber: the bubble shows the picked message (${bub})`)
+    await sleep(200)
+    const card = await page.evaluate(() => {
+      const wrapEl = document.querySelector('.chat-wrap')
+      const b = document.querySelector('.scrub-bubble')
+      if (!wrapEl || !b) return null
+      const wrap = wrapEl.getBoundingClientRect()
+      const r = b.getBoundingClientRect()
+      const cs = getComputedStyle(b)
+      return {
+        parentIsWrap: b.parentElement === wrapEl,
+        dx: Math.abs((r.left + r.width / 2) - (wrap.left + wrap.width / 2)),
+        dy: Math.abs((r.top + r.height / 2) - (wrap.top + wrap.height / 2)),
+        borderTopWidth: cs.borderTopWidth,
+      }
+    })
+    check(
+      Boolean(card && card.parentIsWrap && card.dx <= 2 && card.dy <= 2 && card.borderTopWidth === '0px'),
+      `scrubber: preview card is centered in .chat-wrap and borderless (${JSON.stringify(card)})`,
+    )
     await page.mouse.up()
     await sleep(500)
     check((await page.locator('.scrub-bubble').count()) === 0, 'scrubber: the bubble goes when you let go')
@@ -167,13 +186,27 @@ module.exports = async t => {
       const gap = 1 / 29
       check(mid && c.w >= 11 && c.h <= 3 && c.at > gap * 0.2 && c.at < gap * 0.9, `scrubber crest: between two messages the wave crest stays horizontal and tracks the gap (${(c.at / gap).toFixed(2)} of the gap, ${c.w}x${c.h})`)
     }
-    // a tap jumps to the nearest tick, and the rail stays put while the list scrolls
+    // tapping along the rail does not jump, and the rail stays put while the list scrolls
     const rb2 = await page.locator('.scrubber').boundingBox()
     check(Math.abs(rb2.y - rb.y) < 1, 'scrubber: the rail does not scroll with the content')
+    const scrollBeforeTap = await page.locator('.chat').evaluate(el => el.scrollTop)
     await page.mouse.click(x, rb2.y + rb2.height / 2)
+    await sleep(300)
+    const afterMidTap = await page.locator('.scrubber').getAttribute('aria-valuenow')
+    const scrollAfterMidTap = await page.locator('.chat').evaluate(el => el.scrollTop)
+    check(
+      afterMidTap === '1' && Math.abs(scrollAfterMidTap - scrollBeforeTap) < 2,
+      `scrubber: tapping the middle of the rail does not jump (${afterMidTap})`,
+    )
+    // relative scrubbing down a short distance from mid-rail steps to a later message without jumping to mid-chat
+    const startY = rb2.y + rb2.height / 2
+    await page.mouse.move(x, startY)
+    await page.mouse.down()
+    await page.mouse.move(x, startY + 60, { steps: 4 })
+    await page.mouse.up()
     await sleep(500)
     const now = Number(await page.locator('.scrubber').getAttribute('aria-valuenow'))
-    check(now >= 14 && now <= 17, `scrubber: a tap on the middle jumps to a middle message (${now})`)
+    check(now > 1 && now < 14, `scrubber: relative drag down from mid-rail steps to a later message (${now})`)
     await page.locator('.scrubber').focus()
     await page.keyboard.press('ArrowDown')
     await sleep(500)

@@ -20,26 +20,75 @@ test('scrubTickCount keeps ~15 px spacing and clamps between min and max ticks',
 })
 
 test('scrubStepPx caps step distance on short chats and shrinks smoothly on long chats', () => {
-  expect(scrubStepPx(700, 4)).toBe(SCRUB_MAX_STEP_PX)
-  expect(scrubStepPx(700, 10)).toBe(SCRUB_MAX_STEP_PX)
-  expect(scrubStepPx(700, 80)).toBeLessThan(10)
+  expect(scrubStepPx(600, 3)).toBe(SCRUB_MAX_STEP_PX)
+  expect(scrubStepPx(300, 10)).toBe(SCRUB_MAX_STEP_PX)
+  expect(scrubStepPx(300, 150)).toBe(2)
+  expect(scrubStepPx(60, 150)).toBe(1)
   expect(scrubStepPx(0, 5)).toBe(SCRUB_MAX_STEP_PX)
+  expect(scrubStepPx(300, 0)).toBe(SCRUB_MAX_STEP_PX)
+  expect(scrubStepPx(NaN, 5)).toBe(SCRUB_MAX_STEP_PX)
 })
 
-test('stepScrubDrag steps from the touch point within SCRUB_MAX_STEP_PX and reverses with zero dead zone', () => {
-  // 4 messages on a 700 px rail: moving just SCRUB_MAX_STEP_PX up steps immediately
-  const s1 = stepScrubDrag(500, 2, 500 - SCRUB_MAX_STEP_PX, 70, 700, 4)
-  expect(s1.mark).toBe(1)
-  expect(s1.anchorY).toBe(500 - SCRUB_MAX_STEP_PX)
+test('stepScrubDrag steps relative to any touch point in short chats and reverses with zero dead zone', () => {
+  // 4 messages on a 700 px rail: moving SCRUB_MAX_STEP_PX up from bottom, middle, or near-top steps immediately
+  for (const startY of [720, 420, 180]) {
+    const up = stepScrubDrag(startY, 2, startY - SCRUB_MAX_STEP_PX, 70, 700, 4)
+    expect(up.mark).toBe(1)
+    expect(up.anchorY).toBe(startY - SCRUB_MAX_STEP_PX)
+    const down = stepScrubDrag(startY, 1, startY + SCRUB_MAX_STEP_PX, 70, 700, 4)
+    expect(down.mark).toBe(2)
+    expect(down.anchorY).toBe(startY + SCRUB_MAX_STEP_PX)
+  }
   // Keep dragging past the top message -> anchor follows finger so reversing takes only one step
+  const s1 = stepScrubDrag(500, 2, 500 - SCRUB_MAX_STEP_PX, 70, 700, 4)
   const s2 = stepScrubDrag(s1.anchorY, s1.mark, 200, 70, 700, 4)
   expect(s2.mark).toBe(0)
   expect(s2.anchorY).toBe(200)
-  const s3 = stepScrubDrag(s2.anchorY, s2.mark, 200 + SCRUB_MAX_STEP_PX, 70, 700, 4)
+  // Overshoot further up at mark 0 -> anchor tracks finger with zero dead zone
+  const s2b = stepScrubDrag(s2.anchorY, s2.mark, 150, 70, 700, 4)
+  expect(s2b.mark).toBe(0)
+  expect(s2b.anchorY).toBe(150)
+  const s3 = stepScrubDrag(s2b.anchorY, s2b.mark, 150 + SCRUB_MAX_STEP_PX, 70, 700, 4)
   expect(s3.mark).toBe(1)
-  // Long chat: reaching the rail edges always reaches first and last messages
-  expect(stepScrubDrag(400, 40, 71, 70, 700, 80).mark).toBe(0)
-  expect(stepScrubDrag(400, 40, 769, 70, 700, 80).mark).toBe(79)
+  // Overshoot past bottom message (3) -> anchor tracks finger so reversing up takes only one step
+  const s4 = stepScrubDrag(500, 3, 620, 70, 700, 4)
+  expect(s4.mark).toBe(3)
+  expect(s4.anchorY).toBe(620)
+  const s5 = stepScrubDrag(s4.anchorY, s4.mark, 620 - SCRUB_MAX_STEP_PX, 70, 700, 4)
+  expect(s5.mark).toBe(2)
+})
+
+test('stepScrubDrag scales smoothly on 150-message chats from top, middle, or bottom touch points to reach 0 and 149', () => {
+  const top = 100
+  const height = 400
+  const count = 150
+  // Middle touch point dragging incrementally up reaches 0
+  let state = { anchorY: 300, mark: 75 }
+  for (let y = 296; y >= top + 4; y -= 4) {
+    state = stepScrubDrag(state.anchorY, state.mark, y, top, height, count)
+  }
+  expect(state.mark).toBe(0)
+  // Middle touch point dragging incrementally down reaches 149
+  state = { anchorY: 300, mark: 75 }
+  for (let y = 304; y <= top + height - 4; y += 4) {
+    state = stepScrubDrag(state.anchorY, state.mark, y, top, height, count)
+  }
+  expect(state.mark).toBe(149)
+  // Bottom touch point dragging up reaches 0
+  state = { anchorY: 480, mark: 149 }
+  for (let y = 476; y >= top + 4; y -= 4) {
+    state = stepScrubDrag(state.anchorY, state.mark, y, top, height, count)
+  }
+  expect(state.mark).toBe(0)
+  // Top touch point dragging down reaches 149
+  state = { anchorY: 120, mark: 0 }
+  for (let y = 124; y <= top + height - 4; y += 4) {
+    state = stepScrubDrag(state.anchorY, state.mark, y, top, height, count)
+  }
+  expect(state.mark).toBe(149)
+  // Reaching the rail edges always lands on first and last messages
+  expect(stepScrubDrag(300, 75, top + 1, top, height, count).mark).toBe(0)
+  expect(stepScrubDrag(300, 75, top + height - 1, top, height, count).mark).toBe(149)
 })
 
 test('userMarks keeps only user items, with their item index', () => {

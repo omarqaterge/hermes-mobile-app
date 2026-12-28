@@ -85,7 +85,7 @@ describe('Scrubber mouse hover and drag', () => {
     expect(onHoverChange).toHaveBeenLastCalledWith(true)
     expect(el.classList.contains('hovering')).toBe(true)
     expect(document.documentElement.hasAttribute('data-scrubbing')).toBe(false)
-    expect(el.querySelector('.scrub-bubble')).toBeNull()
+    expect(host.querySelector('.scrub-bubble')).toBeNull()
     expect(el.querySelectorAll('.scrub-tick.wave-0').length).toBe(1)
     expect(el.querySelectorAll('.scrub-tick.wave-1').length).toBe(2)
     expect(el.querySelectorAll('.scrub-tick.wave-2').length).toBe(2)
@@ -100,18 +100,44 @@ describe('Scrubber mouse hover and drag', () => {
     expect(el.querySelector('.scrub-tick.wave-0')).toBeNull()
   })
 
-  test('mouse click-drag prevents text selection, updates preview across ticks, and commits on release', () => {
+  test('tapping any spot along the rail starts at current, renders centered sibling card without inline top, and does not jump on release', () => {
+    const { el, onPick, onWake } = mountScrubber()
+    for (const [idx, y] of [110, 300, 490].entries()) {
+      dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 20 + idx, clientX: 354, clientY: y })
+      const bubble = host.querySelector<HTMLElement>('.scrub-bubble')
+      expect(bubble).not.toBeNull()
+      expect(el.querySelector('.scrub-bubble')).toBeNull()
+      expect(bubble!.style.top).toBe('')
+      expect(bubble!.textContent).toContain('8 / 8')
+      expect(bubble!.textContent).toContain('Prompt 8')
+      dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 20 + idx, clientX: 354, clientY: y })
+      expect(host.querySelector('.scrub-bubble')).toBeNull()
+      expect(onPick).not.toHaveBeenCalled()
+      expect(onWake).toHaveBeenCalled()
+    }
+    // Sub-step jitter in the middle does not step or trigger onPick
+    dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 30, clientX: 354, clientY: 300 })
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 30, clientX: 354, clientY: 296 })
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('8 / 8')
+    dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 30, clientX: 354, clientY: 296 })
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  test('mouse click-drag prevents text selection, updates centered preview card without inline top, and commits on release', () => {
     const { el, onPick, onWake, onHoverChange } = mountScrubber()
     const down = dispatchPointer(el, 'pointerdown', { pointerId: 4, clientX: 354, clientY: 480 })
     expect(down.defaultPrevented).toBe(true)
     expect(el.classList.contains('active')).toBe(true)
     expect(document.documentElement.hasAttribute('data-scrubbing')).toBe(true)
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('Prompt 8')
+    const bubble = host.querySelector<HTMLElement>('.scrub-bubble')
+    expect(bubble?.textContent).toContain('Prompt 8')
+    expect(bubble?.style.top).toBe('')
 
     // Drag horizontally off the strip while moving up to the first message
     dispatchPointer(el, 'pointermove', { pointerId: 4, clientX: 120, clientY: 102 })
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('1 / 8')
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('Prompt 1')
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('1 / 8')
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('Prompt 1')
+    expect(host.querySelector<HTMLElement>('.scrub-bubble')?.style.top).toBe('')
 
     // Releasing outside the rail commits the jump and clears hover so the rail can fade
     dispatchPointer(el, 'pointerup', { pointerId: 4, clientX: 120, clientY: 102 })
@@ -126,6 +152,8 @@ describe('Scrubber mouse hover and drag', () => {
     const { el, onPick } = mountScrubber()
     dispatchPointer(el, 'pointerdown', { pointerId: 9, clientX: 354, clientY: 200 })
     expect(el.classList.contains('active')).toBe(true)
+    dispatchPointer(el, 'pointermove', { pointerId: 9, clientX: 354, clientY: 160 })
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('6 / 8')
     dispatchPointer(el, 'lostpointercapture', { pointerId: 9 })
     expect(el.classList.contains('active')).toBe(false)
     expect(onPick).not.toHaveBeenCalled()
@@ -151,12 +179,12 @@ describe('Scrubber mouse hover and drag', () => {
     expect(ticks[0].style.top).toBe('0%')
     expect(ticks[29].style.top).toBe('100%')
     dispatchPointer(el, 'pointerdown', { pointerId: 2, clientX: 354, clientY: 490 })
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('2 / 2')
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('2 / 2')
     expect(el.querySelectorAll('.scrub-tick.wave-1').length).toBeGreaterThanOrEqual(1)
     dispatchPointer(el, 'pointermove', { pointerId: 2, clientX: 354, clientY: 300 })
     expect(ticks[15].classList.contains('wave-0') || ticks[14].classList.contains('wave-0')).toBe(true)
     dispatchPointer(el, 'pointermove', { pointerId: 2, clientX: 354, clientY: 110 })
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('1 / 2')
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('1 / 2')
     dispatchPointer(el, 'pointerup', { pointerId: 2, clientX: 354, clientY: 110 })
     expect(onPick).toHaveBeenCalledWith(0)
   })
@@ -222,7 +250,7 @@ describe('Scrubber mouse hover and drag', () => {
     }
   })
 
-  test('scrubbing from touch point reaches the next message in a short drag even on a tall rail', () => {
+  test('scrubbing from top, middle, or bottom touch point steps in <= 20 px increments on short chats and reverses with zero dead zone', () => {
     const rail = createRef<HTMLDivElement>()
     const pos = { current: 3 }
     const onPick = vi.fn()
@@ -234,19 +262,59 @@ describe('Scrubber mouse hover and drag', () => {
     el.getBoundingClientRect = () => ({
       left: 340, right: 368, top: 70, bottom: 770, width: 28, height: 700, x: 340, y: 70, toJSON: () => ({}),
     })
-    // Touch near bottom (4 / 4), then move only 22 px up -> immediately hits 3 / 4 instead of needing 117+ px
+    // Touch near top of the rail while current is 3: stays on 4 / 4 (no tap-to-jump), drags up 20 px -> 3 / 4
+    dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 6, clientX: 354, clientY: 160 })
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('4 / 4')
+    expect(host.querySelector<HTMLElement>('.scrub-bubble')?.style.top).toBe('')
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 6, clientX: 354, clientY: 140 })
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('3 / 4')
+    dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 6, clientX: 354, clientY: 140 })
+    expect(onPick).toHaveBeenLastCalledWith(2)
+
+    // Touch near bottom (4 / 4), move 20 px up -> 3 / 4, drag 40 px more -> 1 / 4, overshoot up, reverse 20 px down -> 2 / 4
     dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 740 })
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('4 / 4')
-    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 718 })
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('3 / 4')
-    // Drag 44 px more -> reaches 1 / 4, keep overshooting up, then reverse 22 px down -> immediately returns to 2 / 4
-    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 674 })
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('1 / 4')
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('4 / 4')
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 720 })
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('3 / 4')
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 680 })
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('1 / 4')
     dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 500 })
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('1 / 4')
-    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 522 })
-    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('2 / 4')
-    dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 522 })
-    expect(onPick).toHaveBeenCalledWith(1)
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('1 / 4')
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 520 })
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('2 / 4')
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('Short 2')
+    expect(host.querySelector<HTMLElement>('.scrub-bubble')?.style.top).toBe('')
+    dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 520 })
+    expect(onPick).toHaveBeenLastCalledWith(1)
+  })
+
+  test('scales smoothly on a 150-message chat to reach 0 and 149 from a middle touch point', () => {
+    const rail = createRef<HTMLDivElement>()
+    const pos = { current: 75 }
+    const onPick = vi.fn()
+    const manyMarks: Mark[] = Array.from({ length: 150 }, (_, i) => ({ idx: i * 2, text: `Msg ${i + 1}` }))
+    act(() => {
+      root.render(<Scrubber marks={manyMarks} current={75} rail={rail} pos={pos} onPick={onPick} />)
+    })
+    const el = host.querySelector<HTMLElement>('.scrubber')!
+    el.getBoundingClientRect = () => ({
+      left: 340, right: 368, top: 100, bottom: 500, width: 28, height: 400, x: 340, y: 100, toJSON: () => ({}),
+    })
+    dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 11, clientX: 354, clientY: 300 })
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('76 / 150')
+    for (let y = 296; y >= 104; y -= 4) {
+      dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 11, clientX: 354, clientY: y })
+    }
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('1 / 150')
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('Msg 1')
+    // Reverse all the way down to 149
+    for (let y = 108; y <= 496; y += 4) {
+      dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 11, clientX: 354, clientY: y })
+    }
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('150 / 150')
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('Msg 150')
+    expect(host.querySelector<HTMLElement>('.scrub-bubble')?.style.top).toBe('')
+    dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 11, clientX: 354, clientY: 496 })
+    expect(onPick).toHaveBeenCalledWith(149)
   })
 })

@@ -4952,9 +4952,9 @@ html[data-scrubbing] .chat {
   user-select: none;
   -webkit-user-select: none;
 }
-/* The ticks and thumb live in .scrub-rail (a sibling of the glass .scrub-bubble, never its ancestor so the fade never
-   cuts off the bubble's backdrop-filter). Hidden at rest; fades in quickly while scrolling/hovering/scrubbing and melts
-   away after scrolling stops. */
+/* The ticks live in .scrub-rail; .scrub-bubble is rendered as a sibling of .scrubber centered inside .chat-wrap so
+   the rail's fade never cuts off the card's backdrop-filter. Hidden at rest; fades in quickly while scrolling, hovering
+   or scrubbing and melts away after scrolling stops. */
 .scrub-rail {
   position: absolute;
   inset: 0;
@@ -5041,19 +5041,34 @@ html[data-scrubbing] .chat {
 }
 .scrub-bubble {
   position: absolute;
-  right: 30px;
-  transform: translateY(-50%);
-  width: min(calc(100vw - 56px), 288px);
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  width: fit-content;
+  min-width: 140px;
+  max-width: min(calc(100% - 76px), 320px);
+  max-height: min(calc(100% - 64px), 260px);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 9px 12px;
-  border-radius: 16px;
+  gap: 4px;
+  padding: 12px 16px;
+  border-radius: 20px;
   background: var(--surface-2);
-  border: 1px solid var(--border);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
-  font-size: 13px;
+  border: 0;
+  box-shadow: var(--glass-shadow);
+  font-size: 14px;
   pointer-events: none;
+  animation: scrub-card-in var(--motion-quick) var(--ease-fade);
+}
+@keyframes scrub-card-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 .scrub-head {
   display: flex;
@@ -5070,11 +5085,11 @@ html[data-scrubbing] .chat {
 }
 .scrub-text {
   min-width: 0;
-  font-size: 13px;
-  line-height: 1.38;
+  font-size: 14px;
+  line-height: 1.42;
   color: var(--text);
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 8;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -5083,6 +5098,9 @@ html[data-scrubbing] .chat {
   .scrub-rail,
   .scrub-tick {
     transition: none;
+  }
+  .scrub-bubble {
+    animation: none;
   }
 }
 
