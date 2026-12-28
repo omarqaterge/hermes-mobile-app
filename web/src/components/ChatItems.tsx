@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { type ChatItem, toast } from '../store'
 import { branchAt, filesOf, imagesOf, resendFrom, retryTurn, type MsgFile, type MsgImage } from '../gateway'
 import { Markdown } from './Markdown'
@@ -19,7 +19,7 @@ import { Spinner } from './Spinner'
 import { Linked } from './Linked'
 import { VideoEmbeds } from './VideoEmbed'
 import { Icon, type IconName } from './icons'
-import { lessMotion, pauseWhenHidden } from '../motion'
+import { cascade, lessMotion, pauseWhenHidden } from '../motion'
 import { justSent, toolLive, type RailPos } from '../agentmotion'
 import { DrawnMark, ThinkOrb, useStepEnd } from './AgentMotion'
 
@@ -71,6 +71,7 @@ export const ToolCard = memo(function ToolCard({
   railActive = false,
   railDown = false,
   railWait = false,
+  railCascade,
   joinTop = false,
   padBottom = false
 }: {
@@ -80,6 +81,7 @@ export const ToolCard = memo(function ToolCard({
   railActive?: boolean
   railDown?: boolean
   railWait?: boolean
+  railCascade?: number
   joinTop?: boolean
   padBottom?: boolean
 }) {
@@ -120,11 +122,13 @@ export const ToolCard = memo(function ToolCard({
   const hasDiff = Boolean(item.inlineDiff || out?.diff || memDiff)
   const args = steps ? null : item.args && hasDiff ? Object.fromEntries(Object.entries(item.args).filter(([k]) => !DIFF_DUP_ARGS.has(k))) : item.args
   const icon = TOOL_ICONS[item.name] || 'tool'
+  let sec = 0
   return (
     <div
       ref={root}
-      className={`tool tool-${item.status}${item.risk ? ' tool-risk' : ''}${live ? ' step-live' : ''}${ended === 'failed' ? ' step-failed' : ''}${railCls(rail, railActive, railDown, railWait, joinTop, padBottom)}`}
+      className={`tool tool-${item.status}${item.risk ? ' tool-risk' : ''}${live ? ' step-live' : ''}${ended === 'failed' ? ' step-failed' : ''}${railCls(rail, railActive, railDown, railWait, joinTop, padBottom)}${rail && railCascade !== undefined ? ' cascade-rail' : ''}`}
       data-rail={rail}
+      style={rail && railCascade !== undefined ? cascade(railCascade) : undefined}
     >
       <button className="tool-head" onClick={() => setOpen(o => !o)} aria-expanded={open}>
         <span className="tool-icon"><Icon n={icon} /></span>
@@ -147,49 +151,49 @@ export const ToolCard = memo(function ToolCard({
       </button>
       <Collapse open={open}>
         <div className="tool-body">
-          {item.risk && <div className="tool-risk-note"><Icon n="warning" /> {item.risk}</div>}
+          {item.risk && <div className="tool-risk-note cascade-sub" style={cascade(sec++)}><Icon n="warning" /> {item.risk}</div>}
           {steps && steps.length > 0 && (
             <ul className="tool-steps">
               {steps.map((t, i) => (
-                <li key={i} className={`todo-${t.status}`}>
+                <li key={i} className={`todo-${t.status} cascade-sub`} style={cascade(sec++)}>
                   <span className="step-mark"><Icon n={stepMark(t.status)} label={stepWord(t.status)} /></span> {T(t.content)}
                 </li>
               ))}
             </ul>
           )}
           {args && Object.keys(args).length > 0 && (
-            <>
+            <div className="cascade-sub" style={cascade(sec++)}>
               <div className="tool-section">Arguments<span className="dim tool-raw">{item.name}</span></div>
               <pre className="tool-pre">{T(JSON.stringify(args, null, 2))}</pre>
-            </>
+            </div>
           )}
           {item.summary && (
-            <>
+            <div className="cascade-sub" style={cascade(sec++)}>
               <div className="tool-section">Summary</div>
               <div className="tool-text">{T(item.summary)}</div>
-            </>
+            </div>
           )}
           {item.inlineDiff && (
-            <>
+            <div className="cascade-sub" style={cascade(sec++)}>
               <div className="tool-section">Diff</div>
               <DiffView text={item.inlineDiff} />
-            </>
+            </div>
           )}
           {memDiff && !item.inlineDiff && (
-            <>
+            <div className="cascade-sub" style={cascade(sec++)}>
               <div className="tool-section">Diff</div>
               <DiffView text={memDiff} />
-            </>
+            </div>
           )}
-          {mediaSrc && <Media src={mediaSrc} />}
+          {mediaSrc && <div className="cascade-sub" style={cascade(sec++)}><Media src={mediaSrc} /></div>}
           {out?.diff && !item.inlineDiff && (
-            <>
+            <div className="cascade-sub" style={cascade(sec++)}>
               <div className="tool-section">Diff</div>
               <DiffView text={out.diff} />
-            </>
+            </div>
           )}
           {out && (out.text || !out.diff) && !steps?.length && (
-            <>
+            <div className="cascade-sub" style={cascade(sec++)}>
               <div className="tool-section">
                 Output{out.meta ? <span className="dim"> · {out.meta}</span> : null}
                 <button className="mini" onClick={() => void copyText(out.text)}>
@@ -201,10 +205,10 @@ export const ToolCard = memo(function ToolCard({
               ) : (
                 <pre className="tool-pre">{T(out.text.length > 20000 ? out.text.slice(0, 20000) + '\n…' : out.text)}</pre>
               )}
-            </>
+            </div>
           )}
-          {!out && loadingOut && <div className="tool-text dim">Loading output…</div>}
-          {!out && !loadingOut && !item.summary && item.status === 'done' && stored !== null && <div className="tool-text dim">No output recorded</div>}
+          {!out && loadingOut && <div className="tool-text dim cascade-sub" style={cascade(sec++)}>Loading output…</div>}
+          {!out && !loadingOut && !item.summary && item.status === 'done' && stored !== null && <div className="tool-text dim cascade-sub" style={cascade(sec++)}>No output recorded</div>}
         </div>
       </Collapse>
     </div>
@@ -221,7 +225,8 @@ export const ToolRunHead = memo(function ToolRunHead({
   rail,
   railActive = false,
   railDown = false,
-  railWait = false
+  railWait = false,
+  railCascade
 }: {
   id: string
   run: ToolRun
@@ -232,14 +237,16 @@ export const ToolRunHead = memo(function ToolRunHead({
   railActive?: boolean
   railDown?: boolean
   railWait?: boolean
+  railCascade?: number
 }) {
   const ref = useRef<HTMLButtonElement>(null)
   useEffect(() => (live && ref.current ? pauseWhenHidden(ref.current) : undefined), [live])
   return (
     <button
       ref={ref}
-      className={`tool-run${run.running ? ' running' : ''}${live ? ' step-live' : ''}${railCls(rail, railActive, railDown, railWait)}`}
+      className={`tool-run${run.running ? ' running' : ''}${live ? ' step-live' : ''}${railCls(rail, railActive, railDown, railWait)}${rail && railCascade !== undefined ? ' cascade-rail' : ''}`}
       data-rail={rail}
+      style={rail && railCascade !== undefined ? cascade(railCascade) : undefined}
       aria-expanded={open}
       onClick={() => { haptic(); onToggle(id) }}
     >
@@ -303,6 +310,26 @@ export const TurnWorkHead = memo(function TurnWorkHead({
   a.work.key === b.work.key && a.work.head === b.work.head && a.work.firstFailed === b.work.firstFailed &&
   workLabel(a.work) === workLabel(b.work) && a.work.failed === b.work.failed && a.work.names.join() === b.work.names.join())
 
+/** Mounts inside `<Collapse open={open}>` only when open; staggers each top-level Markdown block with `.cascade-sub`. */
+function ReasoningBody({ text, live, guard }: { text: string; live: boolean; guard: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const md = ref.current?.querySelector(':scope > .md')
+    if (!md) return
+    let idx = 0
+    for (const child of Array.from(md.children)) {
+      if (!(child instanceof HTMLElement)) continue
+      child.classList.add('cascade-sub')
+      child.style.setProperty('--cascade-i', String(Math.min(idx++, 8)))
+    }
+  }, [])
+  return (
+    <div ref={ref} className="reasoning-body">
+      <Markdown text={text} streaming={live} guard={guard} />
+    </div>
+  )
+}
+
 /** A reply's thought. Live: "Thinking…" and a peek at its latest line. Finished and closed: "Thought for 12s" (when the
  *  page watched it stream, else "Thoughts") with its first line after it on the same row while there is room. */
 function Reasoning({
@@ -315,6 +342,8 @@ function Reasoning({
   railActive = false,
   railDown = false,
   railWait = false,
+  railCascade,
+  reveal = false,
   withReply = false
 }: {
   text: string
@@ -326,15 +355,20 @@ function Reasoning({
   railActive?: boolean
   railDown?: boolean
   railWait?: boolean
+  railCascade?: number
+  reveal?: boolean
   withReply?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const settled = useStepEnd(live, false) // the thought ended on screen: the orb gives way to the brain mark softly
   if (!text.trim()) return null
+  const hasRailCascade = Boolean(rail && railCascade !== undefined)
+  const style = railCascade !== undefined && (reveal || hasRailCascade) ? cascade(railCascade) : undefined
   return (
     <div
-      className={`reasoning${open ? ' open' : ''}${withReply ? ' reasoning-above-reply' : ''}${railCls(rail, railActive, railDown, railWait)}`}
+      className={`reasoning${open ? ' open' : ''}${withReply ? ' reasoning-above-reply' : ''}${reveal ? ' turn-reveal' : ''}${railCls(rail, railActive, railDown, railWait)}${hasRailCascade ? ' cascade-rail' : ''}`}
       data-rail={rail}
+      style={style}
     >
       <button className="reasoning-head" onClick={() => setOpen(o => !o)}>
         <span className={`reasoning-dot${settled ? ' settled' : ''}`}>{live ? <ThinkOrb still={still} /> : <Icon n="brain" size={16} />}</span>
@@ -342,7 +376,7 @@ function Reasoning({
         {!live && !open ? <span className="reasoning-line" aria-hidden="true">{thoughtLine(text)}</span> : null}
         <span className="chev"><Chevron open={open} /></span>
       </button>
-      <Collapse open={open}><div className="reasoning-body"><Markdown text={text} streaming={live} guard={guard} /></div></Collapse>
+      <Collapse open={open}><ReasoningBody text={text} live={live} guard={guard} /></Collapse>
       {live && !open ? <div className="reasoning-peek">{thoughtLine(text, true)}</div> : null}
     </div>
   )
@@ -584,6 +618,8 @@ export const ItemView = memo(function ItemView({
   railActive = false,
   railDown = false,
   railWait = false,
+  railCascade,
+  reasoningReveal,
   joinTop = false,
   padBottom = false
 }: {
@@ -596,6 +632,8 @@ export const ItemView = memo(function ItemView({
   railActive?: boolean
   railDown?: boolean
   railWait?: boolean
+  railCascade?: number
+  reasoningReveal?: number
   joinTop?: boolean
   padBottom?: boolean
 }) {
@@ -603,9 +641,9 @@ export const ItemView = memo(function ItemView({
     case 'user':
       return <UserMsg item={item} actions={actions} busy={busy} />
     case 'assistant':
-      return <AssistantMsg item={item} actions={actions} busy={busy} quiet={quiet} live={live} rail={rail} railActive={railActive} railDown={railDown} railWait={railWait} joinTop={joinTop} padBottom={padBottom} />
+      return <AssistantMsg item={item} actions={actions} busy={busy} quiet={quiet} live={live} rail={rail} railActive={railActive} railDown={railDown} railWait={railWait} railCascade={railCascade} reasoningReveal={reasoningReveal} joinTop={joinTop} padBottom={padBottom} />
     case 'tool':
-      return <ToolCard item={item} live={live} rail={rail} railActive={railActive} railDown={railDown} railWait={railWait} joinTop={joinTop} padBottom={padBottom} />
+      return <ToolCard item={item} live={live} rail={rail} railActive={railActive} railDown={railDown} railWait={railWait} railCascade={railCascade} joinTop={joinTop} padBottom={padBottom} />
     case 'subagent':
       return null // drawn by its group (App.tsx, SubAgents.tsx)
     case 'notice':
@@ -629,6 +667,8 @@ function AssistantMsg({
   railActive,
   railDown,
   railWait,
+  railCascade,
+  reasoningReveal,
   joinTop,
   padBottom
 }: {
@@ -641,6 +681,8 @@ function AssistantMsg({
   railActive: boolean
   railDown: boolean
   railWait: boolean
+  railCascade?: number
+  reasoningReveal?: number
   joinTop: boolean
   padBottom: boolean
 }) {
@@ -663,6 +705,8 @@ function AssistantMsg({
               railActive={railActive}
               railDown={railDown}
               railWait={railWait}
+              railCascade={reasoningReveal ?? railCascade}
+              reveal={reasoningReveal !== undefined}
               withReply={Boolean(item.text)}
             />
           )}

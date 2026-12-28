@@ -15,11 +15,13 @@ These files carry the plumbing every screen uses. Screens are in 3.
   Glass.
 - `motion.css` — the motion system: springs (`--spring-settle`, `--spring-bounce`, `--spring-gentle`), the fade curve
   (`--ease-fade`), lengths (`--motion-quick`, `--motion-base`, `--motion-settle`, `--motion-bounce`,
-  `--motion-stagger`), how far things travel (`--motion-move`), the three levels and what moves (3.20, Motion).
+  `--motion-stagger`, `--cascade-stagger`), how far things travel (`--motion-move`), the Crisp Cascade · 0.85x reveal
+  animations (`cascade-step`, `cascade-rail`, `.turn-reveal`, `.cascade-sub`), the three levels and what moves (3.20, Motion).
 - `motion.ts` — the look's two settings and the motion helpers: `MotionLevel`, `defaultMotion`,
   `motionChoice`, `defaultGlass`, `glassChoice`, `motionLevel`, `glassOn`, `applyLook`, `setMotionLevel`, `setGlass`,
   the hooks `useMotionLevel` and `useGlass`, `lessMotion` (true when movement should be left out), `stagger` (a row's
-  arrival delay), and `setAppAway` / `pauseWhenHidden`, which stop CSS animations while the app is away or an element
+  arrival delay), `cascade` (Crisp Cascade · 0.85x stagger delay style for `.turn-reveal` and `.cascade-sub`, capped at index `8`),
+  and `setAppAway` / `pauseWhenHidden`, which stop CSS animations while the app is away or an element
   is off screen (2.5). Tests in `motion.test.ts`.
 - `agentmotion.ts` — the states the agent's animations are tied to (3.2, Agent motion), each a pure function with no
   timer: `composerLight` (`Light`: `working` while a turn or the chat's sub-agents run, `waiting` while Hermux waits for

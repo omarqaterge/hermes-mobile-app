@@ -118,6 +118,12 @@ export function stagger(i: number, step = 28, max = 10): React.CSSProperties {
   return { animationDelay: `${Math.min(Math.max(0, i), max) * step}ms` }
 }
 
+/** Inline `--cascade-i` index for sequential reveal (Crisp Cascade · 0.85x in motion.css: `.turn-reveal`, `.cascade-sub`,
+ *  `.cascade-rail`). Capped at `max` (8) so even long turns finish in under 500 ms (`8 * 33 + 212 = 476 ms`). */
+export function cascade(i: number, max = 8): React.CSSProperties {
+  return { '--cascade-i': Math.min(Math.max(0, Math.floor(i)), max) } as React.CSSProperties
+}
+
 // ── keeping repeating animations cheap ──────────────────────
 
 const paused = new Set<HTMLElement>()

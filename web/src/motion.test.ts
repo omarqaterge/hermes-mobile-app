@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The look's two settings and the motion helpers (motion.ts) and the bars' heights (barinsets.ts).
 import { afterEach, expect, test, vi } from 'vitest'
-import { applyLook, defaultGlass, defaultMotion, glassChoice, motionChoice, motionLevel, pauseWhenHidden, setAppAway, setGlass, setMotionLevel, stagger } from './motion'
+import { applyLook, cascade, defaultGlass, defaultMotion, glassChoice, motionChoice, motionLevel, pauseWhenHidden, setAppAway, setGlass, setMotionLevel, stagger } from './motion'
 import { barInsets, onBarInsets, refreshBarInsets, watchBars } from './barinsets'
 
 afterEach(() => {
@@ -46,6 +46,16 @@ test('stagger: rows arrive a step apart, the late ones together', () => {
   expect(stagger(0)).toEqual({ animationDelay: '0ms' })
   expect(stagger(3, 30)).toEqual({ animationDelay: '90ms' })
   expect(stagger(40, 30, 10)).toEqual({ animationDelay: '300ms' })
+})
+
+test('cascade: returns integer --cascade-i clamped to [0, max] (default 8 so total reveal stays under 500ms)', () => {
+  expect(cascade(0)).toEqual({ '--cascade-i': 0 })
+  expect(cascade(3)).toEqual({ '--cascade-i': 3 })
+  expect(cascade(8)).toEqual({ '--cascade-i': 8 })
+  expect(cascade(25)).toEqual({ '--cascade-i': 8 })
+  expect(cascade(-4)).toEqual({ '--cascade-i': 0 })
+  expect(cascade(2.9)).toEqual({ '--cascade-i': 2 })
+  expect(cascade(10, 5)).toEqual({ '--cascade-i': 5 })
 })
 
 test('away: every animation stands still, and an element given to pauseWhenHidden too, until the app is back and it is on screen', () => {
@@ -145,4 +155,22 @@ test('Off: every animation and transition in styles.css is named in motion.css, 
     return !named.some(n => motion.includes(`${n},`) || motion.includes(`${n} {`))
   })
   expect(missing).toEqual([])
+})
+
+test('Crisp Cascade 0.85x tokens and selectors obey the motion contract', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { fileURLToPath } = await import('node:url')
+  const rel = './motion.css'
+  const css = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+  expect(css).toContain('@property --cascade-i')
+  expect(css).toContain('inherits: false;')
+  expect(css).toContain('--cascade-stagger: 33ms;')
+  expect(css).toContain('--cascade-step: 212ms;')
+  expect(css).toContain('--cascade-sub: 194ms;')
+  expect(css).toContain('--cascade-rail: 200ms;')
+  expect(css).toContain('--cascade-step: 120ms;')
+  expect(css).toContain('--cascade-sub: 110ms;')
+  expect(css).toContain('@keyframes cascade-step')
+  expect(css).toContain('@keyframes cascade-sub')
+  expect(css).toContain('@keyframes cascade-rail')
 })

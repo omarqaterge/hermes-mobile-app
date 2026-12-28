@@ -75,7 +75,7 @@ import { UninstallResume } from './components/Uninstall'
 import { toggleSide, useSidePanel } from './sidepanel'
 import { Icon, type IconName } from './components/icons'
 import { barInsets, onBarInsets, watchBars } from './barinsets'
-import { lessMotion, motionLevel, setAppAway } from './motion'
+import { cascade, lessMotion, motionLevel, setAppAway } from './motion'
 import { cancelSettingsMirror, syncSettingsOnConnect } from './settings-sync'
 import { useLang } from './i18n'
 
@@ -484,7 +484,7 @@ function FindBar() {
   )
 }
 
-function Chat({ onPick }: { onPick: (t: string) => void }) {
+export function Chat({ onPick }: { onPick: (t: string) => void }) {
   const { t } = useLang()
   // While a chat opens, its last-seen items (chatcache.ts) stand in: read-only, no message actions.
   const kind = useStore(viewKind)
@@ -577,10 +577,14 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   // before the screen is painted it folds only if all of its work is above what the reader sees (nothing visible
   // moves), else it stays as it was until the chat is next opened (`later`).
   const [turnOpen, setTurnOpen] = useState<{ key: string | undefined; open: ReadonlyMap<string, TurnChoice> }>(() => ({ key: sessionKey, open: new Map() }))
+  const revealed = useRef(new Set<string>())
+  const revealedRuns = useRef(new Set<string>())
   let openTurns = turnOpen.open
   if (turnOpen.key !== sessionKey) {
     openTurns = new Map()
     setTurnOpen({ key: sessionKey, open: openTurns })
+    revealed.current.clear()
+    revealedRuns.current.clear()
   }
   const liveTurn = useRef<string | null>(null)
   useMemo(() => trackThought(items ?? []), [items])
@@ -596,12 +600,16 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   }, [])
   /** Opened with a failed step: that step (its run opened too) is brought to the top of the view once drawn. */
   const showFailed = useRef(-1)
-  /** Turns opened by a tap since the chat opened: what they show arrives with the shared row movement (motion.css). */
-  const revealed = useRef(new Set<string>())
+  const itemsRef = useRef(items)
+  itemsRef.current = items
   const toggleTurn = useCallback((w: TurnWork, wasOpen: boolean) => {
     if (!wasOpen) {
       revealed.current.add(w.key)
       if (w.firstFailed >= 0) showFailed.current = w.firstFailed
+    } else {
+      revealed.current.delete(w.key)
+      const cur = itemsRef.current
+      if (cur) for (const k of w.members) revealedRuns.current.delete(cur[k]?.id ?? '')
     }
     setTurn(w.key, !wasOpen)
   }, [setTurn])
@@ -640,10 +648,52 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const toggleRun = useCallback((id: string) => {
     setOpenRuns(o => {
       const n = new Set(o)
-      if (!n.delete(id)) n.add(id)
+      if (n.delete(id)) revealedRuns.current.delete(id)
+      else {
+        n.add(id)
+        revealedRuns.current.add(id)
+      }
       return n
     })
   }, [])
+  // Sequential Crisp Cascade indices (0, 1, 2, ...) for user-opened Worked #s turns and tool runs, skipping hidden/folded rows.
+  const { runCascade, turnCascade, finalReasoningCascade } = useMemo(() => {
+    const runMap = new Map<number, number>()
+    const turnMap = new Map<number, number>()
+    const finalMap = new Map<number, number>()
+    if (!items) return { runCascade: runMap, turnCascade: turnMap, finalReasoningCascade: finalMap }
+    for (const [startIdx, f] of folds) {
+      if (!('head' in f) || !f.open) continue
+      const runId = items[startIdx]?.id
+      if (!runId || !revealedRuns.current.has(runId)) continue
+      let idx = 0
+      for (let k = f.head.start; k < f.head.end; k++) {
+        if (k < start) continue
+        if (f.head.running && k === f.head.end - 1) continue
+        if (turnFolds.hidden.has(k)) continue
+        runMap.set(k, idx++)
+      }
+    }
+    for (const [, entry] of turnFolds.heads) {
+      if (!entry.open || !revealed.current.has(entry.work.key)) continue
+      let idx = 0
+      for (const k of entry.work.members) {
+        if (k < start) continue
+        const sub = subFolds.get(k)
+        if (sub && !('head' in sub)) continue
+        const f = folds.get(k)
+        if (f && !('head' in f)) continue
+        if (!f && runMap.has(k)) continue
+        turnMap.set(k, idx++)
+      }
+      const fin = entry.work.final
+      const finItem = items[fin]
+      if (fin >= start && finItem?.kind === 'assistant' && finItem.reasoning.trim()) {
+        finalMap.set(fin, idx++)
+      }
+    }
+    return { runCascade: runMap, turnCascade: turnMap, finalReasoningCascade: finalMap }
+  }, [items, start, turnFolds, folds, subFolds])
   /** A search hit inside a folded run: open the run first (its first item id), true if that was needed. */
   const unfold = (idx: number): boolean => {
     // A finished turn's fold first (the whole turn opens), then a run inside it.
@@ -1209,8 +1259,14 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     )
   if (!items || items.length === 0) return <Empty onPick={onPick} />
   /** One item as it draws outside a closed turn fold (inside an open one too: exactly what it showed before). */
-  const drawItem = (it: ChatItem, g: number, mark: ReactNode, opened: boolean, insideTurn = false): ReactNode => {
-    const reveal = opened ? ' turn-reveal' : ''
+  const drawItem = (it: ChatItem, g: number, mark: ReactNode, revealIdx?: number, insideTurn = false): ReactNode => {
+    const runIdx = runCascade.get(g)
+    const f = folds.get(g)
+    const isRunMember = !f && runIdx !== undefined
+    const outerIdx = isRunMember ? runIdx : revealIdx
+    const revealCls = outerIdx !== undefined ? (isRunMember ? 'cascade-sub' : 'turn-reveal') : ''
+    const reveal = revealCls ? ` ${revealCls}` : ''
+    const outerStyle = outerIdx !== undefined ? cascade(outerIdx) : undefined
     const r = railMap.get(g)
     const join = !insideTurn && Boolean(r?.joinTop)
     const pad = !insideTurn && Boolean(r?.padBottom)
@@ -1220,7 +1276,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       if (!('head' in sub)) return <div key={it.id} className="folded" />
       const open = openSubs.has(it.id)
       return (
-        <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`}>
+        <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`} style={outerStyle}>
           {mark}
           <SubGroupHead
             id={it.id}
@@ -1232,14 +1288,15 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
             railActive={Boolean(r?.active)}
             railDown={Boolean(r?.activeDown)}
             railWait={Boolean(r?.wait)}
+            railCascade={outerIdx}
           />
           {open && <SubGroupRows chat={subChat} keys={sub.head.keys} items={sub.head.members.map(m => items[m] as SubItem)} still={g !== liveAt} />}
         </div>
       )
     }
-    const f = folds.get(g)
     const card = changes.get(g)
-    const directItem = !f && !card && !opened && !mark
+    const finalReasoningIdx = finalReasoningCascade.get(g)
+    const directItem = !f && !card && outerIdx === undefined && !mark
     const view = (
       <ItemView
         key={it.id}
@@ -1252,18 +1309,33 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
         railActive={Boolean(r?.active)}
         railDown={Boolean(r?.activeDown)}
         railWait={Boolean(r?.wait)}
+        railCascade={outerIdx}
+        reasoningReveal={finalReasoningIdx}
         joinTop={directItem && join}
         padBottom={directItem && pad}
       />
     )
     if (!f) {
-      if (card) return <div key={it.id} className={`turn-end${reveal}${wrapRail}`}>{mark}{view}<TurnChangesCard changes={card} /></div>
-      if (opened) return <div key={it.id} className={`turn-reveal${wrapRail}`}>{view}</div>
+      if (card) return <div key={it.id} className={`turn-end${reveal}${wrapRail}`} style={outerStyle}>{mark}{view}<TurnChangesCard changes={card} /></div>
+      if (outerIdx !== undefined) return <div key={it.id} className={`${revealCls}${wrapRail}`} style={outerStyle}>{mark}{view}</div>
       return mark ? <div key={it.id} className={`visit-wrap${wrapRail}`}>{mark}{view}</div> : view
     }
     if (!('head' in f)) return <div key={it.id} className={card ? 'turn-end' : 'folded'}>{mark}{card && <TurnChangesCard changes={card} />}</div>
+    const runHeadItem = !f.hidden ? (
+      <ItemView
+        item={it}
+        actions={false}
+        busy={running || previewing}
+        live={g === liveAt}
+        rail={r?.item}
+        railActive={Boolean(r?.active)}
+        railDown={Boolean(r?.activeDown)}
+        railWait={Boolean(r?.wait)}
+        railCascade={runIdx}
+      />
+    ) : null
     return (
-      <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`}>
+      <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`} style={outerStyle}>
         {mark}
         <ToolRunHead
           id={it.id}
@@ -1275,19 +1347,9 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
           railActive={Boolean(f.open ? r?.runActive : r?.active)}
           railDown={Boolean(f.open ? r?.runActiveDown : r?.activeDown)}
           railWait={Boolean(r?.wait)}
+          railCascade={outerIdx}
         />
-        {!f.hidden && (
-          <ItemView
-            item={it}
-            actions={false}
-            busy={running || previewing}
-            live={g === liveAt}
-            rail={r?.item}
-            railActive={Boolean(r?.active)}
-            railDown={Boolean(r?.activeDown)}
-            railWait={Boolean(r?.wait)}
-          />
-        )}
+        {runHeadItem && (runIdx !== undefined ? <div className="cascade-sub" style={cascade(runIdx)}>{runHeadItem}</div> : runHeadItem)}
         {card && <TurnChangesCard changes={card} />}
       </div>
     )
@@ -1379,15 +1441,13 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
                 railDown={Boolean(turn.open ? r?.turnActiveDown : r?.activeDown)}
                 railWait={Boolean(r?.wait)}
               />
-              {turn.open && drawItem(it, g, null, revealed.current.has(turn.work.key), true)}
+              {turn.open && drawItem(it, g, null, turnCascade.get(g), true)}
               {!turn.open && card && <TurnChangesCard changes={card} />}
             </div>
           )
         }
-        const w = turnFolds.byIndex.get(g)
-        const opened = Boolean(w && g !== w.final && revealed.current.has(w.key) && turnFolds.heads.get(w.head)?.open)
         if (turnFolds.hidden.has(g)) return <div key={it.id} className={card || mark ? 'turn-end' : 'folded'}>{mark}{card && <TurnChangesCard changes={card} />}</div>
-        return drawItem(it, g, mark, opened)
+        return drawItem(it, g, mark, turnCascade.get(g))
       })}
       <QueuedRows />
       <div className="chat-pad" />
