@@ -161,7 +161,7 @@ module.exports = async t => {
     })
     check(head.text === 'Hermux' && head.paths >= 1 && head.aria === 'Search' && head.btnW >= 44 && head.btnH >= 44 && head.rightOfBrand && !head.hasInlineInput, `side panel: top bar has Hermux mark + brand on the left and a 44 px circular Search button on the right (${JSON.stringify(head)})`)
     const names = await p.locator('.panel-row').evaluateAll(els => els.map(e => e.querySelector('.panel-row-name').textContent))
-    check(JSON.stringify(names) === JSON.stringify(['Scheduled', 'Skills', 'Library']), `side panel: three rows at the top of the list: ${names.join(', ')}`)
+    check(JSON.stringify(names) === JSON.stringify(['Scheduled', 'Library']), `side panel: two rows at the top of the list: ${names.join(', ')}`)
     const first = await p.evaluate(() => { const l = document.querySelector('.drawer-list'); return l.firstElementChild.className })
     check(first === 'panel-rows', `side panel: the rows are the first items of the scrolling area (${first})`)
     const before = await pos()
@@ -171,15 +171,25 @@ module.exports = async t => {
     check(before.row >= before.list && after.row < after.list, `side panel: the rows scroll away with the list (row top ${round(before.row)} then ${round(after.row)}, list top ${round(after.list)})`)
     check(Math.abs(after.top - before.top) < 1 && Math.abs(after.bar - before.bar) < 1, `side panel: the top header and the bottom bar stay where they are (top ${round(before.top)} → ${round(after.top)}, bar ${round(before.bar)} → ${round(after.bar)})`)
     await p.locator('.drawer-list').evaluate(el => { el.scrollTop = 0 })
-    const dim = await p.evaluate(() => ({ b: [...document.querySelectorAll('.drawer-bar button')].map(b => b.getAttribute('aria-label')) }))
-    check(JSON.stringify(dim.b) === JSON.stringify(['Bot: default', 'Settings', 'New chat']), `side panel: the bar holds the bot, Settings and New chat (${JSON.stringify(dim)})`)
-    const bar = await p.evaluate(() => [...document.querySelectorAll('.drawer-bar button')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] }))
-    check(bar.every(([w, h]) => w >= 44 && h >= 44), `side panel: each button in the bar is at least 44 px (${JSON.stringify(bar)})`)
+    const dim = await p.evaluate(() => ({
+      b: [...document.querySelectorAll('.drawer-bar button')].map(b => b.getAttribute('aria-label')),
+      hasBotSub: Boolean(document.querySelector('.drawer-bar .bot-btn-sub')),
+      topBlur: getComputedStyle(document.querySelector('.drawer-top'), '::before').backdropFilter,
+      topTop: document.querySelector('.drawer-top').getBoundingClientRect().top,
+      listTop: document.querySelector('.drawer-list').getBoundingClientRect().top,
+      barBlur: getComputedStyle(document.querySelector('.drawer-bar'), '::before').backdropFilter,
+      barBottom: document.querySelector('.drawer-bar').getBoundingClientRect().bottom,
+      listBottom: document.querySelector('.drawer-list').getBoundingClientRect().bottom
+    }))
+    check(JSON.stringify(dim.b) === JSON.stringify(['Bot: default', 'Settings', 'New chat']), `side panel: the compact bottom trio holds the bot, Settings and New chat (${JSON.stringify(dim.b)})`)
+    check(!dim.hasBotSub && /blur/.test(dim.topBlur) && Math.abs(dim.topTop - dim.listTop) <= 2 && /blur/.test(dim.barBlur) && Math.abs(dim.barBottom - dim.listBottom) <= 2, `side panel: top bar and bottom bar float as frosted glass over the scrolling list with no model subtitle on the bot button (${JSON.stringify(dim)})`)
+    const bar = await p.evaluate(() => [...document.querySelectorAll('.drawer-bar button')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.top)] }))
+    check(bar.every(([w, h]) => w >= 44 && h >= 44) && bar.every(([, , y]) => Math.abs(y - bar[0][2]) <= 2), `side panel: each button in the compact single-row bar is at least 44 px and aligned on one row (${JSON.stringify(bar)})`)
 
     // Each row opens its page; Back returns to the chat.
     await p.evaluate(() => window.hermesBack())
     await p.waitForFunction(() => !document.querySelector('.drawer.open'), null, { timeout: 3000 })
-    for (const [row, title] of [[/^Scheduled/, 'Scheduled'], [/^Skills/, 'Skills'], [/^Library$/, 'Library']]) {
+    for (const [row, title] of [[/^Scheduled/, 'Scheduled'], [/^Library$/, 'Library']]) {
       await sessions(p).click()
       await p.getByRole('button', { name: row }).click()
       const ok = await p.locator('.screen .title', { hasText: title }).waitFor({ timeout: 4000 }).then(() => true, () => false)
@@ -228,7 +238,6 @@ module.exports = async t => {
       async () => check(true, `side panel: Scheduled says when the next job runs (${await row.textContent()})`),
       async () => check(false, `side panel: Scheduled says when the next job runs (${await row.textContent()})`)
     )
-    await p.getByRole('button', { name: /^Skills/ }).filter({ hasText: /\d+ on$/ }).waitFor({ timeout: 5000 }).then(() => check(true, 'side panel: Skills says how many are on'), () => check(false, 'side panel: Skills says how many are on'))
     await p.keyboard.press('Escape')
     await p.evaluate(() => window.hermesBack())
     await sessions(p).click()
@@ -238,15 +247,15 @@ module.exports = async t => {
     // A value that failed to load is left out and the row still works.
     const q = await browser.newPage({ viewport: { width: 360, height: 740 } })
     await q.addInitScript(() => { try { localStorage.setItem('hm.motion', 'off'); localStorage.setItem('hm.connectedOnce', '1') } catch { /* */ } })
-    await q.route(/\/__api\/api\/(cron\/jobs|skills)/, route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"no"}' }))
+    await q.route(/\/__api\/api\/cron\/jobs/, route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"no"}' }))
     await q.goto(WEB + '/')
     await q.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
     await sessions(q).click()
     await sleep(800)
     const texts = await q.locator('.panel-row').evaluateAll(els => els.map(e => e.textContent))
-    check(JSON.stringify(texts) === JSON.stringify(['Scheduled', 'Skills', 'Library']), `side panel: a value that failed to load is left out (${JSON.stringify(texts)})`)
-    await q.getByRole('button', { name: /^Skills/ }).click()
-    check(await q.locator('.screen .title', { hasText: 'Skills' }).waitFor({ timeout: 4000 }).then(() => true, () => false), 'side panel: …and the row still opens its page')
+    check(JSON.stringify(texts) === JSON.stringify(['Scheduled', 'Library']), `side panel: a value that failed to load is left out (${JSON.stringify(texts)})`)
+    await q.getByRole('button', { name: /^Scheduled/ }).click()
+    check(await q.locator('.screen .title', { hasText: 'Scheduled' }).waitFor({ timeout: 4000 }).then(() => true, () => false), 'side panel: …and the row still opens its page')
     await q.close()
   }
 
@@ -290,7 +299,7 @@ module.exports = async t => {
     await one.close()
   }
 
-  // ── the bar fits a 320 px phone, also with wide letters; below that New chat is the plus icon alone ──
+  // ── the compact bottom trio fits a 320 px and 280 px phone on one row without overflow ──
   {
     const p = await open({ width: 320, height: 640 })
     await p.addStyleTag({ content: '.drawer, .drawer * { font-family: monospace !important; letter-spacing: 0.04em !important }' })
@@ -298,15 +307,21 @@ module.exports = async t => {
     const fit = await p.evaluate(() => {
       const bar = document.querySelector('.drawer-bar')
       const b = bar.getBoundingClientRect()
-      const parts = [...bar.querySelectorAll('button')].map(e => { const r = e.getBoundingClientRect(); return { name: e.getAttribute('aria-label'), l: Math.round(r.left - b.left), r: Math.round(b.right - r.right), w: Math.round(r.width), h: Math.round(r.height) } })
-      return { overflow: bar.scrollWidth - bar.clientWidth, parts, label: getComputedStyle(document.querySelector('.new-chat-label')).display, bar: Math.round(b.width) }
+      const parts = [...bar.querySelectorAll('button')].map(e => { const r = e.getBoundingClientRect(); return { name: e.getAttribute('aria-label'), l: Math.round(r.left - b.left), r: Math.round(b.right - r.right), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top) } })
+      return { overflow: bar.scrollWidth - bar.clientWidth, parts, bar: Math.round(b.width) }
     })
-    check(fit.overflow <= 0 && fit.parts.every(x => x.l >= 0 && x.r >= 0 && x.w >= 44 && x.h >= 44), `side panel: the bar fits a 320 px phone with wide letters (${JSON.stringify(fit)})`)
+    check(fit.overflow <= 0 && fit.parts.every(x => x.l >= 0 && x.r >= 0 && x.w >= 44 && x.h >= 44 && Math.abs(x.top - fit.parts[0].top) <= 2), `side panel: the compact trio fits a 320 px phone with wide letters (${JSON.stringify(fit)})`)
     await p.close()
     const n = await open({ width: 280, height: 640 })
     await openPanel(n)
-    const tiny = await n.evaluate(() => { const b = document.querySelector('.new-chat'); const r = b.getBoundingClientRect(); return { label: getComputedStyle(document.querySelector('.new-chat-label')).display, w: Math.round(r.width), name: b.getAttribute('aria-label'), overflow: document.querySelector('.drawer-bar').scrollWidth - document.querySelector('.drawer-bar').clientWidth } })
-    check(tiny.label === 'none' && tiny.w === 44 && tiny.name === 'New chat' && tiny.overflow <= 0, `side panel: on a 280 px phone New chat is the plus icon alone, with the same name (${JSON.stringify(tiny)})`)
+    const tiny = await n.evaluate(() => {
+      const bar = document.querySelector('.drawer-bar')
+      const b = document.querySelector('.new-chat')
+      const r = b.getBoundingClientRect()
+      const parts = [...bar.querySelectorAll('button')].map(e => { const pr = e.getBoundingClientRect(); return { name: e.getAttribute('aria-label'), w: Math.round(pr.width), h: Math.round(pr.height), top: Math.round(pr.top) } })
+      return { w: Math.round(r.width), h: Math.round(r.height), name: b.getAttribute('aria-label'), overflow: bar.scrollWidth - bar.clientWidth, parts }
+    })
+    check(tiny.w >= 44 && tiny.h >= 44 && tiny.name === 'New chat' && tiny.overflow <= 0 && tiny.parts.every(x => x.w >= 44 && x.h >= 44 && Math.abs(x.top - tiny.parts[0].top) <= 2), `side panel: on a 280 px phone the compact single-row trio keeps every button at least 44 px and fits without overflow (${JSON.stringify(tiny)})`)
     await n.close()
   }
 
@@ -409,13 +424,13 @@ module.exports = async t => {
     const pressed = async () => p.evaluate(() => [...document.querySelectorAll('.lib-switch .seg button')].map(b => `${b.textContent}:${b.getAttribute('aria-pressed')}`).join(' '))
     check((await pressed()) === 'Canvases:true Files:false Projects:false', `Library: three parts, Canvases first the first time (${await pressed()})`)
     check((await p.getByPlaceholder('Search titles and text…').count()) === 1, 'Library: Canvases shows the gallery')
-    await p.getByRole('button', { name: 'Files', exact: true }).click()
+    const libScreen = p.locator('.screen')
+    await libScreen.getByRole('button', { name: 'Files', exact: true }).click()
     await p.locator('.crumbs').waitFor({ timeout: 5000 })
-    check((await p.getByRole('button', { name: 'Upload' }).count()) === 1 && (await p.getByRole('button', { name: 'New folder' }).count()) === 1 && (await p.getByRole('button', { name: 'New project' }).count()) === 0, 'Library: Files keeps its own buttons in the top bar (Upload, New folder)')
-    await p.getByRole('button', { name: 'Projects', exact: true }).click()
-    await p.getByRole('button', { name: 'New project' }).waitFor({ timeout: 5000 })
+    check((await libScreen.getByRole('button', { name: 'Upload' }).count()) === 1 && (await libScreen.getByRole('button', { name: 'New folder' }).count()) === 1 && (await libScreen.getByRole('button', { name: 'New project' }).count()) === 0, 'Library: Files keeps its own buttons in the top bar (Upload, New folder)')
+    await libScreen.getByRole('button', { name: 'Projects', exact: true }).click()
     await p.locator('.card', { hasText: 'Thesis' }).waitFor({ timeout: 5000 })
-    check((await p.getByRole('button', { name: 'Upload' }).count()) === 0 && (await p.locator('.card', { hasText: 'Thesis' }).count()) === 1, 'Library: Projects shows the projects and its New project button, and Files’ buttons are gone')
+    check((await libScreen.getByRole('button', { name: 'Upload' }).count()) === 0 && (await libScreen.getByRole('button', { name: 'New project' }).count()) === 0 && (await p.locator('.card', { hasText: 'Thesis' }).count()) === 1, 'Library: Projects shows the projects with no redundant New project header button, and Files’ buttons are gone')
     check(await p.evaluate(() => localStorage.getItem('hm.libraryPart')) === 'projects', 'Library: the last part is remembered (hm.libraryPart)')
     await p.evaluate(() => window.hermesBack())
     await p.waitForFunction(() => !document.querySelector('.screen'), null, { timeout: 3000 })

@@ -27,10 +27,11 @@ import { confirmDialog } from '../dialog'
 import { errText } from '../gateway'
 import { toast } from '../store'
 import { toastNewChats } from '../newchats'
+import { openSettingsOn } from '../settings-open'
 import { Sheet, Status, useLoader } from './Screens'
 import { GoogleSection } from './GoogleConnect'
 import { ProfileChips } from './Settings'
-import { EmptyState, Row, Section, Segmented, ToggleRow } from './ui'
+import { EmptyState, MenuAction, MenuActions, MenuGroup, MenuHeader, MenuRow, MenuSheet, Row, Section, Segmented, ToggleRow } from './ui'
 import { Icon } from './icons'
 
 interface EnvRow {
@@ -110,7 +111,7 @@ export function ConnectorsPage({ scope, setScope }: { scope: string; setScope: (
         {!!servers.data?.length && <Row icon="plus" tone="gold" title="Add from the catalog" chevron onClick={() => setCatalog(true)} />}
         <Row icon="plus" tone="blue" title="Add a server" chevron onClick={() => setAdding(true)} />
       </Section>
-      <Section title="Tools with a key or an account" footer="Tap one to turn it on, pick the service it uses and paste its key.">
+      <Section title="Tools with a key or an account">
         {(tools.data || []).map(t => {
           const w = TOOLSET_WORDS[t.name] || { title: t.label, icon: 'tool', sub: t.description || '' }
           return <Row key={t.name} icon={w.icon} tone="teal" title={w.title} sub={w.sub} value={<State s={toolsetState(t)} />} chevron onClick={() => setToolset(t)} />
@@ -118,7 +119,7 @@ export function ConnectorsPage({ scope, setScope }: { scope: string; setScope: (
         <Status loading={tools.loading} error={tools.error} empty={!tools.data?.length} emptyText="None to set up in this Hermux" onRetry={tools.reload} />
       </Section>
       {(keys.data?.length || 0) > 0 && (
-        <Section title="Keys for skills" footer="Hermux’s skills for these services read the key from the bot’s .env.">
+        <Section title="Keys for skills">
           {keys.data!.map(([k, r]) => (
             <Row
               key={k}
@@ -136,7 +137,6 @@ export function ConnectorsPage({ scope, setScope }: { scope: string; setScope: (
           ))}
         </Section>
       )}
-      <div className="dim small pad">Model sign-ins and keys are under Settings → Models; every other key is under Settings → Models → All keys.</div>
       {open && <ServerSheet server={open} profile={scope} onClose={() => setServer(null)} onChanged={servers.reload} />}
       {adding && (
         <AddServerSheet
@@ -155,6 +155,96 @@ export function ConnectorsPage({ scope, setScope }: { scope: string; setScope: (
       {key && <SkillKeySheet name={key[0]} row={key[1]} profile={scope} onClose={() => setKey(null)} onChanged={keys.reload} />}
       {toolset && <ToolsetSheet toolset={toolset} profile={scope} onClose={() => setToolset(null)} onChanged={tools.reload} />}
     </>
+  )
+}
+
+/** Quick connectors sheet opened from the chat composer `+` menu: browse the catalog, add a server, manage active
+ *  MCP servers, or jump to full Settings → Connectors (Google Workspace, toolsets, skill keys). */
+export function QuickConnectorsSheet({ profile, onClose }: { profile: string; onClose: () => void }) {
+  const p = qs({ profile })
+  const servers = useLoader(() => api<{ servers: McpServer[] }>('GET', `/api/mcp/servers?${p}`, undefined, { profile: false }).then(r => r.servers || []), [profile])
+  const [server, setServer] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [catalog, setCatalog] = useState(false)
+  const list = servers.data || []
+  const open = list.find(s => s.name === server)
+  const activeCount = list.filter(s => s.enabled).length
+
+  if (open) return <ServerSheet server={open} profile={profile} onClose={() => setServer(null)} onChanged={servers.reload} />
+  if (adding) {
+    return (
+      <AddServerSheet
+        profile={profile}
+        onClose={() => setAdding(false)}
+        onAdded={name => {
+          setAdding(false)
+          servers.reload()
+          setServer(name)
+        }}
+      />
+    )
+  }
+  if (catalog) {
+    return (
+      <CatalogSheet
+        profile={profile}
+        onClose={() => setCatalog(false)}
+        onAdded={name => {
+          setCatalog(false)
+          servers.reload()
+          setServer(name)
+        }}
+      />
+    )
+  }
+
+  return (
+    <MenuSheet label="Connectors" onClose={onClose}>
+      <MenuHeader title="Connectors" sub={activeCount ? `${activeCount} active` : 'Apps, tools, and services'} />
+      <MenuActions>
+        <MenuAction icon="search" label="Catalog" onClick={() => setCatalog(true)} />
+        <MenuAction icon="plus" label="Server" onClick={() => setAdding(true)} />
+        <MenuAction
+          icon="sliders"
+          label="All tools"
+          onClick={() => {
+            onClose()
+            openSettingsOn('connectors', 'close')
+          }}
+        />
+      </MenuActions>
+      {(servers.loading || servers.error) && (
+        <Status loading={servers.loading} error={servers.error} empty={false} emptyText="" onRetry={servers.reload} />
+      )}
+      {list.length > 0 ? (
+        <MenuGroup>
+          {list.map(s => (
+            <MenuRow
+              key={s.name}
+              icon="plug"
+              title={s.name}
+              sub={serverWhere(s)}
+              value={<State s={serverState(s)} />}
+              chevron
+              onClick={() => setServer(s.name)}
+            />
+          ))}
+        </MenuGroup>
+      ) : !servers.loading && !servers.error ? (
+        <MenuGroup>
+          <MenuRow
+            icon="key"
+            title="Google & tool keys"
+            sub="Google Workspace, web search, and skill keys"
+            chevron
+            onClick={() => {
+              onClose()
+              openSettingsOn('connectors', 'close')
+            }}
+          />
+        </MenuGroup>
+      ) : null}
+    </MenuSheet>
   )
 }
 

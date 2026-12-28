@@ -476,7 +476,7 @@ module.exports = async t => {
     const names = await d.evaluate(el => [...el.querySelectorAll('button')].map(b => b.getAttribute('aria-label') || b.textContent.trim()))
     const head = (await d.innerText()).split('\n')[0].trim()
     check(head === 'Chat 3' && JSON.stringify(names) === JSON.stringify(['Rename', 'Pin to top', 'Archive', 'Delete']), `row menu: the chat's title with Rename, then Pin to top, Archive and Delete, nothing that needs the chat open (${head}, ${JSON.stringify(names)})`)
-    // Glass never lies on glass: the panel stays glass and open behind, the menu is solid.
+    // Every pop-up menu is frosted glass over the open glass panel, and the panel stays open behind.
     const blurOf = loc => loc.evaluate(el => {
       const f = pseudo => getComputedStyle(el, pseudo).backdropFilter || getComputedStyle(el, pseudo).webkitBackdropFilter || 'none'
       return { self: f(), layer: f('::before'), x: el.getBoundingClientRect().left }
@@ -484,7 +484,7 @@ module.exports = async t => {
     const m = await blurOf(d)
     const pn = await blurOf(rp.getByRole('complementary', { name: 'Chats' }))
     const looks = { menu: m.layer, menuSelf: m.self, panel: pn.layer, panelX: pn.x }
-    check(!/blur/.test(looks.menu) && !/blur/.test(looks.menuSelf) && /blur/.test(looks.panel) && looks.panelX >= 0, `row menu: a solid sheet over the open glass panel, never glass on glass (menu ${looks.menu}, panel ${looks.panel}, panel at ${looks.panelX})`)
+    check(/blur/.test(looks.menu) && /blur/.test(looks.panel) && looks.panelX >= 0, `row menu: frosted glass sheet over the open glass panel (menu ${looks.menu}, panel ${looks.panel}, panel at ${looks.panelX})`)
     // Back closes the menu and leaves the panel open where it was.
     await rp.evaluate(() => window.hermesBack())
     const gone = await d.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false)
@@ -494,7 +494,7 @@ module.exports = async t => {
     for (const [theme, glass] of [['default', '1'], ['light', '1'], ['light', '0'], ['oled', '0']]) {
       const lp = await at({ 'hm.theme': theme, 'hm.glass': glass }, 320, 640)
       const md = await rowMenu(lp)
-      const fit = await menuFits(lp, md, true) // the row menu is solid in every form, so its words are measured always
+      const fit = await menuFits(lp, md, glass === '0')
       const short = fit.names.map((n, i) => [n, fit.hs[i]]).filter(([n, h]) => n !== 'Rename' && h < 52)
       const low = fit.colours.map(([n, fg, bg]) => [n, contrast(fg, bg)]).filter(([, c]) => c < 4.5)
       check(!fit.over && fit.grew.length === 0 && short.length === 0 && low.length === 0, `row menu at 320 px (${theme}, glass ${glass === '1' ? 'on' : 'off'}): no label wraps under a wider font, nothing overflows, rows 52 px or more, words 4.5:1 (grew ${JSON.stringify(fit.grew)}, short ${JSON.stringify(short)}, low ${JSON.stringify(low.map(([n, c]) => `${n} ${c.toFixed(2)}`))}, over ${fit.over})`)

@@ -268,11 +268,10 @@ module.exports = async t => {
   await page.getByRole('textbox', { name: 'Search settings' }).waitFor({ timeout: 5000 })
   await page.evaluate(() => window.hermesBack())
 
-  // ── The side panel's rows: Scheduled, Skills and Library, each opening its page; Back returns to the chat ──
+  // ── The side panel's rows: Scheduled and Library, each opening its page; Back returns to the chat ──
   await page.getByRole('button', { name: /^Sessions/ }).click()
-  await page.getByRole('button', { name: /^Skills/ }).filter({ hasText: '2 on' }).waitFor({ timeout: 5000 }).then(() => check(true, 'panel: the Skills row says how many are on'), () => check(false, 'panel: the Skills row says how many are on'))
-  await page.getByRole('button', { name: /^Skills/ }).click()
-  await page.locator('.screen .title', { hasText: 'Skills' }).waitFor({ timeout: 3000 })
+  await page.getByRole('button', { name: /^Scheduled/ }).click()
+  await page.locator('.screen .title', { hasText: 'Scheduled' }).waitFor({ timeout: 3000 })
   await page.getByRole('button', { name: 'Back' }).last().click()
   check((await page.locator('.screen').count()) === 0, 'Back from a page returns to the chat')
 

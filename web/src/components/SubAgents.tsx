@@ -44,6 +44,7 @@ import {
 import { effortWord, firstRows, followsChat, inTreeOrder, numbersLine, runsOn } from '../subagents-view'
 import { useListShown } from './SubAgentsCore'
 import { Icon } from './icons'
+import { ModelLogo } from './BrandLogo'
 import { DrawnMark, useStepEnd } from './AgentMotion'
 import { pauseWhenHidden, stagger } from '../motion'
 import { Linked } from './Linked'
@@ -608,7 +609,16 @@ function SheetBody({
         <div className="sub-values">
           <div className="sub-value">
             <span className="dim small">Model</span>
-            <span className="sub-value-text">{a.model || 'Not reported'}</span>
+            <span className="sub-value-text">
+              {a.model ? (
+                <span className="inline-brand">
+                  <ModelLogo model={a.model} size={14} fallback="none" />
+                  <span className="inline-brand-text">{a.model}</span>
+                </span>
+              ) : (
+                'Not reported'
+              )}
+            </span>
           </div>
           <div className="sub-value">
             <span className="dim small">Reasoning</span>

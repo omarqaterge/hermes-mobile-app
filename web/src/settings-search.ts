@@ -6,7 +6,7 @@
 import { HERMES_SETTINGS } from './hermes-settings'
 import { t } from './i18n'
 
-export type SettingsPageId = 'hub' | 'appearance' | 'voice' | 'stt' | 'models' | 'add' | 'keys' | 'connectors' | 'hermes' | 'memory' | 'config' | 'access' | 'about' | 'notifications'
+export type SettingsPageId = 'hub' | 'appearance' | 'voice' | 'stt' | 'models' | 'add' | 'keys' | 'connectors' | 'skills' | 'hermes' | 'memory' | 'config' | 'access' | 'about' | 'notifications'
 
 export interface SettingsEntry {
   /** The page to open. */
@@ -28,7 +28,7 @@ export interface SettingsEntry {
 /** Each page's name in English (also searched alongside the active locale). */
 const PAGE_NAME: Record<SettingsPageId, string> = {
   hub: 'Settings', appearance: 'Appearance', voice: 'Voice', stt: 'Speech recognition', models: 'Models', add: 'Add a provider',
-  keys: 'API keys', connectors: 'Connectors', hermes: 'Behaviour', memory: 'Memory', config: 'Advanced settings',
+  keys: 'API keys', connectors: 'Connectors', skills: 'Skills', hermes: 'Behaviour', memory: 'Memory', config: 'Advanced settings',
   access: 'Access & privacy', about: 'About & help', notifications: 'Notifications'
 }
 
@@ -42,6 +42,7 @@ export function pageName(page: SettingsPageId): string {
     case 'add': return t('settings.page.add')
     case 'keys': return t('settings.page.keys')
     case 'connectors': return t('settings.page.connectors')
+    case 'skills': return t('settings.page.skills')
     case 'hermes': return t('settings.page.hermes')
     case 'memory': return t('settings.page.memory')
     case 'config': return t('settings.page.config')
@@ -65,11 +66,13 @@ function staticEntries(): SettingsEntry[] {
   const sBehaviour = t('settings.page.hermes')
   const sNotifications = t('settings.page.notifications')
   const sConnectors = t('settings.page.connectors')
+  const sSkills = t('settings.page.skills')
   const sStt = t('settings.page.stt')
   return [
   // The main page: Hermux
   e('models', sModels, `${sSettings} → ${sHermux}`, 'The model new chats use, providers and keys', 'models model bot profile provider default quota usage limits remaining credits', null),
-  e('connectors', sConnectors, `${sSettings} → ${sHermux}`, t('settings.hub.connectorsSub'), 'connectors mcp integrations services plugins skills home assistant', null),
+  e('connectors', sConnectors, `${sSettings} → ${sHermux}`, t('settings.hub.connectorsSub'), 'connectors mcp integrations services plugins home assistant', null),
+  e('skills', sSkills, `${sSettings} → ${sHermux}`, t('settings.hub.skillsSub'), 'skills skill reusable tasks instructions prompts slash commands', null),
   e('hermes', sBehaviour, `${sSettings} → ${sHermux}`, t('settings.hub.behaviourSub'), 'behaviour behavior hermux settings agent hermes config safety', null),
   e('access', sAccess, `${sSettings} → ${sHermux}`, 'Approvals, phone data, background apps, what stays on this phone', 'access permissions privacy security', null),
   // The main page: This app

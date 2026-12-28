@@ -5,10 +5,12 @@ import { SessionList } from './SessionList'
 import { haptic } from '../bridge'
 import { setSideHidden, useSidePanel } from '../sidepanel'
 import { refreshPanelValues as refreshValues, usePanelValues } from '../panelvalues'
+import { refreshProjects } from '../projects'
 import { loadNestedCounts } from '../subagents'
 import { lessMotion } from '../motion'
-import { HERMUX_MARK } from './hermux-mark'
+import { HermuxMark, ModelLogo } from './BrandLogo'
 import { Icon, type IconName } from './icons'
+import { ProfileAvatarBadge } from './ProfileAvatar'
 import { Sheet } from './Screens'
 import { Row, Section } from './ui'
 import { openLibrary } from '../library'
@@ -16,20 +18,22 @@ import { useLang } from '../i18n'
 
 // The side panel: a glass sheet that lies over the chat (8 px in from the left, top and bottom edges), or, on a wide
 // screen, the docked column. Top, pinned: the Hermux brand header and a circular search button that opens the Search
-// screen. Then, scrolling with the list: three rows (Scheduled, Skills, Library) and the chats. Bottom, pinned: the
-// bot, Settings and New chat. Spec 3.13.
+// screen. Then, scrolling with the list: two rows (Scheduled, Library) and the chats. Bottom, floating over the chats
+// as a translucent glass dock: the compact trio (bot switcher, Settings, New chat). Spec 3.13.
 
 const botName = (p?: { display_name?: string | null; name?: string }, fallback = '') => p?.display_name || p?.name || fallback
 
 /** What the panel reads when it opens, at most once a minute each: no timer. */
 function refreshPanelValues(): void {
   refreshValues()
+  refreshProjects()
   void loadNestedCounts(getState().profile)
 }
 
 export function Drawer() {
   const { t } = useLang()
   const open = useStore(s => s.drawer)
+  const conn = useStore(s => s.conn)
   const profiles = useStore(s => s.profiles)
   const profile = useStore(s => s.profile)
   const [botSheet, setBotSheet] = useState(false)
@@ -73,6 +77,10 @@ export function Drawer() {
     }
   }, [open, docked, profile])
 
+  useEffect(() => {
+    if (conn === 'open' && (docked || open)) refreshProjects()
+  }, [conn, docked, open, profile])
+
   const current = profiles.find(p => p.name === profile)
   const name = botName(current, profile)
   const go = (screen: Exclude<Screen, null>) => {
@@ -92,41 +100,45 @@ export function Drawer() {
     <>
       <div className={`drawer-backdrop${open ? ' show' : ''}`} onClick={() => setState({ drawer: false })} />
       <aside ref={aside} className={`drawer${open ? ' open' : ''}`} aria-label={t('drawer.chats')}>
-        <div className="drawer-top">
-          <div className="drawer-brand">
-            <svg className="drawer-logo" viewBox="0 0 100 100" aria-hidden="true" dangerouslySetInnerHTML={{ __html: HERMUX_MARK }} />
-            <span className="drawer-brand-name">Hermux</span>
+        <div className="drawer-body">
+          <div className="drawer-top">
+            <div className="drawer-brand">
+              <HermuxMark className="drawer-logo" />
+              <span className="drawer-brand-name">Hermux</span>
+            </div>
+            <div className="drawer-top-actions">
+              <button
+                className="icon-btn drawer-search-btn"
+                aria-label={t('drawer.search')}
+                onClick={() => go('search')}
+              >
+                <Icon n="search" />
+              </button>
+              {/* Only shown while the list is docked on a wide screen (styles.css): hides it, also from Settings and other pages. */}
+              <button className="icon-btn side-hide" aria-label={t('drawer.hideChatList')} onClick={() => { haptic(); setSideHidden(true) }}>
+                <Icon n="panelClose" />
+              </button>
+            </div>
           </div>
-          <div className="drawer-top-actions">
-            <button
-              className="icon-btn drawer-search-btn"
-              aria-label={t('drawer.search')}
-              onClick={() => go('search')}
-            >
-              <Icon n="search" />
+          <div ref={listRef} className="drawer-list" onScroll={onListScroll}>
+            <PanelRows go={go} />
+            <SessionList />
+          </div>
+          <div className="drawer-bar">
+            <button className="bot-btn" aria-label={`Bot: ${name}`} onClick={openBotSheet}>
+              <ProfileAvatarBadge profile={profile} label={name} size="sm" />
+              <span className="bot-btn-name" dir="auto">{name}</span>
+              <span className="bot-btn-chevron" aria-hidden="true">
+                <Icon n="chevronsUpDown" size={14} />
+              </span>
             </button>
-            {/* Only shown while the list is docked on a wide screen (styles.css): hides it, also from Settings and other pages. */}
-            <button className="icon-btn side-hide" aria-label={t('drawer.hideChatList')} onClick={() => { haptic(); setSideHidden(true) }}>
-              <Icon n="panelClose" />
+            <button className="icon-btn drawer-settings-btn" aria-label={t('drawer.navSettings')} onClick={() => go('settings')}>
+              <Icon n="settings" size={18} />
+            </button>
+            <button className="icon-btn new-chat" aria-label={t('drawer.newChat')} onClick={() => startDraft()}>
+              <Icon n="compose" size={18} />
             </button>
           </div>
-        </div>
-        <div ref={listRef} className="drawer-list" onScroll={onListScroll}>
-          <PanelRows go={go} />
-          <SessionList />
-        </div>
-        <div className="drawer-bar">
-          <button className="bot-btn" aria-label={`Bot: ${name}`} onClick={openBotSheet}>
-            <span className="avatar sm" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
-            <span className="bot-btn-name" dir="auto">{name}</span>
-          </button>
-          <button className="icon-btn" aria-label={t('drawer.navSettings')} onClick={() => go('settings')}>
-            <Icon n="settings" />
-          </button>
-          <button className="btn primary new-chat" aria-label={t('drawer.newChat')} onClick={() => startDraft()}>
-            <Icon n="plus" />
-            <span className="new-chat-label">{t('drawer.newChat')}</span>
-          </button>
         </div>
       </aside>
       {botSheet && <BotSheet onClose={() => setBotSheet(false)} />}
@@ -134,14 +146,13 @@ export function Drawer() {
   )
 }
 
-/** The three rows at the top of the scrolling area. The values arrive after the panel has opened; they are read here, so a
- *  value that lands re-renders these rows and not the chat list beside them. */
+/** The two rows at the top of the scrolling area. The Scheduled value arrives after the panel has opened; read here so
+ *  it re-renders these rows and not the chat list beside them. */
 function PanelRows({ go }: { go: (screen: Exclude<Screen, null>) => void }) {
   const { t } = useLang()
   const values = usePanelValues()
   const rows: { icon: IconName; label: string; value?: string; onClick: () => void }[] = [
     { icon: 'clock', label: t('drawer.scheduled'), value: values.scheduled, onClick: () => go('cron') },
-    { icon: 'sparkles', label: t('drawer.skills'), value: values.skills, onClick: () => go('skills') },
     { icon: 'folder', label: t('drawer.library'), onClick: () => { haptic(); openLibrary(); setState({ drawer: false }) } }
   ]
   return (
@@ -182,10 +193,17 @@ function BotSheet({ onClose }: { onClose: () => void }) {
                 if (p.name !== profile) void switchProfile(p.name)
               }}
             >
-              <span className="avatar sm" aria-hidden="true">{botName(p, p.name).slice(0, 1).toUpperCase()}</span>
+              <ProfileAvatarBadge profile={p.name} label={botName(p, p.name)} size="sm" />
               <span className="set-text">
                 <span className="set-title">{botName(p, p.name)}</span>
-                {p.model ? <span className="set-sub">{p.model}</span> : null}
+                {p.model ? (
+                  <span className="set-sub">
+                    <span className="inline-brand">
+                      <ModelLogo model={p.model} provider={p.provider} size={13} fallback="none" />
+                      <span className="inline-brand-text">{p.model}</span>
+                    </span>
+                  </span>
+                ) : null}
               </span>
               <span className="picker-check">{p.name === profile ? <Icon n="check" /> : null}</span>
             </button>

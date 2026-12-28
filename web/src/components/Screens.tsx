@@ -2,6 +2,7 @@ import { useBackHandler } from '../backstack'
 import { confirmDialog } from '../dialog'
 import { canvasOpenBlockReason, openFileInCanvas } from '../canvas'
 import { useSheetDrag } from './useSheetDrag'
+import { useOverscrollBounce } from './useOverscrollBounce'
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api, ApiError, qs } from '../api'
@@ -20,6 +21,8 @@ import { EmptyState } from './ui'
 import { BotTag } from './BotTag'
 import { jobPaused, jobRunning, lastFailed, lastRunWords, nextRunWords, type Job } from '../jobwords'
 import { refreshPanelValues } from '../panelvalues'
+import { refreshProjects } from '../projects'
+import { NewProjectSheet } from './ProjectSheet'
 import { jobEditSchedule, parseSchedule, scheduleMismatch, type ValidSchedule } from '../schedule'
 import { useLang } from '../i18n'
 
@@ -29,10 +32,13 @@ import { useLang } from '../i18n'
  *  the Library's top bar (`slot`) and its body is shown as it is. */
 export const EmbeddedShell = createContext<{ slot: HTMLElement | null } | null>(null)
 
-export function ScreenShell({ title, actions, children, onBack, className }: { title: string; actions?: ReactNode; children: ReactNode; onBack?: () => void; className?: string }) {
+export function ScreenShell({ title, actions, children, onBack, className, rubberBand = false, resetKey }: { title: string; actions?: ReactNode; children: ReactNode; onBack?: () => void; className?: string; rubberBand?: boolean; resetKey?: string | number }) {
   const { t } = useLang()
   const embedded = useContext(EmbeddedShell)
   const titleId = useId()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
+  useOverscrollBounce(scrollRef, innerRef, rubberBand && !embedded, resetKey)
   if (embedded) return <>{embedded.slot && actions ? createPortal(actions, embedded.slot) : null}{children}</>
   // The page is a region named by its title, and the title its level-1 heading: screen readers and the browser checks
   // find the open page by role and name. Neither changes anything on screen.
@@ -40,21 +46,21 @@ export function ScreenShell({ title, actions, children, onBack, className }: { t
     <div className={className ? `screen ${className}` : 'screen'} role="region" aria-labelledby={titleId}>
       <header className="topbar">
         <button className="back-btn" aria-label={t('common.back')} onClick={() => (onBack ? onBack() : closeScreen())}>
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M14.5 5.5 8 12l6.5 6.5" />
-          </svg>
+          <Icon n="left" size={22} strokeWidth={2.4} />
         </button>
         <div className="title-btn">
           <span className="title" id={titleId} role="heading" aria-level={1}>{title}</span>
         </div>
         {actions}
       </header>
-      <div className="screen-body">{children}</div>
+      <div className="screen-body" ref={rubberBand ? scrollRef : undefined}>
+        {rubberBand ? <div className="screen-body-inner" ref={innerRef}>{children}</div> : children}
+      </div>
     </div>
   )
 }
 
-export function Sheet({ title, onClose, children, tall = true }: { title: string; onClose: () => void; children: ReactNode; tall?: boolean }) {
+export function Sheet({ title, onClose, children, tall = true }: { title: ReactNode; onClose: () => void; children: ReactNode; tall?: boolean }) {
   const drag = useSheetDrag(onClose)
   useBackHandler(onClose)
   return (
@@ -234,7 +240,7 @@ export function SkillsScreen({ onUse }: { onUse: (text: string) => void }) {
         emptyText=""
         emptyState={
           <EmptyState
-            icon="puzzle"
+            icon="sparkles"
             title="No skills yet"
             text="Skills teach Hermux how to do a job. Ask Hermux to make one, or turn on one it comes with."
             action="Ask Hermux to make one"
@@ -1126,26 +1132,8 @@ export function ProjectsScreen() {
   const profile = useStore(s => s.profile)
   const { data, error, loading, reload } = useLoader(() => rpc<{ projects: Project[]; active_id?: string | null }>('projects.list'), [profile])
   const [creating, setCreating] = useState(false)
-  const [form, setForm] = useState({ name: '', path: '', description: '' })
   const [openP, setOpenP] = useState<Project | null>(null)
   const [sessions, setSessions] = useState<{ id?: string; title?: string; label?: string }[] | null>(null)
-
-  const slug = form.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-  const defaultPath = slug ? `/root/projects/${slug}` : ''
-
-  const create = async () => {
-    const dir = (form.path || defaultPath).trim()
-    try {
-      await api('POST', '/api/files/mkdir', { path: dir }, { profile: false }).catch(() => undefined)
-      await rpc('projects.create', { name: form.name.trim(), description: form.description.trim() || null, folders: [dir], primary_path: dir, use: true })
-      toast('Project created')
-      setCreating(false)
-      setForm({ name: '', path: '', description: '' })
-      reload()
-    } catch (e) {
-      toast(errText(e), 'error', 6000)
-    }
-  }
 
   const show = async (p: Project) => {
     setOpenP(p)
@@ -1182,20 +1170,14 @@ export function ProjectsScreen() {
       await rpc('projects.delete', { id: p.id })
       setOpenP(null)
       reload()
+      refreshProjects(true)
     } catch (e) {
       toast(errText(e), 'error')
     }
   }
 
   return (
-    <ScreenShell
-      title="Projects"
-      actions={
-        <button className="icon-btn" aria-label="New project" onClick={() => setCreating(true)}>
-          <Icon n="plus" />
-        </button>
-      }
-    >
+    <ScreenShell title="Projects">
       <Status
         loading={loading}
         error={error}
@@ -1222,30 +1204,10 @@ export function ProjectsScreen() {
         </button>
       ))}
       {creating && (
-        <Sheet title="New project" onClose={() => setCreating(false)}>
-          <div className="sheet-scroll">
-            <label className="field">
-              <span>Name</span>
-              <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="KBAI assignment 1" />
-            </label>
-            <label className="field">
-              <span>Folder</span>
-              <input value={form.path} onChange={e => setForm({ ...form, path: e.target.value })} placeholder={defaultPath || '/root/projects/…'} />
-            </label>
-            <label className="field">
-              <span>Description (optional)</span>
-              <input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
-            </label>
-          </div>
-          <div className="sheet-actions">
-            <button className="btn" onClick={() => setCreating(false)}>
-              Cancel
-            </button>
-            <button className="btn primary" disabled={!form.name.trim()} onClick={() => void create()}>
-              Create
-            </button>
-          </div>
-        </Sheet>
+        <NewProjectSheet
+          onClose={() => setCreating(false)}
+          onCreated={() => reload()}
+        />
       )}
       {openP && (
         <Sheet title={openP.name} onClose={() => setOpenP(null)}>

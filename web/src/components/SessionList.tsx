@@ -27,8 +27,11 @@ import { holdChatSnapshot, useChatSnapshot } from '../chatsnapshot'
 import { aimAtNeed, needParts, useListedNeeds, type Need } from '../needsyou'
 import { archiveChat, deleteChat, deleteChatsBulk, pinChat } from '../chatactions'
 import { cronJobId, runName, useJobName } from '../panelvalues'
+import { deleteProject, loadProjectSessions, shortProjectPath, startProjectChat, useProjects, type Project } from '../projects'
+import { openLibrary } from '../library'
 import { MenuGroup, MenuHeader, MenuRow, MenuSheet } from './ui'
 import { ChatMenuHeader } from './ChatMenu'
+import { NewProjectSheet } from './ProjectSheet'
 import { Icon, type IconName } from './icons'
 import { NestedRows, NestedToggle } from './SubAgentsCore'
 import { forgetChat, noteStored, searchNested, useChatsWithAgents, useNested, useRunningChats, type NestedHit } from '../subagents'
@@ -685,13 +688,14 @@ function useDrag(commit: (list: ListName, ids: string[]) => void, gap: { list: L
 
 // ── ⋮ menu ──────────────────────────────────────────
 /** A row's menu: the chat's title with Rename, then Pin / Unpin (not for archived chats), Archive / Unarchive and
- *  Delete. Nothing that needs the chat to be open (the owner's decision, session-list-gestures.md). It opens over the
- *  side panel, which is glass, so it is a solid surface (glass never lies on glass) and the list stays where it was. */
+ *  Delete. Nothing that needs the chat to be open (the owner's decision, session-list-gestures.md). Opens as a frosted
+ *  glass sheet over the open side panel so the list stays where it was. */
 function SessionMenu({
   s,
   archived,
   pinned,
   folders,
+  projectNames,
   currentFolder,
   close,
   onPin,
@@ -704,6 +708,7 @@ function SessionMenu({
   archived: boolean
   pinned: boolean
   folders: ChatFolder[]
+  projectNames: Record<string, string>
   currentFolder?: ChatFolder
   close: () => void
   onPin: (on: boolean) => void
@@ -721,7 +726,7 @@ function SessionMenu({
   const otherFolders = folders.filter(f => f.id !== currentFolder?.id)
   const showFolderActions = !archived && (Boolean(currentFolder) || otherFolders.length > 0)
   return (
-    <MenuSheet label={t('header.chatOptions')} onClose={close} solid>
+    <MenuSheet label={t('header.chatOptions')} onClose={close}>
       {pickingFolder ? (
         <>
           <MenuHeader
@@ -734,7 +739,13 @@ function SessionMenu({
           />
           <MenuGroup>
             {otherFolders.map(f => (
-              <MenuRow key={f.id} icon="folder" title={f.name} onClick={act(() => onMoveToFolder(f.id))} />
+              <MenuRow
+                key={f.id}
+                icon="folder"
+                title={f.name}
+                sub={f.projectId ? projectNames[f.projectId] : undefined}
+                onClick={act(() => onMoveToFolder(f.id))}
+              />
             ))}
           </MenuGroup>
         </>
@@ -781,7 +792,7 @@ function FolderMenu({
     fn()
   }
   return (
-    <MenuSheet label={t('drawer.folderOptions')} onClose={close} solid>
+    <MenuSheet label={t('drawer.folderOptions')} onClose={close}>
       {editing ? (
         <form
           className="menu-rename"
@@ -823,6 +834,41 @@ function FolderMenu({
       )}
       <MenuGroup>
         <MenuRow icon="trash" title={t('drawer.deleteFolder')} danger onClick={act(onDelete)} />
+      </MenuGroup>
+    </MenuSheet>
+  )
+}
+
+function ProjectMenu({
+  project,
+  close,
+  onNewChat,
+  onCreateFolder,
+  onManage,
+  onDelete
+}: {
+  project: Project
+  close: () => void
+  onNewChat: () => void
+  onCreateFolder: () => void
+  onManage: () => void
+  onDelete: () => void
+}) {
+  const { t } = useLang()
+  const act = (fn: () => void) => () => {
+    close()
+    fn()
+  }
+  return (
+    <MenuSheet label={t('drawer.projectOptions')} onClose={close}>
+      <MenuHeader title={project.name} sub={shortProjectPath(project) || undefined} />
+      <MenuGroup>
+        <MenuRow icon="compose" title={t('drawer.newProjectChat')} onClick={act(onNewChat)} />
+        <MenuRow icon="folderPlus" title={t('drawer.newProjectFolder')} onClick={act(onCreateFolder)} />
+        <MenuRow icon="briefcase" title={t('drawer.manageProjects')} onClick={act(onManage)} />
+      </MenuGroup>
+      <MenuGroup>
+        <MenuRow icon="trash" title={t('drawer.deleteProject')} danger onClick={act(onDelete)} />
       </MenuGroup>
     </MenuSheet>
   )
@@ -872,6 +918,17 @@ export function SessionList({ query = '' }: { query?: string }) {
   const [archived, setArchivedRows] = useState<SessionListRow[] | null>(null)
   const [menu, setMenu] = useState<{ s: SessionListRow; archived: boolean } | null>(null)
   const [folderMenu, setFolderMenu] = useState<ChatFolder | null>(null)
+  const [projectMenu, setProjectMenu] = useState<Project | null>(null)
+  const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const projectsSnap = useProjects(profile)
+  const [projectsCollapsed, setProjectsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('hm.projects.collapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({})
   const [pinZone, setPinZone] = useState(false) // a chat is being dragged: show the Pinned target even if empty
   const [hover, setHover] = useState<'' | 'pin' | 'unpin' | 'unfolder'>('')
   const [hoverFolderId, setHoverFolderId] = useState<string | null>(null)
@@ -888,6 +945,8 @@ export function SessionList({ query = '' }: { query?: string }) {
     setFilter('all')
     setFilterOpen(false)
     setArchivedRows(null)
+    setExpandedProjects({})
+    setProjectMenu(null)
   }, [profile])
 
   useEffect(() => {
@@ -966,9 +1025,16 @@ export function SessionList({ query = '' }: { query?: string }) {
     return order.pinned.filter(id => !needIds.has(id)).map(id => byId.get(id)).filter((s): s is SessionListRow => Boolean(s) && match(s!))
   }, [byId, order.pinned, needle, needIds, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Persistent per-profile folders, placed directly after Pinned (when any exist).
+  const projectNames = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const p of projectsSnap.projects) map[p.id] = p.name
+    return map
+  }, [projectsSnap.projects])
+
+  // Persistent per-profile top-level folders, placed directly after Pinned (when any exist).
   const folderEntries = useMemo(() => {
     return order.folders
+      .filter(folder => !folder.projectId)
       .map(folder => {
         const rows = folder.chatIds
           .filter(id => !needIds.has(id) && !order.pinned.includes(id))
@@ -978,7 +1044,30 @@ export function SessionList({ query = '' }: { query?: string }) {
       })
       .filter(e => !needle || e.rows.length > 0 || e.folder.name.toLowerCase().includes(needle))
   }, [order.folders, order.pinned, byId, needIds, needle, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
-  const folderChatIds = useMemo(() => new Set(order.folders.flatMap(f => f.chatIds)), [order.folders])
+  const projectFoldersByProject = useMemo(() => {
+    const map = new Map<string, { folder: ChatFolder; rows: SessionListRow[] }[]>()
+    for (const folder of order.folders) {
+      if (!folder.projectId) continue
+      const pSessions = projectsSnap.sessions[folder.projectId] || []
+      const pById = new Map(pSessions.map(ps => [ps.id, ps]))
+      const rows = folder.chatIds
+        .map(id => {
+          const found = byId.get(id)
+          if (found) return found
+          const ps = pById.get(id)
+          return ps ? ({ id: ps.id, title: ps.title || ps.label || '', last_active: ps.last_active } as SessionListRow) : undefined
+        })
+        .filter((s): s is SessionListRow => Boolean(s) && match(s!))
+      const list = map.get(folder.projectId) ?? []
+      list.push({ folder, rows })
+      map.set(folder.projectId, list)
+    }
+    return map
+  }, [order.folders, byId, projectsSnap.sessions, needle, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
+  const folderChatIds = useMemo(
+    () => new Set(order.folders.filter(f => !f.projectId).flatMap(f => f.chatIds)),
+    [order.folders]
+  )
 
   const asOf = snap.at || Date.now()
   const sections = useMemo(() => {
@@ -1057,25 +1146,78 @@ export function SessionList({ query = '' }: { query?: string }) {
     }
   }
 
-  const createNewFolder = async () => {
+  const createNewFolder = async (projectId?: string) => {
     haptic()
+    const scopeFolders = order.folders.filter(f => (f.projectId || undefined) === (projectId || undefined))
     const name = await promptDialog({
-      title: t('drawer.newFolder'),
+      title: projectId ? t('drawer.newProjectFolder') : t('drawer.newFolder'),
       placeholder: t('drawer.folderName'),
-      value: nextFolderName(order.folders),
+      value: nextFolderName(scopeFolders),
       icon: 'folderPlus',
       confirmLabel: t('common.save')
     })
     if (!name) return
     let createdId = ''
     setOrder(o => {
-      const res = createFolder(o, name, [])
+      const res = createFolder(o, name, [], projectId)
       createdId = res.id
       return res.order
     })
     if (createdId) setJustCreatedFolderId(createdId)
-    if (filter !== 'all') setFilter('all')
+    if (projectId) {
+      setProjectsCollapsed(false)
+      setExpandedProjects(prev => ({ ...prev, [projectId]: true }))
+      loadProjectSessions(projectId)
+    } else if (filter !== 'all') {
+      setFilter('all')
+    }
     toast(t('drawer.folderCreated'))
+  }
+
+  const toggleProjectsCollapsed = () => {
+    haptic()
+    setProjectsCollapsed(v => {
+      const next = !v
+      try {
+        localStorage.setItem('hm.projects.collapsed', next ? '1' : '0')
+      } catch {
+        /* private mode */
+      }
+      return next
+    })
+  }
+
+  const toggleProject = (id: string) => {
+    haptic()
+    setExpandedProjects(prev => {
+      const next = !prev[id]
+      if (next) loadProjectSessions(id)
+      return { ...prev, [id]: next }
+    })
+  }
+
+  const createNewProject = () => {
+    haptic()
+    setNewProjectOpen(true)
+  }
+
+  const removeProject = async (p: Project) => {
+    const ok = await confirmDialog({
+      title: `Remove project “${p.name}”?`,
+      message: 'Its folder and chats are kept.',
+      confirmLabel: 'Remove',
+      danger: true
+    })
+    if (!ok) return
+    const removed = await deleteProject(p.id)
+    if (removed) {
+      setOrder(o => ({
+        ...o,
+        folders: o.folders
+          .filter(f => f.projectId !== p.id || f.chatIds.length > 0)
+          .map(f => (f.projectId === p.id ? { ...f, projectId: undefined } : f))
+      }))
+    }
   }
 
   const removeFolder = async (folder: ChatFolder) => {
@@ -1392,8 +1534,194 @@ export function SessionList({ query = '' }: { query?: string }) {
   ]
   const currentFilterOpt = filterOptions.find(o => o.id === filter) ?? filterOptions[0]
 
+  const renderFolderBlock = ({ folder, rows }: { folder: ChatFolder; rows: SessionListRow[] }) => {
+    const dropHot = hoverFolderId === folder.id
+    const open = dropHot || !folder.collapsed || Boolean(needle)
+    const draggingFromHere = drag.view?.list === folderListKey(folder.id)
+    return (
+      <div
+        key={folder.id}
+        ref={el => {
+          folderBlockRefs.current[folder.id] = el
+        }}
+        data-folder-id={folder.id}
+        className={`folder-block${open ? ' open' : ''}${dropHot ? ' folder-drop-hot' : ''}${justCreatedFolderId === folder.id ? ' just-created' : ''}`}
+      >
+        <div className="folder-row">
+          <button
+            type="button"
+            className="folder-toggle"
+            aria-expanded={open}
+            onClick={() => {
+              haptic()
+              setOrder(o => toggleFolderCollapsed(o, folder.id))
+            }}
+          >
+            <span className="folder-icon" aria-hidden="true">
+              <Icon n={open ? 'folderOpen' : 'folder'} size={16} />
+            </span>
+            <span className="folder-name" dir="auto">{folder.name}</span>
+            {dropHot ? (
+              <span className="folder-drop-pill">{t('drawer.dropToAddFolder')}</span>
+            ) : draggingFromHere && hover === 'unfolder' ? (
+              <span className="pin-hint">{t('drawer.releaseToRemoveFolder')}</span>
+            ) : (
+              <span className="folder-count">{rows.length}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="row-menu-btn"
+            aria-label={t('drawer.folderOptions')}
+            onClick={e => {
+              e.stopPropagation()
+              haptic()
+              setFolderMenu(folder)
+            }}
+          >
+            <Icon n="dots" />
+          </button>
+        </div>
+        {open && (
+          <div
+            ref={el => {
+              folderRefs.current[folder.id] = el
+            }}
+            data-folder-list={folder.id}
+            className="folder-chats"
+          >
+            {rows.length > 0 ? (
+              rows.map((s, i) => row(s, folderListKey(folder.id), i))
+            ) : (
+              <div className="folder-empty dim small">{t('drawer.folderEmpty')}</div>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
     <>
+      {!query && (projectsSnap.loaded || projectsSnap.projects.length > 0) && (
+        <div className="projects-section" role="region" aria-label={t('drawer.projects')}>
+          <div className="projects-head">
+            <button
+              type="button"
+              className="projects-head-toggle"
+              aria-expanded={!projectsCollapsed}
+              onClick={toggleProjectsCollapsed}
+            >
+              <span className="projects-head-chev" aria-hidden="true">
+                <Icon n="right" size={13} />
+              </span>
+              <span>{t('drawer.projects')}</span>
+              {projectsSnap.projects.length > 0 && (
+                <span className="projects-head-count">{projectsSnap.projects.length}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="projects-add-btn"
+              aria-label={t('drawer.newProject')}
+              title={t('drawer.newProject')}
+              onClick={() => void createNewProject()}
+            >
+              <Icon n="plus" size={15} />
+            </button>
+          </div>
+          {!projectsCollapsed && (
+            <div className="projects-list">
+              {projectsSnap.projects.length === 0 ? (
+                <div className="project-empty">{t('drawer.noProjects')}</div>
+              ) : (
+                projectsSnap.projects.map(p => {
+                  const open = Boolean(expandedProjects[p.id])
+                  const pFolders = projectFoldersByProject.get(p.id) ?? []
+                  const pFolderChatIds = new Set(pFolders.flatMap(e => e.folder.chatIds))
+                  const rawSessions = projectsSnap.sessions[p.id]
+                  const pLoading = Boolean(projectsSnap.loadingSessions[p.id])
+                  const pRows: SessionListRow[] = (rawSessions ?? [])
+                    .filter(ps => !pFolderChatIds.has(ps.id))
+                    .map(
+                      ps =>
+                        byId.get(ps.id) ??
+                        ({ id: ps.id, title: ps.title || ps.label || '', last_active: ps.last_active } as SessionListRow)
+                    )
+                  const shortPath = shortProjectPath(p)
+                  const isActive = projectsSnap.activeId === p.id
+                  return (
+                    <div
+                      key={p.id}
+                      data-project-id={p.id}
+                      className={`project-block${open ? ' open' : ''}${isActive ? ' active' : ''}`}
+                    >
+                      <div className="project-row">
+                        <button
+                          type="button"
+                          className="project-toggle"
+                          aria-expanded={open}
+                          onClick={() => toggleProject(p.id)}
+                        >
+                          <span className="project-chev" aria-hidden="true">
+                            <Icon n="right" size={13} />
+                          </span>
+                          <span className="project-icon" aria-hidden="true">
+                            <Icon n="briefcase" size={15} />
+                          </span>
+                          <span className="project-meta">
+                            <span className="project-name" dir="auto">{p.name}</span>
+                            {shortPath && <span className="project-path">{shortPath}</span>}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="row-menu-btn"
+                          aria-label={t('drawer.projectOptions')}
+                          onClick={e => {
+                            e.stopPropagation()
+                            haptic()
+                            setProjectMenu(p)
+                          }}
+                        >
+                          <Icon n="dots" />
+                        </button>
+                      </div>
+                      {open && (
+                        <div className="project-body">
+                          {pFolders.length > 0 && (
+                            <div className="folders-group" role="group" aria-label={t('drawer.folders')}>
+                              {pFolders.map(renderFolderBlock)}
+                            </div>
+                          )}
+                          {pLoading && !rawSessions && <div className="project-empty">{t('common.loading')}</div>}
+                          {pRows.map((s, i) => row(s, null, i))}
+                          {!pLoading && pFolders.length === 0 && pRows.length === 0 && (
+                            <>
+                              <div className="project-empty">{t('drawer.noProjectChats')}</div>
+                              <button
+                                type="button"
+                                className="project-new-chat"
+                                onClick={() => {
+                                  haptic()
+                                  void startProjectChat(p)
+                                }}
+                              >
+                                <Icon n="compose" size={13} />
+                                <span>{t('drawer.newProjectChat')}</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {!query && (
         <div className="drawer-view-bar">
           <div ref={filterWrapRef} className="drawer-filter-wrap">
@@ -1412,7 +1740,6 @@ export function SessionList({ query = '' }: { query?: string }) {
                 <Icon n={currentFilterOpt.icon} size={14} />
               </span>
               <span className="drawer-filter-label">{currentFilterOpt.label}</span>
-              {filter === 'all' && activeCount > 0 && <span className="drawer-filter-dot" aria-hidden="true" />}
               <span className="drawer-filter-chev" aria-hidden="true">
                 <Icon n="down" size={13} />
               </span>
@@ -1514,72 +1841,7 @@ export function SessionList({ query = '' }: { query?: string }) {
           )}
           {folderEntries.length > 0 && (
             <div className="folders-group" role="group" aria-label={t('drawer.folders')}>
-              {folderEntries.map(({ folder, rows }) => {
-                const dropHot = hoverFolderId === folder.id
-                const open = dropHot || !folder.collapsed || Boolean(needle)
-                const draggingFromHere = drag.view?.list === folderListKey(folder.id)
-                return (
-                  <div
-                    key={folder.id}
-                    ref={el => {
-                      folderBlockRefs.current[folder.id] = el
-                    }}
-                    data-folder-id={folder.id}
-                    className={`folder-block${open ? ' open' : ''}${dropHot ? ' folder-drop-hot' : ''}${justCreatedFolderId === folder.id ? ' just-created' : ''}`}
-                  >
-                    <div className="folder-row">
-                      <button
-                        type="button"
-                        className="folder-toggle"
-                        aria-expanded={open}
-                        onClick={() => {
-                          haptic()
-                          setOrder(o => toggleFolderCollapsed(o, folder.id))
-                        }}
-                      >
-                        <span className="folder-icon" aria-hidden="true">
-                          <Icon n={open ? 'folderOpen' : 'folder'} size={16} />
-                        </span>
-                        <span className="folder-name" dir="auto">{folder.name}</span>
-                        {dropHot ? (
-                          <span className="folder-drop-pill">{t('drawer.dropToAddFolder')}</span>
-                        ) : draggingFromHere && hover === 'unfolder' ? (
-                          <span className="pin-hint">{t('drawer.releaseToRemoveFolder')}</span>
-                        ) : (
-                          <span className="folder-count">{rows.length}</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className="row-menu-btn"
-                        aria-label={t('drawer.folderOptions')}
-                        onClick={e => {
-                          e.stopPropagation()
-                          haptic()
-                          setFolderMenu(folder)
-                        }}
-                      >
-                        <Icon n="dots" />
-                      </button>
-                    </div>
-                    {open && (
-                      <div
-                        ref={el => {
-                          folderRefs.current[folder.id] = el
-                        }}
-                        data-folder-list={folder.id}
-                        className="folder-chats"
-                      >
-                        {rows.length > 0 ? (
-                          rows.map((s, i) => row(s, folderListKey(folder.id), i))
-                        ) : (
-                          <div className="folder-empty dim small">{t('drawer.folderEmpty')}</div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
+              {folderEntries.map(renderFolderBlock)}
             </div>
           )}
           {visibleSections.map(sec => (
@@ -1648,6 +1910,7 @@ export function SessionList({ query = '' }: { query?: string }) {
             archived={menu.archived}
             pinned={order.pinned.includes(menu.s.id)}
             folders={order.folders}
+            projectNames={projectNames}
             currentFolder={folderOfChat(order.folders, menu.s.id)}
             close={() => setMenu(null)}
             onPin={on => pin(menu.s.id, on)}
@@ -1665,6 +1928,36 @@ export function SessionList({ query = '' }: { query?: string }) {
             close={() => setFolderMenu(null)}
             onRename={name => setOrder(o => renameFolder(o, folderMenu.id, name))}
             onDelete={() => void removeFolder(folderMenu)}
+          />,
+          document.body
+        )}
+      {projectMenu &&
+        createPortal(
+          <ProjectMenu
+            project={projectMenu}
+            close={() => setProjectMenu(null)}
+            onNewChat={() => void startProjectChat(projectMenu)}
+            onCreateFolder={() => void createNewFolder(projectMenu.id)}
+            onManage={() => {
+              openLibrary('projects')
+              setState({ drawer: false })
+            }}
+            onDelete={() => void removeProject(projectMenu)}
+          />,
+          document.body
+        )}
+      {newProjectOpen &&
+        createPortal(
+          <NewProjectSheet
+            onClose={() => setNewProjectOpen(false)}
+            onCreated={() => {
+              setProjectsCollapsed(false)
+              try {
+                localStorage.setItem('hm.projects.collapsed', '0')
+              } catch {
+                /* private mode */
+              }
+            }}
           />,
           document.body
         )}

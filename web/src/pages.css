@@ -186,17 +186,20 @@
 .topbar-bot {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 40%;
   height: 30px;
-  padding: 0 10px;
+  padding: 0 10px 0 6px;
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text);
   font-size: 0.8rem;
   font-weight: 600;
+}
+[dir='rtl'] .topbar-bot {
+  padding: 0 6px 0 10px;
 }
 .topbar-bot svg {
   flex: none;

@@ -51,3 +51,8 @@ make transcript cards glass or add a second blur. The exact tint strength is sti
 **Changed 2026-12-22, owner review:** Removed the background minimization (`scale: 0.965` on `.stage`) everywhere —
 the side panel, bottom sheets (context, model, chat options, status, sub-agents, etc.), dialogs, cards, and full-screen
 pages all slide directly over the full-size dimmed chat without shrinking the background.
+
+**Changed 2026-12-27, owner review:** All pop-up cards and menus use transparent frosted glass, including menus and
+popovers that open over the side panel (chat row options `SessionMenu`, `FolderMenu`, `ProjectMenu`, and the
+`.drawer-filter-menu` popover) as well as floating hints (`.tray-hint`). Groups inside a glass sheet keep their faint
+solid tint (`--glass-group`), and Glass effects off (`data-glass="off"`) keeps the solid `--surface` fallback everywhere.

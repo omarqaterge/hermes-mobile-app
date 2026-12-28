@@ -1,6 +1,6 @@
 // The canvas panel: documents beside the chat that Hermes writes and you read, edit, run and keep.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { copyText, haptic, openExternal, shareText as nativeShare } from '../bridge'
+import { canShare, copyText, haptic, openExternal, shareText as nativeShare } from '../bridge'
 import { sendPrompt, errText } from '../gateway'
 import { toast } from '../store'
 import { confirmDialog, promptDialog } from '../dialog'
@@ -32,6 +32,7 @@ import {
   type DocType
 } from '../canvas'
 import { DocView } from './DocView'
+import { CodeEditor } from './CodeEditor'
 import { DiffView } from './Diff'
 import { Row, Section } from './ui'
 import { setState, useStore } from '../store'
@@ -393,11 +394,12 @@ export async function exportCopy(doc: Pick<DocMeta, 'title' | 'type' | 'lang'>, 
 }
 
 function shareText(title: string, text: string): void {
-  if (!nativeShare(title, text)) toast('Copied (sharing works in the phone app)')
+  if (!nativeShare(title, text)) toast('Copied')
 }
 
 function DocMenu({ doc, text, onClose, onHistory }: { doc: Doc; text: string; onClose: () => void; onHistory: () => void }) {
   const saveBlocked = doc.path ? canvasSaveBlockReason(doc.path) : null
+  const showShare = canShare()
   const run = (fn: () => void) => () => {
     haptic()
     onClose()
@@ -411,7 +413,7 @@ function DocMenu({ doc, text, onClose, onHistory }: { doc: Doc; text: string; on
       </Section>
       <Section title="Share and save">
         <Row icon="copy" tone="teal" title="Copy" onClick={run(() => void copyText(text).then(() => toast('Copied')))} />
-        <Row icon="external" tone="green" title="Share…" onClick={run(() => shareText(doc.title, text))} />
+        {showShare && <Row icon="share" tone="green" title="Share" onClick={run(() => shareText(doc.title, text))} />}
         <Row icon="download" tone="purple" title="Save a copy to Downloads" sub={exportFileName(doc)} onClick={run(() => void exportCopy(doc, text))} />
         {doc.path && (
           <Row
@@ -913,7 +915,7 @@ export function CanvasPanel() {
           </div>
         ) : !meta ? (
           <div className="canvas-empty">
-            <div className="canvas-empty-icon"><Icon n="note" size={36} /></div>
+            <div className="canvas-empty-icon"><Icon n="canvas" size={36} /></div>
             <div className="canvas-empty-title">Your canvas is empty</div>
             <div className="dim">Ask Hermux to write something here, or start your own.</div>
             <button className="btn primary" onClick={() => setMenu('new')}>
@@ -980,7 +982,11 @@ export function CanvasPanel() {
               {!doc ? (
                 <div className="dim pad">Loading…</div>
               ) : mode === 'edit' ? (
-                <Editor key={doc.id} doc={doc} onChange={t => editDoc(doc.id, t)} onSelect={setSel} />
+                doc.type === 'code' || doc.type === 'json' || doc.type === 'html' || doc.type === 'svg' || doc.type === 'mermaid' ? (
+                  <CodeEditor key={doc.id} doc={doc} onChange={t => editDoc(doc.id, t)} onSelect={setSel} />
+                ) : (
+                  <Editor key={doc.id} doc={doc} onChange={t => editDoc(doc.id, t)} onSelect={setSel} />
+                )
               ) : (
                 <DocView type={doc.type} lang={doc.lang} title={doc.title} text={text} network={Boolean(net[doc.id])} />
               )}

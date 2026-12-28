@@ -1,7 +1,7 @@
 // Canvas gallery screen: every chat's canvas documents, by type, with a search over titles and text. Tap one to see it;
 // open it on its chat's canvas or go to the chat it was made in. HTML runs here in the same offline sandbox as on the canvas.
 import { useEffect, useState } from 'react'
-import { copyText, haptic, shareText as nativeShare } from '../bridge'
+import { canShare, copyText, haptic, shareText as nativeShare } from '../bridge'
 import { confirmDialog, promptDialog } from '../dialog'
 import { ago } from '../unread'
 import { setState, toast } from '../store'
@@ -16,7 +16,7 @@ import { Linked } from './Linked'
 import { Icon } from './icons'
 
 function shareText(title: string, text: string): void {
-  if (!nativeShare(title, text)) void copyText(text).then(() => toast('Copied (sharing works in the phone app)'))
+  if (!nativeShare(title, text)) toast('Copied')
 }
 
 const chatLabel = (i: GalleryItem) => (i.chat ? `“${i.chat.title || 'Untitled chat'}”${i.chat.archived ? ' (archived)' : ''}` : 'a deleted chat')
@@ -24,6 +24,7 @@ const chatLabel = (i: GalleryItem) => (i.chat ? `“${i.chat.title || 'Untitled 
 const noChat = (i: GalleryItem) => !!i.lib && !i.session
 
 function ItemMenu({ item, text, onClose, onGone }: { item: GalleryItem; text: string | null; onClose: () => void; onGone: () => void }) {
+  const showShare = canShare()
   const run = (fn: () => void) => () => {
     haptic()
     onClose()
@@ -37,7 +38,7 @@ function ItemMenu({ item, text, onClose, onGone }: { item: GalleryItem; text: st
       {text != null && (
         <Section title="Share">
           <Row icon="copy" tone="teal" title="Copy" onClick={run(() => void copyText(text).then(() => toast('Copied')))} />
-          <Row icon="external" tone="green" title="Share…" onClick={run(() => shareText(item.title, text))} />
+          {showShare && <Row icon="share" tone="green" title="Share" onClick={run(() => shareText(item.title, text))} />}
         </Section>
       )}
       <Section>
@@ -169,7 +170,7 @@ export function GalleryScreen() {
         emptyState={
           shownQuery ? undefined : (
             <EmptyState
-              icon="layers"
+              icon="canvas"
               title="No canvases yet"
               text="A canvas is the page beside a chat where Hermux puts documents, tables and drawings. Everything on a chat’s canvas shows up here."
               action="New chat"

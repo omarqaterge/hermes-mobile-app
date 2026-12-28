@@ -47,6 +47,7 @@ import {
   type SubItem
 } from '../subagents'
 import { Icon } from './icons'
+import { ModelLogo } from './BrandLogo'
 import { Linked } from './Linked'
 import { plainTitle } from './Title'
 import { Chevron } from './ui'
@@ -89,6 +90,7 @@ export function subAgentHost(): Record<string, Record<string, unknown>> {
       useSubTarget, wentWrong
     },
     'components/icons': { Icon },
+    'components/BrandLogo': { ModelLogo },
     'components/Linked': { Linked },
     'components/Title': { plainTitle },
     'components/SubAgentsCore': { useListShown },

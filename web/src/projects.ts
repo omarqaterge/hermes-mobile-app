@@ -1,0 +1,215 @@
+// Projects store and RPC helpers shared by the side panel's collapsible Projects section (SessionList.tsx) and the
+// Library → Projects screen (Screens.tsx). Reads `projects.list` when the panel opens (at most once a minute per bot,
+// with no timer) and lazily loads each expanded project's chats via `projects.project_sessions`. Spec 3.13, 3.14.
+import { useSyncExternalStore } from 'react'
+import { api } from './api'
+import { composerPrefill, errText, newSession, rpc } from './gateway'
+import { PANEL_VALUES_TTL_MS } from './panelvalues'
+import { getState, setState, toast } from './store'
+
+export interface Project {
+  id: string
+  slug?: string
+  name: string
+  description?: string | null
+  primary_path?: string | null
+  folders?: { path?: string }[]
+  created_at?: number
+}
+
+export interface ProjectSession {
+  id: string
+  title?: string
+  label?: string
+  last_active?: number
+}
+
+export interface ProjectsSnapshot {
+  projects: Project[]
+  activeId: string | null
+  loaded: boolean
+  sessions: Record<string, ProjectSession[]>
+  loadingSessions: Record<string, boolean>
+}
+
+const EMPTY: ProjectsSnapshot = {
+  projects: [],
+  activeId: null,
+  loaded: false,
+  sessions: {},
+  loadingSessions: {}
+}
+
+let loadedFor = ''
+let loadedAt = 0
+let listToken = 0
+let snap: ProjectsSnapshot = EMPTY
+const subs = new Set<() => void>()
+const emit = () => subs.forEach(f => f())
+
+function resetFor(profile: string) {
+  if (loadedFor === profile) return
+  loadedFor = profile
+  loadedAt = 0
+  listToken++
+  snap = EMPTY
+  emit()
+}
+
+/** Short display path for a project row in the side panel (e.g. `~/dev/app` or last two path segments). */
+export function shortProjectPath(p: Project): string {
+  const raw = (p.primary_path || p.folders?.[0]?.path || '').trim()
+  if (!raw) return ''
+  const home = raw.replace(/^\/(Users|home)\/[^/]+/, '~').replace(/^\/root(?=\/|$)/, '~')
+  const parts = home.split('/').filter(Boolean)
+  if (parts.length <= 3) return home
+  return `${parts[0] === '~' ? '~/' : '…/'}${parts.slice(-2).join('/')}`
+}
+
+/** Refresh `projects.list` for the active profile (throttled to PANEL_VALUES_TTL_MS unless `force` is true). */
+export function refreshProjects(force = false): void {
+  const { profile, conn } = getState()
+  if (loadedFor !== profile) resetFor(profile)
+  if (conn !== 'open') return
+  if (!force && loadedAt > 0 && Date.now() - loadedAt < PANEL_VALUES_TTL_MS) return
+  const myToken = ++listToken
+  loadedAt = Date.now()
+  rpc<{ projects?: Project[]; active_id?: string | null }>('projects.list')
+    .then(r => {
+      if (myToken !== listToken || getState().profile !== profile) return
+      snap = {
+        ...snap,
+        projects: Array.isArray(r?.projects) ? r.projects : [],
+        activeId: r?.active_id ?? null,
+        loaded: true
+      }
+      emit()
+    })
+    .catch(() => {
+      if (myToken !== listToken || getState().profile !== profile) return
+      loadedAt = 0
+    })
+}
+
+/** Lazily fetch sessions for a project via `projects.project_sessions`. */
+export function loadProjectSessions(projectId: string, force = false): void {
+  const profile = getState().profile
+  if (loadedFor !== profile) resetFor(profile)
+  if (!force && (snap.sessions[projectId] || snap.loadingSessions[projectId])) return
+  const myToken = listToken
+  snap = { ...snap, loadingSessions: { ...snap.loadingSessions, [projectId]: true } }
+  emit()
+  type Row = { id?: string; title?: string; label?: string; last_active?: number }
+  rpc<{ project?: { previewSessions?: Row[]; repos?: { groups?: { sessions?: Row[] }[] }[] } }>('projects.project_sessions', {
+    project_id: projectId,
+    session_limit: 50
+  })
+    .then(r => {
+      if (myToken !== listToken || getState().profile !== profile) return
+      const all = [
+        ...(r?.project?.previewSessions || []),
+        ...(r?.project?.repos || []).flatMap(x => (x.groups || []).flatMap(g => g.sessions || []))
+      ]
+      const seen = new Set<string>()
+      const list: ProjectSession[] = all
+        .filter((x): x is ProjectSession => Boolean(x.id) && !seen.has(x.id!) && (seen.add(x.id!), true))
+        .sort((a, b) => (b.last_active || 0) - (a.last_active || 0))
+      const nextLoading = { ...snap.loadingSessions }
+      delete nextLoading[projectId]
+      snap = {
+        ...snap,
+        sessions: { ...snap.sessions, [projectId]: list },
+        loadingSessions: nextLoading
+      }
+      emit()
+    })
+    .catch(() => {
+      if (myToken !== listToken || getState().profile !== profile) return
+      const nextLoading = { ...snap.loadingSessions }
+      delete nextLoading[projectId]
+      snap = {
+        ...snap,
+        sessions: { ...snap.sessions, [projectId]: snap.sessions[projectId] || [] },
+        loadingSessions: nextLoading
+      }
+      emit()
+    })
+}
+
+export function useProjects(profile: string): ProjectsSnapshot {
+  return useSyncExternalStore(
+    cb => (subs.add(cb), () => subs.delete(cb)),
+    () => (loadedFor === profile ? snap : EMPTY)
+  )
+}
+
+export interface CreateProjectInput {
+  name: string
+  path?: string
+  description?: string
+  repoUrl?: string
+  branch?: string
+  startChat?: boolean
+}
+
+export async function createProject(input: CreateProjectInput): Promise<boolean> {
+  const cleanName = input.name.trim()
+  if (!cleanName) return false
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  const dir = (input.path?.trim() || (slug ? `/root/projects/${slug}` : '')).trim()
+  const repoUrl = input.repoUrl?.trim() || ''
+  const branch = input.branch?.trim() || ''
+  const baseDesc = input.description?.trim() || ''
+  const repoTag = repoUrl ? `Repo: ${repoUrl}${branch ? ` (${branch})` : ''}` : ''
+  const fullDesc = [baseDesc, repoTag && !baseDesc.includes(repoUrl) ? repoTag : ''].filter(Boolean).join(' · ')
+  try {
+    if (dir) await api('POST', '/api/files/mkdir', { path: dir }, { profile: false }).catch(() => undefined)
+    await rpc('projects.create', {
+      name: cleanName,
+      description: fullDesc || null,
+      folders: dir ? [dir] : [],
+      primary_path: dir || null,
+      use: true
+    })
+    toast('Project created')
+    refreshProjects(true)
+    if (input.startChat) {
+      await newSession({ cwd: dir || undefined })
+      setState({ screen: null, drawer: false })
+      if (repoUrl) {
+        const prompt = branch
+          ? `Clone ${repoUrl} (branch ${branch}) into ${dir || 'this folder'} and inspect the repository.`
+          : `Clone ${repoUrl} into ${dir || 'this folder'} and inspect the repository.`
+        window.setTimeout(() => composerPrefill.set(prompt), 60)
+      }
+    }
+    return true
+  } catch (e) {
+    toast(errText(e), 'error', 6000)
+    return false
+  }
+}
+
+export async function deleteProject(id: string): Promise<boolean> {
+  try {
+    await rpc('projects.delete', { id })
+    refreshProjects(true)
+    return true
+  } catch (e) {
+    toast(errText(e), 'error')
+    return false
+  }
+}
+
+export async function startProjectChat(p: Project): Promise<boolean> {
+  try {
+    await rpc('projects.set_active', { id: p.id })
+    await newSession({ cwd: p.primary_path || p.folders?.[0]?.path || undefined })
+    setState({ screen: null, drawer: false })
+    refreshProjects(true)
+    return true
+  } catch (e) {
+    toast(errText(e), 'error')
+    return false
+  }
+}

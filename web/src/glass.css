@@ -1,9 +1,9 @@
 /* The glass material (docs/decisions/glass-and-motion.md): a translucent surface that blurs and deepens what scrolls
    behind it, with a uniform tint and soft shadow. All colour variation comes from the content, never a painted reflection.
    Only on what floats above the content: the chat's top bar (header, banners, find bar) and bottom bar (activity
-   banner, status bar, player, composer), sheets and menus, dialogs, toasts and the scrubber's label. Never on content
-   (messages, tool lines, cards, list and settings rows), and never glass on glass: a group inside a glass surface is a
-   faint solid tint (`--glass-group`, `--glass-field`).
+   banner, status bar, player, composer), sheets and pop-up menus/cards (including over the side panel), dialogs, toasts,
+   the slash-command menu, the tray hint and the scrubber's label. Never on content (messages, tool lines, cards, list
+   and settings rows); a group inside a glass surface is a faint solid tint (`--glass-group`, `--glass-field`).
    Text on glass reaches 4.5:1 whatever scrolls behind (checked over a white and a black picture in each theme,
    tools/web-e2e/checks/33-glass-and-motion.cjs): the backdrop is darkened (dark themes) or lightened (Light) by the
    filter and covered by a tint with a floor, and dim text on glass uses `--glass-dim`.
@@ -19,6 +19,7 @@
   --glass-filter: blur(var(--glass-blur)) saturate(155%) brightness(0.25);
   --glass-panel-filter: blur(var(--glass-blur)) saturate(155%) brightness(0.33);
   --glass-tint: rgba(23, 28, 36, 0.38); /* the floor that keeps #d18f2c and text readable at 4.5:1 over a white picture */
+  --drawer-bar-tint: rgba(23, 28, 36, 0.28); /* frosted dock floating over the side panel's chat list */
   --glass-edge: rgba(255, 255, 255, 0.075); /* the border */
   --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.36);
   --glass-bar-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
@@ -34,6 +35,7 @@
   --glass-filter: blur(var(--glass-blur)) saturate(120%) brightness(0.33);
   --glass-panel-filter: blur(var(--glass-blur)) saturate(120%) brightness(0.46);
   --glass-tint: rgba(0, 0, 0, 0.47);
+  --drawer-bar-tint: rgba(0, 0, 0, 0.36);
   --glass-edge: rgba(255, 255, 255, 0.08);
   --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   --glass-bar-shadow: none;
@@ -48,6 +50,7 @@
   --glass-filter: blur(var(--glass-blur)) saturate(140%) contrast(45%) brightness(1.72);
   --glass-panel-filter: var(--glass-filter);
   --glass-tint: rgba(255, 255, 255, 0.65);
+  --drawer-bar-tint: rgba(255, 255, 255, 0.42);
   --glass-edge: rgba(0, 0, 0, 0.08);
   --glass-shadow: 0 10px 30px rgba(60, 50, 20, 0.16);
   --glass-bar-shadow: 0 6px 18px rgba(60, 50, 20, 0.08);
@@ -92,7 +95,8 @@
 }
 .toast,
 .slash-menu,
-.scrub-bubble {
+.scrub-bubble,
+.tray-hint {
   background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
@@ -167,7 +171,8 @@ html[data-glass='off'] .sheet {
 }
 html[data-glass='off'] .toast,
 html[data-glass='off'] .slash-menu,
-html[data-glass='off'] .scrub-bubble {
+html[data-glass='off'] .scrub-bubble,
+html[data-glass='off'] .tray-hint {
   background: var(--surface-2);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -228,7 +233,8 @@ html[data-glass='off'] .toast.toast-error {
   }
   .toast,
   .slash-menu,
-  .scrub-bubble {
+  .scrub-bubble,
+  .tray-hint {
     background: var(--surface-2);
   }
 }
@@ -374,9 +380,21 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
 .stage > .chat-wrap,
 .chat-wrap > .chat,
 .chat-wrap > .chat > .jump,
-.chat-wrap > .chat > .pull-hint {
+.chat-wrap > .chat > .pull-hint,
+.stage > .empty-wrap,
+.empty-wrap > .empty {
   --bar-top: inherit;
   --bar-bottom: inherit;
+}
+/* Empty-chat screen spans the full stage under both bars with a fixed bottom floor so opening or closing the composer
+   tray never pushes the mark and ASCII backdrop upward when there are no messages to push. */
+.empty-wrap > .empty {
+  position: absolute;
+  inset: 0;
+  padding-top: calc(6px + var(--bar-top, 0px));
+  padding-bottom: max(7rem + env(safe-area-inset-bottom, 0px), var(--bar-bottom, 0px));
+  scroll-padding-top: var(--bar-top, 0px);
+  scroll-padding-bottom: calc(12px + var(--bar-bottom, 0px));
 }
 .chat-wrap > .chat {
   position: absolute;
@@ -434,6 +452,12 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
 :is(.sheet, .slash-menu) .mi-icon,
 :is(.sheet, .slash-menu) .sheet-input,
 :is(.sheet, .slash-menu) .search,
+:is(.sheet, .slash-menu) .field input,
+:is(.sheet, .slash-menu) .proj-textarea,
+:is(.sheet, .slash-menu) .proj-source-seg,
+:is(.sheet, .slash-menu) .proj-browse-btn,
+:is(.sheet, .slash-menu) .proj-browser,
+:is(.sheet, .slash-menu) .proj-repo-chip,
 :is(.sheet, .slash-menu) .sheet-code,
 :is(.sheet, .slash-menu) .dialog-list,
 :is(.sheet, .slash-menu) .hit-row,
@@ -448,11 +472,17 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
   border-color: var(--glass-edge);
 }
 :is(.sheet, .slash-menu) .sheet-input,
-:is(.sheet, .slash-menu) .search {
+:is(.sheet, .slash-menu) .search,
+:is(.sheet, .slash-menu) .field input,
+:is(.sheet, .slash-menu) .proj-textarea {
   background-color: var(--glass-field);
 }
 html[data-glass='off'] :is(.sheet, .slash-menu) .set-card,
 html[data-glass='off'] :is(.sheet, .slash-menu) .mi-icon,
+html[data-glass='off'] :is(.sheet, .slash-menu) .proj-source-seg,
+html[data-glass='off'] :is(.sheet, .slash-menu) .proj-browse-btn,
+html[data-glass='off'] :is(.sheet, .slash-menu) .proj-browser,
+html[data-glass='off'] :is(.sheet, .slash-menu) .proj-repo-chip,
 html[data-glass='off'] :is(.sheet, .slash-menu) .sheet-code,
 html[data-glass='off'] :is(.sheet, .slash-menu) .dialog-list,
 html[data-glass='off'] :is(.sheet, .slash-menu) .hit-row,
@@ -470,7 +500,9 @@ html[data-glass='off'] :is(.sheet, .slash-menu) .usage-refresh-btn {
   border-color: var(--border);
 }
 html[data-glass='off'] :is(.sheet, .slash-menu) .sheet-input,
-html[data-glass='off'] :is(.sheet, .slash-menu) .search {
+html[data-glass='off'] :is(.sheet, .slash-menu) .search,
+html[data-glass='off'] :is(.sheet, .slash-menu) .field input,
+html[data-glass='off'] :is(.sheet, .slash-menu) .proj-textarea {
   background-color: var(--bg);
   border-color: var(--border);
 }

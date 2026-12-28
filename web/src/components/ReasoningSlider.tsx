@@ -650,13 +650,6 @@ export function ReasoningSlider({
         ctx.fillStyle = grad
         ctx.fillRect(0, 0, clampedFillX, H)
 
-        // Subtle top inner specular highlight across the liquid (top 46%)
-        const specGrad = ctx.createLinearGradient(0, 0, 0, H * 0.46)
-        specGrad.addColorStop(0, light ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.22)')
-        specGrad.addColorStop(1, 'rgba(255,255,255,0)')
-        ctx.fillStyle = specGrad
-        ctx.fillRect(0, 0, clampedFillX, H * 0.46)
-
         // Charset 2 (Shimmer): subtle glossy caustic shimmer wave gliding across the liquid
         if (charsetIdx === 2) {
           const span = Math.max(90, W * 0.36)
@@ -1148,22 +1141,7 @@ export function ReasoningSlider({
         ? `0 0 ${(20 * glowAmt).toFixed(1)}px ${rgba(pal.halo(0.72), Number((0.26 * glowAmt).toFixed(3)))}, var(--rs-track-inner)`
         : ''
 
-      if (st.motion === 'off') {
-        bar.style.transform = ''
-      } else {
-        const sx = spec.engine === 'liquid'
-          ? 1 + Math.abs(st.over) * 0.036
-          : 1 + Math.abs(st.over) * 0.014
-        const sy = spec.engine === 'liquid'
-          ? (st.dragging ? 1.035 : 1) + st.bump * 0.020 - Math.abs(st.over) * 0.024
-          : 1 - Math.abs(st.over) * 0.012
-        const tx = st.over * (spec.engine === 'liquid' ? 7 : 5)
-        if (Math.abs(sx - 1) < 0.0005 && Math.abs(sy - 1) < 0.0005 && Math.abs(tx) < 0.02) {
-          bar.style.transform = ''
-        } else {
-          bar.style.transform = `translate3d(${tx.toFixed(2)}px,0,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`
-        }
-      }
+      bar.style.transform = ''
 
       if (spec.engine !== 'liquid') {
         const spinArr = cs.spin ?? cs.shades ?? cs.quads ?? cs.levels ?? cs.ramp ?? cs.chars ?? [MID]
@@ -1453,7 +1431,6 @@ export function ReasoningSlider({
       }}
     >
       <canvas ref={canvasRef} className="rs-canvas" />
-      <div className="rs-glass-rim" aria-hidden="true" />
       {!isLiquid && (
         <div className="rs-notches" aria-hidden="true">
           {NOTCH_INDICES.map(n => (

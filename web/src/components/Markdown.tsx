@@ -332,11 +332,7 @@ function TaskBox({ seed, idx, initial }: { seed: string; idx: number; initial: b
         setTask(seed, idx, !on)
       }}
     >
-      {on && (
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M5 12.5 10 17.5 19 7" />
-        </svg>
-      )}
+      {on && <Icon n="check" size={14} strokeWidth={3.4} />}
     </button>
   )
 }
@@ -927,9 +923,7 @@ function mdComponents(seed: { current: string }, nextBox: { current: number }): 
               openSessionFromNotification(chat[1])
             }}
           >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
-            </svg>
+            <Icon n="chat" size={14} />
             {children}
           </a>
         )

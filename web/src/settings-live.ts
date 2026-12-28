@@ -38,7 +38,7 @@ export function configEntries(fields: Record<string, { description?: string; cat
 }
 
 export function skillEntries(skills: Array<{ name: string; description?: string; enabled?: boolean }>): SettingsEntry[] {
-  return skills.map(s => ({ page: 'hub', screen: 'skills', title: s.name, sub: s.enabled === false ? `Off${s.description ? ` · ${s.description}` : ''}` : s.description || undefined, where: 'Skills', words: 'skill' }))
+  return skills.map(s => ({ page: 'skills', title: s.name, sub: s.enabled === false ? `Off${s.description ? ` · ${s.description}` : ''}` : s.description || undefined, where: 'Skills', words: 'skill' }))
 }
 
 export function botEntries(names: string[]): SettingsEntry[] {

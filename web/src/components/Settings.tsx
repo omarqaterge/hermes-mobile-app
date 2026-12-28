@@ -42,7 +42,7 @@ import { useBootSummary } from '../boot'
 import { checkForUpdate, isNewer, startUpdate, useUpdate } from '../update'
 import { WhatsNewSections } from './WhatsNew'
 import { checkHermes, compat, mismatchLine, useHermesBuild } from '../hermes-update'
-import { EmbeddedShell, LoadError, MemoryScreen, ScreenShell, Sheet, Status, useLoader } from './Screens'
+import { EmbeddedShell, LoadError, MemoryScreen, ScreenShell, Sheet, SkillsScreen, Status, useLoader } from './Screens'
 import { useBackHandler } from '../backstack'
 import { getLiveBargeIn, getLivePause, setLiveBargeIn, setLivePause } from '../live'
 import { askUnlock, lockAssist, lockAssistAvailable, lockView, setLockAssist } from '../lockview'
@@ -861,11 +861,11 @@ function VoiceSettings({ openStt }: { openStt: () => void }) {
         <SliderRow icon="sliders" tone="green" title="Pitch" value={cfg.pitch} min={0.5} max={2} step={0.05} format={v => v.toFixed(2)} onChange={v => update({ pitch: v })} />
       </Section>
       {sttAvailable() && (
-        <Section title="Dictation" footer="Speech-to-text for the microphone button and Live mode: the phone’s own, or a model that runs on this phone, offline.">
+        <Section title="Dictation">
           <Row icon="mic" tone="teal" title="Speech recognition" value={chosenSttName(stt)} chevron onClick={openStt} />
         </Section>
       )}
-      <Section title="Live mode" footer="Pause before sending is how long you stay silent before Live mode sends what you said.">
+      <Section title="Live mode">
         <SliderRow icon="clock" tone="purple" title="Pause before sending" value={livePause} min={0.5} max={6} step={0.5} format={v => `${v.toFixed(1)} s`} onChange={v => { setLivePauseState(v); setLivePause(v) }} />
         <ToggleRow icon="hand" tone="blue" title="Interrupt by talking" on={bargeIn} onChange={v => { setBargeInState(v); setLiveBargeIn(v) }} />
         <AboutThis title="Live mode">
@@ -906,9 +906,7 @@ function AssistantSection() {
           ? onLock
             ? 'On the lock screen Live mode is for talking only: allowing a command, answering a question or opening your chats asks you to unlock.'
             : 'On the lock screen, the phone asks you to unlock first.'
-          : on
-            ? 'Long-press the power button to talk to Hermux in Live mode, from any app.'
-            : 'Choose Hermux under “Digital assistant app” to open Live mode from any app.'
+          : undefined
       }
     >
       <Row
@@ -1040,7 +1038,7 @@ function AppearancePage() {
       : t('settings.appearance.modelBarOpenSub')
   return (
     <>
-      <Section title={t('settings.appearance.theme')} footer={t('settings.appearance.themeFooter')}>
+      <Section title={t('settings.appearance.theme')}>
         <div className="theme-grid">
           {THEMES.map(th => (
             <button
@@ -1066,7 +1064,7 @@ function AppearancePage() {
           ))}
         </div>
       </Section>
-      <Section title={t('settings.appearance.reasoningSlider')} footer={t('settings.appearance.sliderFooter')}>
+      <Section title={t('settings.appearance.reasoningSlider')}>
         <div className="rs-preview-slot">
           <ReasoningSlider value={previewEffort} onChange={setPreviewEffort} pref={sliderPref} />
         </div>
@@ -1173,7 +1171,7 @@ function AppearancePage() {
           </div>
         </Sheet>
       )}
-      <Section title={t('settings.appearance.emptyBg')} footer={t('settings.appearance.emptyBgFooter')}>
+      <Section title={t('settings.appearance.emptyBg')}>
         <div className="ebg-preview-slot">
           <EmptyBgPreview pref={emptyBgPref} />
         </div>
@@ -1280,7 +1278,7 @@ function AppearancePage() {
           }}
         />
       </Section>
-      <Section title={t('settings.appearance.language')} footer={t('settings.appearance.languageFooter')}>
+      <Section title={t('settings.appearance.language')}>
         <SelectRow
           icon="globe"
           tone="blue"
@@ -1291,7 +1289,7 @@ function AppearancePage() {
           onChange={v => setLang(v as LangChoice)}
         />
       </Section>
-      <Section title={t('settings.section.effects')} footer={t('settings.appearance.effectsFooter')}>
+      <Section title={t('settings.section.effects')}>
         <ToggleRow icon="sparkles" tone="purple" title={t('settings.appearance.glassEffects')} on={glass} onChange={setGlass} />
         <div className="set-row static">
           <span className="set-text">
@@ -1301,7 +1299,7 @@ function AppearancePage() {
         </div>
         <Segmented options={motionOptions} value={motion} onChange={setMotionLevel} />
       </Section>
-      <Section title={t('settings.section.chatScreen')} footer={t('settings.appearance.modelBarFooter')}>
+      <Section title={t('settings.section.chatScreen')}>
         <div className="set-row static">
           <span className="set-text">
             <span className="set-title">{t('settings.appearance.modelBar')}</span>
@@ -1388,7 +1386,9 @@ function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => 
   const searching = q.trim() !== ''
   useEffect(() => (searching ? loadLiveSettings(() => setLiveN(n => n + 1)) : undefined), [searching])
   const hits = useMemo(() => searchSettings(q), [q, liveN, locale])
-  const model = useStore(s => s.defaultModel || s.profiles.find(p => p.name === s.profile)?.model || '')
+  const activeProf = useStore(s => s.profiles.find(p => p.name === s.profile))
+  const model = useStore(s => s.defaultModel) || activeProf?.model || ''
+  const modelProvider = (activeProf?.provider || '').replace(/^custom:/, '')
   const [theme] = useState<Theme>(savedTheme)
   const [access] = useState<Access>(defaultAccess)
   const hermesMode = useApprovalsMode({ fresh: true })
@@ -1423,8 +1423,25 @@ function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => 
       {search}
       <AttentionCards go={go} />
       <Section title={t('settings.section.hermux')}>
-        <Row icon="sparkles" tone="blue" title={t('settings.page.models')} value={model || t('settings.hub.noneYet')} chevron onClick={() => go('models')} />
+        <Row
+          icon="sparkles"
+          tone="blue"
+          title={t('settings.page.models')}
+          value={
+            model ? (
+              <span className="inline-brand">
+                <ModelLogo model={model} provider={modelProvider} size={14} fallback="none" />
+                <span className="inline-brand-text">{model}</span>
+              </span>
+            ) : (
+              t('settings.hub.noneYet')
+            )
+          }
+          chevron
+          onClick={() => go('models')}
+        />
         <Row icon="plug" tone="teal" title={t('settings.page.connectors')} sub={t('settings.hub.connectorsSub')} chevron onClick={() => go('connectors')} />
+        <Row icon="wand" tone="gold" title={t('settings.page.skills')} sub={t('settings.hub.skillsSub')} chevron onClick={() => go('skills')} />
         <Row icon="sliders" tone="purple" title={t('settings.page.hermes')} sub={t('settings.hub.behaviourSub')} chevron onClick={() => go('hermes')} />
         <Row icon="shield" tone="green" title={t('settings.page.access')} value={accessSummary(access, hermesMode) || undefined} chevron onClick={() => go('access')} />
       </Section>
@@ -1462,7 +1479,7 @@ function ModelsPage({ go, scope, setScope, rotation, bump }: { go: (p: Page) => 
         <div className="models-empty">{t('settings.models.empty')}</div>
       ) : (
         <>
-          <Section title={t('settings.models.newChatsUse')} footer={t('settings.models.newChatsUseFooter')}>
+          <Section title={t('settings.models.newChatsUse')}>
             <Row
               icon={prof?.model && resolveModelBrand(prof.model, provider) ? <ModelLogo model={prof.model} provider={provider} size={18} /> : 'sparkles'}
               tone={prof?.model && resolveModelBrand(prof.model, provider) ? 'gray' : 'blue'}
@@ -1538,7 +1555,7 @@ function AccessPage({ openApprovalsMode }: { openApprovalsMode: () => void }) {
   const note = isLooseApprovals(hermesMode) ? approvalsModeNote(hermesMode) : null
   return (
     <>
-      <Section title={t('settings.section.approvals')} footer={t('settings.approvals.footer')}>
+      <Section title={t('settings.section.approvals')}>
         <DefaultAccessRow hermesMode={hermesMode} openApprovalsMode={openApprovalsMode} />
         {note && (
           <Row
@@ -1876,7 +1893,7 @@ function HermesRow({ version }: { version: string }) {
   return <Row icon="health" tone={mismatch ? 'gold' : 'teal'} iconState={mismatch} title={t('settings.about.hermuxAgent')} value={version} sub={sub} />
 }
 
-export function SettingsScreen() {
+export function SettingsScreen({ onUse }: { onUse?: (text: string) => void } = {}) {
   useLang()
   const current = useStore(s => s.profile)
   const opened = useStore(s => s.screenProfile)
@@ -1936,9 +1953,12 @@ export function SettingsScreen() {
   const bump = () => setRotation(v => v + 1)
   return (
     <ScreenShell
+      className="set-screen"
+      rubberBand
+      resetKey={page}
       title={pageName(page)}
       onBack={page === 'hub' ? undefined : back}
-      actions={page === 'memory' ? <span className="lib-actions" ref={setSlot} /> : BOT_PAGES.has(page) ? <BotTag profile={scope} /> : undefined}
+      actions={page === 'memory' || page === 'skills' ? <span className="lib-actions" ref={setSlot} /> : BOT_PAGES.has(page) ? <BotTag profile={scope} /> : undefined}
     >
       {page === 'hub' && <Hub go={setPage} pick={pick} />}
       {page === 'appearance' && <AppearancePage />}
@@ -1948,6 +1968,11 @@ export function SettingsScreen() {
       {page === 'add' && <AddProviderPage go={setPage} scope={scope} setScope={setScope} bump={bump} />}
       {page === 'keys' && <KeysTab scope={scope} setScope={setScope} />}
       {page === 'connectors' && <ConnectorsPage scope={scope} setScope={setScope} />}
+      {page === 'skills' && (
+        <EmbeddedShell.Provider value={{ slot }}>
+          <SkillsScreen onUse={t => onUse?.(t)} />
+        </EmbeddedShell.Provider>
+      )}
       {page === 'hermes' && <HermesSettingsPage scope={scope} setScope={setScope} openMemory={() => setPage('memory')} openAdvanced={() => openConfig()} />}
       {page === 'memory' && (
         <EmbeddedShell.Provider value={{ slot }}>

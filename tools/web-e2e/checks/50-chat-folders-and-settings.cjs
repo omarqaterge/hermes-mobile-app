@@ -1,5 +1,5 @@
 // Task 1 & Task 2: Provider/settings subtitle cleanup + persistent per-profile chat folders, hold-to-create animation, pinned-first order, and profile indicator.
-const { WEB, calls, check, mock, sleep } = require('../lib.cjs')
+const { WEB, calls, check, mock, setMotion, sleep } = require('../lib.cjs')
 
 module.exports = async t => {
   const { browser } = t
@@ -422,6 +422,102 @@ module.exports = async t => {
       emptyWarnText.includes('empty') && (await panel.locator('.folder-block').count()) === 0,
       `folders: empty folder deletion warns clearly and removes folder (${JSON.stringify(emptyWarnText)})`
     )
+
+    // Filter popover and row/project menus use frosted glass (solid fallback when glass is off) and no filter dot.
+    check((await filterBtn.locator('.drawer-filter-dot').count()) === 0, 'drawer: All chats filter pill has no dot (checkmark marks current filter)')
+    await filterBtn.click()
+    await filterMenu.waitFor({ timeout: 3000 })
+    const filterGlass = await filterMenu.evaluate(el => ({
+      blur: getComputedStyle(el).backdropFilter,
+      checks: el.querySelectorAll('.drawer-filter-opt.on .drawer-filter-opt-check svg').length
+    }))
+    check(/blur/.test(filterGlass.blur) && filterGlass.checks === 1, `drawer: filter popover is frosted glass with checkmark on current filter (${JSON.stringify(filterGlass)})`)
+    await filterMenu.getByRole('menuitemradio', { name: /^All chats/ }).click()
+    await sleep(150)
+
+    // Collapsible Projects section above All chats (Layout A): expand project, open glass ProjectMenu, create nested project folder, collapse & persist.
+    const projectsSection = panel.locator('.projects-section')
+    await projectsSection.waitFor({ timeout: 4000 })
+    const projBoxes = await p.evaluate(() => {
+      const pr = document.querySelector('.projects-section')?.getBoundingClientRect()
+      const vb = document.querySelector('.drawer-view-bar')?.getBoundingClientRect()
+      return pr && vb ? { projectsBottom: Math.round(pr.bottom), viewBarTop: Math.round(vb.top) } : null
+    })
+    check(Boolean(projBoxes && projBoxes.projectsBottom <= projBoxes.viewBarTop + 2), `projects: collapsible Projects section sits above All chats (${JSON.stringify(projBoxes)})`)
+    const thesisRow = projectsSection.locator('.project-block', { hasText: 'Thesis' })
+    await thesisRow.locator('.project-toggle').click()
+    await thesisRow.locator('.project-body').waitFor({ timeout: 4000 })
+    await thesisRow.getByRole('button', { name: 'Project options' }).click()
+    const projSheet = p.getByRole('dialog', { name: 'Project options' })
+    await projSheet.waitFor({ timeout: 3000 })
+    const projMenuBlur = await projSheet.evaluate(el => getComputedStyle(el, '::before').backdropFilter)
+    check(/blur/.test(projMenuBlur), `projects: Project options menu is frosted glass (${projMenuBlur})`)
+    await projSheet.getByRole('button', { name: 'Create folder in project' }).click()
+    await p.locator('.dialog input').fill('Chapters')
+    await p.locator('.dialog').getByRole('button', { name: 'Save' }).click()
+    await sleep(250)
+    const nestedFolderCount = await thesisRow.locator('.project-body .folder-block', { hasText: 'Chapters' }).count()
+    const topLevelChapters = await panel.locator('> .drawer-body .drawer-list > .folders-group .folder-block', { hasText: 'Chapters' }).count()
+    check(nestedFolderCount === 1 && topLevelChapters === 0, `projects: nested folder stays inside its project (${JSON.stringify({ nestedFolderCount, topLevelChapters })})`)
+    await projectsSection.locator('.projects-head-toggle').click()
+    await sleep(150)
+    const collapsedState = await p.evaluate(() => localStorage.getItem('hm.projects.collapsed'))
+    check(collapsedState === '1' && (await projectsSection.locator('.projects-list').count()) === 0, `projects: Projects section collapses and persists hm.projects.collapsed (${collapsedState})`)
+
+    // Composer + sheet: quick-action tiles (Camera, Photo, File) + Connectors quick sheet
+    await p.evaluate(() => window.hermesBack())
+    await sleep(250)
+    await p.getByRole('button', { name: 'Add', exact: true }).click()
+    const addSheet = p.locator('.sheet.picker')
+    await addSheet.waitFor({ timeout: 4000 })
+    const addTiles = await addSheet.locator('.menu-actions .menu-action-label').allTextContents()
+    const addRows = await addSheet.locator('.picker-card .set-title').allTextContents()
+    check(JSON.stringify(addTiles) === JSON.stringify(['Camera', 'Photo', 'File']), `composer + sheet: quick-action tiles match app menu design (${JSON.stringify(addTiles)})`)
+    check(addRows.includes('Connectors'), `composer + sheet: Connectors row present (${JSON.stringify(addRows)})`)
+    await addSheet.locator('.picker-opt', { hasText: 'Connectors' }).click()
+    const connSheet = p.locator('.menu-sheet')
+    await connSheet.waitFor({ timeout: 4000 })
+    const connActions = await connSheet.locator('.menu-action-label').allTextContents()
+    check(JSON.stringify(connActions) === JSON.stringify(['Catalog', 'Server', 'All tools']), `composer + connectors sheet: quick actions shown (${JSON.stringify(connActions)})`)
+    await connSheet.getByRole('button', { name: 'Catalog', exact: true }).click()
+    await p.locator('.sheet .sheet-title', { hasText: 'Add from the catalog' }).waitFor({ timeout: 4000 })
+    check(true, 'composer + connectors sheet: Catalog action opens MCP catalog directly')
+    await p.evaluate(() => window.hermesBack())
+    await sleep(200)
+    await p.evaluate(() => window.hermesBack())
+    await sleep(200)
+
+    // Settings pages: hidden scrollbars, no redundant Theme/Slider footers, rubber-band overscroll wrapper
+    await setMotion(p, 'full')
+    const settingsBtn = p.getByRole('button', { name: 'Settings', exact: true })
+    if (!(await settingsBtn.isVisible())) await p.getByRole('button', { name: /^Sessions/ }).click()
+    await settingsBtn.click()
+    await p.locator('.set-screen').waitFor({ timeout: 4000 })
+    await p.locator('.set-screen .set-row', { hasText: 'Appearance' }).click()
+    await p.locator('.set-screen .topbar .title', { hasText: 'Appearance' }).waitFor({ timeout: 4000 })
+    const setMeta = await p.evaluate(() => {
+      const body = document.querySelector('.set-screen .screen-body')
+      const inner = document.querySelector('.set-screen .screen-body-inner')
+      const footers = [...document.querySelectorAll('.set-screen .set-foot')].map(el => el.textContent.trim())
+      return {
+        scrollbarWidth: body ? getComputedStyle(body).scrollbarWidth : null,
+        overscrollY: body ? getComputedStyle(body).overscrollBehaviorY : null,
+        hasInner: Boolean(inner),
+        footers,
+      }
+    })
+    check(setMeta.scrollbarWidth === 'none' && setMeta.overscrollY === 'contain' && setMeta.hasInner, `settings: scrollbars hidden and rubber-band container active (${JSON.stringify(setMeta)})`)
+    check(!setMeta.footers.some(f => f.includes('System follows your phone') || f.includes('Drag the bar to test')), `settings: redundant Theme/Reasoning slider footers removed (${JSON.stringify(setMeta.footers)})`)
+    // Overscroll bounce: wheel up at scrollTop=0 shifts inner container down, then settles
+    await p.evaluate(() => {
+      const body = document.querySelector('.set-screen .screen-body')
+      if (body) { body.scrollTop = 0; body.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true })) }
+    })
+    const pullTransform = await p.evaluate(() => document.querySelector('.set-screen .screen-body-inner')?.style.transform || '')
+    await sleep(450)
+    const settledTransform = await p.evaluate(() => document.querySelector('.set-screen .screen-body-inner')?.style.transform || '')
+    check(/translate3d\(0px,\s*[1-9]/.test(pullTransform) && (settledTransform === '' || settledTransform === 'translate3d(0px, 0px, 0px)'), `settings: rubber-band overscroll stretches and snaps back (${JSON.stringify({ pullTransform, settledTransform })})`)
+    await setMotion(p, 'off')
   } finally {
     await p.close()
     await mock({ bots: false, prefsOrder: null, trackArchived: false })

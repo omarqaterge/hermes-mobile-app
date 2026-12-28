@@ -137,13 +137,39 @@ export interface Option {
   label: string
   sub?: string
   group?: string
-  /** Optional icon chip in front (same chips as Settings rows). */
+  /** Optional icon in front. */
   icon?: ReactNode
   tone?: Tone
+  /** Show a trailing chevron (row opens another sheet or page). */
+  chevron?: boolean
+  /** Style as a destructive action. */
+  danger?: boolean
 }
 
-/** Bottom-sheet list with a check on the current choice. */
-export function PickerSheet({ title, options, value, onPick, onClose, footer }: { title: string; options: Option[]; value: string; onPick: (v: string) => void; onClose: () => void; footer?: ReactNode }) {
+export interface PickerQuickAction {
+  value: string
+  label: string
+  icon: IconName
+}
+
+/** Bottom-sheet list with a check on the current choice, or quick-action tiles + rows for action sheets. */
+export function PickerSheet({
+  title,
+  options,
+  quickActions,
+  value,
+  onPick,
+  onClose,
+  footer
+}: {
+  title: string
+  options: Option[]
+  quickActions?: PickerQuickAction[]
+  value: string
+  onPick: (v: string) => void
+  onClose: () => void
+  footer?: ReactNode
+}) {
   const drag = useSheetDrag(onClose)
   useBackHandler(onClose)
   const groups: Array<[string, Option[]]> = []
@@ -153,12 +179,31 @@ export function PickerSheet({ title, options, value, onPick, onClose, footer }: 
     if (last && last[0] === g) last[1].push(o)
     else groups.push([g, [o]])
   }
+  const showCheck = value !== ''
   return (
     <div className="sheet-backdrop picker-backdrop" onClick={onClose}>
       <div className="sheet picker" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
         <div className="sheet-title">{title}</div>
         <div className="picker-list">
+          {quickActions && quickActions.length > 0 && (
+            <div className="menu-actions">
+              {quickActions.map(a => (
+                <button
+                  key={a.value}
+                  className="menu-action picker-opt"
+                  onClick={() => {
+                    haptic()
+                    onPick(a.value)
+                    onClose()
+                  }}
+                >
+                  <span className="menu-action-icon" aria-hidden="true"><Icon n={a.icon} size={22} /></span>
+                  <span className="menu-action-label">{a.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {groups.map(([g, list]) => (
             <div key={g || '_'}>
               {g && <div className="picker-group">{g}</div>}
@@ -166,8 +211,8 @@ export function PickerSheet({ title, options, value, onPick, onClose, footer }: 
               {list.map(o => (
                 <button
                   key={o.value}
-                  className={`picker-opt${o.value === value ? ' on' : ''}`}
-                  aria-pressed={o.value === value}
+                  className={`picker-opt${o.value === value ? ' on' : ''}${o.danger ? ' danger' : ''}`}
+                  aria-pressed={showCheck ? o.value === value : undefined}
                   onClick={() => {
                     haptic()
                     onPick(o.value)
@@ -179,7 +224,11 @@ export function PickerSheet({ title, options, value, onPick, onClose, footer }: 
                     <span className="set-title">{o.label}</span>
                     {o.sub && <span className="set-sub">{o.sub}</span>}
                   </span>
-                  <span className="picker-check">{o.value === value ? <Icon n="check" /> : null}</span>
+                  {o.chevron ? (
+                    <span className="set-chev" aria-hidden="true"><Icon n="right" /></span>
+                  ) : showCheck ? (
+                    <span className="picker-check">{o.value === value ? <Icon n="check" /> : null}</span>
+                  ) : null}
                 </button>
               ))}
               </div>
@@ -197,14 +246,13 @@ export function PickerSheet({ title, options, value, onPick, onClose, footer }: 
 // a bottom sheet with the grip, a header, an optional strip of quick actions, then groups of rows. Spec 3.20.
 
 /** A bottom sheet for a menu: the grip, then its parts. Dismissed like every sheet (tap outside, Back, drag down by the
- *  top strip). `solid`: a plain surface instead of glass, for a menu that opens over another glass surface (the side
- *  panel), so glass never lies on glass. */
-export function MenuSheet({ label, onClose, solid, children }: { label: string; onClose: () => void; solid?: boolean; children: ReactNode }) {
+ *  top strip). Every pop-up menu renders as translucent frosted glass when Glass effects are enabled. */
+export function MenuSheet({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
   const drag = useSheetDrag(onClose)
   useBackHandler(onClose)
   return (
     <div className="sheet-backdrop menu-backdrop" onClick={onClose}>
-      <div className={`sheet menu-sheet${solid ? ' menu-solid' : ''}`} role="dialog" aria-label={label} ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
+      <div className="sheet menu-sheet" role="dialog" aria-label={label} ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
         <div className="sheet-grip" />
         <div className="menu-body">{children}</div>
       </div>
@@ -231,10 +279,10 @@ export function MenuActions({ children }: { children: ReactNode }) {
 }
 
 /** One quick action: `label` is what shows under the icon, `name` the accessible name when it says more (it starts with
- *  the label). `count` shows as a small number on the icon. */
-export function MenuAction({ icon, label, name, count, onClick }: { icon: IconName; label: string; name?: string; count?: number; onClick: () => void }) {
+ *  the label). `count` shows as a small number on the icon; `active` highlights the icon for toggled states (e.g. Pinned). */
+export function MenuAction({ icon, label, name, count, active, onClick }: { icon: IconName; label: string; name?: string; count?: number; active?: boolean; onClick: () => void }) {
   return (
-    <button className="menu-action" aria-label={name} onClick={() => { haptic(); onClick() }}>
+    <button className={`menu-action${active ? ' active' : ''}`} aria-label={name} onClick={() => { haptic(); onClick() }}>
       <span className="menu-action-icon">
         <Icon n={icon} size={22} />
         {count ? <span className="menu-action-count" aria-hidden="true">{count}</span> : null}
@@ -257,6 +305,7 @@ export function MenuRow({
   icon,
   title,
   sub,
+  value,
   onClick,
   chevron,
   danger,
@@ -264,9 +313,10 @@ export function MenuRow({
   on,
   onSwitch
 }: {
-  icon: IconName
+  icon: IconName | ReactNode
   title: string
   sub?: ReactNode
+  value?: ReactNode
   onClick?: () => void
   chevron?: boolean
   danger?: boolean
@@ -288,11 +338,14 @@ export function MenuRow({
         else onClick?.()
       }}
     >
-      <span className="menu-row-icon" aria-hidden="true"><Icon n={icon} size={20} /></span>
+      <span className="menu-row-icon" aria-hidden="true">
+        {typeof icon === 'string' ? <Icon n={icon as IconName} size={20} /> : icon}
+      </span>
       <span className="menu-row-text">
         <span className="menu-row-title">{title}</span>
         {sub != null && <span className="menu-row-sub" id={subId}>{sub}</span>}
       </span>
+      {value != null && <span className="set-value">{value}</span>}
       {isSwitch && <span className={`switch${on ? ' on' : ''}`} aria-hidden="true"><span /></span>}
       {chevron && <span className="set-chev" aria-hidden="true"><Icon n="right" /></span>}
     </button>
@@ -438,9 +491,5 @@ export function Collapse({ open, children }: { open: boolean; children: ReactNod
 
 /** A right-pointing chevron that turns 90 degrees when open. */
 export function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg className={`chevron${open ? ' open' : ''}`} viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9 6l6 6-6 6" />
-    </svg>
-  )
+  return <Icon n="right" size={14} strokeWidth={2.6} className={`chevron${open ? ' open' : ''}`} />
 }

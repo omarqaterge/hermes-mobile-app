@@ -739,10 +739,22 @@ export function setUnseen(profile: string, rows: { id: string; title: string }[]
   }
 }
 
-/** Android share sheet (≤ 400,000 chars); in a browser it copies instead. Returns whether it shared. */
+/** Whether this environment can open a system share sheet (Android wrapper or browser Web Share API). */
+export function canShare(): boolean {
+  return Boolean(native?.shareText) || (typeof navigator !== 'undefined' && typeof navigator.share === 'function')
+}
+
+/** Android share sheet (≤ 400,000 chars) or browser Web Share API; otherwise copies. Returns whether it shared. */
 export function shareText(title: string, text: string): boolean {
   if (native?.shareText) {
     native.shareText(title, text.length > 400_000 ? text.slice(0, 399_000) + '\n\n…(cut)' : text)
+    return true
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    void navigator.share({ title, text }).catch((err: unknown) => {
+      if (err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError') return
+      void copyText(text)
+    })
     return true
   }
   void copyText(text)

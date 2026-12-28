@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { HERMUX_MARK } from './hermux-mark'
+import { HermuxMark } from './BrandLogo'
 import { useMotionLevel, type MotionLevel } from '../motion'
 import { useEmptyBg, type EmptyBgPref, type EmptyBgStyleId } from '../empty-bg'
 
@@ -351,12 +351,7 @@ export function EmptyBgPreview({ pref }: { pref: EmptyBgPref }) {
   return (
     <div className="ebg-preview" data-style={pref.style}>
       <EmptyBg pref={pref} className="ebg-preview-canvas" />
-      <svg
-        className="ebg-preview-logo"
-        viewBox="0 0 100 100"
-        aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: HERMUX_MARK }}
-      />
+      <HermuxMark className="ebg-preview-logo" />
     </div>
   )
 }

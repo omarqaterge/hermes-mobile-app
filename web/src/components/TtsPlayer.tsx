@@ -24,17 +24,13 @@ export function TtsPlayer() {
   return (
     <div className="tts-player" role="region" aria-label="Reading aloud">
       <button className="tts-btn" aria-label={p.paused ? 'Resume reading' : 'Pause reading'} onClick={() => { haptic(); p.paused ? resumeSpeaking() : pauseSpeaking() }}>
-        {p.paused ? (
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
-        ) : (
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" /></svg>
-        )}
+        <Icon n={p.paused ? 'play' : 'pause'} size={20} className="filled" />
       </button>
       <button className="tts-btn" aria-label="Back 5 seconds" onClick={() => jump(-1)}>
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M11 18V6l-8.5 6zM21 18V6l-8.5 6z" /></svg>
+        <Icon n="rewind" size={20} className="filled" />
       </button>
       <button className="tts-btn" aria-label="Forward 5 seconds" onClick={() => jump(1)}>
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M13 6v12l8.5-6zM3 6v12l8.5-6z" /></svg>
+        <Icon n="fast" size={20} className="filled" />
       </button>
       <div className="tts-mid">
         <input

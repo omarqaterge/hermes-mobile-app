@@ -121,3 +121,34 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Settings pages: hide scrollbars and support rubber-band overscroll (useOverscrollBounce.ts). */
+.set-screen .screen-body,
+.set-screen .sheet-scroll,
+.set-screen .picker-list,
+.set-screen .chips-row {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.set-screen .screen-body,
+.set-screen .sheet-scroll {
+  overscroll-behavior-y: contain;
+}
+.set-screen .screen-body::-webkit-scrollbar,
+.set-screen .sheet-scroll::-webkit-scrollbar,
+.set-screen .picker-list::-webkit-scrollbar,
+.set-screen .chips-row::-webkit-scrollbar {
+  display: none;
+}
+.set-screen .screen-body {
+  overflow-x: hidden;
+}
+.screen-body-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.screen-body-inner > * {
+  flex-shrink: 0;
+}

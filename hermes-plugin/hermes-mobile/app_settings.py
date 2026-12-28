@@ -39,6 +39,7 @@ ALLOWED_KEYS = frozenset({
     "hm.lang",
     "hm.reasoningSlider",
     "hm.emptyBg",
+    "hm.profileAvatars.v1",
 })
 
 MAX_VALUE_BYTES = 16 * 1024

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { haptic } from '../bridge'
 import { t, useLang } from '../i18n'
 import { pauseWhenHidden } from '../motion'
+import { ProviderLogo } from './BrandLogo'
 import {
   accountStatusText,
   cachedProviderUsage,
@@ -249,6 +250,7 @@ export function ProviderUsageCard({
       {showHeader && (
         <div className="usage-card-head">
           <div className="usage-card-title">
+            <ProviderLogo provider={entry.provider} providerName={entry.label} size={15} fallback="none" />
             <span className="usage-provider-name">{entry.label}</span>
             {planText && <span className="usage-plan">{planText}</span>}
           </div>
@@ -309,6 +311,7 @@ export function ModelQuotaPreview({ entry, nowMs }: { entry: ProviderUsageEntry;
   return (
     <div className="usage-preview" data-provider-usage={entry.provider} data-quota-preview="1">
       <div className="usage-preview-who">
+        <ProviderLogo provider={entry.provider} providerName={entry.label} size={13} fallback="none" />
         <span className="usage-provider-name">{entry.label}</span>
         {planText && <span className="usage-plan">{planText}</span>}
       </div>

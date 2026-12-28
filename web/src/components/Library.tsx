@@ -1,6 +1,6 @@
 // The Library page: what Hermux made and kept, in three parts behind a switch at the top: Canvases (the gallery),
 // Files (the phone's file browser) and Projects. Each part is the page it was before, shown without its own bar; its
-// buttons (Upload and New folder, New project) join the Library's top bar. The last part is remembered.
+// buttons (Upload and New folder) join the Library's top bar. The last part is remembered.
 import { useState } from 'react'
 import { savedPart, savePart, type LibraryPart } from '../library'
 import { EmbeddedShell, ScreenShell, FilesScreen, ProjectsScreen } from './Screens'

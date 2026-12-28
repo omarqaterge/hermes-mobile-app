@@ -31,7 +31,7 @@ export interface EmptyBgPref {
 export const EMPTY_BG_KEY = 'hm.emptyBg'
 
 export const DEFAULT_EMPTY_BG_PREF: EmptyBgPref = {
-  style: 'braille',
+  style: 'molten',
   motion: 'gentle',
   presence: 'balanced',
 }

@@ -67,7 +67,7 @@ export interface ReasoningSliderPref {
 export const REASONING_SLIDER_KEY = 'hm.reasoningSlider'
 
 export const DEFAULT_SLIDER_PREF: ReasoningSliderPref = {
-  style: 'pure-ascii',
+  style: 'block-quad',
   charset: 0,
   palette: 'spectrum',
   speed: 'normal',

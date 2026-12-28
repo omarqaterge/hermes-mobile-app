@@ -21,7 +21,7 @@ import { Sheet, Status, useLoader } from './Screens'
 import { ModelPicker, setProfileModel } from './Settings'
 import { Row, Section, SelectRow } from './ui'
 import { Icon } from './icons'
-import { ProviderLogo } from './BrandLogo'
+import { ModelLogo, ProviderLogo } from './BrandLogo'
 import { modelsChanged } from '../modelcache'
 import { toastNewChats } from '../newchats'
 import { clearProviderUsageCache, findProviderUsage, type ProviderUsageEntry } from '../provider-usage'
@@ -162,7 +162,7 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
     </label>
   )
   const own = data && (
-    <Section title={t('providers.ownServer')} footer={t('providers.ownServerFooter')}>
+    <Section title={t('providers.ownServer')}>
       <Row icon="plus" tone="gold" title={t('providers.addEndpoint')} chevron onClick={ownServer} />
     </Section>
   )
@@ -196,7 +196,7 @@ export function ProviderListView({ cat, profile, onChange, onPicked, part = 'all
         <>
           {search}
           <Status loading={loading} error={error} empty={!loading && !error && !popular.length && !rest.length} emptyText={t('providers.empty')} onRetry={reload} />
-          {addSignIn.length > 0 && <Section title={t('providers.signInSection')} footer={t('providers.signInFooter')}>{addSignIn.map(e => row(e, true))}</Section>}
+          {addSignIn.length > 0 && <Section title={t('providers.signInSection')}>{addSignIn.map(e => row(e, true))}</Section>}
           {addPopular.length > 0 && <Section title={t('providers.useApiKey')}>{addPopular.map(e => row(e))}</Section>}
           {addRest.length > 0 && <Section title={q.trim() ? t('providers.more') : t('providers.allCount', { count: addRest.length })}>{addRest.map(e => row(e))}</Section>}
           {own}
@@ -389,7 +389,15 @@ function ProviderSheet({
   const extra = e.fields.length > 0
   return (
     <>
-    <Sheet title={e.name} onClose={onClose}>
+    <Sheet
+      title={
+        <span className="inline-brand">
+          <ProviderLogo provider={e.slugs[0] || e.id} providerName={e.name} size={18} fallback="none" />
+          <span className="inline-brand-text">{e.name}</span>
+        </span>
+      }
+      onClose={onClose}
+    >
       <div className="sheet-scroll">
         <div className="dim small pad">{e.connected ? (e.blurb ? `${e.blurb} · ${connectedText(e)}` : connectedText(e)) : e.blurb}</div>
         {e.connected && (usage || (usageLoading && e.slugs.some(s => ['openai-codex', 'anthropic', 'openrouter', 'nous'].includes(s)))) && (
@@ -406,7 +414,17 @@ function ProviderSheet({
         {e.endpoint && (
           <Section title="Endpoint">
             <Row title="Address" sub={<span className="mono small">{e.endpoint.base_url}</span>} />
-            {e.endpoint.model && <Row title="Model" sub={e.endpoint.model} />}
+            {e.endpoint.model && (
+              <Row
+                title="Model"
+                sub={
+                  <span className="inline-brand">
+                    <ModelLogo model={e.endpoint.model} provider={e.slugs[0] || e.id} providerName={e.name} size={13} fallback="none" />
+                    <span className="inline-brand-text">{e.endpoint.model}</span>
+                  </span>
+                }
+              />
+            )}
             <Row title="API key" sub={e.endpoint.has_api_key ? 'Saved in Hermux’s .env' : 'None'} />
             <Row title="Remove this endpoint" danger onClick={removeEndpoint} />
           </Section>
