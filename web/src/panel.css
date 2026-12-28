@@ -481,7 +481,6 @@ html[data-glass='off'] .drawer-filter-opt-check {
   flex: none;
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
-  opacity: 0.8;
 }
 .projects-add-btn {
   flex: none;
@@ -743,7 +742,6 @@ html[data-glass='off'] .drawer-filter-opt-check {
 }
 .folder-empty {
   padding: 8px 10px;
-  opacity: 0.8;
 }
 
 /* Hold-to-create-folder drag target animation on a chat row. */
