@@ -8,7 +8,7 @@ import { api } from '../api'
 import { haptic } from '../bridge'
 import { useBackHandler } from '../backstack'
 import { confirmDialog } from '../dialog'
-import { continueSubAgent, errText, resumeSession, steerSubAgent, stopSubAgent, subAgentTail } from '../gateway'
+import { continueSubAgent, errText, openSubAgentChat, resumeSession, steerSubAgent, stopSubAgent, subAgentTail } from '../gateway'
 import { runLazy } from '../lazy'
 import { askUnlock, lockView } from '../lockview'
 import { useLockView } from '../needsyou'
@@ -78,7 +78,7 @@ export function subAgentHost(): Record<string, Record<string, unknown>> {
     bridge: { haptic },
     backstack: { useBackHandler },
     dialog: { confirmDialog },
-    gateway: { continueSubAgent, errText, resumeSession, steerSubAgent, stopSubAgent, subAgentTail },
+    gateway: { continueSubAgent, errText, openSubAgentChat, resumeSession, steerSubAgent, stopSubAgent, subAgentTail },
     lockview: { askUnlock, lockView },
     needsyou: { useLockView },
     'phone-data-taint': { GuardCtx, chatTainted, idsReadState },

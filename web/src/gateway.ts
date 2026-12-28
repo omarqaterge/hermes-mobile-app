@@ -46,7 +46,7 @@ import { BEAT_MS, DEADLINE_MS, beatDecision, retryBanner, retryDelayMs, retryHer
 import { createAgentBuilds } from './agentbuild'
 import { askUnlock, lockView } from './lockview'
 import type { SubagentInterruptResult, SubagentListResult, SubagentSteerResult, SubagentTailResult } from '@hermes/shared/gateway-contract.generated'
-import { forgetChat as forgetNestedChat, getSubAgent, isLive, itemChanged, itemFields, keyOfEvent, loadStored, moveChat, nestedOf, noteEvent, noteItems, noteRoster, onNestedChange, resolveChat, storedParentChain, subAgentsOf, subSheetChat, withSubItems, type SubAgent } from './subagents'
+import { findSubAgentByChild, forgetChat as forgetNestedChat, getSubAgent, isLive, itemChanged, itemFields, keyOfEvent, loadStored, moveChat, nestedOf, noteEvent, noteItems, noteOpenedSubAgent, noteRoster, onNestedChange, resolveChat, storedParentChain, subAgentsOf, subSheetChat, withSubItems, type SubAgent } from './subagents'
 import { noteArrived } from './waiting'
 import { chatReadState, idsReadState, isTaintedItems } from './phone-data-taint'
 import { onChatOpen, runChatOpen } from './chatopen'
@@ -831,7 +831,8 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   // the id asked for, the one Hermes resumed and the stored one are the same chat; its live id joins them (lineage.ts)
   noteLineage([storedId, r.resumed, r.stored_session_id, r.info?.stored_session_id], next.runtimeId)
   next.items = applySavedStats(next.items, next.storedId)
-  const title = next.title || getState().sessions.find(s => s.id === storedId)?.title || ''
+  const subMeta = findSubAgentByChild(next.storedId) ?? findSubAgentByChild(storedId)
+  const title = next.title || getState().sessions.find(s => s.id === storedId)?.title || (subMeta ? subMeta.goal || 'Sub-agent' : '')
   // Photos/files waiting in the composer stay with the chat across a reconnect.
   const attSrc = getState().active
   if (attSrc && attSrc.storedId === next.storedId && attSrc.attachments.length) {
@@ -1761,6 +1762,37 @@ export async function stopSubAgent(runtimeId: string, id: string): Promise<boole
 
 const ACCESS_ORDER: Access[] = ['off', 'auto', 'full']
 const lowerAccess = (a: Access, b: Access): Access => ACCESS_ORDER[Math.min(ACCESS_ORDER.indexOf(a), ACCESS_ORDER.indexOf(b))]
+
+/** Opens a sub-agent's own stored chat directly, clamping its access to never exceed its parent chat. Returns false when
+ *  the sub-agent has no child session id yet (caller may fall back to the parent chat's sub-agent sheet). */
+export async function openSubAgentChat(parentChat: string, key: string): Promise<boolean> {
+  let a = getSubAgent(parentChat, key)
+  if (!a?.child) {
+    const seq0 = openSeq
+    await loadStored(parentChat, getState().profile)
+    if (openSeq !== seq0) return true
+    a = getSubAgent(parentChat, key) ?? a
+    if (a && !a.child && a.goal) {
+      const byGoal = subAgentsOf(parentChat).filter(x => x.child && x.goal === a!.goal)
+      if (byGoal.length === 1) a = byGoal[0]
+    }
+  }
+  if (!a || !a.child) return false
+  const child = a.child
+  const parentId = resolveChat(parentChat)
+  let parentAccess: Access = rememberedAccess(parentChat)
+  if (parentId !== parentChat) parentAccess = lowerAccess(parentAccess, rememberedAccess(parentId))
+  const curActive = getState().active
+  if (curActive && (curActive.storedId === parentChat || resolveChat(curActive.storedId) === parentId)) {
+    parentAccess = lowerAccess(parentAccess, accessOf(curActive))
+  }
+  const childAccess = rememberedAccess(child)
+  const clamped = lowerAccess(childAccess, parentAccess)
+  if (clamped !== childAccess) rememberYolo(child, clamped)
+  noteOpenedSubAgent(child, parentId, a.goal || 'Sub-agent')
+  await resumeSession(child)
+  return true
+}
 
 /** An ordinary new chat that starts from a finished sub-agent's work: its stored chat is opened only to be branched. It never
  *  has more access than the chat that started the sub-agent, and is not made at all when phone data is involved, or may be:
