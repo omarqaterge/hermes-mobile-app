@@ -221,4 +221,32 @@ describe('Scrubber mouse hover and drag', () => {
       globalThis.ResizeObserver = origRO
     }
   })
+
+  test('scrubbing from touch point reaches the next message in a short drag even on a tall rail', () => {
+    const rail = createRef<HTMLDivElement>()
+    const pos = { current: 3 }
+    const onPick = vi.fn()
+    const fourMarks: Mark[] = Array.from({ length: 4 }, (_, i) => ({ idx: i * 2, text: `Short ${i + 1}` }))
+    act(() => {
+      root.render(<Scrubber marks={fourMarks} current={3} rail={rail} pos={pos} onPick={onPick} />)
+    })
+    const el = host.querySelector<HTMLElement>('.scrubber')!
+    el.getBoundingClientRect = () => ({
+      left: 340, right: 368, top: 70, bottom: 770, width: 28, height: 700, x: 340, y: 70, toJSON: () => ({}),
+    })
+    // Touch near bottom (4 / 4), then move only 22 px up -> immediately hits 3 / 4 instead of needing 117+ px
+    dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 740 })
+    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('4 / 4')
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 718 })
+    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('3 / 4')
+    // Drag 44 px more -> reaches 1 / 4, keep overshooting up, then reverse 22 px down -> immediately returns to 2 / 4
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 674 })
+    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('1 / 4')
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 500 })
+    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('1 / 4')
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 522 })
+    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('2 / 4')
+    dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 522 })
+    expect(onPick).toHaveBeenCalledWith(1)
+  })
 })

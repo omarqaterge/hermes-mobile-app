@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { SCRUB_DEFAULT_TICKS, SCRUB_MAX_TICKS, SCRUB_MIN, SCRUB_MIN_TICKS, SCRUB_OVERFLOW_PX, mergeScrubMarks, nearestMark, parseUserMarksResponse, railPosition, readLine, scrubTickCount, userMarks } from './scrub'
+import { SCRUB_DEFAULT_TICKS, SCRUB_MAX_STEP_PX, SCRUB_MAX_TICKS, SCRUB_MIN, SCRUB_MIN_TICKS, SCRUB_OVERFLOW_PX, mergeScrubMarks, nearestMark, parseUserMarksResponse, railPosition, readLine, scrubStepPx, scrubTickCount, stepScrubDrag, userMarks } from './scrub'
 import type { ChatItem } from './store'
 
 const u = (id: string, text: string, extra: Record<string, unknown> = {}) => ({ kind: 'user', id, text, ...extra }) as ChatItem
@@ -17,6 +17,29 @@ test('scrubTickCount keeps ~15 px spacing and clamps between min and max ticks',
   expect(scrubTickCount(435)).toBe(30)
   expect(scrubTickCount(720)).toBe(49)
   expect(scrubTickCount(2000)).toBe(SCRUB_MAX_TICKS)
+})
+
+test('scrubStepPx caps step distance on short chats and shrinks smoothly on long chats', () => {
+  expect(scrubStepPx(700, 4)).toBe(SCRUB_MAX_STEP_PX)
+  expect(scrubStepPx(700, 10)).toBe(SCRUB_MAX_STEP_PX)
+  expect(scrubStepPx(700, 80)).toBeLessThan(10)
+  expect(scrubStepPx(0, 5)).toBe(SCRUB_MAX_STEP_PX)
+})
+
+test('stepScrubDrag steps from the touch point within SCRUB_MAX_STEP_PX and reverses with zero dead zone', () => {
+  // 4 messages on a 700 px rail: moving just SCRUB_MAX_STEP_PX up steps immediately
+  const s1 = stepScrubDrag(500, 2, 500 - SCRUB_MAX_STEP_PX, 70, 700, 4)
+  expect(s1.mark).toBe(1)
+  expect(s1.anchorY).toBe(500 - SCRUB_MAX_STEP_PX)
+  // Keep dragging past the top message -> anchor follows finger so reversing takes only one step
+  const s2 = stepScrubDrag(s1.anchorY, s1.mark, 200, 70, 700, 4)
+  expect(s2.mark).toBe(0)
+  expect(s2.anchorY).toBe(200)
+  const s3 = stepScrubDrag(s2.anchorY, s2.mark, 200 + SCRUB_MAX_STEP_PX, 70, 700, 4)
+  expect(s3.mark).toBe(1)
+  // Long chat: reaching the rail edges always reaches first and last messages
+  expect(stepScrubDrag(400, 40, 71, 70, 700, 80).mark).toBe(0)
+  expect(stepScrubDrag(400, 40, 769, 70, 700, 80).mark).toBe(79)
 })
 
 test('userMarks keeps only user items, with their item index', () => {

@@ -32,12 +32,52 @@ export const SCRUB_TICK_GAP_PX = 15
 export const SCRUB_MIN_TICKS = 12
 export const SCRUB_DEFAULT_TICKS = 30
 export const SCRUB_MAX_TICKS = 80
+/** Maximum vertical drag distance (px) per message step while scrubbing so short chats stay responsive on tall rails. */
+export const SCRUB_MAX_STEP_PX = 20
 
 /** Evenly spaced dash count for a rail of `heightPx` so every screen keeps ~SCRUB_TICK_GAP_PX spacing. */
 export function scrubTickCount(heightPx: number): number {
   if (!Number.isFinite(heightPx) || heightPx <= 0) return SCRUB_DEFAULT_TICKS
   const count = Math.round(heightPx / SCRUB_TICK_GAP_PX) + 1
   return Math.min(SCRUB_MAX_TICKS, Math.max(SCRUB_MIN_TICKS, count))
+}
+
+/** Vertical drag distance (px) needed to step one message on a rail of `heightPx` with `markCount` user messages. */
+export function scrubStepPx(heightPx: number, markCount: number): number {
+  if (!Number.isFinite(heightPx) || heightPx <= 0 || markCount <= 1) return SCRUB_MAX_STEP_PX
+  const span = Math.max(1, heightPx - 8)
+  return Math.min(SCRUB_MAX_STEP_PX, Math.max(1, span / (markCount - 1)))
+}
+
+/** Advance a finger-anchored scrub drag from `(anchorY, mark)` to `clientY`, returning the updated `(anchorY, mark)`.
+ *  Stepping is relative to where the finger landed (and advances the anchor on each step) so short chats need only
+ *  `SCRUB_MAX_STEP_PX` per message and reversing at either end has no dead zone, while reaching the rail's top/bottom
+ *  edge always lands on the first/last message. */
+export function stepScrubDrag(
+  anchorY: number,
+  mark: number,
+  clientY: number,
+  railTop: number,
+  railHeight: number,
+  markCount: number,
+): { anchorY: number; mark: number } {
+  if (markCount <= 1) return { anchorY: clientY, mark: 0 }
+  const max = markCount - 1
+  const cur = Math.min(max, Math.max(0, mark))
+  const edge = Math.min(2, railHeight * 0.05)
+  if (clientY <= railTop + edge && clientY < anchorY) return { anchorY: clientY, mark: 0 }
+  if (clientY >= railTop + railHeight - edge && clientY > anchorY) return { anchorY: clientY, mark: max }
+  const step = scrubStepPx(railHeight, markCount)
+  const dy = clientY - anchorY
+  const delta = Math.trunc(dy / step)
+  if (delta === 0) {
+    if ((cur === 0 && dy < 0) || (cur === max && dy > 0)) return { anchorY: clientY, mark: cur }
+    return { anchorY, mark: cur }
+  }
+  const next = Math.min(max, Math.max(0, cur + delta))
+  if (next === 0 && cur + delta <= 0) return { anchorY: clientY, mark: 0 }
+  if (next === max && cur + delta >= max) return { anchorY: clientY, mark: max }
+  return { anchorY: anchorY + delta * step, mark: next }
 }
 /** How long the scroll bar stays visible after scrolling stops before fading away (ms). */
 export const SCROLL_FADE_MS = 900
