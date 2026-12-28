@@ -4,11 +4,11 @@ import { nearestMark, SCRUB_MAX_TICKS, type Mark } from '../scrub'
 
 /**
  * Dynamic index wave rail on the right edge of a scrollable chat: SCRUB_MAX_TICKS (30) evenly-spaced micro-dashes
- * with an amber thumb that sits as a horizontal dash on a message and morphs into a vertical pill while scrolling
- * between messages. Hovering with a mouse ripples the proximity wave under the cursor; dragging snaps the amber wave
- * peak to the pointer and opens the 2-line frosted preview card without scrolling the page, then lifting jumps there.
- * Drag logic uses pointer events (they also fire for touch because the rail has `touch-action: none`); the touch
- * handlers only keep swipe/pull gestures and list scrolling away from it.
+ * with no vertical bar. While scrolling, the dashes themselves carry a travelling amber wave crest (`data-crest` 0..2)
+ * tracking the reading position. Hovering with a mouse ripples the proximity wave under the cursor; dragging widens
+ * the active dash into an amber wave peak (`wave-0`) and opens the 2-line frosted preview card without scrolling the
+ * page, then lifting jumps there. Drag logic uses pointer events (they also fire for touch because the rail has
+ * `touch-action: none`); the touch handlers only keep swipe/pull gestures and list scrolling away from it.
  */
 export function Scrubber({
   marks,
@@ -75,17 +75,12 @@ export function Scrubber({
     document.documentElement.setAttribute('data-scrubbing', '')
     return () => document.documentElement.removeAttribute('data-scrubbing')
   }, [scrubbing])
-  // While scrubbing, pin the amber wave peak directly onto the active wave tick; otherwise follow the scroll.
+  // Keep the travelling scroll crest synced with the reading position whenever not actively dragging.
   useLayoutEffect(() => {
     const el = rail.current
-    if (!el) return
-    if (picked !== null && dragTick !== null) {
-      el.style.setProperty('--thumb', `${(dragTick / (tickCount - 1)) * 100}%`)
-      el.style.setProperty('--merge', '1')
-      return
-    }
+    if (!el || picked !== null) return
     paintRail(el, pos.current ?? 0, marks.length, true)
-  }, [picked, dragTick, marks.length, rail, pos, tickCount])
+  }, [picked, marks.length, rail, pos, tickCount])
 
   const pickAt = (clientY: number) => {
     const hit = tickForY(clientY, rectRef.current)
@@ -216,7 +211,6 @@ export function Scrubber({
           const wave = dist >= 0 && dist <= 4 ? ` wave-${dist}` : ''
           return <span key={i} className={`scrub-tick${wave}`} style={{ top: `${top}%` }} />
         })}
-        <span className="scrub-thumb" />
       </div>
       {picked !== null && mark && (
         <div className="scrub-bubble" style={{ top: `clamp(38px, ${bubblePct}%, calc(100% - 38px))` }} aria-hidden="true">
@@ -232,15 +226,25 @@ export function Scrubber({
   )
 }
 
-/** Moves the amber thumb to `pos` (in marks). Near a user message it pulls onto that position and melts into a
- * horizontal dash (`--merge` 1); between messages it morphs into a vertical pill (`--merge` 0). Skipped while
- * scrubbing unless `force`. */
+/** Paints the travelling amber wave crest onto the rail's ticks for scroll position `pos` (in marks), without a React
+ * re-render. Writes `data-crest` (`0` peak, `1` shoulder, `2` outer ripple) directly on each `.scrub-tick`; CSS
+ * yields to the pointer `wave-*` classes while hovering or scrubbing. Skipped while scrubbing unless `force`. */
 export function paintRail(el: HTMLElement | null, pos: number, n: number, force = false) {
   if (!el || n < 1 || (!force && el.classList.contains('active'))) return
   const p = Math.min(n - 1, Math.max(0, Number.isFinite(pos) ? pos : 0))
-  const k = Math.round(p)
-  const merge = Math.max(0, 1 - Math.abs(p - k) * 4)
-  const shown = p + (k - p) * merge
-  el.style.setProperty('--thumb', `${n > 1 ? (shown / (n - 1)) * 100 : 0}%`)
-  el.style.setProperty('--merge', merge.toFixed(3))
+  const ratio = n > 1 ? p / (n - 1) : 0
+  const ticks = el.querySelectorAll<HTMLElement>('.scrub-tick')
+  const count = ticks.length
+  if (!count) return
+  const center = ratio * (count - 1)
+  for (let i = 0; i < count; i++) {
+    const dist = Math.abs(i - center)
+    const next = dist < 0.65 ? '0' : dist < 1.7 ? '1' : dist < 2.8 ? '2' : null
+    const t = ticks[i]
+    if (next === null) {
+      if (t.hasAttribute('data-crest')) t.removeAttribute('data-crest')
+    } else if (t.getAttribute('data-crest') !== next) {
+      t.setAttribute('data-crest', next)
+    }
+  }
 }

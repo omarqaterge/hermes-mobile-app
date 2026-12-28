@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 vi.mock('./bridge', () => ({ haptic: vi.fn() }))
 
-import { Scrubber } from './components/Scrubber'
+import { Scrubber, paintRail } from './components/Scrubber'
 import type { Mark } from './scrub'
 
 const MARKS: Mark[] = Array.from({ length: 8 }, (_, i) => ({
@@ -159,5 +159,32 @@ describe('Scrubber mouse hover and drag', () => {
     expect(el.querySelector('.scrub-bubble')?.textContent).toContain('1 / 2')
     dispatchPointer(el, 'pointerup', { pointerId: 2, clientX: 354, clientY: 110 })
     expect(onPick).toHaveBeenCalledWith(0)
+  })
+
+  test('paintRail drives the travelling wave crest across ticks without a vertical thumb', () => {
+    const { el } = mountScrubber()
+    expect(el.querySelector('.scrub-thumb')).toBeNull()
+    const ticks = el.querySelectorAll<HTMLElement>('.scrub-tick')
+    // Mounted at pos = 7 of 8 marks -> bottom tick is the crest peak
+    expect(ticks[29].getAttribute('data-crest')).toBe('0')
+    expect(ticks[28].getAttribute('data-crest')).toBe('1')
+    expect(ticks[27].getAttribute('data-crest')).toBe('2')
+    expect(ticks[0].hasAttribute('data-crest')).toBe(false)
+
+    // Scroll to the top
+    paintRail(el, 0, MARKS.length)
+    expect(ticks[0].getAttribute('data-crest')).toBe('0')
+    expect(ticks[1].getAttribute('data-crest')).toBe('1')
+    expect(ticks[2].getAttribute('data-crest')).toBe('2')
+    expect(ticks[29].hasAttribute('data-crest')).toBe(false)
+
+    // Midpoint (3.5 / 7 -> center = 14.5): ticks 14 and 15 share the peak, flanked by shoulders
+    paintRail(el, 3.5, MARKS.length)
+    expect(ticks[14].getAttribute('data-crest')).toBe('0')
+    expect(ticks[15].getAttribute('data-crest')).toBe('0')
+    expect(ticks[13].getAttribute('data-crest')).toBe('1')
+    expect(ticks[16].getAttribute('data-crest')).toBe('1')
+    expect(ticks[12].getAttribute('data-crest')).toBe('2')
+    expect(ticks[17].getAttribute('data-crest')).toBe('2')
   })
 })
