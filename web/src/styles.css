@@ -4936,8 +4936,6 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   right: 0;
   top: 14px;
   bottom: 14px;
-  height: min(calc(100% - 28px), 440px);
-  margin-block: auto;
   width: 28px;
   z-index: 3;
   contain: layout style;

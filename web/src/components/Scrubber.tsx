@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { haptic } from '../bridge'
-import { nearestMark, SCRUB_MAX_TICKS, type Mark } from '../scrub'
+import { nearestMark, SCRUB_DEFAULT_TICKS, scrubTickCount, type Mark } from '../scrub'
 
 /**
- * Dynamic index wave rail on the right edge of a scrollable chat: SCRUB_MAX_TICKS (30) evenly-spaced micro-dashes
- * with no vertical bar. While scrolling, the dashes themselves carry a travelling amber wave crest (`data-crest` 0..2)
+ * Full-height dynamic index wave rail on the right edge of a scrollable chat: evenly-spaced micro-dashes sized to
+ * the rail height (~15 px pitch via `scrubTickCount`) with no vertical bar. While scrolling, the dashes themselves
+ * carry a travelling amber wave crest (`data-crest` 0..2)
  * tracking the reading position. Hovering with a mouse ripples the proximity wave under the cursor; dragging widens
  * the active dash into an amber wave peak (`wave-0`) and opens the 2-line frosted preview card without scrolling the
  * page, then lifting jumps there. Drag logic uses pointer events (they also fire for touch because the rail has
@@ -34,13 +35,31 @@ export function Scrubber({
   const [picked, setPicked] = useState<number | null>(null)
   const [dragTick, setDragTick] = useState<number | null>(null)
   const [hoverTick, setHoverTick] = useState<number | null>(null)
+  const [tickCount, setTickCount] = useState<number>(SCRUB_DEFAULT_TICKS)
   const pickedRef = useRef<number | null>(null)
   const dragTickRef = useRef<number | null>(null)
   const hoverTickRef = useRef<number | null>(null)
   const pointerIdRef = useRef<number | null>(null)
   const rectRef = useRef<{ top: number; height: number } | null>(null)
   const n = marks.length
-  const tickCount = SCRUB_MAX_TICKS
+
+  // Keep ~15 px spacing across phone, tablet, keyboard-up, and desktop heights.
+  useLayoutEffect(() => {
+    const el = rail.current
+    if (!el) return
+    const sync = (h?: number) => {
+      const measured = h ?? el.getBoundingClientRect().height
+      if (measured > 0) setTickCount(scrubTickCount(measured))
+    }
+    sync()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(entries => {
+      const h = entries[0]?.contentRect?.height
+      sync(h && h > 0 ? h : undefined)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [rail])
 
   const tickForY = (clientY: number, rect?: { top: number; height: number } | null): { frac: number; tick: number } | null => {
     const r = rect ?? rail.current?.getBoundingClientRect()
@@ -109,8 +128,10 @@ export function Scrubber({
   }
 
   const shown = picked ?? current
-  const waveCenter = picked !== null ? dragTick : hoverTick
-  const bubblePct = dragTick !== null ? (dragTick / (tickCount - 1)) * 100 : n > 1 ? (shown / (n - 1)) * 100 : 0
+  const rawCenter = picked !== null ? dragTick : hoverTick
+  const waveCenter = rawCenter !== null ? Math.min(tickCount - 1, Math.max(0, rawCenter)) : null
+  const clampedDrag = dragTick !== null ? Math.min(tickCount - 1, Math.max(0, dragTick)) : null
+  const bubblePct = clampedDrag !== null ? (clampedDrag / (tickCount - 1)) * 100 : n > 1 ? (shown / (n - 1)) * 100 : 0
   const mark = marks[Math.min(shown, n - 1)]
   return (
     <div

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { SCRUB_MIN, SCRUB_OVERFLOW_PX, mergeScrubMarks, nearestMark, parseUserMarksResponse, railPosition, readLine, userMarks } from './scrub'
+import { SCRUB_DEFAULT_TICKS, SCRUB_MAX_TICKS, SCRUB_MIN, SCRUB_MIN_TICKS, SCRUB_OVERFLOW_PX, mergeScrubMarks, nearestMark, parseUserMarksResponse, railPosition, readLine, scrubTickCount, userMarks } from './scrub'
 import type { ChatItem } from './store'
 
 const u = (id: string, text: string, extra: Record<string, unknown> = {}) => ({ kind: 'user', id, text, ...extra }) as ChatItem
@@ -8,6 +8,15 @@ const a = (id: string) => ({ kind: 'assistant', id, text: 'x', reasoning: '', st
 test('scrubber threshold mounts on any scrollable chat with 2+ user messages', () => {
   expect(SCRUB_MIN).toBe(2)
   expect(SCRUB_OVERFLOW_PX).toBe(24)
+})
+
+test('scrubTickCount keeps ~15 px spacing and clamps between min and max ticks', () => {
+  expect(scrubTickCount(0)).toBe(SCRUB_DEFAULT_TICKS)
+  expect(scrubTickCount(NaN)).toBe(SCRUB_DEFAULT_TICKS)
+  expect(scrubTickCount(90)).toBe(SCRUB_MIN_TICKS)
+  expect(scrubTickCount(435)).toBe(30)
+  expect(scrubTickCount(720)).toBe(49)
+  expect(scrubTickCount(2000)).toBe(SCRUB_MAX_TICKS)
 })
 
 test('userMarks keeps only user items, with their item index', () => {

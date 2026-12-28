@@ -26,8 +26,19 @@ export interface Mark {
 export const SCRUB_MIN = 2
 /** Minimum vertical overflow (px) before the rail mounts when all history is already drawn. */
 export const SCRUB_OVERFLOW_PX = 24
-/** Visual dashes drawn along the dynamic index wave rail so every scrollable chat has tight, even wave spacing. */
-export const SCRUB_MAX_TICKS = 30
+/** Target spacing (px) between adjacent micro-dashes along the full-height wave rail. */
+export const SCRUB_TICK_GAP_PX = 15
+/** Minimum, fallback, and maximum visual dash counts drawn along the full-height wave rail. */
+export const SCRUB_MIN_TICKS = 12
+export const SCRUB_DEFAULT_TICKS = 30
+export const SCRUB_MAX_TICKS = 80
+
+/** Evenly spaced dash count for a rail of `heightPx` so every screen keeps ~SCRUB_TICK_GAP_PX spacing. */
+export function scrubTickCount(heightPx: number): number {
+  if (!Number.isFinite(heightPx) || heightPx <= 0) return SCRUB_DEFAULT_TICKS
+  const count = Math.round(heightPx / SCRUB_TICK_GAP_PX) + 1
+  return Math.min(SCRUB_MAX_TICKS, Math.max(SCRUB_MIN_TICKS, count))
+}
 /** How long the scroll bar stays visible after scrolling stops before fading away (ms). */
 export const SCROLL_FADE_MS = 900
 const MAX_TEXT = 180

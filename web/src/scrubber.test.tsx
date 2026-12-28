@@ -187,4 +187,38 @@ describe('Scrubber mouse hover and drag', () => {
     expect(ticks[12].getAttribute('data-crest')).toBe('2')
     expect(ticks[17].getAttribute('data-crest')).toBe('2')
   })
+
+  test('adapts tick count to full rail height via ResizeObserver and repaints crest', () => {
+    let cb: ResizeObserverCallback | null = null
+    const origRO = globalThis.ResizeObserver
+    class FakeRO {
+      constructor(fn: ResizeObserverCallback) {
+        cb = fn
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeRO as unknown as typeof ResizeObserver
+    try {
+      const { el } = mountScrubber()
+      expect(el.querySelectorAll('.scrub-tick').length).toBe(30)
+      act(() => {
+        cb?.([{ contentRect: { height: 720 } } as ResizeObserverEntry], {} as ResizeObserver)
+      })
+      const tall = el.querySelectorAll<HTMLElement>('.scrub-tick')
+      expect(tall.length).toBe(49)
+      expect(tall[48].getAttribute('data-crest')).toBe('0')
+      expect(tall[47].getAttribute('data-crest')).toBe('1')
+
+      act(() => {
+        cb?.([{ contentRect: { height: 210 } } as ResizeObserverEntry], {} as ResizeObserver)
+      })
+      const short = el.querySelectorAll<HTMLElement>('.scrub-tick')
+      expect(short.length).toBe(15)
+      expect(short[14].getAttribute('data-crest')).toBe('0')
+    } finally {
+      globalThis.ResizeObserver = origRO
+    }
+  })
 })

@@ -83,8 +83,8 @@ module.exports = async t => {
     }))
     check(!idle.vis && idle.op === 0, `scrubber: hidden at rest before scrolling (${JSON.stringify(idle)})`)
   }
-  // s-scrub has 30 turns (60 messages); the full-chat scrubber spans all 30 ticks on open before scrolling.
-  await page.waitForFunction(() => document.querySelectorAll('.scrubber .scrub-tick').length === 30, null, { timeout: 5000 })
+  // s-scrub has 30 turns (60 messages); the full-chat scrubber spans all 30 marks on open before scrolling.
+  await page.waitForFunction(() => document.querySelector('.scrubber')?.getAttribute('aria-valuemax') === '30' && document.querySelectorAll('.scrubber .scrub-tick').length >= 20, null, { timeout: 5000 })
   // Scroll up slightly then back to the end so a real scroll event wakes the scrubber.
   await page.locator('.chat').evaluate(el => { el.scrollTop = Math.max(0, el.scrollTop - 300) })
   await page.locator('.chat').evaluate(el => (el.scrollTop = el.scrollHeight))
@@ -101,7 +101,15 @@ module.exports = async t => {
     }, null, { timeout: 3000 }).then(() => true, () => false)
     check(faded, 'scrubber: fades away after scrolling stops')
   }
-  check((await page.locator('.scrubber .scrub-tick').count()) === 30, 'scrubber: one tick per message you sent')
+  {
+    const railGeom = await page.evaluate(() => {
+      const w = document.querySelector('.chat-wrap').getBoundingClientRect()
+      const s = document.querySelector('.scrubber').getBoundingClientRect()
+      const n = document.querySelectorAll('.scrubber .scrub-tick').length
+      return { wrapH: w.height, railH: s.height, n, pitch: n > 1 ? s.height / (n - 1) : 0 }
+    })
+    check(Math.abs((railGeom.wrapH - railGeom.railH) - 28) <= 2 && railGeom.pitch >= 13 && railGeom.pitch <= 18, `scrubber: rail covers the full chat height with ~15 px dash spacing (${JSON.stringify(railGeom)})`)
+  }
   check((await page.locator('.scrubber').getAttribute('aria-label')) === 'Jump to a message' && (await page.locator('.scrubber').getAttribute('role')) === 'slider', 'scrubber: slider role and label')
   { const v = Number(await page.locator('.scrubber').getAttribute('aria-valuenow')); check(v >= 29, `scrubber: at the bottom the current tick is one of the last messages (${v})`) }
   // the travelling amber wave crest follows the scroll and replaces the list's own scroll bar
@@ -157,7 +165,7 @@ module.exports = async t => {
       await sleep(200)
       const c = await crest()
       const gap = 1 / 29
-      check(mid && c.w >= 11 && c.h <= 3 && c.at > gap * 0.3 && c.at < gap * 0.7, `scrubber crest: between two messages the wave crest stays horizontal and tracks the gap (${(c.at / gap).toFixed(2)} of the gap, ${c.w}x${c.h})`)
+      check(mid && c.w >= 11 && c.h <= 3 && c.at > gap * 0.2 && c.at < gap * 0.9, `scrubber crest: between two messages the wave crest stays horizontal and tracks the gap (${(c.at / gap).toFixed(2)} of the gap, ${c.w}x${c.h})`)
     }
     // a tap jumps to the nearest tick, and the rail stays put while the list scrolls
     const rb2 = await page.locator('.scrubber').boundingBox()
