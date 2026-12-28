@@ -5764,6 +5764,108 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
   flex-direction: column;
   gap: 10px;
 }
+.proj-name-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.proj-name-field {
+  flex: 1;
+  min-width: 0;
+}
+.proj-icon-preview {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--accent);
+}
+.proj-appearance {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+}
+.proj-appearance-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.proj-appearance-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--dim);
+}
+.proj-colors {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.proj-color-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  padding: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+.proj-color-dot.none {
+  background: linear-gradient(135deg, var(--surface) 45%, var(--border) 55%);
+}
+.proj-color-dot.on {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--text);
+}
+.proj-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.proj-icon-opt {
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  display: grid;
+  place-items: center;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.proj-icon-opt:hover,
+.proj-icon-opt:active {
+  background: var(--press);
+  color: var(--text);
+}
+.proj-icon-opt.on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  color: var(--accent);
+}
+.proj-more-icons {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  font-weight: 550;
+  color: var(--dim);
+}
+.proj-more-icons:hover,
+.proj-more-icons:active {
+  background: var(--press);
+  color: var(--text);
+}
 .proj-path-row {
   display: flex;
   align-items: stretch;

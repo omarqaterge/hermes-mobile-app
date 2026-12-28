@@ -732,6 +732,41 @@ html[data-glass='off'] .drawer-filter-opt-check {
   max-width: calc(100% - 12px);
   box-sizing: border-box;
 }
+.folder-subfolders {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+.folder-block.nested .folder-row {
+  min-height: 36px;
+}
+.folder-block.nested .folder-toggle {
+  min-height: 36px;
+  padding: 0 6px 0 8px;
+}
+.folder-block.nested .folder-name {
+  font-size: 0.87rem;
+}
+.folder-block.dragging {
+  z-index: 6;
+  position: relative;
+  border-radius: 14px;
+  background: var(--p-field);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  transition: none !important;
+}
+.folder-block.folder-merge-charging {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+.folder-block.folder-merge-ready {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
 .folder-chats > .drag-item,
 .drawer-list .drag-item,
 .drawer-list .swipe-row,
@@ -841,9 +876,9 @@ html[data-motion='off'] .folder-charge-ring {
   font-variant-numeric: tabular-nums;
 }
 
-/* The bottom dock: compact single-row trio (bot switcher, Settings, New chat) floating as translucent glass over the
-   scrolling chat list. Its backdrop blur is only active while the panel is open/moving or docked (so a closed off-screen
-   drawer never consumes one of the chat screen's three blurred-surface slots). */
+/* The bottom dock: balanced single-row trio (Settings on far left, compact bot switcher, wider gold-tinted New chat
+   pill) floating as translucent glass over the scrolling chat list. Its backdrop blur is only active while the panel is
+   open/moving or docked (so a closed off-screen drawer never consumes one of the chat screen's three blurred-surface slots). */
 .drawer-bar {
   position: absolute;
   left: 0;
@@ -852,8 +887,8 @@ html[data-motion='off'] .folder-charge-ring {
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px 12px;
+  gap: 6px;
+  padding: 10px 10px 12px;
   background: transparent;
   border-top: 1px solid var(--p-edge);
 }
@@ -886,8 +921,8 @@ html[data-glass='off'] .drawer-bar::before {
   height: 44px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px 0 8px;
+  gap: 6px;
+  padding: 0 7px 0 6px;
   border-radius: 12px;
   background: var(--p-field);
   border: 1px solid var(--p-edge);
@@ -902,7 +937,7 @@ html[data-glass='off'] .drawer-bar::before {
 .bot-btn-name {
   flex: 1 1 0;
   min-width: 0;
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 640;
   line-height: 1.2;
   color: var(--text);
@@ -931,14 +966,29 @@ html[data-glass='off'] .drawer-bar::before {
   background: var(--press);
 }
 .drawer-bar .new-chat {
-  flex: none;
-  width: 44px;
+  flex: 1.18 1 0;
+  min-width: 44px;
   height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--glass-accent) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--glass-accent) 38%, transparent);
   color: var(--glass-accent);
+  font-size: 0.86rem;
+  font-weight: 640;
+  line-height: 1.15;
+  overflow: hidden;
   transition: transform 140ms var(--ease-out, ease), background 140ms ease, border-color 140ms ease;
+}
+.drawer-bar .new-chat-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .drawer-bar .new-chat:active {
   transform: scale(0.96);
@@ -951,12 +1001,20 @@ html[data-glass='off'] .drawer-bar .new-chat {
 }
 @media (max-width: 299px) {
   .drawer-bar {
-    padding: 8px 10px 10px;
-    gap: 6px;
+    padding: 8px 8px 10px;
+    gap: 5px;
   }
   .bot-btn {
-    padding: 0 8px 0 6px;
-    gap: 6px;
+    padding: 0 6px;
+    gap: 5px;
+  }
+  .bot-btn-chevron {
+    display: none;
+  }
+  .drawer-bar .new-chat {
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 0.82rem;
   }
 }
 

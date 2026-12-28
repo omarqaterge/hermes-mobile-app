@@ -1870,6 +1870,8 @@ class ChatFolderPrefs(BaseModel):
     name: str
     chatIds: list[str] = []
     collapsed: bool = False
+    projectId: Optional[str] = None
+    parentId: Optional[str] = None
 
 
 class OrderPrefs(BaseModel):

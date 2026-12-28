@@ -19,7 +19,7 @@ import { useLang } from '../i18n'
 // The side panel: a glass sheet that lies over the chat (8 px in from the left, top and bottom edges), or, on a wide
 // screen, the docked column. Top, pinned: the Hermux brand header and a circular search button that opens the Search
 // screen. Then, scrolling with the list: two rows (Scheduled, Library) and the chats. Bottom, floating over the chats
-// as a translucent glass dock: the compact trio (bot switcher, Settings, New chat). Spec 3.13.
+// as a translucent glass dock: Settings on the far left, compact bot switcher, and wider New chat pill. Spec 3.13.
 
 const botName = (p?: { display_name?: string | null; name?: string }, fallback = '') => p?.display_name || p?.name || fallback
 
@@ -125,18 +125,19 @@ export function Drawer() {
             <SessionList />
           </div>
           <div className="drawer-bar">
+            <button className="icon-btn drawer-settings-btn" aria-label={t('drawer.navSettings')} onClick={() => go('settings')}>
+              <Icon n="settings" size={18} />
+            </button>
             <button className="bot-btn" aria-label={`Bot: ${name}`} onClick={openBotSheet}>
               <ProfileAvatarBadge profile={profile} label={name} size="sm" />
               <span className="bot-btn-name" dir="auto">{name}</span>
               <span className="bot-btn-chevron" aria-hidden="true">
-                <Icon n="chevronsUpDown" size={14} />
+                <Icon n="chevronsUpDown" size={13} />
               </span>
             </button>
-            <button className="icon-btn drawer-settings-btn" aria-label={t('drawer.navSettings')} onClick={() => go('settings')}>
-              <Icon n="settings" size={18} />
-            </button>
-            <button className="icon-btn new-chat" aria-label={t('drawer.newChat')} onClick={() => startDraft()}>
-              <Icon n="compose" size={18} />
+            <button className="new-chat" aria-label={t('drawer.newChat')} onClick={() => startDraft()}>
+              <Icon n="compose" size={16} />
+              <span className="new-chat-label">{t('drawer.newChat')}</span>
             </button>
           </div>
         </div>

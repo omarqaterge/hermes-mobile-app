@@ -19,14 +19,20 @@ vi.mock('./api', () => ({
 
 import {
   addChatToFolder,
+  ancestorFolderIds,
   createFolder,
   deleteFolder,
+  descendantFolderIds,
   folderOfChat,
   getOrder,
+  hasChildFolders,
+  moveFolderByStep,
+  nestFolder,
   nextFolderName,
   removeChatFromFolder,
   renameFolder,
   reorderFolderChats,
+  reorderFolders,
   syncOrder,
   toggleFolderCollapsed,
   updateOrder
@@ -139,5 +145,49 @@ describe('chat folders', () => {
     const merged = getOrder('legacy-plugin')
     expect(merged.pinned).toEqual(['c-1', 'c-3'])
     expect(merged.folders).toEqual([{ id: 'f1', name: 'Work', chatIds: ['c-2'], collapsed: false }])
+  })
+
+  test('supports nested folders, sibling reordering, cycle prevention, and non-leaf retention', () => {
+    const a = createFolder({ pinned: [], manual: null, folders: [] }, 'Alpha', ['c-1'])
+    const b = createFolder(a.order, 'Beta', ['c-2'])
+    const c = createFolder(b.order, 'Gamma', ['c-3'])
+
+    // Reorder top-level siblings by step and by explicit id list.
+    const movedUp = moveFolderByStep(c.order, c.id, -1)
+    expect(movedUp.folders.map(f => f.id)).toEqual([a.id, c.id, b.id])
+    const reordered = reorderFolders(movedUp, [b.id, a.id, c.id])
+    expect(reordered.folders.map(f => f.id)).toEqual([b.id, a.id, c.id])
+
+    // Nest Gamma inside Alpha, then create a subfolder inside Gamma.
+    const nested = nestFolder(toggleFolderCollapsed(reordered, a.id, true), c.id, a.id)
+    expect(nested.folders.find(f => f.id === c.id)?.parentId).toBe(a.id)
+    expect(nested.folders.find(f => f.id === a.id)?.collapsed).toBe(false)
+    expect(hasChildFolders(nested.folders, a.id)).toBe(true)
+
+    const deep = createFolder(nested, 'Deep', ['c-4'], undefined, c.id)
+    expect(deep.order.folders.find(f => f.id === deep.id)?.parentId).toBe(c.id)
+    expect([...descendantFolderIds(deep.order.folders, a.id)].sort()).toEqual([c.id, deep.id].sort())
+    expect([...ancestorFolderIds(deep.order.folders, deep.id)]).toEqual([c.id, a.id])
+
+    // Prevent cycles and self-nesting.
+    expect(nestFolder(deep.order, a.id, deep.id)).toBe(deep.order)
+    expect(nestFolder(deep.order, a.id, a.id)).toBe(deep.order)
+
+    // Prevent cross-project nesting.
+    const projFolder = createFolder(deep.order, 'Proj', [], 'proj-1')
+    expect(nestFolder(projFolder.order, projFolder.id, a.id)).toBe(projFolder.order)
+    expect(nestFolder(projFolder.order, a.id, projFolder.id)).toBe(projFolder.order)
+
+    // Removing the last direct chat of a parent folder keeps it while it has child folders.
+    const keptParent = removeChatFromFolder(projFolder.order, 'c-1')
+    expect(keptParent.folders.find(f => f.id === a.id)?.chatIds).toEqual([])
+
+    // Deleting an intermediate folder promotes its children one level up.
+    const promoted = deleteFolder(keptParent, c.id)
+    expect(promoted.folders.find(f => f.id === deep.id)?.parentId).toBe(a.id)
+
+    // Unnesting moves a subfolder back to root.
+    const unnested = nestFolder(promoted, deep.id, undefined)
+    expect(unnested.folders.find(f => f.id === deep.id)?.parentId).toBeUndefined()
   })
 })

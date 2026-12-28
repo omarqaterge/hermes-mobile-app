@@ -181,7 +181,7 @@ module.exports = async t => {
       barBottom: document.querySelector('.drawer-bar').getBoundingClientRect().bottom,
       listBottom: document.querySelector('.drawer-list').getBoundingClientRect().bottom
     }))
-    check(JSON.stringify(dim.b) === JSON.stringify(['Bot: default', 'Settings', 'New chat']), `side panel: the compact bottom trio holds the bot, Settings and New chat (${JSON.stringify(dim.b)})`)
+    check(JSON.stringify(dim.b) === JSON.stringify(['Settings', 'Bot: default', 'New chat']), `side panel: the balanced bottom trio holds Settings, the bot switcher, and New chat (${JSON.stringify(dim.b)})`)
     check(!dim.hasBotSub && /blur/.test(dim.topBlur) && Math.abs(dim.topTop - dim.listTop) <= 2 && /blur/.test(dim.barBlur) && Math.abs(dim.barBottom - dim.listBottom) <= 2, `side panel: top bar and bottom bar float as frosted glass over the scrolling list with no model subtitle on the bot button (${JSON.stringify(dim)})`)
     const bar = await p.evaluate(() => [...document.querySelectorAll('.drawer-bar button')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.top)] }))
     check(bar.every(([w, h]) => w >= 44 && h >= 44) && bar.every(([, , y]) => Math.abs(y - bar[0][2]) <= 2), `side panel: each button in the compact single-row bar is at least 44 px and aligned on one row (${JSON.stringify(bar)})`)

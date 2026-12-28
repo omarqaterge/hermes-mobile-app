@@ -107,7 +107,9 @@ html[data-motion='off'] .rs-opt-pill,
 html[data-motion='off'] .avatar-tile,
 html[data-motion='off'] .new-chat,
 html[data-motion='off'] .bot-btn,
-html[data-motion='off'] .drawer-settings-btn {
+html[data-motion='off'] .drawer-settings-btn,
+html[data-motion='off'] .proj-color-dot,
+html[data-motion='off'] .proj-icon-opt {
   transition-duration: 0s !important;
   transition-delay: 0s !important;
 }
