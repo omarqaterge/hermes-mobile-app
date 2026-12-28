@@ -22,8 +22,10 @@ export interface Mark {
   text: string
 }
 
-/** The rail shows from this many user messages. */
-export const SCRUB_MIN = 6
+/** The rail shows from this many user messages once the list scrolls. */
+export const SCRUB_MIN = 2
+/** Minimum vertical overflow (px) before the rail mounts when all history is already drawn. */
+export const SCRUB_OVERFLOW_PX = 24
 /** Maximum visual dashes drawn along the rail so very long chats stay airy while still scrubbing every message. */
 export const SCRUB_MAX_TICKS = 30
 /** How long the scroll bar stays visible after scrolling stops before fading away (ms). */

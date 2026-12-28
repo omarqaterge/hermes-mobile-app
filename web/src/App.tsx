@@ -23,7 +23,7 @@ import { Composer } from './components/Composer'
 import { TrayHandle } from './components/Tray'
 import { QueuedRows } from './components/Queued'
 import { Scrubber, paintRail } from './components/Scrubber'
-import { SCROLL_FADE_MS, SCRUB_MIN, mergeScrubMarks, railPosition, readLine } from './scrub'
+import { SCROLL_FADE_MS, SCRUB_MIN, SCRUB_OVERFLOW_PX, mergeScrubMarks, railPosition, readLine } from './scrub'
 import { TtsPlayer } from './components/TtsPlayer'
 import { Drawer } from './components/Drawer'
 import { RequestSheet } from './components/RequestSheet'
@@ -815,6 +815,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const scrollVisible = useRef(false)
   const [scrollShown, setScrollShown] = useState(false)
   const hoveringRail = useRef(false)
+  const hoveringEdge = useRef(false)
   const hoveringJump = useRef(false)
   const focusedJump = useRef(false)
   const silentScrollTop = useRef<number | null>(null)
@@ -825,7 +826,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   }
   const hideScroll = () => {
     scrollFadeTimer.current = 0
-    if ((hoveringRail.current || hoveringJump.current || focusedJump.current) && (scrollVisible.current || rail.current?.classList.contains('visible'))) return
+    if ((hoveringRail.current || hoveringEdge.current || hoveringJump.current || focusedJump.current) && (scrollVisible.current || rail.current?.classList.contains('visible'))) return
     if (rail.current?.classList.contains('active')) return
     scrollVisible.current = false
     scroller.current?.classList.remove('scrolling')
@@ -834,7 +835,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     setScrollShown(false)
   }
   const scheduleHideScroll = () => {
-    if ((scrollVisible.current || rail.current?.classList.contains('visible')) && !scrollFadeTimer.current && !hoveringRail.current && !hoveringJump.current && !focusedJump.current) {
+    if ((scrollVisible.current || rail.current?.classList.contains('visible')) && !scrollFadeTimer.current && !hoveringRail.current && !hoveringEdge.current && !hoveringJump.current && !focusedJump.current) {
       scrollFadeTimer.current = window.setTimeout(hideScroll, SCROLL_FADE_MS)
     }
   }
@@ -853,6 +854,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     scrollFadeTimer.current = 0
     scrollVisible.current = false
     hoveringRail.current = false
+    hoveringEdge.current = false
     hoveringJump.current = false
     focusedJump.current = false
     silentScrollTop.current = null
@@ -863,6 +865,16 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   }
   const onRailHover = (hovering: boolean) => {
     hoveringRail.current = hovering
+    if (hovering) {
+      clearTimeout(scrollFadeTimer.current)
+      scrollFadeTimer.current = 0
+      rail.current?.classList.add('visible')
+    } else {
+      scheduleHideScroll()
+    }
+  }
+  const onEdgeHover = (hovering: boolean) => {
+    hoveringEdge.current = hovering
     if (hovering) {
       clearTimeout(scrollFadeTimer.current)
       scrollFadeTimer.current = 0
@@ -1044,14 +1056,14 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const firstOffsetRef = useRef(firstOffset)
   firstOffsetRef.current = firstOffset
   const topRaf = useRef(0)
-  /** Where the screen is between your messages (moves the rail's thumb), and whether the chat is long enough for the rail. */
+  /** Where the screen is between your messages (moves the rail's thumb), and whether the chat is scrollable enough for the rail. */
   const trackTop = () => {
     topRaf.current = 0
     if (scrubPendingRef.current) return
     const el = scroller.current
     if (!el) return
     const bars = barInsets() // what scrolls between the glass bars
-    setTall(startRef.current > 0 || historyHasMoreRef.current || el.scrollHeight - bars.top - bars.bottom > 3 * (el.clientHeight - bars.top - bars.bottom))
+    setTall(startRef.current > 0 || historyHasMoreRef.current || el.scrollHeight > el.clientHeight + SCRUB_OVERFLOW_PX)
     const ms = marksRef.current
     if (ms.length < SCRUB_MIN) return
     // Each mark's top in the list's content (`.chat` is the children's offsetParent); marks above the drawn window
@@ -1066,7 +1078,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     paintRail(rail.current, pos, ms.length)
     setCurMark(Math.floor(pos + 1e-6))
   }
-  useLayoutEffect(trackTop, [items, marks, start, firstOffset, historyHasMore, previewing]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(trackTop, [items, marks, start, firstOffset, historyHasMore, previewing, folds, turnFolds]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => cancelAnimationFrame(topRaf.current), [])
   useEffect(() => {
     scrubSeqRef.current++
@@ -1158,10 +1170,23 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const hasList = Boolean(items && items.length)
   const railShown = Boolean(kind !== 'loading' && hasList && marks.length >= SCRUB_MIN && tall && !findOpen && !previewing)
   useLayoutEffect(() => {
+    if (!railShown) {
+      hoveringRail.current = false
+      hoveringEdge.current = false
+    }
     if (!scrollVisible.current) return
     scroller.current?.classList.add('scrolling')
     if (railShown) rail.current?.classList.add('visible')
   }, [railShown])
+  useEffect(() => {
+    const el = scroller.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (!topRaf.current) topRaf.current = requestAnimationFrame(trackTop)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [hasList, kind, opening, openingActive]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const el = scroller.current
     return el ? installPullToBtw(el) : undefined
@@ -1269,7 +1294,24 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   }
 
   return (
-    <div className="chat-wrap">
+    <div
+      className="chat-wrap"
+      onPointerMoveCapture={e => {
+        if (e.pointerType !== 'mouse' || !railShown) return
+        const r = e.currentTarget.getBoundingClientRect()
+        const overPull = Boolean((e.target as Element | null)?.closest?.('.canvas-pull'))
+        const near = !overPull && r.right - e.clientX <= 64
+        if (near !== hoveringEdge.current) onEdgeHover(near)
+      }}
+      onPointerUpCapture={e => {
+        if (e.pointerType !== 'mouse' || !hoveringEdge.current) return
+        const r = e.currentTarget.getBoundingClientRect()
+        if (r.right - e.clientX > 64) onEdgeHover(false)
+      }}
+      onPointerLeave={e => {
+        if (e.pointerType === 'mouse' && hoveringEdge.current) onEdgeHover(false)
+      }}
+    >
     <div
       className={`chat${railShown ? ' railed' : ''}`}
       ref={scroller}

@@ -116,4 +116,31 @@ describe('Scrubber mouse hover and drag', () => {
     expect(el.classList.contains('active')).toBe(false)
     expect(onPick).not.toHaveBeenCalled()
   })
+
+  test('works cleanly on a shorter 2-message chat', () => {
+    const rail = createRef<HTMLDivElement>()
+    const pos = { current: 1 }
+    const onPick = vi.fn()
+    const twoMarks: Mark[] = [
+      { idx: 0, text: 'First prompt' },
+      { idx: 2, text: 'Second prompt' },
+    ]
+    act(() => {
+      root.render(<Scrubber marks={twoMarks} current={1} rail={rail} pos={pos} onPick={onPick} />)
+    })
+    const el = host.querySelector<HTMLElement>('.scrubber')!
+    el.getBoundingClientRect = () => ({
+      left: 340, right: 368, top: 100, bottom: 500, width: 28, height: 400, x: 340, y: 100, toJSON: () => ({}),
+    })
+    const ticks = el.querySelectorAll<HTMLElement>('.scrub-tick')
+    expect(ticks.length).toBe(2)
+    expect(ticks[0].style.top).toBe('0%')
+    expect(ticks[1].style.top).toBe('100%')
+    dispatchPointer(el, 'pointerdown', { pointerId: 2, clientX: 354, clientY: 490 })
+    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('2 / 2')
+    dispatchPointer(el, 'pointermove', { pointerId: 2, clientX: 354, clientY: 110 })
+    expect(el.querySelector('.scrub-bubble')?.textContent).toContain('1 / 2')
+    dispatchPointer(el, 'pointerup', { pointerId: 2, clientX: 354, clientY: 110 })
+    expect(onPick).toHaveBeenCalledWith(0)
+  })
 })

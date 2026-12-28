@@ -1,9 +1,14 @@
 import { expect, test } from 'vitest'
-import { mergeScrubMarks, nearestMark, parseUserMarksResponse, railPosition, readLine, userMarks } from './scrub'
+import { SCRUB_MIN, SCRUB_OVERFLOW_PX, mergeScrubMarks, nearestMark, parseUserMarksResponse, railPosition, readLine, userMarks } from './scrub'
 import type { ChatItem } from './store'
 
 const u = (id: string, text: string, extra: Record<string, unknown> = {}) => ({ kind: 'user', id, text, ...extra }) as ChatItem
 const a = (id: string) => ({ kind: 'assistant', id, text: 'x', reasoning: '', streaming: false }) as ChatItem
+
+test('scrubber threshold mounts on any scrollable chat with 2+ user messages', () => {
+  expect(SCRUB_MIN).toBe(2)
+  expect(SCRUB_OVERFLOW_PX).toBe(24)
+})
 
 test('userMarks keeps only user items, with their item index', () => {
   const m = userMarks([u('1', 'one'), a('2'), u('3', 'three')])

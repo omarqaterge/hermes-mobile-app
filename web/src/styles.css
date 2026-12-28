@@ -4376,7 +4376,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
     padding-inline: max(8px, calc((100% - 836px) / 2));
   }
   .chat-wrap .scrubber {
-    right: max(24px, calc((100% - 820px) / 2 - 28px));
+    right: 24px;
   }
   /* The canvas becomes the right-hand column (max stays full screen). */
   html[data-canvas='side'] .app {
