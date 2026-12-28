@@ -145,13 +145,15 @@ export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; com
           onPick={v => void pick(v)}
           onClose={() => setOpen(false)}
           footer={
-            <ApprovalsModePickerNote
-              hermesMode={shownHermesMode}
-              onOpen={() => {
-                setOpen(false)
-                openSettingsOn('config', 'close', 'approvals.mode')
-              }}
-            />
+            mode === 'off' ? (
+              <ApprovalsModePickerNote
+                hermesMode={shownHermesMode}
+                onOpen={() => {
+                  setOpen(false)
+                  openSettingsOn('config', 'close', 'approvals.mode')
+                }}
+              />
+            ) : undefined
           }
         />
       )}
@@ -181,7 +183,7 @@ export function DefaultAccessRow({ hermesMode = null, openApprovalsMode }: { her
       value={mode}
       onChange={v => void pick(v)}
       footer={
-        openApprovalsMode
+        openApprovalsMode && mode === 'off'
           ? close => (
               <ApprovalsModePickerNote
                 hermesMode={hermesMode}

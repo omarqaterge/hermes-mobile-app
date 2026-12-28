@@ -21,8 +21,8 @@ import { EmptyState } from './ui'
 import { BotTag } from './BotTag'
 import { jobPaused, jobRunning, lastFailed, lastRunWords, nextRunWords, type Job } from '../jobwords'
 import { refreshPanelValues } from '../panelvalues'
-import { refreshProjects } from '../projects'
-import { NewProjectSheet } from './ProjectSheet'
+import { refreshProjects, resolveProjectIcon, type Project } from '../projects'
+import { ProjectSheet } from './ProjectSheet'
 import { jobEditSchedule, parseSchedule, scheduleMismatch, type ValidSchedule } from '../schedule'
 import { useLang } from '../i18n'
 
@@ -1118,20 +1118,11 @@ export function FilesScreen({ onUse }: { onUse: (text: string) => void }) {
 
 // ── Projects ─────────────────────────────────────────────────
 
-interface Project {
-  id: string
-  slug: string
-  name: string
-  description?: string | null
-  primary_path?: string | null
-  folders?: { path?: string }[]
-  created_at: number
-}
-
 export function ProjectsScreen() {
   const profile = useStore(s => s.profile)
   const { data, error, loading, reload } = useLoader(() => rpc<{ projects: Project[]; active_id?: string | null }>('projects.list'), [profile])
   const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState<Project | null>(null)
   const [openP, setOpenP] = useState<Project | null>(null)
   const [sessions, setSessions] = useState<{ id?: string; title?: string; label?: string }[] | null>(null)
 
@@ -1196,7 +1187,12 @@ export function ProjectsScreen() {
       {data?.projects?.map(p => (
         <button key={p.id} className={`card as-button${data.active_id === p.id ? ' active' : ''}`} onClick={() => void show(p)}>
           <div className="card-head">
-            <span className="list-title"><Icon n="folder" /> {p.name}</span>
+            <span className="list-title">
+              <span style={p.color ? { color: p.color } : undefined}>
+                <Icon n={resolveProjectIcon(p.icon)} />
+              </span>{' '}
+              {p.name}
+            </span>
             {data.active_id === p.id && <span className="tag">active</span>}
           </div>
           {p.description && <div className="card-text">{p.description}</div>}
@@ -1204,9 +1200,19 @@ export function ProjectsScreen() {
         </button>
       ))}
       {creating && (
-        <NewProjectSheet
+        <ProjectSheet
           onClose={() => setCreating(false)}
-          onCreated={() => reload()}
+          onSaved={() => reload()}
+        />
+      )}
+      {editing && (
+        <ProjectSheet
+          project={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setOpenP(null)
+            reload()
+          }}
         />
       )}
       {openP && (
@@ -1237,6 +1243,17 @@ export function ProjectsScreen() {
           <div className="sheet-actions">
             <button className="btn danger" onClick={() => void remove(openP)}>
               Remove
+            </button>
+            <button
+              className="btn"
+              onClick={() => {
+                haptic()
+                const target = openP
+                setOpenP(null)
+                setEditing(target)
+              }}
+            >
+              Edit
             </button>
             <button className="btn primary" onClick={() => void startChat(openP)}>
               New chat here

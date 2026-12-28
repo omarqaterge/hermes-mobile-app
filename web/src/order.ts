@@ -10,6 +10,7 @@ export interface ChatFolder {
   chatIds: string[]
   collapsed?: boolean
   projectId?: string // optional: when set, this chat folder lives inside that project
+  parentId?: string // optional: when set, this folder is nested inside another folder
 }
 
 export interface Order {
@@ -44,7 +45,37 @@ const cleanFolders = (raw: unknown): ChatFolder[] => {
       }
     }
     const projectId = typeof rec.projectId === 'string' && rec.projectId.trim() ? rec.projectId.trim() : undefined
-    out.push({ id, name, chatIds, collapsed: Boolean(rec.collapsed), ...(projectId ? { projectId } : {}) })
+    const parentId = typeof rec.parentId === 'string' && rec.parentId.trim() ? rec.parentId.trim() : undefined
+    out.push({
+      id,
+      name,
+      chatIds,
+      collapsed: Boolean(rec.collapsed),
+      ...(projectId ? { projectId } : {}),
+      ...(parentId ? { parentId } : {})
+    })
+  }
+  // Drop invalid or cyclic parentId links (and any cross-project parent link).
+  const byId = new Map(out.map(f => [f.id, f]))
+  for (const f of out) {
+    if (!f.parentId) continue
+    const parent = byId.get(f.parentId)
+    if (!parent || parent.id === f.id || (parent.projectId || undefined) !== (f.projectId || undefined)) {
+      delete f.parentId
+      continue
+    }
+    const seen = new Set<string>([f.id])
+    let cur: ChatFolder | undefined = parent
+    let cyclic = false
+    while (cur) {
+      if (seen.has(cur.id)) {
+        cyclic = true
+        break
+      }
+      seen.add(cur.id)
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined
+    }
+    if (cyclic) delete f.parentId
   }
   return out
 }
@@ -114,7 +145,40 @@ export function unplaceChat(profile: string, id: string): void {
   updateOrder(profile, o => ({ ...o, manual: removeManualId(o.manual, id) }))
 }
 
-/** Remove a set of chat ids from folders, automatically deleting any folder that loses its last chat. */
+/** True when at least one subfolder has `folderId` as its direct parent. */
+export function hasChildFolders(folders: ChatFolder[], folderId: string): boolean {
+  return folders.some(f => f.parentId === folderId)
+}
+
+/** Return all descendant folder ids of `folderId` (not including `folderId` itself). */
+export function descendantFolderIds(folders: ChatFolder[], folderId: string): Set<string> {
+  const out = new Set<string>()
+  const stack = [folderId]
+  while (stack.length) {
+    const cur = stack.pop()!
+    for (const f of folders) {
+      if (f.parentId === cur && !out.has(f.id) && f.id !== folderId) {
+        out.add(f.id)
+        stack.push(f.id)
+      }
+    }
+  }
+  return out
+}
+
+/** Return all ancestor folder ids of `folderId` (from direct parent upward). */
+export function ancestorFolderIds(folders: ChatFolder[], folderId: string): Set<string> {
+  const byId = new Map(folders.map(f => [f.id, f]))
+  const out = new Set<string>()
+  let cur = byId.get(folderId)?.parentId
+  while (cur && !out.has(cur)) {
+    out.add(cur)
+    cur = byId.get(cur)?.parentId
+  }
+  return out
+}
+
+/** Remove a set of chat ids from folders, automatically deleting any leaf folder that loses its last chat. */
 export function stripChatsFromFolders(folders: ChatFolder[], chatIds: ReadonlySet<string>): ChatFolder[] {
   const out: ChatFolder[] = []
   for (const f of folders) {
@@ -123,12 +187,12 @@ export function stripChatsFromFolders(folders: ChatFolder[], chatIds: ReadonlySe
       continue
     }
     const rest = f.chatIds.filter(x => !chatIds.has(x))
-    if (rest.length > 0) out.push({ ...f, chatIds: rest })
+    if (rest.length > 0 || hasChildFolders(folders, f.id)) out.push({ ...f, chatIds: rest })
   }
   return out
 }
 
-/** Remove a chat id from every folder, automatically deleting any folder that becomes empty. */
+/** Remove a chat id from every folder, automatically deleting any leaf folder that becomes empty. */
 export function stripChatFromFolders(folders: ChatFolder[], chatId: string): ChatFolder[] {
   return stripChatsFromFolders(folders, new Set([chatId]))
 }
@@ -148,21 +212,34 @@ export function folderOfChat(folders: ChatFolder[], chatId: string): ChatFolder 
   return folders.find(f => f.chatIds.includes(chatId))
 }
 
-/** Create a new folder (expanded) containing `chatIds`, removing those chats from pins, other folders (deleting any that become empty) and section manual order. */
-export function createFolder(o: Order, name: string, chatIds: string[] = [], projectId?: string): { order: Order; id: string } {
+/** Create a new folder (expanded) containing `chatIds`, removing those chats from pins, other folders (deleting any leaf folder that becomes empty) and section manual order. */
+export function createFolder(
+  o: Order,
+  name: string,
+  chatIds: string[] = [],
+  projectId?: string,
+  parentId?: string
+): { order: Order; id: string } {
   const id = `f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   const unique = [...new Set(chatIds.filter(Boolean))]
   const moved = new Set(unique)
   let manual = o.manual
   for (const cid of unique) manual = removeManualId(manual, cid)
-  const folders = stripChatsFromFolders(o.folders, moved)
-  const scopeFolders = o.folders.filter(f => (f.projectId || undefined) === (projectId || undefined))
+  const parent = parentId ? o.folders.find(f => f.id === parentId) : undefined
+  const resolvedProjectId = parent ? parent.projectId : projectId
+  const resolvedParentId = parent ? parent.id : undefined
+  const ancestors = resolvedParentId ? new Set([resolvedParentId, ...ancestorFolderIds(o.folders, resolvedParentId)]) : null
+  const folders = stripChatsFromFolders(o.folders, moved).map(f =>
+    ancestors && ancestors.has(f.id) ? { ...f, collapsed: false } : f
+  )
+  const scopeFolders = o.folders.filter(f => (f.projectId || undefined) === (resolvedProjectId || undefined))
   folders.push({
     id,
     name: name.trim() || nextFolderName(scopeFolders),
     chatIds: unique,
     collapsed: false,
-    ...(projectId ? { projectId } : {})
+    ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+    ...(resolvedParentId ? { parentId: resolvedParentId } : {})
   })
   return {
     id,
@@ -170,15 +247,19 @@ export function createFolder(o: Order, name: string, chatIds: string[] = [], pro
   }
 }
 
-/** Move a chat into an existing folder (removing it from pins, other folders — deleting any source folder that becomes empty — and section manual order) and expand the folder. */
+/** Move a chat into an existing folder (removing it from pins, other folders — deleting any leaf source folder that becomes empty — and section manual order) and expand the folder and its ancestors. */
 export function addChatToFolder(o: Order, folderId: string, chatId: string, atIndex?: number): Order {
   if (!o.folders.some(f => f.id === folderId)) return o
+  const expand = new Set([folderId, ...ancestorFolderIds(o.folders, folderId)])
   const folders: ChatFolder[] = []
   for (const f of o.folders) {
     const rest = f.chatIds.filter(x => x !== chatId)
     if (f.id !== folderId) {
-      if (rest.length === f.chatIds.length) folders.push(f)
-      else if (rest.length > 0) folders.push({ ...f, chatIds: rest })
+      if (rest.length === f.chatIds.length) {
+        folders.push(expand.has(f.id) ? { ...f, collapsed: false } : f)
+      } else if (rest.length > 0 || hasChildFolders(o.folders, f.id)) {
+        folders.push({ ...f, chatIds: rest, ...(expand.has(f.id) ? { collapsed: false } : {}) })
+      }
       continue
     }
     const pos = atIndex == null ? rest.length : Math.max(0, Math.min(atIndex, rest.length))
@@ -188,7 +269,7 @@ export function addChatToFolder(o: Order, folderId: string, chatId: string, atIn
   return { ...o, pinned: o.pinned.filter(x => x !== chatId), manual: removeManualId(o.manual, chatId), folders }
 }
 
-/** Remove a chat from whichever folder contains it, automatically deleting the folder if it was the last chat. */
+/** Remove a chat from whichever folder contains it, automatically deleting the leaf folder if it was the last chat. */
 export function removeChatFromFolder(o: Order, chatId: string): Order {
   return { ...o, folders: stripChatFromFolders(o.folders, chatId) }
 }
@@ -200,9 +281,89 @@ export function renameFolder(o: Order, folderId: string, name: string): Order {
   return { ...o, folders: o.folders.map(f => (f.id === folderId ? { ...f, name: clean } : f)) }
 }
 
-/** Delete a folder (ungrouping its chats back to their date sections without deleting the chats). */
+/** Delete a folder (ungrouping its chats and re-parenting any child subfolders one level up without deleting them). */
 export function deleteFolder(o: Order, folderId: string): Order {
-  return { ...o, folders: o.folders.filter(f => f.id !== folderId) }
+  const target = o.folders.find(f => f.id === folderId)
+  if (!target) return o
+  const parentId = target.parentId
+  return {
+    ...o,
+    folders: o.folders
+      .filter(f => f.id !== folderId)
+      .map(f => {
+        if (f.parentId !== folderId) return f
+        const next = { ...f }
+        if (parentId) next.parentId = parentId
+        else delete next.parentId
+        return next
+      })
+  }
+}
+
+/** Reorder a group of sibling folders in place while preserving the positions of all other folders. */
+export function reorderFolders(o: Order, orderedIds: string[]): Order {
+  if (orderedIds.length < 2) return o
+  const set = new Set(orderedIds)
+  const slots: number[] = []
+  const byId = new Map<string, ChatFolder>()
+  o.folders.forEach((f, i) => {
+    if (set.has(f.id)) {
+      slots.push(i)
+      byId.set(f.id, f)
+    }
+  })
+  if (slots.length !== orderedIds.length) return o
+  const next = [...o.folders]
+  orderedIds.forEach((id, k) => {
+    const item = byId.get(id)
+    if (item) next[slots[k]] = item
+  })
+  return { ...o, folders: next }
+}
+
+/** Move a folder up (-1) or down (+1) among its siblings in the same scope (project + parent). */
+export function moveFolderByStep(o: Order, folderId: string, delta: -1 | 1): Order {
+  const target = o.folders.find(f => f.id === folderId)
+  if (!target) return o
+  const siblings = o.folders
+    .filter(f => (f.projectId || undefined) === (target.projectId || undefined) && (f.parentId || undefined) === (target.parentId || undefined))
+    .map(f => f.id)
+  const idx = siblings.indexOf(folderId)
+  const nextIdx = idx + delta
+  if (idx < 0 || nextIdx < 0 || nextIdx >= siblings.length) return o
+  const reordered = [...siblings]
+  reordered.splice(idx, 1)
+  reordered.splice(nextIdx, 0, folderId)
+  return reorderFolders(o, reordered)
+}
+
+/** Nest a folder inside `newParentId` (or unnest to top level of its scope when `newParentId` is omitted). Prevents cycles and cross-project nesting. */
+export function nestFolder(o: Order, folderId: string, newParentId?: string): Order {
+  const target = o.folders.find(f => f.id === folderId)
+  if (!target) return o
+  const cleanParent = newParentId?.trim() || undefined
+  if ((target.parentId || undefined) === cleanParent) return o
+  if (cleanParent) {
+    if (cleanParent === folderId) return o
+    const parent = o.folders.find(f => f.id === cleanParent)
+    if (!parent) return o
+    if ((parent.projectId || undefined) !== (target.projectId || undefined)) return o
+    if (descendantFolderIds(o.folders, folderId).has(cleanParent)) return o
+  }
+  const expand = cleanParent ? new Set([cleanParent, ...ancestorFolderIds(o.folders, cleanParent)]) : null
+  return {
+    ...o,
+    folders: o.folders.map(f => {
+      if (f.id === folderId) {
+        const updated: ChatFolder = { ...f }
+        if (cleanParent) updated.parentId = cleanParent
+        else delete updated.parentId
+        return updated
+      }
+      if (expand && expand.has(f.id)) return { ...f, collapsed: false }
+      return f
+    })
+  }
 }
 
 /** Expand or collapse a folder (persisted). */

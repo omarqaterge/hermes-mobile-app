@@ -670,6 +670,7 @@ module.exports = async t => {
     const p = await browser.newPage({ viewport: { width: 375, height: 812 } })
     await p.addInitScript(nativeShell)
     await p.addInitScript(() => {
+      localStorage.setItem('hm.defaultAccess.v1', 'off')
       window.__socks = []
       window.__blockWs = false
       const Orig = window.WebSocket

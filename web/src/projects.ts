@@ -7,14 +7,100 @@ import { composerPrefill, errText, newSession, rpc } from './gateway'
 import { PANEL_VALUES_TTL_MS } from './panelvalues'
 import { getState, setState, toast } from './store'
 
+import type { IconName } from './components/icons'
+
+export interface ProjectFolderItem {
+  path: string
+  label?: string | null
+  is_primary?: boolean
+}
+
 export interface Project {
   id: string
   slug?: string
   name: string
   description?: string | null
+  icon?: string | null
+  color?: string | null
+  board_slug?: string | null
   primary_path?: string | null
-  folders?: { path?: string }[]
+  folders?: ProjectFolderItem[]
   created_at?: number
+}
+
+export const PROJECT_ICONS: IconName[] = [
+  'briefcase',
+  'folder',
+  'code',
+  'terminal',
+  'rocket',
+  'sparkles',
+  'globe',
+  'branch',
+  'cpu',
+  'layers',
+  'package',
+  'bookOpen',
+  'graduationCap',
+  'brain',
+  'bot',
+  'flame',
+  'target',
+  'palette',
+  'music',
+  'gamepad',
+  'leaf',
+  'heart',
+  'star',
+  'coffee',
+  'tool',
+  'shield',
+  'chart',
+  'phone'
+]
+
+const PROJECT_ICON_SET = new Set<string>(PROJECT_ICONS)
+
+export function resolveProjectIcon(icon?: string | null): IconName {
+  if (icon && PROJECT_ICON_SET.has(icon)) return icon as IconName
+  return 'briefcase'
+}
+
+export interface ProjectColorOption {
+  id: string
+  label: string
+  swatch: string
+}
+
+export const PROJECT_COLORS: ProjectColorOption[] = [
+  { id: '', label: 'Default', swatch: '' },
+  { id: '#d89b2d', label: 'Amber', swatch: '#d89b2d' },
+  { id: '#2ea89c', label: 'Teal', swatch: '#2ea89c' },
+  { id: '#4f8ff7', label: 'Blue', swatch: '#4f8ff7' },
+  { id: '#9b72f2', label: 'Purple', swatch: '#9b72f2' },
+  { id: '#e3695b', label: 'Coral', swatch: '#e3695b' },
+  { id: '#5cb874', label: 'Green', swatch: '#5cb874' }
+]
+
+const REPO_TAG_RE = /(?:^|\s*·\s*)Repo:\s*(\S+)(?:\s*\(([^)]+)\))?\s*$/
+
+/** Split a project's stored description into freeform notes + optional linked repository URL and branch. */
+export function parseProjectDescription(desc?: string | null): { notes: string; repoUrl: string; branch: string } {
+  const raw = (desc || '').trim()
+  if (!raw) return { notes: '', repoUrl: '', branch: '' }
+  const m = REPO_TAG_RE.exec(raw)
+  if (!m) return { notes: raw, repoUrl: '', branch: '' }
+  const notes = raw.slice(0, m.index).replace(/\s*·\s*$/, '').trim()
+  return { notes, repoUrl: (m[1] || '').trim(), branch: (m[2] || '').trim() }
+}
+
+/** Combine project notes and optional linked repository metadata into Hermes's description field. */
+export function formatProjectDescription(notes: string, repoUrl?: string, branch?: string): string {
+  const base = notes.trim()
+  const repo = (repoUrl || '').trim()
+  const br = (branch || '').trim()
+  const repoTag = repo ? `Repo: ${repo}${br ? ` (${br})` : ''}` : ''
+  return [base, repoTag && !base.includes(repo) ? repoTag : ''].filter(Boolean).join(' · ')
 }
 
 export interface ProjectSession {
@@ -147,9 +233,21 @@ export interface CreateProjectInput {
   name: string
   path?: string
   description?: string
+  icon?: string
+  color?: string
   repoUrl?: string
   branch?: string
   startChat?: boolean
+}
+
+export interface UpdateProjectInput {
+  name: string
+  path?: string
+  description?: string
+  icon?: string
+  color?: string
+  repoUrl?: string
+  branch?: string
 }
 
 export async function createProject(input: CreateProjectInput): Promise<boolean> {
@@ -159,14 +257,16 @@ export async function createProject(input: CreateProjectInput): Promise<boolean>
   const dir = (input.path?.trim() || (slug ? `/root/projects/${slug}` : '')).trim()
   const repoUrl = input.repoUrl?.trim() || ''
   const branch = input.branch?.trim() || ''
-  const baseDesc = input.description?.trim() || ''
-  const repoTag = repoUrl ? `Repo: ${repoUrl}${branch ? ` (${branch})` : ''}` : ''
-  const fullDesc = [baseDesc, repoTag && !baseDesc.includes(repoUrl) ? repoTag : ''].filter(Boolean).join(' · ')
+  const fullDesc = formatProjectDescription(input.description || '', repoUrl, branch)
+  const icon = input.icon?.trim() || null
+  const color = input.color?.trim() || null
   try {
     if (dir) await api('POST', '/api/files/mkdir', { path: dir }, { profile: false }).catch(() => undefined)
     await rpc('projects.create', {
       name: cleanName,
       description: fullDesc || null,
+      icon,
+      color,
       folders: dir ? [dir] : [],
       primary_path: dir || null,
       use: true
@@ -183,6 +283,44 @@ export async function createProject(input: CreateProjectInput): Promise<boolean>
         window.setTimeout(() => composerPrefill.set(prompt), 60)
       }
     }
+    return true
+  } catch (e) {
+    toast(errText(e), 'error', 6000)
+    return false
+  }
+}
+
+export async function updateProject(project: Project, input: UpdateProjectInput): Promise<boolean> {
+  const cleanName = input.name.trim()
+  if (!cleanName) return false
+  const fullDesc = formatProjectDescription(input.description || '', input.repoUrl, input.branch)
+  const icon = input.icon?.trim() || ''
+  const color = input.color?.trim() || ''
+  const prevPath = (project.primary_path || project.folders?.[0]?.path || '').trim()
+  const nextPath = (input.path || '').trim()
+  try {
+    await rpc('projects.update', {
+      id: project.id,
+      name: cleanName,
+      description: fullDesc,
+      icon,
+      color
+    })
+    if (nextPath && nextPath !== prevPath) {
+      await api('POST', '/api/files/mkdir', { path: nextPath }, { profile: false }).catch(() => undefined)
+      const alreadyLinked = (project.folders || []).some(f => f.path === nextPath)
+      if (!alreadyLinked) {
+        await rpc('projects.add_folder', { id: project.id, path: nextPath, is_primary: true })
+      }
+      await rpc('projects.set_primary', { id: project.id, path: nextPath }).catch(() => undefined)
+      if (prevPath) {
+        await rpc('projects.remove_folder', { id: project.id, path: prevPath }).catch(() => undefined)
+      }
+    } else if (!nextPath && prevPath) {
+      await rpc('projects.remove_folder', { id: project.id, path: prevPath }).catch(() => undefined)
+    }
+    toast('Project saved')
+    refreshProjects(true)
     return true
   } catch (e) {
     toast(errText(e), 'error', 6000)

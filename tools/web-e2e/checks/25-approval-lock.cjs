@@ -49,6 +49,7 @@ module.exports = async t => {
       }, pd)
     }
     await pg.addInitScript(al => {
+      if (!localStorage.getItem('hm.defaultAccess.v1')) localStorage.setItem('hm.defaultAccess.v1', 'off')
       window.__al = al
       window.__alCalls = []
       Object.assign(window.HermesAndroid, {
@@ -424,7 +425,7 @@ module.exports = async t => {
     await waitAsked(5)
     await notChanged.waitFor({ timeout: 5000 })
     a = await asked()
-    check(a.length === 5 && a[4] === 'Auto access in every chat' && !(await dflt()), `access: Auto access in every chat asks; cancelled, nothing is saved (${JSON.stringify(a.slice(-1))})`)
+    check(a.length === 5 && a[4] === 'Auto access in every chat' && (await dflt()) === 'off', `access: Auto access in every chat asks; cancelled, nothing is saved (${JSON.stringify(a.slice(-1))})`)
     await pg.evaluate(() => (window.__al.result = 'ok'))
     await row.click()
     await pg.getByText('Full access', { exact: true }).click()
@@ -435,7 +436,7 @@ module.exports = async t => {
     check(a.length === 6 && a[5] === 'Full access in every chat', `access: Full access in every chat warns, asks, then saves (${JSON.stringify(a.slice(-1))})`)
     await row.click()
     await pg.getByText('Off', { exact: true }).click()
-    await pg.waitForFunction(() => localStorage.getItem('hm.defaultAccess.v1') === null, null, { timeout: 5000 }) // Off removes the key
+    await pg.waitForFunction(() => localStorage.getItem('hm.defaultAccess.v1') === 'off', null, { timeout: 5000 }) // Off stores explicit 'off'
     check((await asked()).length === 6, 'access: setting every chat back to Off never asks')
     await pg.close()
   }

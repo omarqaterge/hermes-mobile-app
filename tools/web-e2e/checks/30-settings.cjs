@@ -121,7 +121,7 @@ module.exports = async t => {
     check((await p.locator('.screen').getByRole('switch').count()) === 0, 'settings main page: no switch on it')
     const value = name => p.getByRole('button', { name: new RegExp('^' + name) }).locator('.set-value').innerText().catch(() => '')
     const vals = { models: await value('Models'), access: await value('Access & privacy'), look: await value('Appearance'), about: await value('About & help') }
-    check(vals.models.length > 0 && vals.models !== 'None yet' && vals.access === 'Auto off' && vals.look === 'Default' && vals.about === 'web-dev', `settings main page: the values say the model, the Auto mode, the theme and the app version (${JSON.stringify(vals)})`)
+    check(vals.models.length > 0 && vals.models !== 'None yet' && vals.access === 'Auto access' && vals.look === 'Default' && vals.about === 'web-dev', `settings main page: the values say the model, the Auto mode, the theme and the app version (${JSON.stringify(vals)})`)
     const subs = { connectors: await p.getByRole('button', { name: /^Connectors/ }).innerText(), skills: await p.getByRole('button', { name: /^Skills/ }).innerText(), behaviour: await p.getByRole('button', { name: /^Behaviour/ }).innerText(), voice: await p.getByRole('button', { name: /^Voice/ }).innerText() }
     check(subs.connectors.includes('Mail, web search, apps and services') && subs.skills.includes('Reusable tasks and instructions') && subs.behaviour.includes('Memory, long chats, limits, sub-agents') && subs.voice.includes('Read aloud, dictation, Live mode'), `settings main page: each other row says what it holds (${JSON.stringify(subs)})`)
     // No card is an absence: wait until the page has asked whether a model is connected (the one question that could

@@ -701,7 +701,7 @@ module.exports = async t => {
   // ── Live mode hides the model row, so the Live bar carries the Auto button while approvals are off (Auto / Full) ──
   for (const mode of ['off', 'full']) {
     const ap = await browser.newPage({ viewport: { width: 360, height: 780 } })
-    await ap.addInitScript(m => { window.__ttsHold = true; if (m !== 'off') localStorage.setItem('hm.defaultAccess.v1', m) }, mode)
+    await ap.addInitScript(m => { window.__ttsHold = true; localStorage.setItem('hm.defaultAccess.v1', m) }, mode)
     await ap.addInitScript(nativeShell)
     await ap.goto(WEB + '/')
     await ap.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })

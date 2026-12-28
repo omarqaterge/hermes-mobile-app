@@ -11,6 +11,7 @@ module.exports = async t => {
     const pg = await t.browser.newPage({ viewport: { width: 360, height: 740 } })
     if (shell) await pg.addInitScript(nativeShell)
     await pg.addInitScript(([sid, record, shell]) => {
+      localStorage.setItem('hm.defaultAccess.v1', 'off')
       localStorage.setItem('hm.lastSession', JSON.stringify({ id: sid, profile: 'default' }))
       window.__record = record
       if (!shell || record === 'missing') return

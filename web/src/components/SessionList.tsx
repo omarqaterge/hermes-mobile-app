@@ -6,11 +6,15 @@ import {
   addChatToFolder,
   createFolder,
   deleteFolder,
+  descendantFolderIds,
   folderOfChat,
+  moveFolderByStep,
+  nestFolder,
   nextFolderName,
   removeChatFromFolder,
   renameFolder,
   reorderFolderChats,
+  reorderFolders,
   stripChatFromFolders,
   toggleFolderCollapsed,
   useOrder,
@@ -27,11 +31,11 @@ import { holdChatSnapshot, useChatSnapshot } from '../chatsnapshot'
 import { aimAtNeed, needParts, useListedNeeds, type Need } from '../needsyou'
 import { archiveChat, deleteChat, deleteChatsBulk, pinChat } from '../chatactions'
 import { cronJobId, runName, useJobName } from '../panelvalues'
-import { deleteProject, loadProjectSessions, shortProjectPath, startProjectChat, useProjects, type Project } from '../projects'
+import { deleteProject, loadProjectSessions, resolveProjectIcon, shortProjectPath, startProjectChat, useProjects, type Project } from '../projects'
 import { openLibrary } from '../library'
 import { MenuGroup, MenuHeader, MenuRow, MenuSheet } from './ui'
 import { ChatMenuHeader } from './ChatMenu'
-import { NewProjectSheet } from './ProjectSheet'
+import { ProjectSheet } from './ProjectSheet'
 import { Icon, type IconName } from './icons'
 import { NestedRows, NestedToggle } from './SubAgentsCore'
 import { forgetChat, noteStored, searchNested, useChatsWithAgents, useNested, useRunningChats, type NestedHit } from '../subagents'
@@ -392,10 +396,60 @@ function NeedLine({ need }: { need: Need }) {
 // The DOM order never changes during a drag (that would lose the touch); the new order is
 // committed on release. Near the top/bottom edge the drawer list auto-scrolls.
 type FolderListName = `folder:${string}`
-type ListName = 'pinned' | DayGroup | FolderListName
+type FolderGroupListName = 'folders:root' | `folders:sub:${string}` | `folders:proj:${string}`
+type ListName = 'pinned' | DayGroup | FolderListName | FolderGroupListName
 const isFolderList = (l: ListName | null): l is FolderListName => Boolean(l && l.startsWith('folder:'))
+const isFolderGroupList = (l: ListName | null): l is FolderGroupListName => Boolean(l && l.startsWith('folders:'))
 const folderListId = (l: FolderListName): string => l.slice(7)
 const folderListKey = (id: string): FolderListName => `folder:${id}`
+const folderGroupKey = (projectId?: string, parentId?: string): FolderGroupListName =>
+  parentId ? `folders:sub:${parentId}` : projectId ? `folders:proj:${projectId}` : 'folders:root'
+
+interface FolderNode {
+  folder: ChatFolder
+  rows: SessionListRow[]
+  children: FolderNode[]
+  totalRows: number
+  depth: number
+}
+
+function buildFolderTree(entries: { folder: ChatFolder; rows: SessionListRow[] }[], needle: string): FolderNode[] {
+  const byId = new Map(entries.map(e => [e.folder.id, e]))
+  const kids = new Map<string | undefined, { folder: ChatFolder; rows: SessionListRow[] }[]>()
+  for (const e of entries) {
+    const pid = e.folder.parentId && byId.has(e.folder.parentId) ? e.folder.parentId : undefined
+    const arr = kids.get(pid) ?? []
+    arr.push(e)
+    kids.set(pid, arr)
+  }
+  const build = (parentId: string | undefined, depth: number): FolderNode[] => {
+    const list = kids.get(parentId) ?? []
+    const out: FolderNode[] = []
+    for (const e of list) {
+      const children = build(e.folder.id, depth + 1)
+      const totalRows = e.rows.length + children.reduce((sum, c) => sum + c.totalRows, 0)
+      if (!needle || totalRows > 0 || e.folder.name.toLowerCase().includes(needle) || children.length > 0) {
+        out.push({ folder: e.folder, rows: e.rows, children, totalRows, depth })
+      }
+    }
+    return out
+  }
+  return build(undefined, 0)
+}
+
+function folderBreadcrumb(folder: ChatFolder, allFolders: ChatFolder[], projectNames?: Record<string, string>): string | undefined {
+  const byId = new Map(allFolders.map(f => [f.id, f]))
+  const parts: string[] = []
+  let cur = folder.parentId ? byId.get(folder.parentId) : undefined
+  const seen = new Set<string>([folder.id])
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id)
+    parts.unshift(cur.name)
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined
+  }
+  if (folder.projectId && projectNames?.[folder.projectId]) parts.unshift(projectNames[folder.projectId])
+  return parts.length > 0 ? parts.join(' / ') : undefined
+}
 
 interface MergeState {
   targetId: string
@@ -743,7 +797,7 @@ function SessionMenu({
                 key={f.id}
                 icon="folder"
                 title={f.name}
-                sub={f.projectId ? projectNames[f.projectId] : undefined}
+                sub={folderBreadcrumb(f, folders, projectNames)}
                 onClick={act(() => onMoveToFolder(f.id))}
               />
             ))}
@@ -775,66 +829,131 @@ function SessionMenu({
 
 function FolderMenu({
   folder,
+  allFolders,
+  canMoveUp,
+  canMoveDown,
   close,
   onRename,
+  onCreateSubfolder,
+  onMoveUp,
+  onMoveDown,
+  onMoveInto,
+  onMoveOut,
   onDelete
 }: {
   folder: ChatFolder
+  allFolders: ChatFolder[]
+  canMoveUp: boolean
+  canMoveDown: boolean
   close: () => void
   onRename: (name: string) => void
+  onCreateSubfolder: () => void
+  onMoveUp: () => void
+  onMoveDown: () => void
+  onMoveInto: (parentId: string) => void
+  onMoveOut: () => void
   onDelete: () => void
 }) {
   const { t } = useLang()
   const [editing, setEditing] = useState(false)
+  const [pickingParent, setPickingParent] = useState(false)
   const [draft, setDraft] = useState(folder.name)
   const act = (fn: () => void) => () => {
     close()
     fn()
   }
+  const descendants = useMemo(() => descendantFolderIds(allFolders, folder.id), [allFolders, folder.id])
+  const targetParents = useMemo(
+    () =>
+      allFolders.filter(
+        f =>
+          f.id !== folder.id &&
+          f.id !== folder.parentId &&
+          !descendants.has(f.id) &&
+          (f.projectId || undefined) === (folder.projectId || undefined)
+      ),
+    [allFolders, folder.id, folder.parentId, folder.projectId, descendants]
+  )
   return (
     <MenuSheet label={t('drawer.folderOptions')} onClose={close}>
-      {editing ? (
-        <form
-          className="menu-rename"
-          onSubmit={e => {
-            e.preventDefault()
-            const clean = draft.trim()
-            if (clean) onRename(clean)
-            close()
-          }}
-        >
-          <input
-            className="sheet-input"
-            autoFocus
-            aria-label={t('drawer.folderName')}
-            value={draft}
-            onChange={e => setDraft(e.target.value)}
-            placeholder={t('drawer.folderName')}
+      {pickingParent ? (
+        <>
+          <MenuHeader
+            title={t('drawer.moveFolderInto')}
+            action={
+              <button className="icon-btn menu-head-btn" aria-label={t('common.back')} onClick={() => setPickingParent(false)}>
+                <Icon n="left" />
+              </button>
+            }
           />
-          <button className="btn" type="submit">
-            {t('common.save')}
-          </button>
-        </form>
+          <MenuGroup>
+            {targetParents.map(f => (
+              <MenuRow
+                key={f.id}
+                icon="folder"
+                title={f.name}
+                sub={folderBreadcrumb(f, allFolders)}
+                onClick={act(() => onMoveInto(f.id))}
+              />
+            ))}
+          </MenuGroup>
+        </>
       ) : (
-        <MenuHeader
-          title={folder.name}
-          action={
-            <button
-              className="icon-btn menu-head-btn"
-              aria-label={t('drawer.renameFolder')}
-              onClick={() => {
-                haptic()
-                setEditing(true)
+        <>
+          {editing ? (
+            <form
+              className="menu-rename"
+              onSubmit={e => {
+                e.preventDefault()
+                const clean = draft.trim()
+                if (clean) onRename(clean)
+                close()
               }}
             >
-              <Icon n="pencil" />
-            </button>
-          }
-        />
+              <input
+                className="sheet-input"
+                autoFocus
+                aria-label={t('drawer.folderName')}
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                placeholder={t('drawer.folderName')}
+              />
+              <button className="btn" type="submit">
+                {t('common.save')}
+              </button>
+            </form>
+          ) : (
+            <MenuHeader
+              title={folder.name}
+              sub={folderBreadcrumb(folder, allFolders)}
+              action={
+                <button
+                  className="icon-btn menu-head-btn"
+                  aria-label={t('drawer.renameFolder')}
+                  onClick={() => {
+                    haptic()
+                    setEditing(true)
+                  }}
+                >
+                  <Icon n="pencil" />
+                </button>
+              }
+            />
+          )}
+          <MenuGroup>
+            <MenuRow icon="folderPlus" title={t('drawer.newSubfolder')} onClick={act(onCreateSubfolder)} />
+            {canMoveUp && <MenuRow icon="arrowUp" title={t('drawer.moveFolderUp')} onClick={act(onMoveUp)} />}
+            {canMoveDown && <MenuRow icon="arrowDown" title={t('drawer.moveFolderDown')} onClick={act(onMoveDown)} />}
+            {targetParents.length > 0 && (
+              <MenuRow icon="folder" title={t('drawer.moveFolderInto')} chevron onClick={() => setPickingParent(true)} />
+            )}
+            {folder.parentId && <MenuRow icon="folderMinus" title={t('drawer.moveFolderOut')} onClick={act(onMoveOut)} />}
+          </MenuGroup>
+          <MenuGroup>
+            <MenuRow icon="trash" title={t('drawer.deleteFolder')} danger onClick={act(onDelete)} />
+          </MenuGroup>
+        </>
       )}
-      <MenuGroup>
-        <MenuRow icon="trash" title={t('drawer.deleteFolder')} danger onClick={act(onDelete)} />
-      </MenuGroup>
     </MenuSheet>
   )
 }
@@ -844,6 +963,7 @@ function ProjectMenu({
   close,
   onNewChat,
   onCreateFolder,
+  onEdit,
   onManage,
   onDelete
 }: {
@@ -851,6 +971,7 @@ function ProjectMenu({
   close: () => void
   onNewChat: () => void
   onCreateFolder: () => void
+  onEdit: () => void
   onManage: () => void
   onDelete: () => void
 }) {
@@ -865,12 +986,176 @@ function ProjectMenu({
       <MenuGroup>
         <MenuRow icon="compose" title={t('drawer.newProjectChat')} onClick={act(onNewChat)} />
         <MenuRow icon="folderPlus" title={t('drawer.newProjectFolder')} onClick={act(onCreateFolder)} />
+        <MenuRow icon="pencil" title={t('drawer.editProject')} onClick={act(onEdit)} />
         <MenuRow icon="briefcase" title={t('drawer.manageProjects')} onClick={act(onManage)} />
       </MenuGroup>
       <MenuGroup>
         <MenuRow icon="trash" title={t('drawer.deleteProject')} danger onClick={act(onDelete)} />
       </MenuGroup>
     </MenuSheet>
+  )
+}
+
+function FolderToggleButton({
+  folder,
+  open,
+  totalRows,
+  dropHot,
+  draggingFromHere,
+  draggingThis,
+  hover,
+  mergePhase,
+  canReorder,
+  onToggle,
+  onLongPress
+}: {
+  folder: ChatFolder
+  open: boolean
+  totalRows: number
+  dropHot: boolean
+  draggingFromHere: boolean
+  draggingThis: boolean
+  hover: '' | 'pin' | 'unpin' | 'unfolder'
+  mergePhase: '' | 'charging' | 'ready'
+  canReorder: boolean
+  onToggle: () => void
+  onLongPress: (pointerY: number, pointerId: number, rowTop: number, initialY?: number) => boolean
+}) {
+  const { t } = useLang()
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const g = useRef({
+    down: false,
+    x0: 0,
+    y0: 0,
+    rowTop: 0,
+    y: 0,
+    id: 0,
+    moved: false,
+    mode: '' as '' | 'drag' | 'scroll',
+    timer: 0 as unknown as ReturnType<typeof setTimeout>
+  })
+  const endWin = useRef<(() => void) | null>(null)
+  const disarm = () => {
+    endWin.current?.()
+    endWin.current = null
+  }
+  useEffect(
+    () => () => {
+      clearTimeout(g.current.timer)
+      disarm()
+    },
+    []
+  )
+  const handleMove = (ev: { pointerId: number; pointerType: string; clientX: number; clientY: number }) => {
+    if (!g.current.down || ev.pointerId !== g.current.id) return
+    g.current.y = ev.clientY
+    if (g.current.mode === 'drag') return
+    const dx = ev.clientX - g.current.x0
+    const dy = ev.clientY - g.current.y0
+    if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+      g.current.moved = true
+      clearTimeout(g.current.timer)
+    }
+    if (!g.current.mode) {
+      if (ev.pointerType === 'mouse' && Math.abs(dy) > 8) {
+        if (onLongPress(g.current.y0, g.current.id, g.current.rowTop, ev.clientY)) {
+          g.current.mode = 'drag'
+          g.current.down = false
+          disarm()
+          return
+        }
+        g.current.mode = 'scroll'
+      } else if (Math.abs(dy) > 10 || Math.abs(dx) > 10) {
+        g.current.mode = 'scroll'
+      }
+    }
+  }
+  const onDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || !canReorder || g.current.down) return
+    clearTimeout(g.current.timer)
+    disarm()
+    const block = btnRef.current?.closest('.folder-block') as HTMLElement | null
+    const rowTop = block?.getBoundingClientRect().top ?? btnRef.current?.getBoundingClientRect().top ?? e.clientY
+    g.current = { ...g.current, down: true, x0: e.clientX, y0: e.clientY, rowTop, y: e.clientY, id: e.pointerId, moved: false, mode: '' }
+    const isMouse = e.pointerType === 'mouse'
+    const onWinMove = (ev: PointerEvent) => handleMove(ev)
+    const onWinEnd = (ev: PointerEvent) => {
+      if (ev.pointerId !== g.current.id) return
+      disarm()
+      if (!g.current.down) return
+      g.current.down = false
+      clearTimeout(g.current.timer)
+    }
+    if (isMouse) window.addEventListener('pointermove', onWinMove)
+    window.addEventListener('pointerup', onWinEnd)
+    window.addEventListener('pointercancel', onWinEnd)
+    endWin.current = () => {
+      if (isMouse) window.removeEventListener('pointermove', onWinMove)
+      window.removeEventListener('pointerup', onWinEnd)
+      window.removeEventListener('pointercancel', onWinEnd)
+    }
+    g.current.timer = setTimeout(() => {
+      if (!g.current.moved) {
+        g.current.mode = 'drag'
+        g.current.moved = true
+        g.current.down = false
+        disarm()
+        haptic()
+        const b = btnRef.current?.closest('.folder-block') as HTMLElement | null
+        onLongPress(g.current.y, g.current.id, b?.getBoundingClientRect().top ?? g.current.y)
+      }
+    }, 450)
+  }
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      className="folder-toggle"
+      aria-expanded={open}
+      onPointerDown={onDown}
+      onPointerMove={e => {
+        if (e.pointerType !== 'mouse') handleMove(e.nativeEvent)
+      }}
+      onPointerUp={e => {
+        if (!g.current.down || e.pointerId !== g.current.id) return
+        g.current.down = false
+        clearTimeout(g.current.timer)
+        disarm()
+      }}
+      onPointerCancel={e => {
+        if (!g.current.down || e.pointerId !== g.current.id) return
+        g.current.down = false
+        clearTimeout(g.current.timer)
+        disarm()
+      }}
+      onDragStart={e => e.preventDefault()}
+      onContextMenu={e => e.preventDefault()}
+      onClick={() => {
+        if (g.current.moved) {
+          g.current.moved = false
+          return
+        }
+        onToggle()
+      }}
+    >
+      <span className="folder-icon" aria-hidden="true">
+        <Icon n={open ? 'folderOpen' : 'folder'} size={16} />
+      </span>
+      <span className="folder-name" dir="auto">{folder.name}</span>
+      {mergePhase === 'charging' ? (
+        <span className="folder-drop-pill">{t('drawer.holdToNestFolder')}</span>
+      ) : mergePhase === 'ready' ? (
+        <span className="folder-drop-pill">{t('drawer.dropToNestFolder')}</span>
+      ) : dropHot ? (
+        <span className="folder-drop-pill">{t('drawer.dropToAddFolder')}</span>
+      ) : draggingThis && hover === 'unfolder' ? (
+        <span className="pin-hint">{t('drawer.releaseToMoveFolderOut')}</span>
+      ) : draggingFromHere && hover === 'unfolder' ? (
+        <span className="pin-hint">{t('drawer.releaseToRemoveFolder')}</span>
+      ) : (
+        <span className="folder-count">{totalRows}</span>
+      )}
+    </button>
   )
 }
 
@@ -920,6 +1205,7 @@ export function SessionList({ query = '' }: { query?: string }) {
   const [folderMenu, setFolderMenu] = useState<ChatFolder | null>(null)
   const [projectMenu, setProjectMenu] = useState<Project | null>(null)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const [editingProject, setEditingProject] = useState<Project | null>(null)
   const projectsSnap = useProjects(profile)
   const [projectsCollapsed, setProjectsCollapsed] = useState<boolean>(() => {
     try {
@@ -933,11 +1219,13 @@ export function SessionList({ query = '' }: { query?: string }) {
   const [hover, setHover] = useState<'' | 'pin' | 'unpin' | 'unfolder'>('')
   const [hoverFolderId, setHoverFolderId] = useState<string | null>(null)
   const [mergeHover, setMergeHover] = useState<MergeState | null>(null)
+  const [folderMergeHover, setFolderMergeHover] = useState<MergeState | null>(null)
   const [justCreatedFolderId, setJustCreatedFolderId] = useState<string | null>(null)
   const [gap, setGap] = useState<{ list: ListName; at: number } | null>(null)
   const pinnedRef = useRef<HTMLDivElement>(null)
   const sectionRefs = useRef<Partial<Record<DayGroup, HTMLDivElement | null>>>({})
   const folderRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const folderGroupRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const folderBlockRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const lastHoverFolderRef = useRef<string | null>(null)
 
@@ -1031,7 +1319,7 @@ export function SessionList({ query = '' }: { query?: string }) {
     return map
   }, [projectsSnap.projects])
 
-  // Persistent per-profile top-level folders, placed directly after Pinned (when any exist).
+  // Persistent per-profile top-level folders (and their nested subfolders), placed directly after Pinned.
   const folderEntries = useMemo(() => {
     return order.folders
       .filter(folder => !folder.projectId)
@@ -1042,8 +1330,8 @@ export function SessionList({ query = '' }: { query?: string }) {
           .filter((s): s is SessionListRow => Boolean(s) && match(s!))
         return { folder, rows }
       })
-      .filter(e => !needle || e.rows.length > 0 || e.folder.name.toLowerCase().includes(needle))
   }, [order.folders, order.pinned, byId, needIds, needle, agentsFound]) // eslint-disable-line react-hooks/exhaustive-deps
+  const rootFolderTree = useMemo(() => buildFolderTree(folderEntries, needle), [folderEntries, needle])
   const projectFoldersByProject = useMemo(() => {
     const map = new Map<string, { folder: ChatFolder; rows: SessionListRow[] }[]>()
     for (const folder of order.folders) {
@@ -1086,6 +1374,8 @@ export function SessionList({ query = '' }: { query?: string }) {
     else if (isFolderList(list)) {
       const fid = folderListId(list)
       setOrder(o => reorderFolderChats(o, fid, ids))
+    } else if (isFolderGroupList(list)) {
+      setOrder(o => reorderFolders(o, ids))
     } else {
       const fullSec = sections.find(g => g.group === list)?.rows.map(s => s.id) ?? []
       setOrder(o => ({ ...o, manual: replaceSectionOrder(o.manual, restoreAside(ids, fullSec, needIds)) }))
@@ -1099,6 +1389,7 @@ export function SessionList({ query = '' }: { query?: string }) {
       setHoverFolderId(null)
       lastHoverFolderRef.current = null
       setMergeHover(null)
+      setFolderMergeHover(null)
       setGap(null)
     }
   }, [drag.view])
@@ -1146,11 +1437,11 @@ export function SessionList({ query = '' }: { query?: string }) {
     }
   }
 
-  const createNewFolder = async (projectId?: string) => {
+  const createNewFolder = async (projectId?: string, parentId?: string) => {
     haptic()
     const scopeFolders = order.folders.filter(f => (f.projectId || undefined) === (projectId || undefined))
     const name = await promptDialog({
-      title: projectId ? t('drawer.newProjectFolder') : t('drawer.newFolder'),
+      title: parentId ? t('drawer.newSubfolder') : projectId ? t('drawer.newProjectFolder') : t('drawer.newFolder'),
       placeholder: t('drawer.folderName'),
       value: nextFolderName(scopeFolders),
       icon: 'folderPlus',
@@ -1159,7 +1450,7 @@ export function SessionList({ query = '' }: { query?: string }) {
     if (!name) return
     let createdId = ''
     setOrder(o => {
-      const res = createFolder(o, name, [], projectId)
+      const res = createFolder(o, name, [], projectId, parentId)
       createdId = res.id
       return res.order
     })
@@ -1305,17 +1596,21 @@ export function SessionList({ query = '' }: { query?: string }) {
   const showGap = (list: ListName, at: number) => setGap(g => (g && g.list === list && g.at === at ? g : { list, at }))
 
   const hitFolderAt = (y: number, excludeId: string | null): string | null => {
+    let best: { id: string; height: number } | null = null
     for (const { folder } of folderEntries) {
       if (folder.id === excludeId) continue
       const el = folderBlockRefs.current[folder.id]
       if (!el) continue
       const r = el.getBoundingClientRect()
-      if (r.height > 0 && y >= r.top - 4 && y <= r.bottom + 4) return folder.id
+      if (r.height > 0 && y >= r.top - 4 && y <= r.bottom + 4) {
+        if (!best || r.height < best.height) best = { id: folder.id, height: r.height }
+      }
     }
-    return null
+    return best ? best.id : null
   }
 
   const startDrag = (list: ListName, id: string, y: number, pointerId: number, rowTop: number, opts?: DragOpts) => {
+    if (isFolderGroupList(list)) return false
     const container =
       list === 'pinned'
         ? pinnedRef.current
@@ -1331,6 +1626,79 @@ export function SessionList({ query = '' }: { query?: string }) {
     ).map(s => s.id)
     if (!container) return false
     drag.begin(list, container, ids, id, y, pointerId, rowTop, opts)
+    return true
+  }
+
+  const startFolderDrag = (
+    groupKey: FolderGroupListName,
+    folder: ChatFolder,
+    siblingIds: string[],
+    y: number,
+    pointerId: number,
+    rowTop: number,
+    initialY?: number
+  ) => {
+    if (!canReorder) return false
+    const container = folderGroupRefs.current[groupKey]
+    if (!container) return false
+    const descendants = descendantFolderIds(order.folders, folder.id)
+    const compatibleTargets = order.folders.filter(
+      f =>
+        f.id !== folder.id &&
+        f.id !== folder.parentId &&
+        !descendants.has(f.id) &&
+        (f.projectId || undefined) === (folder.projectId || undefined)
+    )
+    const hitNestTarget = (cy: number): string | null => {
+      let best: { id: string; dist: number } | null = null
+      for (const candidate of compatibleTargets) {
+        const block = folderBlockRefs.current[candidate.id]
+        if (!block) continue
+        const header = block.querySelector<HTMLElement>(':scope > .folder-row') ?? block
+        const r = header.getBoundingClientRect()
+        if (r.height <= 0) continue
+        const pad = Math.min(8, r.height * 0.18)
+        if (cy >= r.top + pad && cy <= r.bottom - pad) {
+          const dist = Math.abs(cy - (r.top + r.height / 2))
+          if (!best || dist < best.dist) best = { id: candidate.id, dist }
+        }
+      }
+      return best ? best.id : null
+    }
+    const parentId = folder.parentId
+    drag.begin(groupKey, container, siblingIds, folder.id, y, pointerId, rowTop, {
+      immediate: initialY !== undefined,
+      initialY,
+      free: 'both',
+      cross: parentId
+        ? {
+            free: 'both',
+            over: cy => {
+              if (hitNestTarget(cy)) return false
+              const parentEl = folderBlockRefs.current[parentId]
+              if (!parentEl) return false
+              const r = parentEl.getBoundingClientRect()
+              return r.height > 0 && (cy < r.top - 14 || cy > r.bottom + 14)
+            },
+            onHover: o => setHover(o ? 'unfolder' : ''),
+            onDrop: () => {
+              const parent = order.folders.find(f => f.id === parentId)
+              setOrder(o => nestFolder(o, folder.id, parent?.parentId))
+              toast(t('drawer.folderMoved'))
+            }
+          }
+        : undefined,
+      merge: compatibleTargets.length > 0
+        ? {
+            hit: cy => hitNestTarget(cy),
+            onState: st => setFolderMergeHover(st),
+            onCreate: targetFolderId => {
+              setOrder(o => nestFolder(o, folder.id, targetFolderId))
+              toast(t('drawer.folderMoved'))
+            }
+          }
+        : undefined
+    })
     return true
   }
 
@@ -1534,45 +1902,50 @@ export function SessionList({ query = '' }: { query?: string }) {
   ]
   const currentFilterOpt = filterOptions.find(o => o.id === filter) ?? filterOptions[0]
 
-  const renderFolderBlock = ({ folder, rows }: { folder: ChatFolder; rows: SessionListRow[] }) => {
+  const renderFolderBlock = (node: FolderNode, siblings: FolderNode[], idx: number) => {
+    const { folder, rows, children, totalRows, depth } = node
+    const groupKey = folderGroupKey(folder.projectId, folder.parentId)
+    const subGroupKey = folderGroupKey(folder.projectId, folder.id)
+    const siblingIds = siblings.map(n => n.folder.id)
     const dropHot = hoverFolderId === folder.id
-    const open = dropHot || !folder.collapsed || Boolean(needle)
+    const folderMergePhase = folderMergeHover?.targetId === folder.id ? folderMergeHover.phase : ''
+    const open = dropHot || Boolean(folderMergePhase) || !folder.collapsed || Boolean(needle)
     const draggingFromHere = drag.view?.list === folderListKey(folder.id)
+    const draggingThis = drag.view?.list === groupKey && drag.view?.id === folder.id
+    const chatListKey = folder.projectId ? null : folderListKey(folder.id)
     return (
       <div
         key={folder.id}
         ref={el => {
           folderBlockRefs.current[folder.id] = el
         }}
+        data-id={folder.id}
         data-folder-id={folder.id}
-        className={`folder-block${open ? ' open' : ''}${dropHot ? ' folder-drop-hot' : ''}${justCreatedFolderId === folder.id ? ' just-created' : ''}`}
+        className={`folder-block${depth > 0 ? ' nested' : ''}${open ? ' open' : ''}${dropHot ? ' folder-drop-hot' : ''}${draggingThis ? ' dragging' : ''}${folderMergePhase === 'charging' ? ' folder-merge-charging' : ''}${folderMergePhase === 'ready' ? ' folder-merge-ready' : ''}${justCreatedFolderId === folder.id ? ' just-created' : ''}`}
+        style={drag.styleFor(groupKey, folder.id, idx)}
       >
         <div className="folder-row">
-          <button
-            type="button"
-            className="folder-toggle"
-            aria-expanded={open}
-            onClick={() => {
+          <FolderToggleButton
+            folder={folder}
+            open={open}
+            totalRows={totalRows}
+            dropHot={dropHot}
+            draggingFromHere={draggingFromHere}
+            draggingThis={draggingThis}
+            hover={hover}
+            mergePhase={folderMergePhase}
+            canReorder={canReorder}
+            onToggle={() => {
               haptic()
               setOrder(o => toggleFolderCollapsed(o, folder.id))
             }}
-          >
-            <span className="folder-icon" aria-hidden="true">
-              <Icon n={open ? 'folderOpen' : 'folder'} size={16} />
-            </span>
-            <span className="folder-name" dir="auto">{folder.name}</span>
-            {dropHot ? (
-              <span className="folder-drop-pill">{t('drawer.dropToAddFolder')}</span>
-            ) : draggingFromHere && hover === 'unfolder' ? (
-              <span className="pin-hint">{t('drawer.releaseToRemoveFolder')}</span>
-            ) : (
-              <span className="folder-count">{rows.length}</span>
-            )}
-          </button>
+            onLongPress={(py, pid, top, initY) => startFolderDrag(groupKey, folder, siblingIds, py, pid, top, initY)}
+          />
           <button
             type="button"
             className="row-menu-btn"
             aria-label={t('drawer.folderOptions')}
+            onPointerDown={e => e.stopPropagation()}
             onClick={e => {
               e.stopPropagation()
               haptic()
@@ -1590,11 +1963,23 @@ export function SessionList({ query = '' }: { query?: string }) {
             data-folder-list={folder.id}
             className="folder-chats"
           >
-            {rows.length > 0 ? (
-              rows.map((s, i) => row(s, folderListKey(folder.id), i))
-            ) : (
-              <div className="folder-empty dim small">{t('drawer.folderEmpty')}</div>
+            {children.length > 0 && (
+              <div
+                ref={el => {
+                  folderGroupRefs.current[subGroupKey] = el
+                }}
+                className="folder-subfolders"
+                role="group"
+                aria-label={folder.name}
+              >
+                {children.map((child, ci) => renderFolderBlock(child, children, ci))}
+              </div>
             )}
+            {rows.length > 0 ? (
+              rows.map((s, i) => row(s, chatListKey, i))
+            ) : children.length === 0 ? (
+              <div className="folder-empty dim small">{t('drawer.folderEmpty')}</div>
+            ) : null}
           </div>
         )}
       </div>
@@ -1638,6 +2023,8 @@ export function SessionList({ query = '' }: { query?: string }) {
                 projectsSnap.projects.map(p => {
                   const open = Boolean(expandedProjects[p.id])
                   const pFolders = projectFoldersByProject.get(p.id) ?? []
+                  const pFolderTree = buildFolderTree(pFolders, needle)
+                  const pFolderGroupKey = folderGroupKey(p.id)
                   const pFolderChatIds = new Set(pFolders.flatMap(e => e.folder.chatIds))
                   const rawSessions = projectsSnap.sessions[p.id]
                   const pLoading = Boolean(projectsSnap.loadingSessions[p.id])
@@ -1666,8 +2053,8 @@ export function SessionList({ query = '' }: { query?: string }) {
                           <span className="project-chev" aria-hidden="true">
                             <Icon n="right" size={13} />
                           </span>
-                          <span className="project-icon" aria-hidden="true">
-                            <Icon n="briefcase" size={15} />
+                          <span className="project-icon" aria-hidden="true" style={p.color ? { color: p.color } : undefined}>
+                            <Icon n={resolveProjectIcon(p.icon)} size={15} />
                           </span>
                           <span className="project-meta">
                             <span className="project-name" dir="auto">{p.name}</span>
@@ -1689,9 +2076,16 @@ export function SessionList({ query = '' }: { query?: string }) {
                       </div>
                       {open && (
                         <div className="project-body">
-                          {pFolders.length > 0 && (
-                            <div className="folders-group" role="group" aria-label={t('drawer.folders')}>
-                              {pFolders.map(renderFolderBlock)}
+                          {pFolderTree.length > 0 && (
+                            <div
+                              ref={el => {
+                                folderGroupRefs.current[pFolderGroupKey] = el
+                              }}
+                              className="folders-group"
+                              role="group"
+                              aria-label={t('drawer.folders')}
+                            >
+                              {pFolderTree.map((node, fi) => renderFolderBlock(node, pFolderTree, fi))}
                             </div>
                           )}
                           {pLoading && !rawSessions && <div className="project-empty">{t('common.loading')}</div>}
@@ -1839,9 +2233,16 @@ export function SessionList({ query = '' }: { query?: string }) {
               </div>
             </>
           )}
-          {folderEntries.length > 0 && (
-            <div className="folders-group" role="group" aria-label={t('drawer.folders')}>
-              {folderEntries.map(renderFolderBlock)}
+          {rootFolderTree.length > 0 && (
+            <div
+              ref={el => {
+                folderGroupRefs.current['folders:root'] = el
+              }}
+              className="folders-group"
+              role="group"
+              aria-label={t('drawer.folders')}
+            >
+              {rootFolderTree.map((node, fi) => renderFolderBlock(node, rootFolderTree, fi))}
             </div>
           )}
           {visibleSections.map(sec => (
@@ -1922,15 +2323,38 @@ export function SessionList({ query = '' }: { query?: string }) {
           document.body
         )}
       {folderMenu &&
-        createPortal(
-          <FolderMenu
-            folder={folderMenu}
-            close={() => setFolderMenu(null)}
-            onRename={name => setOrder(o => renameFolder(o, folderMenu.id, name))}
-            onDelete={() => void removeFolder(folderMenu)}
-          />,
-          document.body
-        )}
+        (() => {
+          const siblings = order.folders.filter(
+            f =>
+              (f.projectId || undefined) === (folderMenu.projectId || undefined) &&
+              (f.parentId || undefined) === (folderMenu.parentId || undefined)
+          )
+          const idx = siblings.findIndex(f => f.id === folderMenu.id)
+          return createPortal(
+            <FolderMenu
+              folder={folderMenu}
+              allFolders={order.folders}
+              canMoveUp={idx > 0}
+              canMoveDown={idx >= 0 && idx < siblings.length - 1}
+              close={() => setFolderMenu(null)}
+              onRename={name => setOrder(o => renameFolder(o, folderMenu.id, name))}
+              onCreateSubfolder={() => void createNewFolder(folderMenu.projectId, folderMenu.id)}
+              onMoveUp={() => setOrder(o => moveFolderByStep(o, folderMenu.id, -1))}
+              onMoveDown={() => setOrder(o => moveFolderByStep(o, folderMenu.id, 1))}
+              onMoveInto={parentId => {
+                setOrder(o => nestFolder(o, folderMenu.id, parentId))
+                toast(t('drawer.folderMoved'))
+              }}
+              onMoveOut={() => {
+                const parent = order.folders.find(f => f.id === folderMenu.parentId)
+                setOrder(o => nestFolder(o, folderMenu.id, parent?.parentId))
+                toast(t('drawer.folderMoved'))
+              }}
+              onDelete={() => void removeFolder(folderMenu)}
+            />,
+            document.body
+          )
+        })()}
       {projectMenu &&
         createPortal(
           <ProjectMenu
@@ -1938,6 +2362,7 @@ export function SessionList({ query = '' }: { query?: string }) {
             close={() => setProjectMenu(null)}
             onNewChat={() => void startProjectChat(projectMenu)}
             onCreateFolder={() => void createNewFolder(projectMenu.id)}
+            onEdit={() => setEditingProject(projectMenu)}
             onManage={() => {
               openLibrary('projects')
               setState({ drawer: false })
@@ -1948,9 +2373,9 @@ export function SessionList({ query = '' }: { query?: string }) {
         )}
       {newProjectOpen &&
         createPortal(
-          <NewProjectSheet
+          <ProjectSheet
             onClose={() => setNewProjectOpen(false)}
-            onCreated={() => {
+            onSaved={() => {
               setProjectsCollapsed(false)
               try {
                 localStorage.setItem('hm.projects.collapsed', '0')
@@ -1958,6 +2383,14 @@ export function SessionList({ query = '' }: { query?: string }) {
                 /* private mode */
               }
             }}
+          />,
+          document.body
+        )}
+      {editingProject &&
+        createPortal(
+          <ProjectSheet
+            project={editingProject}
+            onClose={() => setEditingProject(null)}
           />,
           document.body
         )}

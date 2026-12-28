@@ -2,8 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 import { api, qs } from '../api'
 import { haptic } from '../bridge'
 import { rpc } from '../gateway'
-import { createProject, shortProjectPath } from '../projects'
-import { Icon } from './icons'
+import {
+  PROJECT_COLORS,
+  PROJECT_ICONS,
+  createProject,
+  parseProjectDescription,
+  resolveProjectIcon,
+  shortProjectPath,
+  updateProject,
+  type Project
+} from '../projects'
+import { Icon, type IconName } from './icons'
 import { Sheet } from './Screens'
 import { MenuGroup, MenuRow, Segmented } from './ui'
 
@@ -66,28 +75,37 @@ function folderBaseName(path: string): string {
   return path.trim().replace(/\/+$/, '').split('/').filter(Boolean).pop() || ''
 }
 
-/** Frosted-glass project setup card shared by the side panel '+' button and Library -> Projects. */
-export function NewProjectSheet({
+/** Frosted-glass create/edit project sheet shared by the side panel and Library -> Projects. */
+export function ProjectSheet({
+  project,
   onClose,
-  onCreated
+  onSaved
 }: {
+  project?: Project | null
   onClose: () => void
-  onCreated?: () => void
+  onSaved?: () => void
 }) {
-  const [source, setSource] = useState<ProjectSource>('local')
-  const [name, setName] = useState('')
-  const [nameTouched, setNameTouched] = useState(false)
-  const [path, setPath] = useState('')
-  const [pathTouched, setPathTouched] = useState(false)
-  const [repoInput, setRepoInput] = useState('')
-  const [branch, setBranch] = useState('')
-  const [description, setDescription] = useState('')
+  const isEdit = Boolean(project)
+  const parsed = parseProjectDescription(project?.description)
+  const initialPath = (project?.primary_path || project?.folders?.[0]?.path || '').trim()
+
+  const [source, setSource] = useState<ProjectSource>(parsed.repoUrl ? 'github' : 'local')
+  const [name, setName] = useState(project?.name || '')
+  const [nameTouched, setNameTouched] = useState(Boolean(project?.name))
+  const [icon, setIcon] = useState<IconName>(() => resolveProjectIcon(project?.icon))
+  const [color, setColor] = useState<string>(project?.color || '')
+  const [showAllIcons, setShowAllIcons] = useState(false)
+  const [path, setPath] = useState(initialPath)
+  const [pathTouched, setPathTouched] = useState(Boolean(initialPath))
+  const [repoInput, setRepoInput] = useState(parsed.repoUrl)
+  const [branch, setBranch] = useState(parsed.branch)
+  const [description, setDescription] = useState(parsed.notes)
   const [startChat, setStartChat] = useState(true)
   const [busy, setBusy] = useState(false)
 
-  // Inline folder browser state (Local folder mode)
+  // Inline folder browser state
   const [browsing, setBrowsing] = useState(false)
-  const [browsePath, setBrowsePath] = useState('/root/projects')
+  const [browsePath, setBrowsePath] = useState(initialPath || '/root/projects')
   const [listing, setListing] = useState<FileListing | null>(null)
   const [browseLoading, setBrowseLoading] = useState(false)
   const [browseError, setBrowseError] = useState('')
@@ -99,9 +117,17 @@ export function NewProjectSheet({
 
   const repoSlug = projectSlug(repoNameFromUrl(repoInput))
   const nameSlug = projectSlug(name)
-  const autoPath = source === 'github'
-    ? (repoSlug ? `/root/projects/${repoSlug}` : nameSlug ? `/root/projects/${nameSlug}` : '')
-    : (nameSlug ? `/root/projects/${nameSlug}` : '')
+  const autoPath = isEdit
+    ? ''
+    : source === 'github'
+      ? repoSlug
+        ? `/root/projects/${repoSlug}`
+        : nameSlug
+          ? `/root/projects/${nameSlug}`
+          : ''
+      : nameSlug
+        ? `/root/projects/${nameSlug}`
+        : ''
   const effectivePath = (pathTouched ? path : path || autoPath).trim()
   const normalizedRepo = normalizeRepoUrl(repoInput)
 
@@ -146,7 +172,7 @@ export function NewProjectSheet({
   }, [browsing, browsePath])
 
   useEffect(() => {
-    if (source !== 'local' || !effectivePath) {
+    if ((!isEdit && source !== 'local') || !effectivePath) {
       setGitInfo(null)
       return
     }
@@ -163,7 +189,7 @@ export function NewProjectSheet({
         })
     }, 240)
     return () => window.clearTimeout(timer)
-  }, [source, effectivePath])
+  }, [isEdit, source, effectivePath])
 
   const pickFolder = (dir: string, label?: string) => {
     haptic()
@@ -177,6 +203,7 @@ export function NewProjectSheet({
 
   const onRepoChange = (val: string) => {
     setRepoInput(val)
+    if (isEdit) return
     const derived = repoNameFromUrl(val)
     if (!nameTouched && derived) setName(derived)
     if (!pathTouched && derived) {
@@ -188,61 +215,77 @@ export function NewProjectSheet({
   const canSubmit =
     !busy &&
     Boolean(name.trim()) &&
-    (source === 'local' || Boolean(normalizedRepo))
+    (isEdit || source === 'local' || Boolean(normalizedRepo))
 
   const submit = async () => {
     if (!canSubmit) return
     setBusy(true)
-    const ok = await createProject({
-      name: name.trim(),
-      path: effectivePath,
-      description: description.trim(),
-      repoUrl: source === 'github' ? normalizedRepo : undefined,
-      branch: source === 'github' ? branch.trim() : undefined,
-      startChat
-    })
+    const ok = project
+      ? await updateProject(project, {
+          name: name.trim(),
+          path: effectivePath,
+          description: description.trim(),
+          icon,
+          color,
+          repoUrl: normalizedRepo || undefined,
+          branch: branch.trim() || undefined
+        })
+      : await createProject({
+          name: name.trim(),
+          path: effectivePath,
+          description: description.trim(),
+          icon,
+          color,
+          repoUrl: source === 'github' ? normalizedRepo : undefined,
+          branch: source === 'github' ? branch.trim() : undefined,
+          startChat
+        })
     setBusy(false)
     if (ok) {
-      onCreated?.()
+      onSaved?.()
       onClose()
     }
   }
 
   const subdirs = (listing?.entries || []).filter(e => e.is_directory && !e.name.startsWith('.'))
+  const visibleIcons = showAllIcons ? PROJECT_ICONS : PROJECT_ICONS.slice(0, 14)
+  const iconTintStyle = color ? { color, borderColor: `color-mix(in srgb, ${color} 42%, var(--border))`, background: `color-mix(in srgb, ${color} 14%, var(--surface-2))` } : undefined
 
   return (
-    <Sheet title="New project" onClose={onClose} tall={false}>
+    <Sheet title={isEdit ? 'Edit project' : 'New project'} onClose={onClose} tall={false}>
       <div className="sheet-scroll proj-sheet-body">
-        <Segmented
-          className="proj-source-seg"
-          value={source}
-          onChange={next => {
-            setSource(next)
-            setBrowsing(false)
-          }}
-          options={[
-            {
-              value: 'local' as ProjectSource,
-              label: (
-                <span className="proj-seg-label">
-                  <Icon n="folderOpen" size={15} />
-                  <span>Local folder</span>
-                </span>
-              )
-            },
-            {
-              value: 'github' as ProjectSource,
-              label: (
-                <span className="proj-seg-label">
-                  <Icon n="branch" size={15} />
-                  <span>GitHub / Git</span>
-                </span>
-              )
-            }
-          ]}
-        />
+        {!isEdit && (
+          <Segmented
+            className="proj-source-seg"
+            value={source}
+            onChange={next => {
+              setSource(next)
+              setBrowsing(false)
+            }}
+            options={[
+              {
+                value: 'local' as ProjectSource,
+                label: (
+                  <span className="proj-seg-label">
+                    <Icon n="folderOpen" size={15} />
+                    <span>Local folder</span>
+                  </span>
+                )
+              },
+              {
+                value: 'github' as ProjectSource,
+                label: (
+                  <span className="proj-seg-label">
+                    <Icon n="branch" size={15} />
+                    <span>GitHub / Git</span>
+                  </span>
+                )
+              }
+            ]}
+          />
+        )}
 
-        {source === 'github' && (
+        {!isEdit && source === 'github' && (
           <div className="proj-group">
             <label className="field">
               <span>Repository</span>
@@ -266,20 +309,86 @@ export function NewProjectSheet({
         )}
 
         <div className="proj-group">
-          <label className="field">
-            <span>Project name</span>
-            <input
-              autoFocus={source === 'local'}
-              value={name}
-              onChange={e => {
-                setName(e.target.value)
-                setNameTouched(e.target.value.trim().length > 0)
-              }}
-              placeholder={source === 'github' ? 'Repository name' : 'My project'}
-            />
-          </label>
+          <div className="proj-name-row">
+            <div className="proj-icon-preview" style={iconTintStyle} aria-hidden="true">
+              <Icon n={icon} size={20} />
+            </div>
+            <label className="field proj-name-field">
+              <span>Project name</span>
+              <input
+                autoFocus={isEdit || source === 'local'}
+                value={name}
+                onChange={e => {
+                  setName(e.target.value)
+                  setNameTouched(e.target.value.trim().length > 0)
+                }}
+                placeholder={!isEdit && source === 'github' ? 'Repository name' : 'My project'}
+              />
+            </label>
+          </div>
 
-          {source === 'local' ? (
+          <div className="proj-appearance" role="group" aria-label="Project icon and colour">
+            <div className="proj-appearance-head">
+              <span className="proj-appearance-label">Icon</span>
+              <div className="proj-colors" role="radiogroup" aria-label="Project colour">
+                {PROJECT_COLORS.map(c => {
+                  const active = color === c.id
+                  return (
+                    <button
+                      key={c.id || 'default'}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-label={c.label}
+                      title={c.label}
+                      className={`proj-color-dot${active ? ' on' : ''}${!c.swatch ? ' none' : ''}`}
+                      style={c.swatch ? { background: c.swatch } : undefined}
+                      onClick={() => {
+                        haptic()
+                        setColor(c.id)
+                      }}
+                    />
+                  )
+                })}
+              </div>
+            </div>
+            <div className="proj-icon-grid">
+              {visibleIcons.map(ic => {
+                const active = icon === ic
+                return (
+                  <button
+                    key={ic}
+                    type="button"
+                    className={`proj-icon-opt${active ? ' on' : ''}`}
+                    aria-label={ic}
+                    aria-pressed={active}
+                    style={active && color ? { color, borderColor: `color-mix(in srgb, ${color} 55%, transparent)`, background: `color-mix(in srgb, ${color} 16%, transparent)` } : undefined}
+                    onClick={() => {
+                      haptic()
+                      setIcon(ic)
+                    }}
+                  >
+                    <Icon n={ic} size={17} />
+                  </button>
+                )
+              })}
+            </div>
+            {PROJECT_ICONS.length > 14 && (
+              <button
+                type="button"
+                className="proj-more-icons"
+                onClick={() => {
+                  haptic()
+                  setShowAllIcons(v => !v)
+                }}
+              >
+                <span>{showAllIcons ? 'Show fewer icons' : `All ${PROJECT_ICONS.length} icons`}</span>
+                <Icon n={showAllIcons ? 'up' : 'down'} size={13} />
+              </button>
+            )}
+          </div>
+
+          {(isEdit || source === 'local') ? (
             <>
               <div className="field">
                 <span>Folder</span>
@@ -289,7 +398,7 @@ export function NewProjectSheet({
                     value={path}
                     onChange={e => {
                       setPath(e.target.value)
-                      setPathTouched(e.target.value.trim().length > 0)
+                      setPathTouched(true)
                     }}
                     placeholder={autoPath || '/root/projects/...'}
                     autoCapitalize="none"
@@ -432,6 +541,33 @@ export function NewProjectSheet({
             </>
           )}
 
+          {isEdit && (
+            <div className="proj-grid">
+              <label className="field">
+                <span>GitHub / Git repo (optional)</span>
+                <input
+                  value={repoInput}
+                  onChange={e => onRepoChange(e.target.value)}
+                  placeholder="owner/repo or https://github.com/..."
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="field">
+                <span>Branch (optional)</span>
+                <input
+                  value={branch}
+                  onChange={e => setBranch(e.target.value)}
+                  placeholder="Default"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                />
+              </label>
+            </div>
+          )}
+
           <label className="field">
             <span>Notes (optional)</span>
             <textarea
@@ -444,23 +580,36 @@ export function NewProjectSheet({
           </label>
         </div>
 
-        <MenuGroup>
-          <MenuRow
-            icon="compose"
-            title="Start a chat in this project"
-            on={startChat}
-            onSwitch={setStartChat}
-          />
-        </MenuGroup>
+        {!isEdit && (
+          <MenuGroup>
+            <MenuRow
+              icon="compose"
+              title="Start a chat in this project"
+              on={startChat}
+              onSwitch={setStartChat}
+            />
+          </MenuGroup>
+        )}
       </div>
       <div className="sheet-actions">
         <button type="button" className="btn" onClick={onClose}>
           Cancel
         </button>
         <button type="button" className="btn primary" disabled={!canSubmit} onClick={() => void submit()}>
-          {busy ? 'Creating...' : 'Create project'}
+          {busy ? (isEdit ? 'Saving...' : 'Creating...') : isEdit ? 'Save changes' : 'Create project'}
         </button>
       </div>
     </Sheet>
   )
+}
+
+/** Backwards-compatible wrapper for create-only callers. */
+export function NewProjectSheet({
+  onClose,
+  onCreated
+}: {
+  onClose: () => void
+  onCreated?: () => void
+}) {
+  return <ProjectSheet onClose={onClose} onSaved={onCreated} />
 }

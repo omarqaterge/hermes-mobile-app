@@ -1367,19 +1367,18 @@ onChatOpen('access', ({ chat, kind }) => {
 })
 
 const DEFAULT_ACCESS_KEY = 'hm.defaultAccess.v1'
-/** Settings → "Auto for all chats": what a chat starts in when you haven't set Auto for it yourself. */
+/** Settings → "Auto for all chats": what a chat starts in when you haven't set Auto for it yourself (Auto access for new users). */
 export function defaultAccess(): Access {
   try {
     const v = localStorage.getItem(DEFAULT_ACCESS_KEY)
-    return v === 'auto' || v === 'full' ? v : 'off'
+    return v === 'off' || v === 'auto' || v === 'full' ? v : 'auto'
   } catch {
-    return 'off'
+    return 'auto'
   }
 }
 export function setDefaultAccess(v: Access): void {
   try {
-    if (v === 'off') localStorage.removeItem(DEFAULT_ACCESS_KEY)
-    else localStorage.setItem(DEFAULT_ACCESS_KEY, v)
+    localStorage.setItem(DEFAULT_ACCESS_KEY, v)
   } catch {
     /* quota: the choice is lost on restart */
   }
