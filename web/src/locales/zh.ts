@@ -128,6 +128,7 @@ export const zh: Messages = {
   'drawer.moveFolderDown': '下移',
   'drawer.moveFolderInto': '移入文件夹',
   'drawer.moveFolderOut': '移出文件夹',
+  'drawer.moveFolderTopLevel': '顶层',
   'drawer.folderMoved': '已移动文件夹',
   'drawer.holdToNestFolder': '长按以嵌套',
   'drawer.dropToNestFolder': '松开以嵌套',

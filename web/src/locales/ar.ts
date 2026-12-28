@@ -128,6 +128,7 @@ export const ar: Messages = {
   'drawer.moveFolderDown': 'تحريك لأسفل',
   'drawer.moveFolderInto': 'نقل داخل مجلد',
   'drawer.moveFolderOut': 'إخراج من المجلد',
+  'drawer.moveFolderTopLevel': 'المستوى الأعلى',
   'drawer.folderMoved': 'تم نقل المجلد',
   'drawer.holdToNestFolder': 'استمر بالضغط للتضمين',
   'drawer.dropToNestFolder': 'أفلت للتضمين',

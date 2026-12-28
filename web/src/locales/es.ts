@@ -128,6 +128,7 @@ export const es: Messages = {
   'drawer.moveFolderDown': 'Bajar',
   'drawer.moveFolderInto': 'Mover dentro de carpeta',
   'drawer.moveFolderOut': 'Sacar de la carpeta',
+  'drawer.moveFolderTopLevel': 'Nivel superior',
   'drawer.folderMoved': 'Carpeta movida',
   'drawer.holdToNestFolder': 'Mantén para anidar',
   'drawer.dropToNestFolder': 'Suelta para anidar',

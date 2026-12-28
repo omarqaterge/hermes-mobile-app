@@ -128,6 +128,7 @@ export const en = {
   'drawer.moveFolderDown': 'Move down',
   'drawer.moveFolderInto': 'Move into folder',
   'drawer.moveFolderOut': 'Move out of folder',
+  'drawer.moveFolderTopLevel': 'Top level',
   'drawer.folderMoved': 'Folder moved',
   'drawer.holdToNestFolder': 'Hold to nest',
   'drawer.dropToNestFolder': 'Drop to nest',
