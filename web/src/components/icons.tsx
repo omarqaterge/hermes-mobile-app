@@ -12,7 +12,7 @@ import {
   Mic, MicOff, Moon, Music, Network, Package, Palette, Paperclip, Pause, Pencil, Phone, Pin, Play, Plug, Puzzle, Redo2, Rocket, RotateCcw, RefreshCw, Rewind,
   Save, Search, SendHorizontal, Settings, Share2, Shield, ShieldCheck, SlidersHorizontal, Signal, Smartphone, Sparkles, Square,
   SquareCheck, SquareDashedMousePointer, SquarePen, Star, StickyNote, Stethoscope, Sun, Table, Target, Terminal, ThumbsDown, ThumbsUp, Trash2, TriangleAlert, Undo2,
-  Upload, Copy, List, ArrowDownToLine, ArrowUpToLine, PanelLeftClose, EllipsisVertical, Plus, Minus, User, Users, Volume2, WandSparkles, WrapText, Wrench, X, Zap, Hourglass
+  Upload, Copy, List, ArrowDownToLine, ArrowUpToLine, PanelLeft, PanelLeftClose, EllipsisVertical, Plus, Minus, User, Users, Volume2, WandSparkles, WrapText, Wrench, X, Zap, Hourglass
 } from 'lucide-react'
 
 const ICONS = {
@@ -29,7 +29,7 @@ const ICONS = {
   share: Share2, shield: Shield, shieldCheck: ShieldCheck, sliders: SlidersHorizontal, signal: Signal, phone: Smartphone, sparkles: Sparkles,
   square: Square, squareCheck: SquareCheck, compose: SquarePen, star: Star, note: StickyNote, health: Stethoscope, sun: Sun, table: Table, target: Target,
   terminal: Terminal, thumbDown: ThumbsDown, thumbUp: ThumbsUp, trash: Trash2, warning: TriangleAlert, undo: Undo2,
-  upload: Upload, copy: Copy, list: List, toBottom: ArrowDownToLine, toTop: ArrowUpToLine, panelClose: PanelLeftClose, plus: Plus, minus: Minus, dots: EllipsisVertical, user: User, users: Users, speaker: Volume2, wand: WandSparkles, wrapText: WrapText, tool: Wrench, close: X, zap: Zap, hourglass: Hourglass
+  upload: Upload, copy: Copy, list: List, toBottom: ArrowDownToLine, toTop: ArrowUpToLine, panelLeft: PanelLeft, panelClose: PanelLeftClose, plus: Plus, minus: Minus, dots: EllipsisVertical, user: User, users: Users, speaker: Volume2, wand: WandSparkles, wrapText: WrapText, tool: Wrench, close: X, zap: Zap, hourglass: Hourglass
 } as const
 
 export type IconName = keyof typeof ICONS
