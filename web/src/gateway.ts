@@ -1451,9 +1451,12 @@ onChatOpen('access', ({ chat, kind }) => {
   if (want !== 'off' && !chat.info.yolo) void setAccess(chat, want, yoloChats()[chat.storedId] !== undefined).catch(() => {})
   else if (want === 'auto')
     // Hermes still has /yolo on: without the plugin's entry the chat would be in Full access while the screen says Auto.
-    void setPluginAuto(chat.storedId, true).catch(() =>
-      setAccess(chat, 'off', false).then(() => accessNotice(chat, autoRestoreOffNotice(lockView() ? null : currentApprovalsMode(chat.profile))), () => {})
+    void setPluginAuto(chat.storedId, true).then(
+      () => clearAccessNotice(chat),
+      () =>
+        setAccess(chat, 'off', false).then(() => accessNotice(chat, autoRestoreOffNotice(lockView() ? null : currentApprovalsMode(chat.profile))), () => {})
     )
+  else if ((want === 'off' && !chat.info.yolo) || (want === 'full' && chat.info.yolo)) clearAccessNotice(chat)
 })
 
 const DEFAULT_ACCESS_KEY = 'hm.defaultAccess.v1'
@@ -1548,7 +1551,15 @@ async function setAccessNow(a: ActiveSession, mode: Access, remember: boolean, s
   if (got === 'full' && was !== 'full') beforeFull.set(a.storedId, was)
   else if (got !== 'full') beforeFull.delete(a.storedId)
   setPhoneDataFullAccess(a.runtimeId, mode === 'full' && on) // the phone-data pass: only what the user asked for (Full), confirmed by Hermes; keyed by the live session id the plugin reads from Hermes
-  updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, yolo: on }, autoAccess: got === 'auto' } : null))
+  updateActive(x => {
+    if (x.runtimeId !== a.runtimeId) return null
+    const hasAccessNotice = x.items.some(isAccessNotice)
+    return {
+      info: { ...x.info, yolo: on },
+      autoAccess: got === 'auto',
+      ...(hasAccessNotice ? { items: x.items.filter(it => !isAccessNotice(it)) } : {})
+    }
+  })
   if (remember) rememberYolo(a.storedId, got) // the default from Settings isn't the chat's own choice: it follows the default
   return got
 }
@@ -1580,9 +1591,26 @@ const ACCESS_UNSURE: Record<Exclude<Access, 'off'>, string> = {
   auto: 'Couldn’t confirm this chat’s access, so it is in Auto access: dangerous commands are blocked. Tap Auto to set it again.',
   full: 'Couldn’t confirm this chat’s access: it may be in Full access. Tap Auto to set it again.'
 }
-/** An error notice in the chat, if it is still the one on screen. */
+const ACCESS_NOTICE_PREFIX = 'n-access-'
+const isAccessNotice = (it: ChatItem): it is Extract<ChatItem, { kind: 'notice' }> =>
+  it.kind === 'notice' && it.id.startsWith(ACCESS_NOTICE_PREFIX)
+/** Remove any stale access-unsure notice from this chat once its access is confirmed again. */
+function clearAccessNotice(a: ActiveSession): void {
+  updateActive(x =>
+    x.runtimeId === a.runtimeId && x.items.some(isAccessNotice) ? { items: x.items.filter(it => !isAccessNotice(it)) } : null
+  )
+}
+/** An error notice in the chat, if it is still the one on screen. Replaces any earlier access-unsure notice
+ *  so repeated drops/reconnects never stack duplicate warnings. */
 function accessNotice(a: ActiveSession, text: string): void {
-  updateActive(x => (x.runtimeId === a.runtimeId ? { items: [...x.items, { kind: 'notice', id: newId('n'), text, level: 'error' }] } : null))
+  updateActive(x => {
+    if (x.runtimeId !== a.runtimeId) return null
+    const last = x.items[x.items.length - 1]
+    if (last && isAccessNotice(last) && last.text === text && x.items.filter(isAccessNotice).length === 1) return null
+    return {
+      items: [...x.items.filter(it => !isAccessNotice(it)), { kind: 'notice', id: newId('n-access'), text, level: 'error' }]
+    }
+  })
 }
 
 /** YOLO for one chat, Hermes Desktop's way (config.set, in-process, instant). Through slash.exec it ran in the
