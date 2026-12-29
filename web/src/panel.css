@@ -1261,17 +1261,23 @@ html[data-motion='off'] .project-icon {
   box-sizing: border-box;
 }
 .folder-catch-pocket-inner {
-  height: 36px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  min-height: 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
   display: flex;
   align-items: center;
-  padding: 0 10px;
-  font-size: 0.72rem;
-  font-weight: 500;
-  color: color-mix(in srgb, var(--accent) 85%, var(--text));
+  gap: 8px;
+  padding: 9px 10px;
+  color: var(--text);
+  text-align: start;
   box-sizing: border-box;
+  transform-origin: 50% 0%;
+  will-change: transform, opacity;
+}
+.folder-catch-pocket-inner.folder-catch-pocket-inner--folder {
+  gap: 9px;
+  padding: 0 12px;
 }
 .fx-tactile-land,
 .fx-tactile-cancel {

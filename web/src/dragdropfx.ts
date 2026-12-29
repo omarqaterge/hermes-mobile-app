@@ -17,9 +17,10 @@ export const TACTILE_FLY_MS = 215
 export const TACTILE_CANCEL_FLY_MS = 210
 export const TACTILE_LAND_SETTLE_MS = 360
 export const TACTILE_CANCEL_SETTLE_MS = 260
-export const TACTILE_POCKET_OPEN_MS = 170
-export const TACTILE_POCKET_FLY_MS = 230
-export const TACTILE_POCKET_CLOSE_MS = 240
+export const TACTILE_POCKET_OPEN_MS = 175
+export const TACTILE_POCKET_FLY_MS = 185
+export const TACTILE_POCKET_HOLD_MS = 220
+export const TACTILE_POCKET_CLOSE_MS = 250
 export const TACTILE_POCKET_COUNT_MS = 160
 export const TACTILE_FALLBACK_FADE_MS = 160
 
@@ -33,7 +34,8 @@ export const DROP_FX_EASINGS = {
   springBounce: SUPPORTS_LINEAR
     ? 'linear(0, 0.0882, 0.2846, 0.5101, 0.7158, 0.8772, 0.9877, 1.0519, 1.0796, 1.0824, 1.0707, 1.0527, 1.0341, 1.0182, 1.0063, 0.9986, 0.9945, 0.9931, 0.9934, 0.9946, 0.9962, 0.9977, 0.9989, 0.9998, 1)'
     : 'cubic-bezier(0.2, 0.9, 0.25, 1.12)',
-  tactileDrop: 'cubic-bezier(0.22, 0.96, 0.32, 1)'
+  tactileDrop: 'cubic-bezier(0.22, 0.96, 0.32, 1)',
+  tactileSuck: 'cubic-bezier(0.4, 0, 0.2, 1)'
 } as const
 
 export interface DropRect {
@@ -573,30 +575,54 @@ export class DropFxController {
 
     const { ghostEl, startRect } = snapshot
 
-    // Insert temporary catch pocket directly beneath .folder-row / .project-row inside its block.
+    // Insert temporary catch pocket directly beneath .folder-row / .project-row inside its block,
+    // populated with the full dragged chat/folder card so the user sees the real item briefly before suction.
+    const cardHeight = Math.max(40, Math.round(startRect.height))
     const pocket = document.createElement('div')
     pocket.className = 'folder-catch-pocket'
     pocket.setAttribute('data-drag-overlay', '1')
     pocket.setAttribute('aria-hidden', 'true')
     const inner = document.createElement('div')
-    inner.className = 'folder-catch-pocket-inner'
-    if (opts?.catchPocketLabel) inner.textContent = opts.catchPocketLabel
+    inner.className = ghostEl.classList.contains('folder-drag-ghost')
+      ? 'folder-catch-pocket-inner folder-catch-pocket-inner--folder'
+      : 'folder-catch-pocket-inner'
+    for (const child of ghostEl.childNodes) {
+      inner.appendChild(child.cloneNode(true))
+    }
+    if (!inner.childNodes.length && opts?.catchPocketLabel) {
+      inner.textContent = opts.catchPocketLabel
+    }
+    inner.style.minHeight = `${cardHeight}px`
+    inner.style.opacity = '0'
+    inner.style.visibility = 'hidden'
     pocket.appendChild(inner)
     rowEl.insertAdjacentElement('afterend', pocket)
     this.activePocket = pocket
 
+    // Measure slot rect from the inserted inner node (works in LTR, RTL, nested folders, projects, and scaled fonts).
+    const innerRect = inner.getBoundingClientRect()
+    const pocketHeight = Math.max(cardHeight, Math.ceil(innerRect.height))
+    const slotWidth = innerRect.width > 0 ? innerRect.width : Math.max(120, endRect.width - 21)
+    const slotLeft = innerRect.width > 0 ? innerRect.left : endRect.left + 21
+    const slotTop = endRect.bottom + 3
+    const sx = slotWidth / Math.max(1, startRect.width)
+    const sy = pocketHeight / Math.max(1, startRect.height)
+    const flyEndLeft = slotLeft + (slotWidth - startRect.width) / 2
+    const flyEndTop = slotTop + (pocketHeight - startRect.height) / 2
+
+    // Phase 1: open the pocket under the header and fly the full-opacity ghost directly into the slot.
     const pocketOpen = this.animateEl(
       pocket,
       [
         { height: '0px', opacity: 0, marginTop: '0px', marginBottom: '0px' },
-        { height: '38px', opacity: 1, marginTop: '2px', marginBottom: '4px' }
+        { height: `${pocketHeight}px`, opacity: 1, marginTop: '3px', marginBottom: '4px' }
       ],
       { duration: TACTILE_POCKET_OPEN_MS, easing: DROP_FX_EASINGS.springGentle, fill: 'forwards' }
     )
 
     void this.animateEl(
       blockEl,
-      [{ transform: 'scale(1)' }, { transform: 'scale(1.022)' }],
+      [{ transform: 'scale(1)' }, { transform: 'scale(1.018)' }],
       { duration: TACTILE_POCKET_OPEN_MS, easing: DROP_FX_EASINGS.springGentle, fill: 'forwards' },
       true
     )
@@ -610,8 +636,6 @@ export class DropFxController {
       )
     }
 
-    const pocketTargetLeft = endRect.left + 11 + (endRect.width - startRect.width) / 2
-    const pocketTargetTop = endRect.bottom + 21 - startRect.height / 2
     const flyAnim = this.animateEl(
       ghostEl,
       [
@@ -620,13 +644,8 @@ export class DropFxController {
           opacity: 1
         },
         {
-          transform: `translate3d(${pocketTargetLeft}px, ${pocketTargetTop}px, 0) scale(0.86, 0.72)`,
-          opacity: 0.9,
-          offset: 0.72
-        },
-        {
-          transform: `translate3d(${pocketTargetLeft}px, ${pocketTargetTop - 14}px, 0) scale(0.35, 0.28)`,
-          opacity: 0
+          transform: `translate3d(${flyEndLeft}px, ${flyEndTop}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`,
+          opacity: 1
         }
       ],
       { duration: TACTILE_POCKET_FLY_MS, easing: DROP_FX_EASINGS.tactileDrop, fill: 'forwards' }
@@ -634,22 +653,50 @@ export class DropFxController {
 
     await Promise.all([pocketOpen, flyAnim])
     if (!this.isAlive(runId)) return
+
+    // Phase 2: hand off seamlessly to the real chat/folder card inside the pocket so the user sees it briefly.
+    inner.style.opacity = ''
+    inner.style.visibility = ''
     this.removeGhost()
 
-    // Spring pocket shut + bounce block + pop icon + optional odometer count tick.
+    const cardHold = this.animateEl(
+      inner,
+      [
+        { transform: 'translate3d(0, 0, 0) scale(1.018)', opacity: 1 },
+        { transform: 'translate3d(0, 0, 0) scale(0.992)', opacity: 1, offset: 0.45 },
+        { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 }
+      ],
+      { duration: TACTILE_POCKET_HOLD_MS, easing: DROP_FX_EASINGS.tactileDrop, fill: 'forwards' }
+    )
+
+    await cardHold
+    if (!this.isAlive(runId)) return
+
+    // Phase 3: suck the chat card upward into the folder while the pocket snaps shut + bounce + icon pop + count tick.
+    const pullY = Math.max(16, Math.round(pocketHeight * 0.65))
+    const cardSuck = this.animateEl(
+      inner,
+      [
+        { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+        { transform: `translate3d(0, -${Math.round(pullY * 0.35)}px, 0) scale(0.9, 0.72)`, opacity: 0.85, offset: 0.42 },
+        { transform: `translate3d(0, -${pullY}px, 0) scale(0.62, 0.25)`, opacity: 0 }
+      ],
+      { duration: TACTILE_POCKET_CLOSE_MS, easing: DROP_FX_EASINGS.tactileSuck, fill: 'forwards' }
+    )
+
     const pocketClose = this.animateEl(
       pocket,
       [
-        { height: '38px', opacity: 1, marginTop: '2px', marginBottom: '4px' },
+        { height: `${pocketHeight}px`, opacity: 1, marginTop: '3px', marginBottom: '4px' },
         { height: '0px', opacity: 0, marginTop: '0px', marginBottom: '0px' }
       ],
-      { duration: TACTILE_POCKET_CLOSE_MS, easing: DROP_FX_EASINGS.springBounce, fill: 'forwards' }
+      { duration: TACTILE_POCKET_CLOSE_MS, easing: DROP_FX_EASINGS.tactileSuck, fill: 'forwards' }
     )
 
     const blockBounce = this.animateEl(
       blockEl,
       [
-        { transform: 'scale(1.022)' },
+        { transform: 'scale(1.018)' },
         { transform: 'scale(0.985)', offset: 0.42 },
         { transform: 'scale(1)' }
       ],
@@ -676,7 +723,7 @@ export class DropFxController {
       this.addTransientClass(countEl, 'fx-odometer-in')
     }
 
-    await pocketClose
+    await Promise.all([pocketClose, cardSuck])
     if (!this.isAlive(runId)) return
     this.removePocket()
 

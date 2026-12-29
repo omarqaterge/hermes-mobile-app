@@ -11,6 +11,7 @@ import {
   TACTILE_POCKET_CLOSE_MS,
   TACTILE_POCKET_COUNT_MS,
   TACTILE_POCKET_FLY_MS,
+  TACTILE_POCKET_HOLD_MS,
   TACTILE_POCKET_OPEN_MS
 } from './dragdropfx'
 
@@ -279,24 +280,29 @@ describe('DropFxController (Option 3 Tactile Drop & Catch)', () => {
     expect(controller.isActive()).toBe(false)
   })
 
-  it('opens a catch pocket on collapsed-folder drops, absorbs ghost, pops icon, ticks count, and removes pocket', async () => {
+  it('opens a catch pocket with full chat content, shows it briefly, then sucks it into the collapsed folder', async () => {
     const f1 = makeFolderBlock('f1', 60, false, 4)
     scroller.appendChild(f1.block)
 
     const ghost = makeGhost(12, 220)
+    ghost.innerHTML = '<span class="chat-drag-ghost-main"><span class="chat-drag-ghost-title">Weekly standup notes</span><span class="chat-drag-ghost-sub">2m · 12 msgs</span></span>'
     const snap = controller.armGhost(ghost)
     ghost.remove()
 
     const done = controller.play(scroller, snap, { kind: 'collapsed-folder', folderId: 'f1', itemKind: 'chat' })
 
-    // Phase 1: catch pocket inserted directly after .folder-row, marked as overlay
+    // Phase 1: catch pocket inserted directly after .folder-row, populated with cloned chat card (hidden during flight)
     const pocket = f1.block.querySelector<HTMLElement>('.folder-catch-pocket')
+    const inner = pocket?.querySelector<HTMLElement>('.folder-catch-pocket-inner') ?? null
     expect(pocket).not.toBeNull()
+    expect(inner).not.toBeNull()
     expect(pocket!.previousElementSibling).toBe(f1.row)
     expect(pocket!.dataset.dragOverlay).toBe('1')
-    expect(pocket!.querySelector('.folder-catch-pocket-inner')).not.toBeNull()
+    expect(inner!.textContent).toContain('Weekly standup notes')
+    expect(inner!.textContent).toContain('2m · 12 msgs')
+    expect(inner!.style.visibility).toBe('hidden')
 
-    // Phase 1 animations: pocket open, folder lift, icon tilt, ghost fly-in
+    // Phase 1 animations: pocket open, folder lift, icon tilt, full-opacity ghost fly-in
     expect(mockAnimate.records).toHaveLength(4)
     expect(mockAnimate.records[0].el).toBe(pocket)
     expect(mockAnimate.records[0].options.duration).toBe(TACTILE_POCKET_OPEN_MS)
@@ -304,29 +310,43 @@ describe('DropFxController (Option 3 Tactile Drop & Catch)', () => {
     expect(mockAnimate.records[2].el).toBe(f1.icon)
     expect(mockAnimate.records[3].el).toBe(snap!.ghostEl)
     expect(mockAnimate.records[3].options.duration).toBe(TACTILE_POCKET_FLY_MS)
+    expect(mockAnimate.records[3].keyframes[1].opacity).toBe(1)
 
-    // Resolve Phase 1 -> ghost removed, pocket springs shut, icon pops, count odometer ticks
+    // Resolve Phase 1 -> ghost removed, real chat card revealed inside pocket for the brief hold beat
     mockAnimate.records[0].resolve()
     mockAnimate.records[3].resolve()
     await flushMicrotasks()
 
     expect(document.body.contains(snap!.ghostEl)).toBe(false)
-    expect(f1.countEl.classList.contains('fx-odometer-in')).toBe(true)
-    // Phase 2 added pocketClose, blockBounce, iconPop
-    expect(mockAnimate.records).toHaveLength(7)
-    expect(mockAnimate.records[4].el).toBe(pocket)
-    expect(mockAnimate.records[4].options.duration).toBe(TACTILE_POCKET_CLOSE_MS)
-    expect(mockAnimate.records[5].el).toBe(f1.block)
-    expect(mockAnimate.records[6].el).toBe(f1.icon)
+    expect(inner!.style.visibility).toBe('')
+    expect(inner!.style.opacity).toBe('')
+    expect(mockAnimate.records).toHaveLength(5)
+    expect(mockAnimate.records[4].el).toBe(inner)
+    expect(mockAnimate.records[4].options.duration).toBe(TACTILE_POCKET_HOLD_MS)
+    expect(f1.block.querySelector('.folder-catch-pocket')).toBe(pocket)
 
-    // Resolve Phase 2 pocket close -> pocket removed from DOM
+    // Resolve Phase 2 hold -> Phase 3 sucks card upward + closes pocket + bounces block + pops icon + ticks count
     mockAnimate.records[4].resolve()
+    await flushMicrotasks()
+
+    expect(f1.countEl.classList.contains('fx-odometer-in')).toBe(true)
+    expect(mockAnimate.records).toHaveLength(9)
+    expect(mockAnimate.records[5].el).toBe(inner)
+    expect(mockAnimate.records[5].options.duration).toBe(TACTILE_POCKET_CLOSE_MS)
+    expect(mockAnimate.records[6].el).toBe(pocket)
+    expect(mockAnimate.records[6].options.duration).toBe(TACTILE_POCKET_CLOSE_MS)
+    expect(mockAnimate.records[7].el).toBe(f1.block)
+    expect(mockAnimate.records[8].el).toBe(f1.icon)
+
+    // Resolve Phase 3 suction & pocket close -> pocket removed from DOM
+    mockAnimate.records[5].resolve()
+    mockAnimate.records[6].resolve()
     await flushMicrotasks()
     expect(f1.block.querySelector('.folder-catch-pocket')).toBeNull()
 
     // Resolve bounce/icon pop and settle timer -> count odometer class & animations cleared
-    mockAnimate.records[5].resolve()
-    mockAnimate.records[6].resolve()
+    mockAnimate.records[7].resolve()
+    mockAnimate.records[8].resolve()
     vi.advanceTimersByTime(TACTILE_POCKET_COUNT_MS)
     await done
 
@@ -364,6 +384,8 @@ describe('DropFxController (Option 3 Tactile Drop & Catch)', () => {
 
     const done2 = controller.play(scroller, snap2, { kind: 'merge-folder', folderId: 'f-collapsed-new', chatId: 'c-x' })
     expect(collapsedFolder.block.querySelector('.folder-catch-pocket')).not.toBeNull()
+    mockAnimate.resolveAllPending()
+    await flushMicrotasks()
     mockAnimate.resolveAllPending()
     await flushMicrotasks()
     mockAnimate.resolveAllPending()
@@ -557,9 +579,17 @@ describe('DropFxController (Option 3 Tactile Drop & Catch)', () => {
     expect(ghostFly).toBeDefined()
     expect(ghostFly!.options.duration).toBe(TACTILE_POCKET_FLY_MS)
 
-    // Resolve open + fly animations, then close pocket + block bounce + icon pop
+    // Resolve Phase 1 open + fly -> Phase 2 brief hold on the populated inner card
     mockAnimate.resolveAllPending()
     await flushMicrotasks()
+    const projInner = pocket?.querySelector<HTMLElement>('.folder-catch-pocket-inner') ?? null
+    expect(projInner?.textContent).toContain('Dragged Chat')
+    expect(mockAnimate.records.some(r => r.el === projInner && r.options.duration === TACTILE_POCKET_HOLD_MS)).toBe(true)
+
+    // Resolve Phase 2 hold -> Phase 3 card suck + pocket close + block bounce + icon pop
+    mockAnimate.resolveAllPending()
+    await flushMicrotasks()
+    expect(mockAnimate.records.some(r => r.el === projInner && r.options.duration === TACTILE_POCKET_CLOSE_MS)).toBe(true)
     expect(mockAnimate.records.some(r => r.el === pocket && r.options.duration === TACTILE_POCKET_CLOSE_MS)).toBe(true)
     expect(mockAnimate.records.some(r => r.el === proj.block && r.options.duration === 300)).toBe(true)
     expect(mockAnimate.records.some(r => r.el === proj.icon && r.options.duration === 320)).toBe(true)
