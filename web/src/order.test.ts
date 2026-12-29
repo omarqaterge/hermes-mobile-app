@@ -265,4 +265,58 @@ describe('chat folders', () => {
     const projUnnested = moveFolder(projNested, p2.id, undefined, 0)
     expect(projIds(projUnnested)).toEqual([p2.id, p1.id])
   })
+
+  test('moveFolder handles cross-branch subtree moves and non-root no-op edge cases', () => {
+    const a = createFolder({ pinned: [], manual: null, folders: [] }, 'BranchA', ['c-1'])
+    const b = createFolder(a.order, 'BranchB', ['c-2'])
+    const a1 = createFolder(b.order, 'A1', ['c-3'], undefined, a.id)
+    const a2 = createFolder(a1.order, 'A2', ['c-4'], undefined, a.id)
+    const a1Deep = createFolder(a2.order, 'A1Deep', ['c-5'], undefined, a1.id)
+    const b1 = createFolder(a1Deep.order, 'B1', ['c-6'], undefined, b.id)
+    const b2 = createFolder(b1.order, 'B2', ['c-7'], undefined, b.id)
+    const kidsOf = (o: typeof b2.order, parentId?: string) =>
+      o.folders.filter(f => !f.projectId && (f.parentId || undefined) === parentId).map(f => f.id)
+
+    // Non-root no-op returns identical reference (exact index, omitted index, and clamped boundary index)
+    expect(moveFolder(b2.order, a1.id, a.id, 0)).toBe(b2.order)
+    expect(moveFolder(b2.order, a2.id, a.id, 1)).toBe(b2.order)
+    expect(moveFolder(b2.order, a2.id, a.id, 99)).toBe(b2.order)
+    expect(moveFolder(b2.order, a1.id, a.id, -3)).toBe(b2.order)
+    expect(moveFolder(b2.order, a1.id, a.id)).toBe(b2.order)
+
+    // Cross-branch move of a subtree (a1 with child a1Deep) into collapsed BranchB at middle index 1
+    const collapsedB = toggleFolderCollapsed(b2.order, b.id, true)
+    const movedAcross = moveFolder(collapsedB, a1.id, b.id, 1)
+    expect(kidsOf(movedAcross, a.id)).toEqual([a2.id])
+    expect(kidsOf(movedAcross, b.id)).toEqual([b1.id, a1.id, b2.id])
+    expect(kidsOf(movedAcross, a1.id)).toEqual([a1Deep.id])
+    expect(movedAcross.folders.find(f => f.id === b.id)?.collapsed).toBe(false)
+
+    // Cross-branch append (omitted atIndex) moves a2 to end of BranchB
+    const appendedAcross = moveFolder(movedAcross, a2.id, b.id)
+    expect(kidsOf(appendedAcross, a.id)).toEqual([])
+    expect(kidsOf(appendedAcross, b.id)).toEqual([b1.id, a1.id, b2.id, a2.id])
+
+    // Moving a2 into a1 (depth 2) at index 0 places it before a1Deep
+    const intoSubtree = moveFolder(appendedAcross, a2.id, a1.id, 0)
+    expect(kidsOf(intoSubtree, a1.id)).toEqual([a2.id, a1Deep.id])
+    expect(kidsOf(intoSubtree, b.id)).toEqual([b1.id, a1.id, b2.id])
+  })
+
+  test('addChatToFolder inserts at exact atIndex and expands target and ancestors', () => {
+    const p = createFolder({ pinned: [], manual: null, folders: [] }, 'Parent', ['c-p'])
+    const sub = createFolder(p.order, 'Sub', ['c-1', 'c-2', 'c-3'], undefined, p.id)
+    const collapsed = toggleFolderCollapsed(toggleFolderCollapsed(sub.order, p.id, true), sub.id, true)
+
+    const atStart = addChatToFolder(collapsed, sub.id, 'c-new0', 0)
+    expect(atStart.folders.find(f => f.id === sub.id)?.chatIds).toEqual(['c-new0', 'c-1', 'c-2', 'c-3'])
+    expect(atStart.folders.find(f => f.id === p.id)?.collapsed).toBe(false)
+    expect(atStart.folders.find(f => f.id === sub.id)?.collapsed).toBe(false)
+
+    const atMid = addChatToFolder(atStart, sub.id, 'c-mid', 2)
+    expect(atMid.folders.find(f => f.id === sub.id)?.chatIds).toEqual(['c-new0', 'c-1', 'c-mid', 'c-2', 'c-3'])
+
+    const atEnd = addChatToFolder(atMid, sub.id, 'c-end', 99)
+    expect(atEnd.folders.find(f => f.id === sub.id)?.chatIds).toEqual(['c-new0', 'c-1', 'c-mid', 'c-2', 'c-3', 'c-end'])
+  })
 })

@@ -13,12 +13,11 @@ import { getDraft, setDraft } from '../drafts'
 import { Spinner } from './Spinner'
 import { QuoteBar } from './QuoteBar'
 import { ctxLevel, ringDash } from '../ctxring'
-import { clearStashes, pushStash, stashes, takeStash } from '../stash'
+import { clearStashes, deleteStash, editStash, getStash, pushStash, stashes, useStashes } from '../stash'
+import { StashSheet } from './StashSheet'
 import { confirmDialog } from '../dialog'
-import { plainTitle } from './Title'
 import { AutoButton } from './AutoAccess'
-import { ago } from '../unread'
-import { QUEUE_MAX, enqueue, useQueue } from '../queue'
+import { QUEUE_MAX, enqueue, setPaused, useQueue } from '../queue'
 import { clearQuotes, removeQuote, setQuotes, useQuotes, withQuotes } from '../quote'
 import { resolveModelBrand } from '../brand-logos'
 import { Icon } from './icons'
@@ -143,7 +142,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
   }, [])
 
   // Stash: only the typed text is put aside; quotes and attachments stay where they are.
-  const stashList = attachMenu || stashMenu ? stashes() : []
+  const stashList = useStashes(attachMenu || stashMenu)
   const putText = (t: string) => {
     setText(t)
     setCaret(t.length)
@@ -155,18 +154,36 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
     putText('')
     toast('Draft stashed')
   }
-  const unstash = async (id: string) => {
-    if (id === 'clear') {
-      if (await confirmDialog({ title: 'Clear all stashed drafts?', message: 'The drafts you put aside will be deleted.', confirmLabel: 'Clear', danger: true })) clearStashes()
-      return
-    }
-    const st = takeStash(id)
+  const pickStash = (id: string) => {
+    const st = getStash(id)
     if (!st) return
-    if (text.trim()) {
+    const cur = text.trim()
+    if (cur && !stashes().some(x => x.text.trim() === cur)) {
       pushStash(text, chatId || null)
-      toast('Swapped with your stash')
+      toast('Current draft stashed')
     }
     putText(st.text)
+    setStashMenu(false)
+  }
+  const updateStash = (id: string, nextText: string) => {
+    editStash(id, nextText)
+  }
+  const removeStash = (id: string) => {
+    deleteStash(id)
+    if (stashes().length === 0) setStashMenu(false)
+  }
+  const clearAllStashes = async () => {
+    if (
+      await confirmDialog({
+        title: 'Clear all stashed drafts?',
+        message: 'The drafts you put aside will be deleted.',
+        confirmLabel: t('common.clear'),
+        danger: true
+      })
+    ) {
+      clearStashes()
+      setStashMenu(false)
+    }
   }
 
   const pick = (c: CommandEntry) => {
@@ -245,6 +262,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
       // Waits for the end of the running reply (queue.ts); the quotes go with it, as in a normal send.
       if (!chatId || slash || attachments.length) return
       if (!enqueue(chatId, full.trim())) return void toast(`The queue is full (${QUEUE_MAX} messages)`, 'error')
+      setPaused(chatId, false)
       setText('')
       if (qs.length) clearQuotes()
       return
@@ -538,23 +556,6 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
             void addFiles(files)
           }}
         />
-        {stashMenu && (
-          <PickerSheet
-            title={t('composer.stashedDrafts')}
-            options={[
-              ...stashList.map(st => ({
-                value: st.id,
-                label: (st.text.trim().split('\n')[0] || '').slice(0, 60),
-                sub: `${ago(st.at)} · ${(st.chat && plainTitle(getState().sessions.find(x => x.id === st.chat)?.title)) || t('drawer.newChat')}`,
-                tone: 'gray' as const
-              })),
-              { value: 'clear', label: t('composer.clearStashedDrafts'), tone: 'red' as const, icon: 'trash' }
-            ]}
-            value=""
-            onPick={unstash}
-            onClose={() => setStashMenu(false)}
-          />
-        )}
         {attachMenu && (
           <PickerSheet
             title={t('composer.add')}
@@ -711,8 +712,8 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
               onClick={() => void send(undefined, 'queue')}
               disabled={busy || !!opening || !chatId || text.trimStart().startsWith('/') || attachments.length > 0 || queue.items.length >= QUEUE_MAX}
             >
-              <Icon n="send" size={20} />
-              <Icon n="clock" size={13} strokeWidth={2.6} className="queue-badge" />
+              <Icon n="clock" size={14} />
+              <span>{t('composer.queue')}</span>
             </button>
           </Fragment>
         ) : (
@@ -721,6 +722,16 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
           </button>
         )}
       </div>
+      {stashMenu && (
+        <StashSheet
+          items={stashList}
+          onSelect={pickStash}
+          onEdit={updateStash}
+          onDelete={removeStash}
+          onClearAll={clearAllStashes}
+          onClose={() => setStashMenu(false)}
+        />
+      )}
     </div>
   )
 }

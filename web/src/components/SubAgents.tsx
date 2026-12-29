@@ -46,7 +46,7 @@ import { useListShown } from './SubAgentsCore'
 import { Icon } from './icons'
 import { ModelLogo } from './BrandLogo'
 import { DrawnMark, useStepEnd } from './AgentMotion'
-import { pauseWhenHidden, stagger } from '../motion'
+import { cascade, pauseWhenHidden, stagger } from '../motion'
 import { Linked } from './Linked'
 import { plainTitle } from './Title'
 
@@ -82,12 +82,16 @@ function Lane({ state, moving }: { state: SubState; moving: boolean }) {
 
 // ── in the chat ──
 /** One line for a sub-agent: its goal, what it runs on, its state; the current step under it while it runs. */
-const SubRow = memo(function SubRow({ chat, id, level, onOpen, moving = false }: { chat: string; id: string; level: number; onOpen: (key: string) => void; moving?: boolean }) {
+const SubRow = memo(function SubRow({ chat, id, level, onOpen, moving = false, cascadeIdx }: { chat: string; id: string; level: number; onOpen: (key: string) => void; moving?: boolean; cascadeIdx?: number }) {
   const a = useSubAgent(chat, id)
   if (!a) return null
   const on = runsOn(a)
   return (
-    <button className="sub-row" style={{ paddingLeft: 10 + Math.min(level, 5) * 14 }} onClick={() => { haptic(); onOpen(a.key) }}>
+    <button
+      className={`sub-row${cascadeIdx !== undefined ? ' cascade-sub' : ''}`}
+      style={{ paddingLeft: 10 + Math.min(level, 5) * 14, ...(cascadeIdx !== undefined ? cascade(cascadeIdx) : null) }}
+      onClick={() => { haptic(); onOpen(a.key) }}
+    >
       <StateMark state={a.state} />
       <span className="sub-row-text">
         <span className="sub-row-line">
@@ -121,7 +125,7 @@ export function SubGroupRows({ chat, keys, items, still = false }: { chat: strin
   const moving = still ? undefined : rows.find(r => r.agent.state === 'working')?.agent.key
   return (
     <div className="sub-rows">
-      {rows.map(r => <SubRow key={r.agent.key} chat={chat} id={r.agent.key} level={r.level} moving={r.agent.key === moving} onOpen={k => openSubSheet(chat, k)} />)}
+      {rows.map((r, i) => <SubRow key={r.agent.key} chat={chat} id={r.agent.key} level={r.level} moving={r.agent.key === moving} cascadeIdx={i} onOpen={k => openSubSheet(chat, k)} />)}
     </div>
   )
 }

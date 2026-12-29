@@ -103,11 +103,11 @@ The files behind sections 3.1 to 3.6, and what each one is for (the core files a
 | `drafts.ts` | Unsent text per chat. |
 | `stash.ts` | Drafts put aside from the composer: `stashes`, `pushStash`, `takeStash`, `clearStashes`, `STASH_MAX`. |
 | `queue.ts` | Follow-ups queued while Hermes works: `queuedFor`, `enqueue`, `editQueued`, `removeQueued`, `takeFirst`, `restoreFirst`, `clearQueue`, `isPaused`, `setPaused`, `useQueue`, `QUEUE_MAX`; the pause is kept in memory only. |
-| `Queued.tsx` | `QueuedRows`: the dashed queued bubbles, Queue paused and Resume. |
+| `Queued.tsx` | `QueuedDock`: the collapsible queued dock above the composer, Queue paused, Resume, inline edit, and Clear all. |
 | `quietstatus.ts` | `quietStatus(text)`: true for the Hermes status lines the status bar leaves out (today only "Auxiliary title generation failed", with or without its ⚠, when the reason says the provider is busy: 429, rate limit, too many requests, overloaded, capacity, timeout, connection or a 5xx; a billing or model error still shows, since the user has to act on it). |
 | `ctxring.ts` | Context ring logic: `ringDash` (stroke dash for a percent, clamped 0..100), `ctxLevel` (`ok`, `warn` from 80, `full` from 90), `fmtCost`, and for stats saved by older builds `ctxFromStatText` (the fill in "ctx 5% · 47k/1M") and `stripCtxStat` (the text without it). |
-| `scrub.ts` | Chat scrubber logic: `ScrubMark`, `userMarks` (one `Mark` per user message), `mergeScrubMarks` (merges `GET /user-marks` unloaded prefix with the loaded tail), `parseUserMarksResponse`, `nearestMark`, `readLine` and `railPosition` (where the screen is between your messages, for the thumb), `SCRUB_MIN`, `SCRUB_MAX_TICKS`, `SCROLL_FADE_MS`. |
-| `Scrubber.tsx` | `Scrubber`: the rail, ticks, thumb and picked-message bubble (3.2); `paintRail` moves the thumb. |
+| `scrub.ts` | Chat scrubber logic: `ScrubMark`, `userMarks` (one `Mark` per user message), `mergeScrubMarks` (merges `GET /user-marks` unloaded prefix with the loaded tail), `parseUserMarksResponse`, `nearestMark`, `readLine`, `railPosition` (where the screen is between your messages), `scrubTickCount` (height-matched dash count at ~15 px pitch), `scrubStepPx` and `stepScrubDrag` (relative touch-anchored stepping with `SCRUB_MAX_STEP_PX` cap), `SCRUB_MIN`, `SCRUB_OVERFLOW_PX`, `SCRUB_TICK_GAP_PX`, `SCRUB_MIN_TICKS`, `SCRUB_DEFAULT_TICKS`, `SCRUB_MAX_TICKS`, `SCRUB_MAX_STEP_PX`, `SCROLL_FADE_MS`. |
+| `Scrubber.tsx` | `Scrubber`: the full-height dynamic index wave rail (height-matched ~15 px dash spacing), travelling amber scroll crest, live hover/drag wave, relative-only touch-anchored scrubbing, and centered borderless transparent glass preview card (`.scrub-bubble` rendered as a sibling inside `.chat-wrap`, 3.2); `paintRail` updates the travelling crest. |
 | `recent.ts` | Recent prompts. |
 | `commands.ts` | Slash-command and skill catalog for autocomplete. |
 | `favs.ts` | Starred models. |

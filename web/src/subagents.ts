@@ -11,7 +11,7 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
 import { chatListHeld, onChatListFree } from './chatsnapshot'
-import { setState, type ChatItem } from './store'
+import { getState, setState, subscribe, type ChatItem } from './store'
 
 export type SubState = 'waiting' | 'working' | 'done' | 'failed' | 'timeout' | 'stopped' | 'ended'
 export type SubItem = Extract<ChatItem, { kind: 'subagent' }>
@@ -450,30 +450,55 @@ export function listState(a: Pick<SubAgent, 'state' | 'noEndStored'>, chatRunnin
   return a.noEndStored && chatRunning ? 'working' : a.state
 }
 
-function chatChanged(chat: string): void {
-  const before = summaries.get(chat)
-  const next = computeSummary(chat)
-  if (next === before) return
-  summaries.set(chat, next)
-  const ids = idsOf(chat)
-  for (const id of ids) tell(chatSubs.get(id))
-  nestedListeners.forEach(f => f(chat))
+function chatsChanged(chatIds: Iterable<string>): void {
+  const changedChats: string[] = []
+  const changedIds: string[] = []
+  let anySummaryChanged = false
+  let nextWithAgents: Set<string> | null = null
+
+  for (const chat of chatIds) {
+    const before = summaries.get(chat)
+    const next = computeSummary(chat)
+    if (next === before) continue
+    anySummaryChanged = true
+    summaries.set(chat, next)
+    changedChats.push(chat)
+    const ids = idsOf(chat)
+    for (const id of ids) changedIds.push(id)
+    const has = next.total > 0
+    const curSet = nextWithAgents ?? withAgents
+    if (ids.some(id => has !== curSet.has(id))) {
+      if (!nextWithAgents) nextWithAgents = new Set(withAgents)
+      for (const id of ids) {
+        if (has) nextWithAgents.add(id)
+        else nextWithAgents.delete(id)
+      }
+    }
+  }
+
+  if (!anySummaryChanged) return
+
+  let withAgentsChanged = false
+  if (nextWithAgents) {
+    withAgents = nextWithAgents
+    withAgentsChanged = true
+  }
   // The chat list knows a chat by whichever id it listed: every id that leads to the records counts.
   const all = [...summaries].filter(([k, v]) => v.running > 0 && resolveChat(k) === k).flatMap(([k]) => idsOf(k))
+  let runningChanged = false
   if (all.join('\n') !== running.join('\n')) {
     running = all
-    runningSubs.forEach(f => f())
+    runningChanged = true
   }
-  const has = next.total > 0
-  if (ids.some(id => has !== withAgents.has(id))) {
-    const n = new Set(withAgents)
-    for (const id of ids) {
-      if (has) n.add(id)
-      else n.delete(id)
-    }
-    withAgents = n
-    withAgentsSubs.forEach(f => f())
-  }
+
+  for (const id of changedIds) tell(chatSubs.get(id))
+  for (const chat of changedChats) nestedListeners.forEach(f => f(chat))
+  if (runningChanged) runningSubs.forEach(f => f())
+  if (withAgentsChanged) withAgentsSubs.forEach(f => f())
+}
+
+function chatChanged(chat: string): void {
+  chatsChanged([chat])
 }
 
 function put(chat: string, a: SubAgent): void {
@@ -699,7 +724,7 @@ export function setNestedFeed(next: Map<string, number>): void {
     feed.set(id, Math.max(v, feed.get(id) ?? 0))
     touched.add(id)
   }
-  touched.forEach(chatChanged)
+  chatsChanged(touched)
 }
 
 /** A context compression gave the chat `from` the stored id `to`. Its records go there, merged with any already there (an
@@ -834,33 +859,117 @@ export async function storedParentChain(chat: string, child: string, profile: st
 }
 
 export const COUNTS_TTL_MS = 60_000
+const NESTED_COUNTS_CACHE_KEY = (profile: string) => `hm.nestedCounts.v1.${profile}`
+const MAX_CACHED_COUNTS = 200
+const countsCacheByProfile = new Map<string, Record<string, number>>()
+const countsAtByProfile = new Map<string, number>()
+let hydratedCountsFor = ''
 let countsAt = 0
 let countsFor = ''
 
+function readCachedCounts(profile: string): Record<string, number> | null {
+  const mem = countsCacheByProfile.get(profile)
+  if (mem) return mem
+  try {
+    const raw = localStorage.getItem(NESTED_COUNTS_CACHE_KEY(profile))
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const clean: Record<string, number> = {}
+    let kept = 0
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (kept >= MAX_CACHED_COUNTS) break
+      const n = count(v)
+      if (n) {
+        clean[k] = n
+        kept++
+      }
+    }
+    countsCacheByProfile.set(profile, clean)
+    return clean
+  } catch {
+    return null
+  }
+}
+
+function writeCachedCounts(profile: string, rec: Record<string, number>): void {
+  const capped: Record<string, number> = {}
+  let kept = 0
+  for (const [k, v] of Object.entries(rec)) {
+    if (kept >= MAX_CACHED_COUNTS) break
+    if (v > 0) {
+      capped[k] = v
+      kept++
+    }
+  }
+  countsCacheByProfile.set(profile, capped)
+  try {
+    localStorage.setItem(NESTED_COUNTS_CACHE_KEY(profile), JSON.stringify(capped))
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyCountsRecord(rec: Record<string, number>): void {
+  const touched = new Set([...counts.keys()].map(resolveChat))
+  counts.clear()
+  for (const [k, n] of Object.entries(rec)) {
+    if (n > 0) {
+      const id = resolveChat(k)
+      counts.set(id, Math.max(n, counts.get(id) ?? 0))
+      touched.add(id)
+    }
+  }
+  chatsChanged(touched)
+}
+
+/** Hydrate cached sub-agent counts for `profile` synchronously (zero network). */
+export function hydrateNestedCounts(profile: string): void {
+  if (hydratedCountsFor === profile) return
+  hydratedCountsFor = profile
+  const cached = readCachedCounts(profile)
+  if (cached) applyCountsRecord(cached)
+  else if (counts.size > 0) applyCountsRecord({})
+}
+
+let lastObservedProfile = getState().profile
+hydrateNestedCounts(lastObservedProfile)
+subscribe(() => {
+  const p = getState().profile
+  if (p !== lastObservedProfile) {
+    lastObservedProfile = p
+    hydrateNestedCounts(p)
+  }
+})
+
 /** How many sub-agents each chat has had: when the list opens, at most once a minute per bot. */
 export async function loadNestedCounts(profile: string, force = false): Promise<void> {
+  hydrateNestedCounts(profile)
   const now = Date.now()
-  if (!force && profile === countsFor && now - countsAt < COUNTS_TTL_MS) return
+  const lastAt = countsAtByProfile.get(profile) ?? 0
+  if (!force && lastAt > 0 && now - lastAt < COUNTS_TTL_MS) return
+  countsAtByProfile.set(profile, now)
   countsAt = now
   countsFor = profile
   try {
     const r = await api<{ counts?: unknown }>('GET', `${NESTED_API}/nested-counts?x=1${profileQuery(profile)}`)
     const raw = r?.counts
     if (!raw || typeof raw !== 'object') return
-    feedKnown = true
-    const touched = new Set([...counts.keys()].map(resolveChat))
-    counts.clear()
+    const fullRec: Record<string, number> = {}
     for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 2000)) {
       const n = count(v)
       if (n) {
         const id = resolveChat(k)
-        counts.set(id, Math.max(n, counts.get(id) ?? 0))
-        touched.add(id)
+        fullRec[id] = Math.max(n, fullRec[id] ?? 0)
       }
     }
-    touched.forEach(chatChanged)
+    writeCachedCounts(profile, fullRec)
+    if (countsFor !== profile) return
+    feedKnown = true
+    applyCountsRecord(fullRec)
   } catch {
-    countsAt = 0 // an older plugin, or offline: the rows still come from events
+    if (countsFor === profile) countsAt = 0 // an older plugin, or offline: the rows still come from events
+    countsAtByProfile.delete(profile)
   }
 }
 
@@ -1000,6 +1109,10 @@ export function resetSubAgents(): void {
   movedTo.clear()
   movedFrom.clear()
   openedSubAgents.clear()
+  countsCacheByProfile.clear()
+  countsAtByProfile.clear()
+  hydratedCountsFor = ''
+  lastObservedProfile = getState().profile
   running = []
   withAgents = new Set()
   feedKnown = false

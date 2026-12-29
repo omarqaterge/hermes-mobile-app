@@ -27,22 +27,27 @@
 | `MenuNote` | A dim note at the end of a menu | |
 | `Segmented` | A row of buttons, one selected; each says whether it is the chosen one (`aria-pressed`), and the chosen one settles in with a small bounce (`motion-choose`) | Used for the text-size choice and the Animations level in Appearance (the Memory screen's two tabs are plain styled buttons) |
 
-**Glass** (`web/src/glass.css`, `docs/decisions/glass-and-motion.md`). Things that float over the chat are a
-translucent material that blurs what lies behind it: the chat screen's two bars (`.bar-top`, `.bar-bottom`, which have
-the `.glass` class; 3.2 Bars), every `.sheet` (sheets, menus, pickers, dialogs, including row/folder/project menus over the side panel), toasts, the filter popover (`.drawer-filter-menu`), the slash-command menu, the tray hint (`.tray-hint`) and the
-scrubber's label. Content never is: messages, cards, the chat list, full screens and anything inside a glass surface
-stay as they were (a group inside a glass surface gets a faint solid tint, `--glass-group`, never a second blur). The material
-sits on `::before` for bars and sheets and directly on smaller popups. An 8 px backdrop blur softens the chat but
-lets broad shapes and colours show through the even tint. No gradient, inset reflection or raised edge is drawn.
-The panel filter accounts for the dim layer behind the original 20 px top corners and plain grip. The tint and
-blur move with the sheet and never intercept a touch. Text keeps at least 4.5:1 contrast over a white or a black picture behind it in all three
-themes, with stronger glass text tokens (`--glass-dim`, `--glass-accent`, `--glass-err`; Dark and OLED keep
-`--glass-accent` at `#d18f2c` to match `--accent`, `docs/decisions/accent-colours.md`). OLED black uses a neutral black tint; Light is a frosted white. Warnings keep their solid
-colour. At most three surfaces blur at once: the two bars, and while a sheet covers the chat its bars stop blurring
+**Glass** (`web/src/glass.css`, `docs/decisions/glass-and-motion.md`). Things that float over the chat use the Exact LC-2
+with Zero Edge (Pure Depth) material, blurring what lies behind them: the chat screen's two bars (`.bar-top`,
+`.bar-bottom`, which have the `.glass` class; 3.2 Bars), every `.sheet` (sheets, menus, pickers, dialogs, including
+row/folder/project menus over the side panel), toasts, the filter popover (`.drawer-filter-menu`), the slash-command
+menu, the tray hint (`.tray-hint`) and the scrubber's label (`.scrub-bubble`). Content never is: messages, cards, the
+chat list, full screens and anything inside a glass surface stay as they were (a group inside a glass surface gets a
+faint solid tint, `--glass-group`, never a second blur). The material sits on `::before` for bars and sheets and
+directly on smaller popups. A 14 px backdrop blur (`saturate(145%)`, brightness `0.86` in Dark/OLED and `1.04` in
+Light) softens the chat while letting broad shapes and colours show clearly through the even tint. No gradient, white
+inset ring, specular rim, outer neutral border, or bar divider hairline is drawn — floating glass surfaces separate
+purely on blur, tint floor, and soft ambient shadow (`--glass-shadow`, `--glass-bar-shadow`, `--glass-bar-bottom-shadow`,
+`--glass-sheet-shadow`), keeping the original 20 px top corners and plain grip. The tint and blur move with the sheet
+and never intercept a touch. Text keeps at least 4.5:1 contrast over each theme's real chat surfaces (`--bg`, `--user`,
+and `--raised` / `--surface-2`) in all three themes, with stronger glass text tokens (`--glass-dim`, `--glass-accent`,
+`--glass-err`; Dark and OLED keep `--glass-accent` at `#d18f2c` to match `--accent`, `docs/decisions/accent-colours.md`).
+OLED black uses a deeper dark neutral veil; Light is a warm frosted white. Warnings keep their solid colour. At most
+three surfaces blur at once: the two bars, and while a sheet covers the chat its bars stop blurring
 (`.app:has(> .sheet-backdrop)`); while a finger is on the scrubber (`<html data-scrubbing>`) a toast is solid. A glass
 surface moves but never fades (a fading element cuts its blur off). With Glass effects off (`html[data-glass='off']`)
-or in a WebView without `backdrop-filter`, the same surfaces are solid `--surface` with the same layout. The scrim
-behind a sheet is a plain dim (`--scrim`), never a full-screen blur.
+or in a WebView without `backdrop-filter`, the same surfaces are solid `--surface` / `--surface-2` with `--border`
+hairlines and the same layout. The scrim behind a sheet is a plain dim (`--scrim`), never a full-screen blur.
 
 **Motion** (`web/src/motion.css`, `web/src/motion.ts`). Everything that moves uses the same springs and lengths
 (2.6). What moves, in Full:
@@ -57,13 +62,26 @@ behind a sheet is a plain dim (`--scrim`), never a full-screen blur.
   leaving toast for `TOAST_LEAVE_MS`, 240 ms, hidden from screen readers); banners in the bars fade in;
 - a list that shows once can let its rows arrive in a stagger (`.motion-in` with `stagger(i)`, `motion-row`); the chat
   list does not (it opens many times a day, and a stagger doubled its work);
+- Crisp Cascade progressive rail reveal: opening a collapsed `Worked #s` turn or folded `ToolRunHead` draws its
+  downward `::before` stem first (`.cascade-rail-head`, `18 ms` `--cascade-head` × `1.1` linear, or `.cascade-rail-extend`
+  for the bottom half when already connected above), handing off at constant speed into each revealed `.rail-row.cascade-rail`
+  segment (`34 ms` `--cascade-stagger` capped at index `8`, `36 ms` `--cascade-rail` linear full draw, `18 ms` half draw for
+  `.cascade-rail-end`); rail rows and `.rail-reveal` wrappers stay vertically stationary so the vertical line stays unbroken,
+  while each circle (`::after`) blooms in place (`cascade-node`, `174 ms`, bouncing in right as the beam reaches `--rail-y`)
+  paired with its content (`cascade-content`, `184 ms` `--cascade-step`, `5 px` horizontal settle + fade; non-rail steps use
+  `.turn-reveal` `cascade-step`, max `474 ms < 500 ms` total). Opening non-rail collapsible sections (sub-agent groups,
+  `Thought` reasoning blocks, individual tool call cards, and `TurnChangesCard` lists) reveals inner items/sections
+  sequentially via `.cascade-sub` (`170 ms var(--spring-settle)`, `5 px` upward glide + opacity fade, `34 ms`
+  `--cascade-stagger` capped at index `8`, max `442 ms < 500 ms`). Conditional mounting is preserved so closed sections cost
+  nothing (3.3);
 - the composer's tray rises from behind the text box and sinks back (`.tray-settle`: `translate` on the settle spring,
   `opacity` on the fade curve), following the finger during a drag on its handle; the handle has no
   shimmer (the text box's light moves while a reply runs); the tray's hint lifts in
   (`motion-lift`) (3.4 Tray).
 
-Reduced: no travel, short fades only, and the repeating animations (the working shimmer, the caret, pulsing
-dots, the skeleton shimmer) stand still; the state still shows in words or a still mark. Off: every change is instant, the older
+Reduced: no travel, short fades only (Crisp Cascade degrades to `0 ms` stagger, `0` travel, `120 ms` / `110 ms` opacity
+fades for `.turn-reveal` / `.cascade-sub`, and no rail draw), and the repeating animations (the working shimmer, the caret, pulsing
+dots, the skeleton shimmer) stand still; the state still shows in words or a still mark. Off: every change is instant (`0 ms`), the older
 animations of `styles.css` and the inline transitions of drags included; they are named one by one in `motion.css`
 (a rule matching every element would slow every restyle), and `motion.test.ts` fails when `styles.css` gains an
 animation the list does not name. `Collapse`, `Chevron`, the send button's face change (`face-in`) and smooth scrolls
@@ -101,7 +119,7 @@ stops while the app is away (`setAppAway` sets `<html data-app-away>`) and while
   close button, the canvas tools and Close canvas, and the reply actions get the same kind of layer. The reply actions sit
   44 px apart centre to centre (gap 15 px) and the canvas tools 8 px apart, so neighbouring layers don't overlap; a reply
   action's layer reaches 4 px up (never over the message above) and the rest down, into the gap before the next message.
-  No text on these pages is under 12 px (tags, connector states, group titles). Section titles (`.group-title`, `.set-heading`, `.picker-group`) are sentence case, 0.8 rem, weight 600 and dim (`--glass-dim` / `--p-dim` on glass; "Needs you" stays amber). Selected segments (`.seg button.on`, `.segmented button.on`) use `--raised` with `--text` and a subtle shadow, selected pills (`.pill.on`) use `--raised` (`--surface-2` in Light) with `--text` and a 1 px `--dim` border, card text actions (`.card-actions button`) use `--text` (Delete stays red), and user bubbles use neutral `--user` with transparent border. Light theme: text these pages show reaches 4.5:1 (3:1 when large): primary gold buttons use `--accent-2` behind `--accent-ink`, `.mini` and `.conn-setup` use `--glass-accent`, green words and dim words on `--surface-2` use darker mixes of the same variables.
+  No text on these pages is under 12 px (tags, connector states, group titles). Section titles (`.group-title`, `.set-heading`, `.picker-group`) are sentence case, 0.8 rem, weight 600 and dim (`--glass-dim` / `--p-dim` on glass; "Needs you" stays amber). Selected segments (`.seg button.on`, `.segmented button.on`) use `--raised` with `--text` and a subtle shadow, selected pills (`.pill.on`) use `--raised` (`--surface-2` in Light) with `--text` and a 1 px `--dim` border, card text actions (`.card-actions button`) use `--text` (Delete stays red), and user bubbles use neutral `--user` with transparent border. Light theme: text these pages show reaches 4.5:1 (3:1 when large): primary gold buttons use `--accent-2` behind `--accent-ink`, `.mini`, `.conn-setup`, and `.set-value.strong` use `--glass-accent`, green words and dim words on `--surface-2` use darker mixes of the same variables.
 
 **`Linked.tsx`.** `Linked` renders plain text with web addresses (`http(s)://`, `www.`) and `mailto:` addresses as links (`linkParts` in `web/src/text.ts`) that open through the `openExternal` bridge call, so outside the app in the default browser or mail app (a tap on a link stops the message bubble's own tap). It is used wherever plain text from Hermux or the user is shown: tool cards (arguments, summary, output, and task steps), user, `/btw` question and queued messages, approval and question sheets, subagent cards, diff lines (`DiffView`), CSV table cells (`CsvTable`) and text documents in the canvas, gallery and file browser, the scheduled-task prompt, and the error notices of hub screens and the gallery.
 
@@ -121,6 +139,7 @@ stops while the app is away (`setAppAway` sets `<html data-app-away>`) and while
 | `Drawer.tsx` | The side panel: search, the Scheduled, Skills and Library rows, the chat list, and the bottom bar (bot, Settings, New chat); the bot sheet |
 | `Library.tsx` | The Library page: Canvases, Files and Projects behind a switch |
 | `SessionList.tsx` | The chat list: groups, swipe rows, long-press-drag reorder, item menu, search hits, archive |
+| `dragtree.ts` | Unified physical push-apart drag engine for `SessionList`: frozen scroll-content tree snapshots (`buildDragTreeSnapshot`), minimal-cover compositor-only `translate3d` displacement and ancestor `.folder-chats::before` vertical guide-rail scaling (`computeIntraListStep`, `computeTreeDisplacement`, `TreeDragDisplacer`), dynamic 3-piece orange `.drag-drop-frame` controller, frozen chat drop-zone/hysteresis/merge resolver (`buildChatDragSnapshot`, `resolveChatDropZone`, `findChatMergeTarget`), and folder/subfolder insert displacement (`resolveFolderInsertDisplacement`) (3.13) |
 | `chatorder.ts` | Pure date-section grouping and ordering of the Chats list (`DAY_GROUPS`, `SECTION_ORDER_TAG`, `groupByDate`, `orderSection`, `orderChats`, `dayLabel`, `sectionManualIds`, `replaceSectionOrder`, `removeManualId`, `restoreAside`) and the snapshot helpers (`activityTimes`, `sameTimes`, `frozenActivity`, `mergeListed`, `createdMs`) |
 | `chatactions.ts` | Pin, Archive and Delete for a chat (`pinChat`, `archiveChat`, `deleteChat`): one copy, used by the chat menu (3.5) and the chat list (3.13), with the same toasts, confirmation and `chatListChanged` |
 | `ChatMenu.tsx` | The chat menu from the header (`ChatMenuSheet`), the new-chat menu (`DraftMenuSheet`) and the header they share with a chat row's menu (`ChatMenuHeader`) (3.5) |
@@ -155,10 +174,10 @@ stops while the app is away (`setAppAway` sets `<html data-app-away>`) and while
 | `stt.ts` | The on-device model list from the shell (`listSttModels`, `stt-models` events), its actions, `fmtSize`, `chosenSttName`, `testSummary` |
 | `settings-search.ts` | Settings search: the list of everything in Settings and `searchSettings` (3.15) |
 | `settings-live.ts` | Settings search over what the running Hermes has: connectors, providers, config options, skills, bots (3.15) |
-| `flash.ts` | `findSettingsTarget` and `flashElement`: scroll to a Settings row and flash it |
+| `flash.ts` | `findSettingsTarget`, `flashElement` and `flashClass`: scroll to a Settings row or section and flash it, or apply a restartable CSS flash class with timer cleanup |
 | `hermes-update.ts` | The phone's Hermes version and its match with the version the app was made for |
 | `theme.ts` | The four themes and how they reach the page and Android |
 | `ui.tsx` | Sections, rows, switches, pickers, sliders, segmented control, `EmptyState`, `Collapse`, `Chevron` |
 | `dialog.tsx` | `confirmDialog`, `promptDialog`, `choiceDialog` and their host |
 | `useSheetDrag.ts` | Dragging bottom sheets: down to close, back to their height with a spring, a stretch when pulled up |
-| `useOverscrollBounce.ts` | Rubber-band overscroll at the top and bottom of scrollable Settings pages (`ScreenShell` `rubberBand`), springing back on release and respecting `data-motion="off"` |
+| `useOverscrollBounce.ts` | Rubber-band overscroll (`installOverscrollBounce` + `useOverscrollBounce`) at the top and bottom of Settings pages (`ScreenShell` `rubberBand`, including Setup check) and at the top edge only of the Chat list (`edges: 'top'`, `--overscroll-y`, leaving the bottom for `/btw`), springing back on release and respecting `data-motion="off"` |

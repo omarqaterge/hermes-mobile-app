@@ -91,6 +91,15 @@ describe('backup helpers', () => {
       expect(hit?.where).toBe('About & help → Backup')
     }
   })
+
+  it('finds Vibration strength under Appearance → Effects via Settings search keywords', () => {
+    for (const q of ['vibration strength', 'haptic', 'scrub bar', 'chat scrub', 'reasoning slider']) {
+      const hit = searchSettings(q).find(h => h.title === 'Vibration strength')
+      expect(hit).toBeDefined()
+      expect(hit?.page).toBe('appearance')
+      expect(hit?.where).toBe('Appearance → Effects')
+    }
+  })
 })
 
 describe('backup import client sync & validation', () => {
@@ -126,6 +135,7 @@ describe('backup import client sync & validation', () => {
         'hm.textScale': '1.2',
         'hm.glass': '0',
         'hm.motion': 'reduced',
+        'hm.scrubHaptic': 'strong',
         'hm.yolo.v1': '{"s-1":true}',
         'unknown.key': 'nope'
       } as Record<string, string>
@@ -134,8 +144,29 @@ describe('backup import client sync & validation', () => {
     expect(localStorage.getItem('hm.textScale')).toBe('1.2')
     expect(localStorage.getItem('hm.glass')).toBe('0')
     expect(localStorage.getItem('hm.motion')).toBe('reduced')
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('70')
     expect(localStorage.getItem('hm.yolo.v1')).toBeNull()
     expect(localStorage.getItem('unknown.key')).toBeNull()
+
+    // Numeric hm.scrubHaptic values restore directly and out-of-range values are rejected
+    applyImportedState({
+      ok: true,
+      restored_files: 1,
+      skipped: 0,
+      profiles: [],
+      restored_keys: false,
+      app_settings: { 'hm.scrubHaptic': '42' }
+    })
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('42')
+    applyImportedState({
+      ok: true,
+      restored_files: 1,
+      skipped: 0,
+      profiles: [],
+      restored_keys: false,
+      app_settings: { 'hm.scrubHaptic': '150' }
+    })
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('42')
   })
 })
 

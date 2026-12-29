@@ -5,7 +5,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { api } from './api'
 import { resolveLang, t, useLang } from './i18n'
-import { getState } from './store'
+import { getState, useStore } from './store'
 
 export interface PanelValues {
   /** "next 07:00", "next Mon 09:00", "None yet" or "Paused". */
@@ -24,16 +24,80 @@ interface Job {
   next_run?: unknown
 }
 
-let rawJobs: Job[] | { jobs?: Job[] } | undefined
+const PANEL_CACHE_KEY = (profile: string) => `hm.panelvalues.v1.${profile}`
+
+interface ProfilePanelEntry {
+  rawJobs: Job[] | { jobs?: Job[] } | undefined
+  jobNames: Record<string, string>
+  loadedAt: number
+  token: number
+}
+
+const byProfile = new Map<string, ProfilePanelEntry>()
 let ver = 0
-let jobNames: Record<string, string> = {}
-let loadedAt = 0
-let loadedFor = ''
-let token = 0
 const subs = new Set<() => void>()
 const emit = () => {
   ver++
   subs.forEach(f => f())
+}
+
+function compactJobs(raw: Job[] | { jobs?: Job[] }): Job[] {
+  const list = Array.isArray(raw) ? raw : raw.jobs ?? []
+  return list.map(j => {
+    const out: Job = {}
+    if (j.id !== undefined) out.id = j.id
+    if (j.name !== undefined) out.name = j.name
+    if (j.paused !== undefined) out.paused = j.paused
+    if (j.enabled !== undefined) out.enabled = j.enabled
+    if (j.state !== undefined) out.state = j.state
+    if (j.next_run_at !== undefined) out.next_run_at = j.next_run_at
+    if (j.next_run !== undefined) out.next_run = j.next_run
+    return out
+  })
+}
+
+function readCachedJobs(profile: string): Job[] | undefined {
+  try {
+    const raw = localStorage.getItem(PANEL_CACHE_KEY(profile))
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as Job[]) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function writeCachedJobs(profile: string, jobs: Job[]): void {
+  try {
+    localStorage.setItem(PANEL_CACHE_KEY(profile), JSON.stringify(jobs))
+  } catch {
+    /* ignore */
+  }
+}
+
+function sameNames(a: Record<string, string>, b: Record<string, string>): boolean {
+  const ak = Object.keys(a)
+  const bk = Object.keys(b)
+  if (ak.length !== bk.length) return false
+  for (let i = 0; i < ak.length; i++) {
+    const k = ak[i]
+    if (a[k] !== b[k]) return false
+  }
+  return true
+}
+
+function entryFor(profile: string): ProfilePanelEntry {
+  let entry = byProfile.get(profile)
+  if (entry) return entry
+  const cached = readCachedJobs(profile)
+  entry = {
+    rawJobs: cached,
+    jobNames: cached ? namesOf(cached) : {},
+    loadedAt: 0,
+    token: 0
+  }
+  byProfile.set(profile, entry)
+  return entry
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -77,21 +141,24 @@ export function scheduledValue(raw: Job[] | { jobs?: Job[] }, now = Date.now()):
 /** Reads the values unless they are under a minute old for this bot. `force` ignores the age. */
 export function refreshPanelValues(force = false): void {
   const profile = getState().profile
-  if (!force && profile === loadedFor && Date.now() - loadedAt < PANEL_VALUES_TTL_MS) return
-  if (profile !== loadedFor) {
-    rawJobs = undefined
-    jobNames = {}
-    emit()
-  }
-  loadedFor = profile
-  loadedAt = Date.now()
-  const mine = ++token
+  const entry = entryFor(profile)
+  if (!force && entry.loadedAt > 0 && Date.now() - entry.loadedAt < PANEL_VALUES_TTL_MS) return
+  entry.loadedAt = Date.now()
+  const mine = ++entry.token
   api<Job[] | { jobs?: Job[] }>('GET', '/api/cron/jobs').then(r => {
-    if (mine !== token) return
-    jobNames = namesOf(r)
-    rawJobs = r
-    emit()
-  }, () => {})
+    if (mine !== entry.token || byProfile.get(profile) !== entry) return
+    const prevScheduled = entry.rawJobs !== undefined ? scheduledValue(entry.rawJobs) : undefined
+    const prevNames = entry.jobNames
+    const compact = compactJobs(r)
+    const nextNames = namesOf(compact)
+    const nextScheduled = scheduledValue(compact)
+    entry.rawJobs = compact
+    entry.jobNames = nextNames
+    writeCachedJobs(profile, compact)
+    if (nextScheduled !== prevScheduled || !sameNames(prevNames, nextNames)) emit()
+  }, () => {
+    if (mine === entry.token && byProfile.get(profile) === entry) entry.loadedAt = 0
+  })
 }
 
 /** Job id → name, from the jobs list. */
@@ -130,16 +197,24 @@ function subscribe(f: () => void) {
 
 export function usePanelValues(): PanelValues {
   const { locale } = useLang()
+  const profile = useStore(s => s.profile)
   const v = useSyncExternalStore(subscribe, () => ver)
-  return useMemo(
-    () => ({
-      scheduled: rawJobs !== undefined ? scheduledValue(rawJobs) : undefined
-    }),
-    [v, locale]
-  )
+  return useMemo(() => {
+    const raw = entryFor(profile).rawJobs
+    return {
+      scheduled: raw !== undefined ? scheduledValue(raw) : undefined
+    }
+  }, [v, locale, profile])
 }
 
 /** The name of a scheduled job, once the jobs list has been read (the panel reads it when it opens). */
 export function useJobName(jobId: string | null): string | undefined {
-  return useSyncExternalStore(subscribe, () => (jobId ? jobNames[jobId] : undefined))
+  const profile = useStore(s => s.profile)
+  return useSyncExternalStore(subscribe, () => (jobId ? entryFor(profile).jobNames[jobId] : undefined))
+}
+
+/** For tests. */
+export function resetPanelValues(): void {
+  byProfile.clear()
+  emit()
 }

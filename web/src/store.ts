@@ -279,15 +279,32 @@ export function getState(): AppState {
 
 export function setState(patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)): void {
   const next = typeof patch === 'function' ? patch(state) : patch
+  let changed = false
+  for (const k of Object.keys(next) as (keyof AppState)[]) {
+    if (!Object.is(state[k], next[k])) {
+      changed = true
+      break
+    }
+  }
+  if (!changed) return
   state = { ...state, ...next }
   listeners.forEach(l => l())
 }
 
-export function updateActive(fn: (a: ActiveSession) => Partial<ActiveSession> | null): void {
+export function updateActive(fn: (a: ActiveSession) => Partial<ActiveSession> | null | undefined): void {
   const a = state.active
   if (!a) return
   const patch = fn(a)
-  if (patch) setState({ active: { ...a, ...patch } })
+  if (!patch) return
+  let changed = false
+  for (const k of Object.keys(patch) as (keyof ActiveSession)[]) {
+    if (!Object.is(a[k], patch[k])) {
+      changed = true
+      break
+    }
+  }
+  if (!changed) return
+  setState({ active: { ...a, ...patch } })
 }
 
 export function useStore<T>(select: (s: AppState) => T): T {

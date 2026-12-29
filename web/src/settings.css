@@ -140,7 +140,9 @@
 .set-screen .chips-row::-webkit-scrollbar {
   display: none;
 }
-.set-screen .screen-body {
+.set-screen .screen-body,
+.screen-body:has(> .screen-body-inner) {
+  overscroll-behavior-y: contain;
   overflow-x: hidden;
 }
 .screen-body-inner {

@@ -6,6 +6,7 @@
 // are strictly excluded here (see docs/decisions/approval-needs-fingerprint.md).
 // Battery: zero polling timers — only a single debounced PUT after a user setting changes.
 import { api } from './api'
+import { isValidScrubHaptic, normalizeScrubHaptic, reloadScrubHaptic, SCRUB_HAPTIC_KEY } from './bridge'
 import { reloadCustoms } from './custommodels'
 import { reloadFavs } from './favs'
 import { applyLang, isValidLang, savedLang, t } from './i18n'
@@ -38,6 +39,7 @@ export const MIRROR_KEYS = [
   'hm.profile',
   'hm.glass',
   'hm.motion',
+  SCRUB_HAPTIC_KEY,
   'hm.modelBar',
   'hm.tray',
   'hm.agentMotion',
@@ -104,6 +106,10 @@ export function collectMirroredSettings(): Record<string, string> {
       if (mirrored != null) out[k] = mirrored
       continue
     }
+    if (k === SCRUB_HAPTIC_KEY) {
+      if (isValidScrubHaptic(v)) out[k] = String(normalizeScrubHaptic(v))
+      continue
+    }
     out[k] = v
   }
   return out
@@ -120,6 +126,7 @@ function isValidSettingValue(key: string, value: string): boolean {
   if (key === 'hm.lang') return isValidLang(value)
   if (key === 'hm.glass') return value === '1' || value === '0'
   if (key === 'hm.motion') return VALID_MOTIONS.has(value)
+  if (key === SCRUB_HAPTIC_KEY) return isValidScrubHaptic(value)
   if (key === 'hm.modelBar') return VALID_MODEL_BARS.has(value)
   if (key === REASONING_SLIDER_KEY) {
     try {
@@ -178,7 +185,8 @@ export function applyMirroredSettings(
   for (const [k, v] of Object.entries(settings)) {
     if (!MIRROR_SET.has(k) || typeof v !== 'string') continue
     if (!isValidSettingValue(k, v)) continue
-    writeLocal(k, v)
+    const stored = k === SCRUB_HAPTIC_KEY ? String(normalizeScrubHaptic(v)) : v
+    writeLocal(k, stored)
     applied.add(k)
   }
   if (applied.size === 0) return 0
@@ -191,6 +199,9 @@ export function applyMirroredSettings(
   }
   if (applied.has('hm.glass') || applied.has('hm.motion')) {
     applyLook()
+  }
+  if (applied.has(SCRUB_HAPTIC_KEY)) {
+    reloadScrubHaptic()
   }
   if (applied.has('hm.modelBar')) {
     reloadModelBarMode()

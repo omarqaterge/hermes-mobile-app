@@ -83,8 +83,8 @@ module.exports = async t => {
     }))
     check(!idle.vis && idle.op === 0, `scrubber: hidden at rest before scrolling (${JSON.stringify(idle)})`)
   }
-  // s-scrub has 30 turns (60 messages); the full-chat scrubber spans all 30 ticks on open before scrolling.
-  await page.waitForFunction(() => document.querySelectorAll('.scrubber .scrub-tick').length === 30, null, { timeout: 5000 })
+  // s-scrub has 30 turns (60 messages); the full-chat scrubber spans all 30 marks on open before scrolling.
+  await page.waitForFunction(() => document.querySelector('.scrubber')?.getAttribute('aria-valuemax') === '30' && document.querySelectorAll('.scrubber .scrub-tick').length >= 20, null, { timeout: 5000 })
   // Scroll up slightly then back to the end so a real scroll event wakes the scrubber.
   await page.locator('.chat').evaluate(el => { el.scrollTop = Math.max(0, el.scrollTop - 300) })
   await page.locator('.chat').evaluate(el => (el.scrollTop = el.scrollHeight))
@@ -101,17 +101,35 @@ module.exports = async t => {
     }, null, { timeout: 3000 }).then(() => true, () => false)
     check(faded, 'scrubber: fades away after scrolling stops')
   }
-  check((await page.locator('.scrubber .scrub-tick').count()) === 30, 'scrubber: one tick per message you sent')
+  {
+    const railGeom = await page.evaluate(() => {
+      const w = document.querySelector('.chat-wrap').getBoundingClientRect()
+      const s = document.querySelector('.scrubber').getBoundingClientRect()
+      const n = document.querySelectorAll('.scrubber .scrub-tick').length
+      return { wrapH: w.height, railH: s.height, n, pitch: n > 1 ? s.height / (n - 1) : 0 }
+    })
+    check(Math.abs((railGeom.wrapH - railGeom.railH) - 28) <= 2 && railGeom.pitch >= 13 && railGeom.pitch <= 18, `scrubber: rail covers the full chat height with ~15 px dash spacing (${JSON.stringify(railGeom)})`)
+  }
   check((await page.locator('.scrubber').getAttribute('aria-label')) === 'Jump to a message' && (await page.locator('.scrubber').getAttribute('role')) === 'slider', 'scrubber: slider role and label')
   { const v = Number(await page.locator('.scrubber').getAttribute('aria-valuenow')); check(v >= 29, `scrubber: at the bottom the current tick is one of the last messages (${v})`) }
-  // the orange thumb follows the scroll and replaces the list's own scroll bar
-  const thumb = async () => page.evaluate(() => {
+  // the travelling amber wave crest follows the scroll and replaces the list's own scroll bar
+  const crest = async () => page.evaluate(() => {
     const r = document.querySelector('.scrubber').getBoundingClientRect()
-    const t = document.querySelector('.scrub-thumb').getBoundingClientRect()
-    return { at: (t.top + t.height / 2 - r.top) / r.height, w: t.width, h: t.height }
+    const peaks = [...document.querySelectorAll('.scrub-tick[data-crest="0"]')]
+    const shoulders = document.querySelectorAll('.scrub-tick[data-crest="1"]').length
+    const boxes = peaks.map(p => p.getBoundingClientRect())
+    const cy = boxes.length ? boxes.reduce((s, b) => s + b.top + b.height / 2, 0) / boxes.length : 0
+    return {
+      at: boxes.length ? (cy - r.top) / r.height : -1,
+      w: boxes.length ? Math.max(...boxes.map(b => b.width)) : 0,
+      h: boxes.length ? Math.max(...boxes.map(b => b.height)) : 0,
+      peaks: peaks.length,
+      shoulders,
+      hasThumb: Boolean(document.querySelector('.scrub-thumb')),
+    }
   })
-  { const t = await thumb(); check(t.at > 0.95, `scrubber thumb: at the end of the chat it sits at the bottom of the rail (${t.at.toFixed(2)})`) }
-  check((await page.locator('.chat').evaluate(el => getComputedStyle(el).scrollbarWidth)) === 'none', 'scrubber thumb: the list hides its own scroll bar while the rail shows')
+  { const c = await crest(); check(!c.hasThumb && c.peaks >= 1 && c.shoulders >= 1 && c.at > 0.95, `scrubber crest: at the end of the chat it sits at the bottom of the rail (${JSON.stringify(c)})`) }
+  check((await page.locator('.chat').evaluate(el => getComputedStyle(el).scrollbarWidth)) === 'none', 'scrubber crest: the list hides its own scroll bar while the rail shows')
   {
     const rb = await page.locator('.scrubber').boundingBox()
     const x = rb.x + rb.width / 2
@@ -124,6 +142,25 @@ module.exports = async t => {
     check(Math.abs(scrollDuringDrag - scrollBeforeDrag) < 2, `scrubber: dragging browses previews without scrolling the page (${Math.round(scrollBeforeDrag)} -> ${Math.round(scrollDuringDrag)})`)
     const bub = (await page.locator('.scrub-bubble').textContent()) || ''
     check(bub.includes('question 1') && bub.includes('1 / 30'), `scrubber: the bubble shows the picked message (${bub})`)
+    await sleep(200)
+    const card = await page.evaluate(() => {
+      const wrapEl = document.querySelector('.chat-wrap')
+      const b = document.querySelector('.scrub-bubble')
+      if (!wrapEl || !b) return null
+      const wrap = wrapEl.getBoundingClientRect()
+      const r = b.getBoundingClientRect()
+      const cs = getComputedStyle(b)
+      return {
+        parentIsWrap: b.parentElement === wrapEl,
+        dx: Math.abs((r.left + r.width / 2) - (wrap.left + wrap.width / 2)),
+        dy: Math.abs((r.top + r.height / 2) - (wrap.top + wrap.height / 2)),
+        borderTopWidth: cs.borderTopWidth,
+      }
+    })
+    check(
+      Boolean(card && card.parentIsWrap && card.dx <= 2 && card.dy <= 2 && card.borderTopWidth === '0px'),
+      `scrubber: preview card is centered in .chat-wrap and borderless (${JSON.stringify(card)})`,
+    )
     await page.mouse.up()
     await sleep(500)
     check((await page.locator('.scrub-bubble').count()) === 0, 'scrubber: the bubble goes when you let go')
@@ -133,9 +170,9 @@ module.exports = async t => {
     const cb = await page.locator('.chat').boundingBox()
     check(qb && qb.y >= cb.y && qb.y <= cb.y + 100, `scrubber: letting go scrolls to the picked message (${qb && Math.round(qb.y - cb.y)} px below the top)`)
     check((await page.locator('.scrubber').getAttribute('aria-valuenow')) === '1', 'scrubber: the first tick is current after the jump')
-    { const t = await thumb(); check(t.at < 0.02 && t.w >= 11 && t.h <= 3, `scrubber thumb: with your message at the top it melts into its tick (${t.at.toFixed(3)}, ${t.w}x${t.h})`) }
+    { const c = await crest(); check(c.at < 0.02 && c.w >= 11 && c.h <= 3, `scrubber crest: with your message at the top the amber crest peaks on the first dash (${c.at.toFixed(3)}, ${c.w}x${c.h})`) }
     {
-      // half way from your first message to your second: a full pill between their ticks
+      // half way from your first message to your second: the horizontal wave crest travels smoothly between ticks
       const mid = await page.evaluate(() => {
         const el = document.querySelector('.chat')
         const us = [...el.querySelectorAll('.msg.user')]
@@ -145,17 +182,31 @@ module.exports = async t => {
         return true
       })
       await sleep(200)
-      const t = await thumb()
+      const c = await crest()
       const gap = 1 / 29
-      check(mid && t.h >= 12 && t.at > gap * 0.3 && t.at < gap * 0.7, `scrubber thumb: between two messages it is a pill between their ticks (${(t.at / gap).toFixed(2)} of the gap, ${t.h}px tall)`)
+      check(mid && c.w >= 11 && c.h <= 3 && c.at > gap * 0.2 && c.at < gap * 0.9, `scrubber crest: between two messages the wave crest stays horizontal and tracks the gap (${(c.at / gap).toFixed(2)} of the gap, ${c.w}x${c.h})`)
     }
-    // a tap jumps to the nearest tick, and the rail stays put while the list scrolls
+    // tapping along the rail does not jump, and the rail stays put while the list scrolls
     const rb2 = await page.locator('.scrubber').boundingBox()
     check(Math.abs(rb2.y - rb.y) < 1, 'scrubber: the rail does not scroll with the content')
+    const scrollBeforeTap = await page.locator('.chat').evaluate(el => el.scrollTop)
     await page.mouse.click(x, rb2.y + rb2.height / 2)
+    await sleep(300)
+    const afterMidTap = await page.locator('.scrubber').getAttribute('aria-valuenow')
+    const scrollAfterMidTap = await page.locator('.chat').evaluate(el => el.scrollTop)
+    check(
+      afterMidTap === '1' && Math.abs(scrollAfterMidTap - scrollBeforeTap) < 2,
+      `scrubber: tapping the middle of the rail does not jump (${afterMidTap})`,
+    )
+    // relative scrubbing down a short distance from mid-rail steps to a later message without jumping to mid-chat
+    const startY = rb2.y + rb2.height / 2
+    await page.mouse.move(x, startY)
+    await page.mouse.down()
+    await page.mouse.move(x, startY + 60, { steps: 4 })
+    await page.mouse.up()
     await sleep(500)
     const now = Number(await page.locator('.scrubber').getAttribute('aria-valuenow'))
-    check(now >= 14 && now <= 17, `scrubber: a tap on the middle jumps to a middle message (${now})`)
+    check(now > 1 && now < 14, `scrubber: relative drag down from mid-rail steps to a later message (${now})`)
     await page.locator('.scrubber').focus()
     await page.keyboard.press('ArrowDown')
     await sleep(500)

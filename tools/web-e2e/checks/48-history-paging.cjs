@@ -137,12 +137,13 @@ module.exports = async t => {
     check(liftFetches.length === 1, `full-chat scrub: lifting on unloaded mid-chat turn loads it in one sized fetch (${liftFetches.length})`)
     check((await page.locator('.chat-earlier').count()) === 1, 'full-chat scrub: turns earlier than the mid-chat target remain unloaded')
 
-    // Scrub to the very top (1 / 150, question 0) and lift: loads the remaining prefix and lands on question 0.
-    await page.mouse.move(x, rb.y + 2)
+    // Scrub upward from mid-rail to the very top (1 / 150, question 0) and lift: loads the remaining prefix and lands on question 0.
+    await page.mouse.move(x, rb.y + rb.height / 2)
     await page.mouse.down()
+    await page.mouse.move(x, rb.y + 1, { steps: 6 })
     await page.locator('.scrub-bubble').waitFor({ timeout: 3000 })
     const topBubble = ((await page.locator('.scrub-bubble').textContent()) || '').trim()
-    check(topBubble.includes('1 / 150') && topBubble.includes('question 0'), `full-chat scrub: top of rail previews 1 / 150 question 0 (${topBubble})`)
+    check(topBubble.includes('1 / 150') && topBubble.includes('question 0'), `full-chat scrub: dragging to top of rail previews 1 / 150 question 0 (${topBubble})`)
     await page.mouse.up()
     await page.waitForFunction(
       top => [...document.querySelectorAll('.msg.user .bubble')].some(b => b.textContent.trim() === 'question 0' && Math.abs(b.getBoundingClientRect().top - top) < 160),

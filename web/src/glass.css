@@ -1,70 +1,79 @@
-/* The glass material (docs/decisions/glass-and-motion.md): a translucent surface that blurs and deepens what scrolls
-   behind it, with a uniform tint and soft shadow. All colour variation comes from the content, never a painted reflection.
+/* The glass material (docs/decisions/glass-and-motion.md): Exact LC-2 with Zero Edge (Pure Depth) — a translucent
+   surface that blurs and softly deepens what scrolls behind it, with a uniform tint, zero outer borders or specular
+   rims, and soft ambient shadow. All colour variation comes from the content, never a painted reflection.
    Only on what floats above the content: the chat's top bar (header, banners, find bar) and bottom bar (activity
    banner, status bar, player, composer), sheets and pop-up menus/cards (including over the side panel), dialogs, toasts,
    the slash-command menu, the tray hint and the scrubber's label. Never on content (messages, tool lines, cards, list
    and settings rows); a group inside a glass surface is a faint solid tint (`--glass-group`, `--glass-field`).
-   Text on glass reaches 4.5:1 whatever scrolls behind (checked over a white and a black picture in each theme,
-   tools/web-e2e/checks/33-glass-and-motion.cjs): the backdrop is darkened (dark themes) or lightened (Light) by the
-   filter and covered by a tint with a floor, and dim text on glass uses `--glass-dim`.
+   Text on glass reaches 4.5:1 over each theme's real chat surfaces (checked in tools/web-e2e/checks/33-glass-and-motion.cjs
+   and 35-side-panel.cjs): the backdrop is softly deepened (dark themes) or lifted (Light) by the filter and covered by
+   an even tint floor, and dim text on glass uses `--glass-dim`.
    Cost: at most three blurred surfaces on screen at once, each a bar or a sheet. The bars lose their blur while a sheet
    or dialog covers them (the scrim hides them anyway), so the two bars and up to two stacked sheets never blur together.
    With glass off (<html data-glass="off">, Appearance) or where the WebView has no backdrop blur, the same surfaces are
    solid `--surface` with their border, and the layout is the same. */
 
 :root {
-  /* Keep broad shapes visible. Limit the luminance of the backdrop rather than burying it under
-     opaque paint. The panel filter accounts for the dimmer already behind modal surfaces. */
-  --glass-blur: 8px;
-  --glass-filter: blur(var(--glass-blur)) saturate(155%) brightness(0.25);
-  --glass-panel-filter: blur(var(--glass-blur)) saturate(155%) brightness(0.33);
-  --glass-tint: rgba(23, 28, 36, 0.38); /* the floor that keeps #d18f2c and text readable at 4.5:1 over a white picture */
-  --drawer-bar-tint: rgba(23, 28, 36, 0.28); /* frosted dock floating over the side panel's chat list */
-  --glass-edge: rgba(255, 255, 255, 0.075); /* the border */
-  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.36);
-  --glass-bar-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  /* Exact LC-2 · Zero Edge (Pure Depth): 14 px blur, 145% saturation, 0.86 brightness over a dark navy-charcoal veil.
+     Floating glass surfaces carry zero outer border, specular rim, or sheen; separation comes purely from blur, tint,
+     and soft ambient shadow. `--glass-edge` is reserved for subtle inner groups and fields inside glass surfaces. */
+  --glass-blur: 14px;
+  --glass-filter: blur(var(--glass-blur)) saturate(145%) brightness(0.86);
+  --glass-panel-filter: var(--glass-filter);
+  --glass-tint: rgba(14, 17, 22, 0.44);
+  --drawer-bar-tint: rgba(14, 17, 22, 0.34); /* frosted dock floating over the side panel's chat list */
+  --glass-edge: rgba(255, 255, 255, 0.08); /* subtle inner divider / field hairline inside glass */
+  --glass-shadow: 0 18px 42px rgba(0, 0, 0, 0.54), 0 4px 12px rgba(0, 0, 0, 0.28);
+  --glass-bar-shadow: 0 8px 22px rgba(0, 0, 0, 0.30);
+  --glass-bar-bottom-shadow: 0 -10px 28px rgba(0, 0, 0, 0.36);
+  --glass-sheet-shadow: 0 -18px 46px rgba(0, 0, 0, 0.58);
   --glass-dim: #b0b7c0; /* dim text on glass */
   --glass-accent: #d18f2c; /* matches --accent */
   --glass-err: #ff9d93; /* red text on glass */
-  --glass-group: rgba(255, 255, 255, 0.05); /* a group inside a glass surface */
+  --glass-group: rgba(255, 255, 255, 0.06); /* a group inside a glass surface */
   --glass-field: rgba(0, 0, 0, 0.24); /* a text box on glass */
   --scrim: rgba(0, 0, 0, 0.26); /* behind a sheet or dialog */
 }
 :root[data-oled] {
-  /* Darker and quieter: no coloured light, no sheen, the black page stays black. */
-  --glass-filter: blur(var(--glass-blur)) saturate(120%) brightness(0.33);
-  --glass-panel-filter: blur(var(--glass-blur)) saturate(120%) brightness(0.46);
-  --glass-tint: rgba(0, 0, 0, 0.47);
-  --drawer-bar-tint: rgba(0, 0, 0, 0.36);
-  --glass-edge: rgba(255, 255, 255, 0.08);
-  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
-  --glass-bar-shadow: none;
+  /* Exact LC-2 · OLED Black: pure dark neutral veil with deep ambient shadows and zero edge lines. */
+  --glass-filter: blur(var(--glass-blur)) saturate(145%) brightness(0.86);
+  --glass-panel-filter: var(--glass-filter);
+  --glass-tint: rgba(8, 9, 12, 0.50);
+  --drawer-bar-tint: rgba(8, 9, 12, 0.38);
+  --glass-edge: rgba(255, 255, 255, 0.085);
+  --glass-shadow: 0 22px 50px rgba(0, 0, 0, 0.82), 0 4px 14px rgba(0, 0, 0, 0.48);
+  --glass-bar-shadow: 0 8px 24px rgba(0, 0, 0, 0.50);
+  --glass-bar-bottom-shadow: 0 -10px 30px rgba(0, 0, 0, 0.58);
+  --glass-sheet-shadow: 0 -20px 50px rgba(0, 0, 0, 0.84);
   --glass-dim: #9ea5af;
   --glass-accent: #d18f2c;
   --glass-err: #ff9d93;
-  --glass-group: rgba(255, 255, 255, 0.04);
-  --glass-field: rgba(255, 255, 255, 0.04);
+  --glass-group: rgba(255, 255, 255, 0.05);
+  --glass-field: rgba(255, 255, 255, 0.05);
   --scrim: rgba(0, 0, 0, 0.34);
 }
 :root[data-theme='light'] {
-  --glass-filter: blur(var(--glass-blur)) saturate(140%) contrast(45%) brightness(1.72);
+  /* Exact LC-2 · Light: warm translucent white veil with gentle ambient shadow and zero edge lines. */
+  --glass-filter: blur(var(--glass-blur)) saturate(145%) brightness(1.04);
   --glass-panel-filter: var(--glass-filter);
-  --glass-tint: rgba(255, 255, 255, 0.65);
-  --drawer-bar-tint: rgba(255, 255, 255, 0.42);
-  --glass-edge: rgba(0, 0, 0, 0.08);
-  --glass-shadow: 0 10px 30px rgba(60, 50, 20, 0.16);
-  --glass-bar-shadow: 0 6px 18px rgba(60, 50, 20, 0.08);
+  --glass-tint: rgba(252, 250, 246, 0.68);
+  --drawer-bar-tint: rgba(252, 250, 246, 0.52);
+  --glass-edge: rgba(29, 28, 25, 0.09);
+  --glass-shadow: 0 12px 32px rgba(24, 22, 18, 0.12), 0 2px 8px rgba(24, 22, 18, 0.05);
+  --glass-bar-shadow: 0 6px 18px rgba(24, 22, 18, 0.07);
+  --glass-bar-bottom-shadow: 0 -8px 24px rgba(24, 22, 18, 0.08);
+  --glass-sheet-shadow: 0 -14px 36px rgba(24, 22, 18, 0.14);
   --glass-dim: #50545b;
   --glass-accent: #75500a;
   --glass-err: #9a2018;
-  --glass-group: rgba(255, 255, 255, 0.28);
-  --glass-field: rgba(255, 255, 255, 0.42);
+  --glass-group: rgba(29, 28, 25, 0.055);
+  --glass-field: rgba(255, 255, 255, 0.56);
   --scrim: rgba(20, 18, 12, 0.22);
 }
 /* ── the material ──
    Two forms with the same look. Bars and sheets carry the blur on a layer under their content (`::before`), so the
    element itself does not become the frame of the fixed sheets and pickers that open from inside it. Toasts, the
-   slash-command menu and the scrubber's label hold nothing like that and carry it themselves. */
+   slash-command menu, the tray hint and the scrubber's label hold nothing like that and carry it themselves. */
 .glass,
 .sheet {
   /* A layer of its own for the ::before under the content: z-index, not `isolation`, which would cut the blur off from
@@ -72,7 +81,7 @@
   position: relative;
   z-index: 0;
   background: transparent;
-  border-color: var(--glass-edge);
+  border-color: transparent;
 }
 .glass::before,
 .sheet::before {
@@ -91,16 +100,22 @@
   backdrop-filter: var(--glass-panel-filter);
 }
 .sheet {
-  box-shadow: var(--glass-shadow);
+  box-shadow: var(--glass-sheet-shadow);
 }
 .toast,
 .slash-menu,
-.scrub-bubble,
 .tray-hint {
   background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  border-color: var(--glass-edge);
+  border-color: transparent;
+  box-shadow: var(--glass-shadow);
+}
+.scrub-bubble {
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 0;
   box-shadow: var(--glass-shadow);
 }
 /* Text that is dim, gold or red elsewhere is a little stronger on glass, so it reads over anything. */
@@ -171,13 +186,19 @@ html[data-glass='off'] .sheet {
 }
 html[data-glass='off'] .toast,
 html[data-glass='off'] .slash-menu,
-html[data-glass='off'] .scrub-bubble,
 html[data-glass='off'] .tray-hint {
   background: var(--surface-2);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border-color: var(--border);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+html[data-glass='off'] .scrub-bubble {
+  background: var(--surface-2);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--border), 0 6px 20px rgba(0, 0, 0, 0.35);
 }
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .dim,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .group-title,
@@ -226,18 +247,6 @@ html[data-glass='off'] .sheet .backup-err,
 html[data-glass='off'] .toast.toast-error {
   color: var(--err);
 }
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass::before,
-  .sheet::before {
-    background: var(--surface);
-  }
-  .toast,
-  .slash-menu,
-  .scrub-bubble,
-  .tray-hint {
-    background: var(--surface-2);
-  }
-}
 
 /* ── the chat's bars: the chat scrolls underneath them (App.tsx: .stage, .bar-top, .bar-bottom; barinsets.ts) ── */
 .stage {
@@ -262,7 +271,7 @@ html[data-glass='off'] .toast.toast-error {
   border-radius: 20px 20px 0 0;
 }
 .bar-bottom::before {
-  box-shadow: var(--glass-bar-shadow);
+  box-shadow: var(--glass-bar-bottom-shadow);
 }
 html[data-glass='off'] .bar-top,
 html[data-glass='off'] .bar-bottom::before {
@@ -270,18 +279,24 @@ html[data-glass='off'] .bar-bottom::before {
 }
 .bar-top .topbar {
   background: transparent;
-  border-bottom-color: var(--glass-edge);
+  border-bottom-color: transparent;
 }
 html[data-glass='off'] .bar-top .topbar {
   border-bottom-color: var(--border);
 }
 .bar-top .findbar {
   background: transparent;
-  border-bottom-color: var(--glass-edge);
+  border-bottom-color: transparent;
+}
+html[data-glass='off'] .bar-top .findbar {
+  border-bottom-color: var(--border);
 }
 /* Warnings keep their solid tint inside a bar (a group inside glass is solid), so their words read as they always did. */
 .bar-bottom .activity-banner {
-  border-bottom-color: var(--glass-edge);
+  border-bottom-color: transparent;
+}
+html[data-glass='off'] .bar-bottom .activity-banner {
+  border-bottom-color: var(--border);
 }
 .bar-bottom .statusbar,
 .bar-bottom .composer-wrap {
@@ -291,10 +306,10 @@ html[data-glass='off'] .bar-top .topbar {
   border-top: 0;
 }
 .bar-bottom .statusbar {
-  border-top-color: var(--glass-edge);
+  border-top-color: transparent;
 }
 .bar-bottom .composer-wrap {
-  border-top-color: var(--glass-edge);
+  border-top-color: transparent;
 }
 html[data-glass='off'] .bar-bottom .statusbar,
 html[data-glass='off'] .bar-bottom .composer-wrap {
@@ -408,7 +423,7 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
   scroll-padding-bottom: var(--bar-bottom, 0px);
 }
 .chat-wrap > .chat > .jump {
-  bottom: calc(8px + var(--bar-bottom, 0px));
+  bottom: calc(4px + var(--bar-bottom, 0px));
 }
 .chat-wrap > .chat > .pull-hint {
   bottom: var(--bar-bottom, 0px);
@@ -416,12 +431,11 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
 .chat-wrap .scrubber {
   z-index: 4;
 }
+.chat-wrap > .scrub-bubble {
+  z-index: 4;
+}
 
 /* ── sheets, dialogs, menus ── */
-.sheet {
-  border-top: 1px solid var(--glass-edge);
-  background: transparent;
-}
 .sheet-backdrop {
   background: none;
 }
@@ -506,17 +520,55 @@ html[data-glass='off'] :is(.sheet, .slash-menu) .proj-textarea {
   background-color: var(--bg);
   border-color: var(--border);
 }
-.toast {
-  border-color: var(--glass-edge);
-}
 .toast-error {
   border-color: var(--err-border);
 }
 .toast-warn {
   border-color: var(--warn-border);
 }
-.slash-menu {
-  border-color: var(--glass-edge);
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass::before,
+  .sheet::before {
+    background: var(--surface);
+  }
+  .glass,
+  .sheet {
+    border-color: var(--border);
+  }
+  .sheet {
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25);
+  }
+  .toast,
+  .slash-menu,
+  .tray-hint {
+    background: var(--surface-2);
+    border-color: var(--border);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  }
+  .scrub-bubble {
+    background: var(--surface-2);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 0;
+    box-shadow: inset 0 0 0 1px var(--border), 0 6px 20px rgba(0, 0, 0, 0.35);
+  }
+  .scrub-bubble .scrub-num {
+    color: var(--accent);
+  }
+  .bar-top,
+  .bar-bottom::before {
+    box-shadow: none;
+  }
+  .bar-top .topbar,
+  .bar-top .findbar,
+  .bar-bottom .activity-banner {
+    border-bottom-color: var(--border);
+  }
+  .bar-bottom .statusbar,
+  .bar-bottom .composer-wrap {
+    border-top-color: var(--border);
+  }
 }
 
 /* While a sheet or dialog covers the chat, its bars stop blurring (the scrim hides them): never more than three

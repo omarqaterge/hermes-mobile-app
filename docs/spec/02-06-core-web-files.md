@@ -6,20 +6,22 @@ These files carry the plumbing every screen uses. Screens are in 3.
   `motion.css`), applies the saved language (`applyLang`), theme and the look (`applyLook`), opens the first-run flow on a fresh install and renders
   `App` (3.1).
 - `i18n.ts` and `locales/{en,ar,es,fr,de,zh}.ts` — lightweight zero-dependency app internationalisation and RTL support: `LANG_KEY` (`hm.lang`), `LocaleCode`, `LangChoice`, `LangOption`, `LANG_OPTIONS`, `LOCALES`, `MessageKey`, `Messages`, `LangState`, `isValidLang`, `langNativeName`, `savedLang`, `resolveLang`, `isRtl`, `t`, `applyLang` (sets `<html lang>` and `<html dir="rtl|ltr">` live without reload), `setLang` (persists and notifies `settings-dirty.ts`), and `useLang` (`useSyncExternalStore` React hook). English (`locales/en.ts`) is the typed source of truth; `i18n.test.ts` enforces 100% key and `{var}` placeholder parity across all locales.
-- `glass.css` — the glass material (`docs/decisions/glass-and-motion.md`): its tokens per theme (`--glass-filter`,
-  `--glass-panel-filter` for panels over a dimmed backdrop, `--glass-tint`, `--glass-edge`, `--glass-shadow`,
-  `--glass-bar-shadow`, `--glass-dim`, `--glass-accent`, `--glass-err`, `--glass-group`, `--glass-field`, `--scrim`,
-  with `--glass-blur` the shared blur radius), the `.glass` class and the surfaces that carry it
-  (bars, sheets, dialogs, toasts, the slash menu, the scrubber's label), the solid fallback (`html[data-glass='off']`
-  and WebViews without `backdrop-filter`), and the chat screen's layout under its bars (3.2, Bars). Details in 3.20,
-  Glass.
+- `glass.css` — the glass material (`docs/decisions/glass-and-motion.md`, Exact LC-2 + Zero Edge): its tokens per theme
+  (`--glass-filter`, `--glass-panel-filter`, `--glass-tint`, `--drawer-bar-tint`, `--glass-edge` for inner dividers/fields,
+  `--glass-shadow`, `--glass-bar-shadow`, `--glass-bar-bottom-shadow`, `--glass-sheet-shadow`, `--glass-dim`,
+  `--glass-accent`, `--glass-err`, `--glass-group`, `--glass-field`, `--scrim`, with `--glass-blur: 14px`), the `.glass`
+  class and the surfaces that carry it (bars, sheets, dialogs, toasts, the slash menu, the tray hint, the scrubber's
+  label), the solid fallback (`html[data-glass='off']` and WebViews without `backdrop-filter`), and the chat screen's
+  layout under its bars (3.2, Bars). Details in 3.20, Glass.
 - `motion.css` — the motion system: springs (`--spring-settle`, `--spring-bounce`, `--spring-gentle`), the fade curve
   (`--ease-fade`), lengths (`--motion-quick`, `--motion-base`, `--motion-settle`, `--motion-bounce`,
-  `--motion-stagger`), how far things travel (`--motion-move`), the three levels and what moves (3.20, Motion).
+  `--motion-stagger`, `--cascade-stagger`), how far things travel (`--motion-move`), the Crisp Cascade · 0.85x reveal
+  animations (`cascade-step`, `cascade-rail`, `.turn-reveal`, `.cascade-sub`), the three levels and what moves (3.20, Motion).
 - `motion.ts` — the look's two settings and the motion helpers: `MotionLevel`, `defaultMotion`,
   `motionChoice`, `defaultGlass`, `glassChoice`, `motionLevel`, `glassOn`, `applyLook`, `setMotionLevel`, `setGlass`,
   the hooks `useMotionLevel` and `useGlass`, `lessMotion` (true when movement should be left out), `stagger` (a row's
-  arrival delay), and `setAppAway` / `pauseWhenHidden`, which stop CSS animations while the app is away or an element
+  arrival delay), `cascade` (Crisp Cascade · 0.85x stagger delay style for `.turn-reveal` and `.cascade-sub`, capped at index `8`),
+  and `setAppAway` / `pauseWhenHidden`, which stop CSS animations while the app is away or an element
   is off screen (2.5). Tests in `motion.test.ts`.
 - `agentmotion.ts` — the states the agent's animations are tied to (3.2, Agent motion), each a pure function with no
   timer: `composerLight` (`Light`: `working` while a turn or the chat's sub-agents run, `waiting` while Hermux waits for
@@ -75,7 +77,7 @@ These files carry the plumbing every screen uses. Screens are in 3.
   wrapper over `METHODS` (2.3).
 - `bridge.ts` — typed wrappers over the native bridge with browser fallbacks: `baseUrl`, `wsUrl` (fresh token per
   connect, `getTokenAsync` with a 15 s limit, `/__token` on the dev server), `startHermes`, `notify` /
-  `cancelNotification`, `appInBackground`, `openExternal`, `copyText` / `copyRich`, `haptic`, native image
+  `cancelNotification`, `appInBackground`, `openExternal`, `copyText` / `copyRich`, `haptic`, `scrubHaptic` (browser fallback via `navigator.vibrate` on the `3`–`18` ms `t^1.35` perceptual curve) / `savedScrubHaptic` / `setScrubHaptic` / `normalizeScrubHaptic`, native image
   save/share (`nativeImage`, `window.__hmImage`), setup facts and fixes (`setupState`, `setupFix`,
   `installHelperApp`, `probeTermux`, `copySetupCommand`, `setupProgress`, `onSetupEvent` fed by
   `window.hermesSetupInstall`, `hermesTermuxProbe`, `hermesSetupLine`, `hermesSetupChanged`), `signInTermux`,
@@ -137,7 +139,7 @@ These files carry the plumbing every screen uses. Screens are in 3.
   message (only after `done`). In `gateway.ts`, `endTurn` applies `turnOver` to the chat whose turn it was and to no
   other.
 - `textscale.ts` — Appearance → Text size (3.15): `TEXT_SIZES`, `clampTextScale`, `savedTextChoice`, `phoneTextScale` (bridge `phoneTextScale`), `initialTextScale`, `chooseTextScale`. Imports nothing of the store, which reads it while it loads.
-- `reasoning-slider.ts` and `ReasoningSlider.tsx` (in `components/`) — Appearance → Reasoning slider and Model sheet effort control (`hm.reasoningSlider`): 13 styles (default `block-quad` `4B · Quadrant` with Quadrants charset `0`, molten `spectrum` palette at 24 FPS, plus `pure-ascii`, `liquid-capsule`, `ansi-block` Retro ANSI Block-Shade Liquid Bar, and 9 more ASCII/bar variants), character set, color palette (`gold`, `spectrum`, `thermal`, `mono`), speed preferences, flat 56 px bar without bulge/scale distortion, slot-roll effort label animation, and tactile scrubbing haptics.
+- `reasoning-slider.ts` and `ReasoningSlider.tsx` (in `components/`) — Appearance → Reasoning slider and Model sheet effort control (`hm.reasoningSlider`): 13 styles (default `block-quad` `4B · Quadrant` with Quadrants charset `0`, molten `spectrum` palette at 24 FPS, plus `pure-ascii`, `liquid-capsule`, `ansi-block` Retro ANSI Block-Shade Liquid Bar, and 9 more ASCII/bar variants), character set, color palette (`gold`, `spectrum`, `thermal`, `mono`), speed preferences, flat 56 px bar without bulge/scale distortion, slot-roll effort label animation, and adjustable vibration strength via `scrubHaptic()` (`hm.scrubHaptic`).
 - `profile-avatars.ts` and `ProfileAvatar.tsx` (in `components/`) — Per-profile custom avatar storage (`hm.profileAvatars.v1`, mirrored via `settings-sync.ts`) and UI (`ProfileAvatarBadge`, `ProfileAvatarPicker`): supports first-letter default from the profile title, Lucide icon presets (`PROFILE_ICON_NAMES`), emoji presets or typed emoji (`PROFILE_EMOJI_PRESETS`, `firstEmojiGrapheme`), and cropped local image upload (`resizeAvatarImage`). Tests in `profile-avatars.test.ts`.
 - `empty-bg.ts` and `EmptyBg.tsx` (in `components/`) — Appearance → Empty chat background and new-chat mark backdrop (`hm.emptyBg`): 6 ASCII styles (`contour`, `molten` default, `blueprint`, `helix`, `braille`, `horizon`), plus `dots` (Classic Dots) and `off` (None), with `motion` (`gentle` / `still`) and `presence` (`subtle` / `balanced` / `vivid`) preferences.
 - `notifychoice.ts` — Settings → Notifications (3.15, 4.3): `readNotifyState` and `setNotifyChoice` (bridge `notifyChoices`, `setNotifyChoice`), `notifyChoicesAvailable`, `openNotificationSettings` and `turnOnNotifications` (bridge `setupFix`), `notifySummary`, and `window.hermesNotifyChanged`, which sends `NOTIFY_CHANGED`.

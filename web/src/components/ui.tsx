@@ -376,13 +376,21 @@ export function SelectRow({ icon, tone, title, options, value, onChange, placeho
 
 // ── slider (replaces <input type=range>) ─────────────────────
 
-export function SliderRow({ icon, tone, title, value, min, max, step, format, onChange }: { icon?: ReactNode; tone?: Tone; title: string; value: number; min: number; max: number; step: number; format: (v: number) => string; onChange: (v: number) => void }) {
+export function SliderRow({ icon, tone, title, sub, value, min, max, step, format, onChange, onCommit }: { icon?: ReactNode; tone?: Tone; title: string; sub?: string; value: number; min: number; max: number; step: number; format: (v: number) => string; onChange: (v: number) => void; onCommit?: (v: number) => void }) {
   const pct = ((value - min) / (max - min)) * 100
+  const commit = onCommit ? (e: { currentTarget: HTMLInputElement }) => onCommit(Number(e.currentTarget.value)) : undefined
   return (
     <div className="set-row slider-row">
       <div className="slider-head">
         {icon != null && <IconChip tone={tone}>{icon}</IconChip>}
-        <span className="set-title">{title}</span>
+        {sub != null ? (
+          <span className="set-text">
+            <span className="set-title">{title}</span>
+            <span className="set-sub">{sub}</span>
+          </span>
+        ) : (
+          <span className="set-title">{title}</span>
+        )}
         <span className="set-value strong">{format(value)}</span>
       </div>
       <input
@@ -394,7 +402,12 @@ export function SliderRow({ icon, tone, title, value, min, max, step, format, on
         value={value}
         style={{ ['--pct' as string]: `${pct}%` }}
         aria-label={title}
+        aria-valuetext={format(value)}
         onChange={e => onChange(Number(e.target.value))}
+        onPointerUp={commit}
+        onPointerCancel={commit}
+        onTouchEnd={commit}
+        onKeyUp={commit}
       />
     </div>
   )
@@ -402,11 +415,11 @@ export function SliderRow({ icon, tone, title, value, min, max, step, format, on
 
 // ── segmented choice ─────────────────────────────────────────
 
-export function Segmented<T extends string | number>({ options, value, onChange, className }: { options: Array<{ value: T; label: ReactNode }>; value: T; onChange: (v: T) => void; className?: string }) {
+export function Segmented<T extends string | number>({ options, value, onChange, className, silent }: { options: Array<{ value: T; label: ReactNode }>; value: T; onChange: (v: T) => void; className?: string; silent?: boolean }) {
   return (
     <div className={className ? `seg ${className}` : 'seg'}>
       {options.map(o => (
-        <button key={String(o.value)} className={o.value === value ? 'on' : ''} aria-pressed={o.value === value} onClick={() => { haptic(); onChange(o.value) }}>
+        <button key={String(o.value)} className={o.value === value ? 'on' : ''} aria-pressed={o.value === value} onClick={() => { if (!silent) haptic(); onChange(o.value) }}>
           {o.label}
         </button>
       ))}

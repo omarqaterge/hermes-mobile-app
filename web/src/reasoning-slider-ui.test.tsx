@@ -13,9 +13,11 @@ vi.mock('./bridge', async () => {
   return {
     ...actual,
     haptic: (...args: unknown[]) => hapticMock(...args),
+    scrubHaptic: vi.fn((level?: Parameters<typeof actual.scrubHaptic>[0]) => actual.scrubHaptic(level)),
   }
 })
 
+import { SCRUB_HAPTIC_KEY, scrubHaptic, setScrubHaptic } from './bridge'
 import { ReasoningSlider } from './components/ReasoningSlider'
 import { setMotionLevel } from './motion'
 import { DEFAULT_SLIDER_PREF, type ReasoningSliderPref } from './reasoning-slider'
@@ -116,74 +118,200 @@ describe('ReasoningSlider UI: slot-roll animation, ANSI block style, and scrubbi
     expect(inner.classList.contains('rs-roll-down')).toBe(false)
   })
 
-  it('triggers haptic vibrations while scrubbing across stops and commits once on release', () => {
-    const changes: ReasoningEffortValue[] = []
-    act(() => {
-      root.render(<ReasoningSlider value="low" onChange={v => changes.push(v)} />)
-    })
-    const bar = host.querySelector('.rs-bar') as HTMLDivElement
-    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      right: 300,
-      bottom: 56,
-      width: 300,
-      height: 56,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    })
-
-    const maxIdx = REASONING_EFFORT_VALUES.length - 1
-    const xFor = (lvl: ReasoningEffortValue) => (REASONING_EFFORT_VALUES.indexOf(lvl) / maxIdx) * 300
-    let fakeNow = 1000
-    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => fakeNow)
+  it('triggers adjustable scrub vibration once per effort stop during live drag and never re-fires within a stop', () => {
+    const origAndroid = window.HermesAndroid
+    const origVibrate = navigator.vibrate
+    const vibrateScrubMock = vi.fn()
+    const legacyHapticMock = vi.fn()
+    const navVibrateMock = vi.fn(() => true)
     try {
-      // Start on low -> tap haptic
+      vi.mocked(scrubHaptic).mockClear()
+      window.HermesAndroid = { vibrateScrub: vibrateScrubMock, haptic: legacyHapticMock } as unknown as typeof window.HermesAndroid
+      Object.defineProperty(navigator, 'vibrate', { value: navVibrateMock, configurable: true })
+
+      const changes: ReasoningEffortValue[] = []
+      act(() => {
+        root.render(<ReasoningSlider value="low" onChange={v => changes.push(v)} />)
+      })
+      const bar = host.querySelector('.rs-bar') as HTMLDivElement
+      vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 300,
+        bottom: 56,
+        width: 300,
+        height: 56,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+
+      const maxIdx = REASONING_EFFORT_VALUES.length - 1
+      const xFor = (lvl: ReasoningEffortValue) => (REASONING_EFFORT_VALUES.indexOf(lvl) / maxIdx) * 300
+
+      // Touch down on current stop (low) -> no vibration
       act(() => { dispatchPointer(bar, 'pointerdown', xFor('low')) })
-      expect(hapticMock).toHaveBeenCalledWith('tap')
+      expect(vibrateScrubMock).not.toHaveBeenCalled()
+      expect(hapticMock).not.toHaveBeenCalled()
       expect(changes).toEqual([])
 
-      // Scrub mid-segment (+20px, +80ms) -> subtle scrub tick
-      fakeNow += 80
+      // Dragging within the same stop (still rounds to low) -> no vibration
+      act(() => { dispatchPointer(bar, 'pointermove', xFor('low') + 10) })
       act(() => { dispatchPointer(bar, 'pointermove', xFor('low') + 20) })
-      expect(hapticMock).toHaveBeenCalledWith('tick')
+      expect(vibrateScrubMock).not.toHaveBeenCalled()
 
-      // Cross into medium -> notch tick + slot roll up
-      fakeNow += 80
+      // Crossing into medium -> vibrates immediately once with default '1'
       act(() => { dispatchPointer(bar, 'pointermove', xFor('medium')) })
       expect(bar.getAttribute('data-effort')).toBe('medium')
       expect(bar.querySelector('.rs-layer.base .rs-slot-inner')?.classList.contains('rs-roll-up')).toBe(true)
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
+      expect(vibrateScrubMock).toHaveBeenLastCalledWith('1')
 
-      // Cross into high -> notch tick, still uncommitted until release
-      fakeNow += 80
+      // Staying within medium does not re-fire
+      act(() => { dispatchPointer(bar, 'pointermove', xFor('medium') + 12) })
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
+
+      // Crossing into high -> vibrates immediately once, still uncommitted until release
       act(() => { dispatchPointer(bar, 'pointermove', xFor('high')) })
       expect(bar.getAttribute('data-effort')).toBe('high')
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(2)
       expect(changes).toEqual([])
 
-      // Release -> commits once with commit haptic
-      fakeNow += 80
+      // Crossing into xhigh -> vibrates immediately once
+      act(() => { dispatchPointer(bar, 'pointermove', xFor('xhigh')) })
+      expect(bar.getAttribute('data-effort')).toBe('xhigh')
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(3)
+
+      // Release -> commits value without firing an extra duplicate vibration
+      act(() => { dispatchPointer(bar, 'pointerup', xFor('xhigh')) })
+      expect(changes).toEqual(['xhigh'])
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(3)
+      expect(hapticMock).not.toHaveBeenCalled()
+      expect(legacyHapticMock).not.toHaveBeenCalled()
+
+      // Configured intensity (numeric and migrated legacy) is forwarded on each stop crossing
+      vibrateScrubMock.mockClear()
+      setScrubHaptic(15)
+      act(() => { dispatchPointer(bar, 'pointerdown', xFor('xhigh')) })
+      act(() => { dispatchPointer(bar, 'pointermove', xFor('high')) })
       act(() => { dispatchPointer(bar, 'pointerup', xFor('high')) })
-      expect(changes).toEqual(['high'])
-      expect(hapticMock).toHaveBeenLastCalledWith('commit')
-      expect(hapticMock.mock.calls.length).toBeGreaterThanOrEqual(5)
+      expect(vibrateScrubMock.mock.calls).toEqual([['15']])
+
+      vibrateScrubMock.mockClear()
+      setScrubHaptic('strong')
+      act(() => { dispatchPointer(bar, 'pointerdown', xFor('high')) })
+      act(() => { dispatchPointer(bar, 'pointermove', xFor('medium')) })
+      act(() => { dispatchPointer(bar, 'pointerup', xFor('medium')) })
+      expect(vibrateScrubMock.mock.calls).toEqual([['70']])
+
+      // Plain browser fallback uses navigator.vibrate with perceptual duration for configured intensity
+      delete window.HermesAndroid
+      navVibrateMock.mockClear()
+      setScrubHaptic(70)
+      act(() => { dispatchPointer(bar, 'pointerdown', xFor('medium')) })
+      act(() => { dispatchPointer(bar, 'pointermove', xFor('high')) })
+      act(() => { dispatchPointer(bar, 'pointerup', xFor('high')) })
+      expect(navVibrateMock.mock.calls).toEqual([[12]])
     } finally {
-      nowSpy.mockRestore()
+      window.HermesAndroid = origAndroid
+      Object.defineProperty(navigator, 'vibrate', { value: origVibrate, configurable: true })
     }
   })
 
-  it('triggers commit haptic and rolls label on keyboard arrow steps', () => {
-    const changes: ReasoningEffortValue[] = []
-    act(() => {
-      root.render(<ReasoningSlider value="medium" onChange={v => changes.push(v)} />)
-    })
-    const bar = host.querySelector('.rs-bar') as HTMLDivElement
-    act(() => {
-      bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    })
-    expect(changes).toEqual(['high'])
-    expect(hapticMock).toHaveBeenCalledWith('commit')
-    expect(bar.getAttribute('data-effort')).toBe('high')
-    expect(bar.querySelector('.rs-layer.base .rs-slot-inner')?.classList.contains('rs-roll-up')).toBe(true)
+  it('vibrates once when tapping a different level, stays silent on same level, and respects off', () => {
+    const origAndroid = window.HermesAndroid
+    const origVibrate = navigator.vibrate
+    const vibrateScrubMock = vi.fn()
+    const legacyHapticMock = vi.fn()
+    const navVibrateMock = vi.fn(() => true)
+    try {
+      window.HermesAndroid = { vibrateScrub: vibrateScrubMock, haptic: legacyHapticMock } as unknown as typeof window.HermesAndroid
+      Object.defineProperty(navigator, 'vibrate', { value: navVibrateMock, configurable: true })
+
+      const changes: ReasoningEffortValue[] = []
+      act(() => {
+        root.render(<ReasoningSlider value="low" onChange={v => changes.push(v)} />)
+      })
+      const bar = host.querySelector('.rs-bar') as HTMLDivElement
+      vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 300,
+        bottom: 56,
+        width: 300,
+        height: 56,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+      const maxIdx = REASONING_EFFORT_VALUES.length - 1
+      const xFor = (lvl: ReasoningEffortValue) => (REASONING_EFFORT_VALUES.indexOf(lvl) / maxIdx) * 300
+
+      // Tapping the same level produces zero vibration
+      act(() => { dispatchPointer(bar, 'pointerdown', xFor('low')) })
+      act(() => { dispatchPointer(bar, 'pointerup', xFor('low')) })
+      expect(vibrateScrubMock).not.toHaveBeenCalled()
+
+      // Tapping a different level vibrates exactly once (not again on pointerup)
+      act(() => { dispatchPointer(bar, 'pointerdown', xFor('high')) })
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
+      expect(vibrateScrubMock).toHaveBeenLastCalledWith('1')
+      act(() => { dispatchPointer(bar, 'pointerup', xFor('high')) })
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
+      expect(changes.at(-1)).toBe('high')
+
+      // Setting hm.scrubHaptic = '0' (or legacy 'off') suppresses vibration for drag, tap, and keyboard
+      vibrateScrubMock.mockClear()
+      legacyHapticMock.mockClear()
+      navVibrateMock.mockClear()
+      localStorage.setItem(SCRUB_HAPTIC_KEY, '0')
+      act(() => { dispatchPointer(bar, 'pointerdown', xFor('low')) })
+      act(() => { dispatchPointer(bar, 'pointermove', xFor('medium')) })
+      act(() => { dispatchPointer(bar, 'pointermove', xFor('xhigh')) })
+      act(() => { dispatchPointer(bar, 'pointerup', xFor('xhigh')) })
+      act(() => { bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })) })
+      expect(vibrateScrubMock).not.toHaveBeenCalled()
+      expect(legacyHapticMock).not.toHaveBeenCalled()
+      expect(navVibrateMock).not.toHaveBeenCalled()
+      expect(hapticMock).not.toHaveBeenCalled()
+    } finally {
+      window.HermesAndroid = origAndroid
+      Object.defineProperty(navigator, 'vibrate', { value: origVibrate, configurable: true })
+    }
+  })
+
+  it('triggers scrub vibration and rolls label on keyboard arrow, Home, and End steps', () => {
+    const origAndroid = window.HermesAndroid
+    const vibrateScrubMock = vi.fn()
+    try {
+      window.HermesAndroid = { vibrateScrub: vibrateScrubMock } as unknown as typeof window.HermesAndroid
+      const changes: ReasoningEffortValue[] = []
+      act(() => {
+        root.render(<ReasoningSlider value="medium" onChange={v => changes.push(v)} />)
+      })
+      const bar = host.querySelector('.rs-bar') as HTMLDivElement
+      act(() => {
+        bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect(changes).toEqual(['high'])
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
+      expect(vibrateScrubMock).toHaveBeenLastCalledWith('1')
+      expect(bar.getAttribute('data-effort')).toBe('high')
+      expect(bar.querySelector('.rs-layer.base .rs-slot-inner')?.classList.contains('rs-roll-up')).toBe(true)
+
+      // Stepping to Home vibrates once; pressing ArrowLeft at boundary does not re-fire
+      act(() => {
+        bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+      })
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(2)
+      expect(bar.getAttribute('data-effort')).toBe('none')
+      act(() => {
+        bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+      })
+      expect(vibrateScrubMock).toHaveBeenCalledTimes(2)
+      expect(hapticMock).not.toHaveBeenCalled()
+    } finally {
+      window.HermesAndroid = origAndroid
+    }
   })
 })

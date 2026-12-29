@@ -14,6 +14,7 @@ profile. Every read is wrapped in try/catch: a missing or corrupt value gives th
 | `hm.glass` | `motion.ts` | Glass effects (Settings → Appearance → Effects): `'1'` on, `'0'` solid surfaces. Absent: on. | No |
 | `hm.libraryPart` | `library.ts` | The Library page's last part: `canvases`, `files` or `projects`. Absent or anything else: Canvases. Written when the part changes and when the canvas panel's "Open a file from the phone…" opens Files. | No |
 | `hm.motion` | `motion.ts` | Animations: `full`, `reduced` or `off`. Absent (or anything else): Off when the phone asks for no animations, else Full. The browser checks store `off` unless a check is about motion (7.3). | No |
+| `hm.scrubHaptic` | `bridge.ts` (`SCRUB_HAPTIC_KEY`) | Vibration strength for the chat scrub bar and reasoning slider (Settings → Appearance → Effects → Vibration strength): integer string `'0'`–`'100'` (`0` = Off, `1`–`100` = subtle to firm). Legacy strings (`off`, `light`, `medium`, `strong`) migrate to `0`, `15`, `35`, `70`. Absent (or invalid): `1`. Mirrored via `/app-settings` and backups. | No |
 | `hm.modelBar` | `tray.ts` | Settings → Appearance → Model bar: `tucked` (the model row and the live status in the composer's tray, with a handle) or `open` (always shown, no handle). Absent (or anything else): tucked. The browser checks store `open` unless a check is about the tray (7.3). | No |
 | `hm.trayHint.v1` | `tray.ts` | `'1'` once the hint "Model and context are here" was shown (the first time the composer's tray closed by itself). | No |
 | `hm.whatsNewSeen.v1` | `whatsnew.ts` | The last app version whose "What's new after an update" sheet was shown or, on a fresh install, silently noted; the sheet shows only for a newer installed version (3.15). | No |
@@ -43,9 +44,12 @@ profile. Every read is wrapped in try/catch: a missing or corrupt value gives th
 | `hm.oled` | `theme.ts` | Legacy OLED switch (`'1'`), read only when `hm.theme` is absent. | No |
 | `hm.queue.v1` | `queue.ts` | Follow-ups queued while Hermes works: `{storedChatId: [{id, text, at}]}`, oldest first, at most 10 per chat; a deleted chat's entry is removed. | No |
 | `hm.openui.v1` | `openui-msg.ts` | Card form/variable state: `{"<chatId>:<hash of card code>": {at, s}}`; newest 150 cards, ≤ 300,000 characters. | No (chat ids) |
+| `hm.nestedCounts.v1` (suffix `.<profile>`) | `subagents.ts` | Cached per-profile sub-agent counts (capped to 200 entries) for instant sub-agent badges before `GET /nested-counts` refreshes. | Yes |
 | `hm.order.v1` (suffix `.<profile>`) | `order.ts` | Drawer pins, persistent folders and custom order `{pinned, manual, folders, at}`; mirrored to the plugin's `/prefs` (newest `at` wins). | Yes |
 | `hm.outbox.v1` | `gateway.ts`, `store.ts` | The one message queued while offline: `{chat, text, atts?, runtime?}`. | No |
+| `hm.panelvalues.v1` (suffix `.<profile>`) | `panelvalues.ts` | Cached per-profile cron jobs summary for instant Scheduled row value and job-name hydration (still 0 network reads while the panel is closed). | Yes |
 | `hm.profile` | `store.ts`, `gateway.ts` (`switchProfile`) | The open Hermes profile (default `default`). | — |
+| `hm.projects.v1` (suffix `.<profile>`) | `projects.ts` | Cached per-profile Projects list, active project ID, and loaded project sessions (capped to 20 projects x 50 sessions) for instant side-panel hydration on boot and profile switches. | Yes |
 | `hm.recent.v1` (suffix `.<profile>`) | `recent.ts` | Recent prompts for the empty screen, newest 20, 4–200 characters. | Yes |
 | `hm.seen.v1` (suffix `.<profile>`) | `unread.ts` | Unread tracking `{chatId: {n: seen, c: listed, t: changed-at}}` plus `#since`; newest 1,500 chats. | Yes |
 | `hm.sessions.v1` (suffix `.<profile>`) | `gateway.ts` (`SESSIONS_CACHE`) | The last chat list (first 80 rows), shown while Hermes (re)starts. | Yes |

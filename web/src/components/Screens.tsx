@@ -458,7 +458,7 @@ export function jobScheduleWords(j: Job, now = new Date()): string | null {
   return words
 }
 
-const SCHEDULE_EXAMPLES = ['every 30m', 'every 2h', '0 9 * * *', '0 8 * * 1-5', 'in 30m']
+const SCHEDULE_EXAMPLES = ['every 30m', 'every 2h', 'every day at 9am', 'weekdays at 8am', 'in 30m']
 
 async function fetchCronJobs(): Promise<Job[]> {
   const r = await api<Job[] | { jobs?: Job[] }>('GET', '/api/cron/jobs')
@@ -815,11 +815,11 @@ export function CronScreen() {
             </label>
             <label className="field">
               <span>Schedule</span>
-              <input value={form.schedule} onChange={e => setForm({ ...form, schedule: e.target.value })} placeholder="e.g. 0 9 * * * or every 2h" />
+              <input value={form.schedule} onChange={e => setForm({ ...form, schedule: e.target.value })} placeholder="e.g. every day at 9am or every 2h" />
             </label>
             <div className="effort-row">
               {SCHEDULE_EXAMPLES.map(x => (
-                <button key={x} type="button" className={`pill${form.schedule.trim() === x ? ' on' : ''}`} onClick={() => setForm({ ...form, schedule: x })}>
+                <button key={x} type="button" className={`pill${form.schedule.trim().toLowerCase() === x ? ' on' : ''}`} onClick={() => setForm({ ...form, schedule: x })}>
                   {x}
                 </button>
               ))}

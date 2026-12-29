@@ -17,6 +17,8 @@ interface Seen {
 const KEY = (p: string) => `hm.seen.v1.${p}`
 const SINCE = '#since' // when tracking began (no chat id starts with #)
 let cache: { profile: string; map: Record<string, Seen> } | null = null
+const pendingSaves = new Map<string, Record<string, Seen>>()
+let saveTimer: ReturnType<typeof setTimeout> | null = null
 
 function load(): Record<string, Seen> {
   const profile = getState().profile
@@ -31,14 +33,36 @@ function load(): Record<string, Seen> {
   return map
 }
 
-function save(map: Record<string, Seen>): void {
+function saveNow(profile: string, map: Record<string, Seen>): void {
+  pendingSaves.delete(profile)
   try {
     const ids = Object.keys(map)
     if (ids.length > 1500) for (const id of ids.slice(0, ids.length - 1500)) if (id !== SINCE) delete map[id]
-    localStorage.setItem(KEY(getState().profile), JSON.stringify(map))
+    localStorage.setItem(KEY(profile), JSON.stringify(map))
   } catch {
     /* ignore */
   }
+}
+
+function flushPendingSaves(): void {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  if (!pendingSaves.size) return
+  const entries = [...pendingSaves.entries()]
+  pendingSaves.clear()
+  for (const [profile, map] of entries) saveNow(profile, map)
+}
+
+function scheduleSave(profile: string, map: Record<string, Seen>): void {
+  pendingSaves.set(profile, map)
+  if (saveTimer) return
+  saveTimer = setTimeout(flushPendingSaves, 150)
+}
+
+function save(map: Record<string, Seen>): void {
+  saveNow(getState().profile, map)
 }
 
 function publish(map: Record<string, Seen>): void {
@@ -55,9 +79,14 @@ function publish(map: Record<string, Seen>): void {
 
 /** After every session.list: note new counts; the first list ever is the baseline (nothing unread). */
 export function noteSessions(rows: SessionListRow[]): void {
+  const profile = getState().profile
   const map = load()
   const now = Date.now()
-  if (!map[SINCE]) map[SINCE] = { n: 0, c: 0, t: now }
+  let dirty = false
+  if (!map[SINCE]) {
+    map[SINCE] = { n: 0, c: 0, t: now }
+    dirty = true
+  }
   const since = map[SINCE].t
   const open = getState().active?.storedId
   for (const r of rows) {
@@ -68,6 +97,7 @@ export function noteSessions(rows: SessionListRow[]): void {
       // if it has messages. Older ones (first list, "Show older chats") are simply read.
       const started = (r.started_at || 0) * 1000
       map[r.id] = { n: started > since && (r.id !== open || appInBackground()) ? 0 : c, c, t: started || now }
+      dirty = true
       continue
     }
     if (e.c < 0) {
@@ -76,18 +106,23 @@ export function noteSessions(rows: SessionListRow[]): void {
       e.c = c
       e.n = r.id === open && !appInBackground() ? c : 0
       e.t = Math.max(e.t, (r.started_at || 0) * 1000)
+      dirty = true
       continue
     }
     if (e.c !== c) {
       e.c = c
       e.t = Math.max(e.t, now)
-      unplaceChat(getState().profile, r.id)
+      dirty = true
+      unplaceChat(profile, r.id)
     }
     // Off screen the open chat is not being read: a reply that lands then keeps it unread, and keeps the service's
     // sticky Done chip, until the app is back (below) or the chat is opened.
-    if (r.id === open && !appInBackground()) e.n = c
+    if (r.id === open && !appInBackground() && e.n !== c) {
+      e.n = c
+      dirty = true
+    }
   }
-  save(map)
+  if (dirty) scheduleSave(profile, map)
   publish(map)
 }
 
@@ -124,10 +159,14 @@ export function touchSession(id: string | undefined | null, at = Date.now()): vo
   unplaceChat(getState().profile, id)
 }
 
-// Back on screen with a chat open: that chat is read now.
+// Back on screen with a chat open: that chat is read now. Going hidden: flush deferred cache writes.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') markSeen(getState().active?.storedId)
+  else if (document.visibilityState === 'hidden') flushPendingSaves()
 })
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPendingSaves)
+}
 
 /** When the chat last changed (ms), for "5 min ago". */
 export function lastActive(row: SessionListRow): number {

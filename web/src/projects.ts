@@ -126,19 +126,120 @@ const EMPTY: ProjectsSnapshot = {
   loadingSessions: {}
 }
 
-let loadedFor = ''
-let loadedAt = 0
-let listToken = 0
-let snap: ProjectsSnapshot = EMPTY
+const PROJECTS_CACHE_KEY = (profile: string) => `hm.projects.v1.${profile}`
+const MAX_CACHED_PROJECTS = 20
+const MAX_CACHED_SESSIONS = 50
+
+interface ProfileProjectsEntry {
+  snap: ProjectsSnapshot
+  loadedAt: number
+  profileToken: number
+  listToken: number
+  listInFlight: boolean
+  sessionTokens: Map<string, number>
+}
+
+let profileSeq = 0
+const byProfile = new Map<string, ProfileProjectsEntry>()
 const subs = new Set<() => void>()
 const emit = () => subs.forEach(f => f())
 
-function resetFor(profile: string) {
-  if (loadedFor === profile) return
-  loadedFor = profile
-  loadedAt = 0
-  listToken++
-  snap = EMPTY
+function sameFolders(a?: ProjectFolderItem[], b?: ProjectFolderItem[]): boolean {
+  const al = a?.length ?? 0
+  const bl = b?.length ?? 0
+  if (al !== bl) return false
+  for (let i = 0; i < al; i++) {
+    const x = a![i]
+    const y = b![i]
+    if (x.path !== y.path || x.label !== y.label || Boolean(x.is_primary) !== Boolean(y.is_primary)) return false
+  }
+  return true
+}
+
+function sameProjects(a: Project[], b: Project[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]
+    const y = b[i]
+    if (
+      x.id !== y.id ||
+      x.slug !== y.slug ||
+      x.name !== y.name ||
+      x.description !== y.description ||
+      x.icon !== y.icon ||
+      x.color !== y.color ||
+      x.board_slug !== y.board_slug ||
+      x.primary_path !== y.primary_path ||
+      x.created_at !== y.created_at ||
+      !sameFolders(x.folders, y.folders)
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function readCachedProjects(profile: string): ProjectsSnapshot | null {
+  try {
+    const raw = localStorage.getItem(PROJECTS_CACHE_KEY(profile))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { projects?: unknown; activeId?: unknown; sessions?: unknown } | null
+    if (!parsed || !Array.isArray(parsed.projects)) return null
+    const projects = (parsed.projects as Project[]).slice(0, MAX_CACHED_PROJECTS)
+    const activeId = typeof parsed.activeId === 'string' ? parsed.activeId : null
+    const sessions: Record<string, ProjectSession[]> = {}
+    if (parsed.sessions && typeof parsed.sessions === 'object') {
+      const allowedIds = new Set(projects.map(p => p.id))
+      for (const [pid, rows] of Object.entries(parsed.sessions as Record<string, unknown>)) {
+        if (allowedIds.has(pid) && Array.isArray(rows)) {
+          sessions[pid] = (rows as ProjectSession[]).slice(0, MAX_CACHED_SESSIONS)
+        }
+      }
+    }
+    return { projects, activeId, loaded: true, sessions, loadingSessions: {} }
+  } catch {
+    return null
+  }
+}
+
+function writeCachedProjects(profile: string, snap: ProjectsSnapshot): void {
+  try {
+    const projects = snap.projects.slice(0, MAX_CACHED_PROJECTS)
+    const sessions: Record<string, ProjectSession[]> = {}
+    for (const p of projects) {
+      const list = snap.sessions[p.id]
+      if (Array.isArray(list)) sessions[p.id] = list.slice(0, MAX_CACHED_SESSIONS)
+    }
+    localStorage.setItem(
+      PROJECTS_CACHE_KEY(profile),
+      JSON.stringify({ projects, activeId: snap.activeId, sessions })
+    )
+  } catch {
+    /* ignore */
+  }
+}
+
+function entryFor(profile: string): ProfileProjectsEntry {
+  let entry = byProfile.get(profile)
+  if (entry) return entry
+  const cached = readCachedProjects(profile)
+  entry = {
+    snap: cached ?? EMPTY,
+    loadedAt: 0,
+    profileToken: ++profileSeq,
+    listToken: 0,
+    listInFlight: false,
+    sessionTokens: new Map()
+  }
+  byProfile.set(profile, entry)
+  return entry
+}
+
+/** For tests. */
+export function resetProjects(): void {
+  byProfile.clear()
+  profileSeq++
   emit()
 }
 
@@ -155,35 +256,47 @@ export function shortProjectPath(p: Project): string {
 /** Refresh `projects.list` for the active profile (throttled to PANEL_VALUES_TTL_MS unless `force` is true). */
 export function refreshProjects(force = false): void {
   const { profile, conn } = getState()
-  if (loadedFor !== profile) resetFor(profile)
+  const entry = entryFor(profile)
   if (conn !== 'open') return
-  if (!force && loadedAt > 0 && Date.now() - loadedAt < PANEL_VALUES_TTL_MS) return
-  const myToken = ++listToken
-  loadedAt = Date.now()
+  if (!force && entry.listInFlight) return
+  if (!force && entry.loadedAt > 0 && Date.now() - entry.loadedAt < PANEL_VALUES_TTL_MS) return
+  const myProfileToken = entry.profileToken
+  const myListToken = ++entry.listToken
+  entry.listInFlight = true
+  entry.loadedAt = Date.now()
   rpc<{ projects?: Project[]; active_id?: string | null }>('projects.list')
     .then(r => {
-      if (myToken !== listToken || getState().profile !== profile) return
-      snap = {
-        ...snap,
-        projects: Array.isArray(r?.projects) ? r.projects : [],
-        activeId: r?.active_id ?? null,
+      if (byProfile.get(profile) !== entry || entry.profileToken !== myProfileToken || entry.listToken !== myListToken) return
+      entry.listInFlight = false
+      const nextProjects = Array.isArray(r?.projects) ? r.projects : []
+      const nextActiveId = r?.active_id ?? null
+      const unchanged = entry.snap.loaded && entry.snap.activeId === nextActiveId && sameProjects(entry.snap.projects, nextProjects)
+      if (unchanged) return
+      entry.snap = {
+        ...entry.snap,
+        projects: nextProjects,
+        activeId: nextActiveId,
         loaded: true
       }
+      writeCachedProjects(profile, entry.snap)
       emit()
     })
     .catch(() => {
-      if (myToken !== listToken || getState().profile !== profile) return
-      loadedAt = 0
+      if (byProfile.get(profile) !== entry || entry.profileToken !== myProfileToken || entry.listToken !== myListToken) return
+      entry.listInFlight = false
+      entry.loadedAt = 0
     })
 }
 
 /** Lazily fetch sessions for a project via `projects.project_sessions`. */
 export function loadProjectSessions(projectId: string, force = false): void {
   const profile = getState().profile
-  if (loadedFor !== profile) resetFor(profile)
-  if (!force && (snap.sessions[projectId] || snap.loadingSessions[projectId])) return
-  const myToken = listToken
-  snap = { ...snap, loadingSessions: { ...snap.loadingSessions, [projectId]: true } }
+  const entry = entryFor(profile)
+  if (!force && (entry.snap.sessions[projectId] || entry.snap.loadingSessions[projectId])) return
+  const myProfileToken = entry.profileToken
+  const mySessionToken = (entry.sessionTokens.get(projectId) ?? 0) + 1
+  entry.sessionTokens.set(projectId, mySessionToken)
+  entry.snap = { ...entry.snap, loadingSessions: { ...entry.snap.loadingSessions, [projectId]: true } }
   emit()
   type Row = { id?: string; title?: string; label?: string; last_active?: number }
   rpc<{ project?: { previewSessions?: Row[]; repos?: { groups?: { sessions?: Row[] }[] }[] } }>('projects.project_sessions', {
@@ -191,7 +304,11 @@ export function loadProjectSessions(projectId: string, force = false): void {
     session_limit: 50
   })
     .then(r => {
-      if (myToken !== listToken || getState().profile !== profile) return
+      if (
+        byProfile.get(profile) !== entry ||
+        entry.profileToken !== myProfileToken ||
+        entry.sessionTokens.get(projectId) !== mySessionToken
+      ) return
       const all = [
         ...(r?.project?.previewSessions || []),
         ...(r?.project?.repos || []).flatMap(x => (x.groups || []).flatMap(g => g.sessions || []))
@@ -200,22 +317,27 @@ export function loadProjectSessions(projectId: string, force = false): void {
       const list: ProjectSession[] = all
         .filter((x): x is ProjectSession => Boolean(x.id) && !seen.has(x.id!) && (seen.add(x.id!), true))
         .sort((a, b) => (b.last_active || 0) - (a.last_active || 0))
-      const nextLoading = { ...snap.loadingSessions }
+      const nextLoading = { ...entry.snap.loadingSessions }
       delete nextLoading[projectId]
-      snap = {
-        ...snap,
-        sessions: { ...snap.sessions, [projectId]: list },
+      entry.snap = {
+        ...entry.snap,
+        sessions: { ...entry.snap.sessions, [projectId]: list },
         loadingSessions: nextLoading
       }
+      writeCachedProjects(profile, entry.snap)
       emit()
     })
     .catch(() => {
-      if (myToken !== listToken || getState().profile !== profile) return
-      const nextLoading = { ...snap.loadingSessions }
+      if (
+        byProfile.get(profile) !== entry ||
+        entry.profileToken !== myProfileToken ||
+        entry.sessionTokens.get(projectId) !== mySessionToken
+      ) return
+      const nextLoading = { ...entry.snap.loadingSessions }
       delete nextLoading[projectId]
-      snap = {
-        ...snap,
-        sessions: { ...snap.sessions, [projectId]: snap.sessions[projectId] || [] },
+      entry.snap = {
+        ...entry.snap,
+        sessions: { ...entry.snap.sessions, [projectId]: entry.snap.sessions[projectId] || [] },
         loadingSessions: nextLoading
       }
       emit()
@@ -225,7 +347,7 @@ export function loadProjectSessions(projectId: string, force = false): void {
 export function useProjects(profile: string): ProjectsSnapshot {
   return useSyncExternalStore(
     cb => (subs.add(cb), () => subs.delete(cb)),
-    () => (loadedFor === profile ? snap : EMPTY)
+    () => entryFor(profile).snap
   )
 }
 

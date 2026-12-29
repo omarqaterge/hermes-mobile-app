@@ -21,9 +21,9 @@ import { TurnChangesCard } from './components/Changes'
 import { Chevron, Collapse } from './components/ui'
 import { Composer } from './components/Composer'
 import { TrayHandle } from './components/Tray'
-import { QueuedRows } from './components/Queued'
+import { QueuedDock } from './components/Queued'
 import { Scrubber, paintRail } from './components/Scrubber'
-import { SCROLL_FADE_MS, SCRUB_MIN, mergeScrubMarks, railPosition, readLine } from './scrub'
+import { SCROLL_FADE_MS, SCRUB_MIN, SCRUB_OVERFLOW_PX, mergeScrubMarks, railPosition, readLine } from './scrub'
 import { TtsPlayer } from './components/TtsPlayer'
 import { Drawer } from './components/Drawer'
 import { RequestSheet } from './components/RequestSheet'
@@ -43,7 +43,10 @@ import { screenChat, shownItems, shownKey, shownTitle, viewKind, viewSettled } f
 import { backTop } from './backstack'
 import { installSwipeToDrawer, openChatCanvas } from './swipe'
 import { installPullToBtw } from './pullbtw'
+import { installOverscrollBounce } from './components/useOverscrollBounce'
+import { btwOpen } from './btw'
 import { findHit, findMatches, firstRange, hasExactHit, highlightWords } from './jump'
+import { flashClass } from './flash'
 import { useBackHandler } from './backstack'
 import { recentPrompts } from './recent'
 import { BACK_GRACE_MS, firstUnseen, lastBack, lastVisit, latestItemAt, newWhileAway, noteAway, noteBack, onBack } from './visit'
@@ -74,7 +77,7 @@ import { UninstallResume } from './components/Uninstall'
 import { toggleSide, useSidePanel } from './sidepanel'
 import { Icon, type IconName } from './components/icons'
 import { barInsets, onBarInsets, watchBars } from './barinsets'
-import { lessMotion, motionLevel, setAppAway } from './motion'
+import { cascade, lessMotion, motionLevel, setAppAway } from './motion'
 import { cancelSettingsMirror, syncSettingsOnConnect } from './settings-sync'
 import { useLang } from './i18n'
 
@@ -483,7 +486,7 @@ function FindBar() {
   )
 }
 
-function Chat({ onPick }: { onPick: (t: string) => void }) {
+export function Chat({ onPick }: { onPick: (t: string) => void }) {
   const { t } = useLang()
   // While a chat opens, its last-seen items (chatcache.ts) stand in: read-only, no message actions.
   const kind = useStore(viewKind)
@@ -576,10 +579,16 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   // before the screen is painted it folds only if all of its work is above what the reader sees (nothing visible
   // moves), else it stays as it was until the chat is next opened (`later`).
   const [turnOpen, setTurnOpen] = useState<{ key: string | undefined; open: ReadonlyMap<string, TurnChoice> }>(() => ({ key: sessionKey, open: new Map() }))
+  const revealed = useRef(new Set<string>())
+  const revealedRuns = useRef(new Set<string>())
+  const interactedRuns = useRef(new Set<string>())
   let openTurns = turnOpen.open
   if (turnOpen.key !== sessionKey) {
     openTurns = new Map()
     setTurnOpen({ key: sessionKey, open: openTurns })
+    revealed.current.clear()
+    revealedRuns.current.clear()
+    interactedRuns.current.clear()
   }
   const liveTurn = useRef<string | null>(null)
   useMemo(() => trackThought(items ?? []), [items])
@@ -595,12 +604,20 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   }, [])
   /** Opened with a failed step: that step (its run opened too) is brought to the top of the view once drawn. */
   const showFailed = useRef(-1)
-  /** Turns opened by a tap since the chat opened: what they show arrives with the shared row movement (motion.css). */
-  const revealed = useRef(new Set<string>())
+  const itemsRef = useRef(items)
+  itemsRef.current = items
   const toggleTurn = useCallback((w: TurnWork, wasOpen: boolean) => {
     if (!wasOpen) {
       revealed.current.add(w.key)
       if (w.firstFailed >= 0) showFailed.current = w.firstFailed
+    } else {
+      revealed.current.delete(w.key)
+      const cur = itemsRef.current
+      if (cur) for (const k of w.members) {
+        const id = cur[k]?.id ?? ''
+        revealedRuns.current.delete(id)
+        interactedRuns.current.delete(id)
+      }
     }
     setTurn(w.key, !wasOpen)
   }, [setTurn])
@@ -637,12 +654,55 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const subChat = useStore(s => shownKey(s) ?? '')
   const changes = useMemo(() => turnChanges(items ?? [], running), [items, running])
   const toggleRun = useCallback((id: string) => {
+    interactedRuns.current.add(id)
     setOpenRuns(o => {
       const n = new Set(o)
-      if (!n.delete(id)) n.add(id)
+      if (n.delete(id)) revealedRuns.current.delete(id)
+      else {
+        n.add(id)
+        revealedRuns.current.add(id)
+      }
       return n
     })
   }, [])
+  // Sequential Crisp Cascade indices (0, 1, 2, ...) for user-opened Worked #s turns and tool runs, skipping hidden/folded rows.
+  const { runCascade, turnCascade, finalReasoningCascade } = useMemo(() => {
+    const runMap = new Map<number, number>()
+    const turnMap = new Map<number, number>()
+    const finalMap = new Map<number, number>()
+    if (!items) return { runCascade: runMap, turnCascade: turnMap, finalReasoningCascade: finalMap }
+    for (const [startIdx, f] of folds) {
+      if (!('head' in f) || !f.open) continue
+      const runId = items[startIdx]?.id
+      if (!runId || !revealedRuns.current.has(runId)) continue
+      let idx = 0
+      for (let k = f.head.start; k < f.head.end; k++) {
+        if (k < start) continue
+        if (f.head.running && k === f.head.end - 1) continue
+        if (turnFolds.hidden.has(k)) continue
+        runMap.set(k, idx++)
+      }
+    }
+    for (const [, entry] of turnFolds.heads) {
+      if (!entry.open || !revealed.current.has(entry.work.key)) continue
+      let idx = 0
+      for (const k of entry.work.members) {
+        if (k < start) continue
+        const sub = subFolds.get(k)
+        if (sub && !('head' in sub)) continue
+        const f = folds.get(k)
+        if (f && !('head' in f)) continue
+        if (!f && runMap.has(k)) continue
+        turnMap.set(k, idx++)
+      }
+      const fin = entry.work.final
+      const finItem = items[fin]
+      if (fin >= start && finItem?.kind === 'assistant' && finItem.reasoning.trim()) {
+        finalMap.set(fin, idx++)
+      }
+    }
+    return { runCascade: runMap, turnCascade: turnMap, finalReasoningCascade: finalMap }
+  }, [items, start, turnFolds, folds, subFolds])
   /** A search hit inside a folded run: open the run first (its first item id), true if that was needed. */
   const unfold = (idx: number): boolean => {
     // A finished turn's fold first (the whole turn opens), then a run inside it.
@@ -764,9 +824,8 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     if (!node) return
     stick.current = false
     node.scrollIntoView({ block: 'center' })
-    node.classList.add('hit-flash')
+    flashClass(node as HTMLElement, 'hit-flash', 2500)
     const unmark = highlightWords(node, jump.terms)
-    setTimeout(() => node.classList.remove('hit-flash'), 2500)
     setTimeout(unmark, 6000)
   }, [jump, items, sessionKey, start, folds, turnFolds, previewing, historyHasMore, loadingEarlier, firstOffset]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -815,6 +874,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const scrollVisible = useRef(false)
   const [scrollShown, setScrollShown] = useState(false)
   const hoveringRail = useRef(false)
+  const hoveringEdge = useRef(false)
   const hoveringJump = useRef(false)
   const focusedJump = useRef(false)
   const silentScrollTop = useRef<number | null>(null)
@@ -825,7 +885,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   }
   const hideScroll = () => {
     scrollFadeTimer.current = 0
-    if ((hoveringRail.current || hoveringJump.current || focusedJump.current) && scrollVisible.current) return
+    if ((hoveringRail.current || hoveringEdge.current || hoveringJump.current || focusedJump.current) && (scrollVisible.current || rail.current?.classList.contains('visible'))) return
     if (rail.current?.classList.contains('active')) return
     scrollVisible.current = false
     scroller.current?.classList.remove('scrolling')
@@ -834,7 +894,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     setScrollShown(false)
   }
   const scheduleHideScroll = () => {
-    if (scrollVisible.current && !scrollFadeTimer.current && !hoveringRail.current && !hoveringJump.current && !focusedJump.current) {
+    if ((scrollVisible.current || rail.current?.classList.contains('visible')) && !scrollFadeTimer.current && !hoveringRail.current && !hoveringEdge.current && !hoveringJump.current && !focusedJump.current) {
       scrollFadeTimer.current = window.setTimeout(hideScroll, SCROLL_FADE_MS)
     }
   }
@@ -853,6 +913,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     scrollFadeTimer.current = 0
     scrollVisible.current = false
     hoveringRail.current = false
+    hoveringEdge.current = false
     hoveringJump.current = false
     focusedJump.current = false
     silentScrollTop.current = null
@@ -863,7 +924,23 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   }
   const onRailHover = (hovering: boolean) => {
     hoveringRail.current = hovering
-    if (!hovering) scheduleHideScroll()
+    if (hovering) {
+      clearTimeout(scrollFadeTimer.current)
+      scrollFadeTimer.current = 0
+      rail.current?.classList.add('visible')
+    } else {
+      scheduleHideScroll()
+    }
+  }
+  const onEdgeHover = (hovering: boolean) => {
+    hoveringEdge.current = hovering
+    if (hovering) {
+      clearTimeout(scrollFadeTimer.current)
+      scrollFadeTimer.current = 0
+      rail.current?.classList.add('visible')
+    } else {
+      scheduleHideScroll()
+    }
   }
   const onJumpHover = (hovering: boolean) => {
     hoveringJump.current = hovering
@@ -1038,14 +1115,14 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const firstOffsetRef = useRef(firstOffset)
   firstOffsetRef.current = firstOffset
   const topRaf = useRef(0)
-  /** Where the screen is between your messages (moves the rail's thumb), and whether the chat is long enough for the rail. */
+  /** Where the screen is between your messages (moves the rail's thumb), and whether the chat is scrollable enough for the rail. */
   const trackTop = () => {
     topRaf.current = 0
     if (scrubPendingRef.current) return
     const el = scroller.current
     if (!el) return
     const bars = barInsets() // what scrolls between the glass bars
-    setTall(startRef.current > 0 || historyHasMoreRef.current || el.scrollHeight - bars.top - bars.bottom > 3 * (el.clientHeight - bars.top - bars.bottom))
+    setTall(startRef.current > 0 || historyHasMoreRef.current || el.scrollHeight > el.clientHeight + SCRUB_OVERFLOW_PX)
     const ms = marksRef.current
     if (ms.length < SCRUB_MIN) return
     // Each mark's top in the list's content (`.chat` is the children's offsetParent); marks above the drawn window
@@ -1060,7 +1137,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     paintRail(rail.current, pos, ms.length)
     setCurMark(Math.floor(pos + 1e-6))
   }
-  useLayoutEffect(trackTop, [items, marks, start, firstOffset, historyHasMore, previewing]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(trackTop, [items, marks, start, firstOffset, historyHasMore, previewing, folds, turnFolds]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => cancelAnimationFrame(topRaf.current), [])
   useEffect(() => {
     scrubSeqRef.current++
@@ -1140,8 +1217,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     if (!node) return
     stick.current = false
     el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - barInsets().top - 8
-    node.classList.add('hit-flash')
-    setTimeout(() => node.classList.remove('hit-flash'), 2500)
+    flashClass(node as HTMLElement, 'scrub-flash', 2200)
     trackTop()
   }, [scrubTo, items, sessionKey, start, folds, turnFolds, firstOffset, historyHasMore, loadingEarlier]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1153,14 +1229,40 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
   const hasList = Boolean(items && items.length)
   const railShown = Boolean(kind !== 'loading' && hasList && marks.length >= SCRUB_MIN && tall && !findOpen && !previewing)
   useLayoutEffect(() => {
+    if (!railShown) {
+      hoveringRail.current = false
+      hoveringEdge.current = false
+    }
     if (!scrollVisible.current) return
     scroller.current?.classList.add('scrolling')
     if (railShown) rail.current?.classList.add('visible')
   }, [railShown])
   useEffect(() => {
     const el = scroller.current
-    return el ? installPullToBtw(el) : undefined
-  }, [hasList, opening, openingActive])
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (!topRaf.current) topRaf.current = requestAnimationFrame(trackTop)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [hasList, kind, opening, openingActive]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return undefined
+    const offBtw = installPullToBtw(el)
+    const offTop = installOverscrollBounce(el, { kind: 'css-var', el }, {
+      edges: 'top',
+      extraSkip: '.scrubber,.html-viewer,.inline-frame,input,textarea,select,[contenteditable],[role=dialog],.hm-openui,pre,table,.katex-display,.mermaid,.diagram,.tts-player',
+      canStart: () => {
+        const s = getState()
+        return !(s.drawer || s.screen || s.sheet || btwOpen() || lockView() || el.classList.contains('pulling'))
+      }
+    })
+    return () => {
+      offBtw()
+      offTop()
+    }
+  }, [hasList, kind, opening, openingActive])
   if (kind === 'loading')
     return (
       <div className="chat chat-skeleton" role="status" aria-label="Opening your chat">
@@ -1179,8 +1281,14 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
     )
   if (!items || items.length === 0) return <Empty onPick={onPick} />
   /** One item as it draws outside a closed turn fold (inside an open one too: exactly what it showed before). */
-  const drawItem = (it: ChatItem, g: number, mark: ReactNode, opened: boolean, insideTurn = false): ReactNode => {
-    const reveal = opened ? ' turn-reveal' : ''
+  const drawItem = (it: ChatItem, g: number, mark: ReactNode, revealIdx?: number, insideTurn = false): ReactNode => {
+    const runIdx = runCascade.get(g)
+    const f = folds.get(g)
+    const isRunMember = !f && runIdx !== undefined
+    const outerIdx = isRunMember ? runIdx : revealIdx
+    const revealCls = outerIdx !== undefined ? (isRunMember ? 'cascade-sub' : 'turn-reveal') : ''
+    const railRevealCls = (hasRail: boolean): string => (revealCls ? ` ${revealCls}${hasRail ? ' rail-reveal' : ''}` : '')
+    const outerStyle = outerIdx !== undefined ? cascade(outerIdx) : undefined
     const r = railMap.get(g)
     const join = !insideTurn && Boolean(r?.joinTop)
     const pad = !insideTurn && Boolean(r?.padBottom)
@@ -1190,7 +1298,7 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
       if (!('head' in sub)) return <div key={it.id} className="folded" />
       const open = openSubs.has(it.id)
       return (
-        <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`}>
+        <div key={it.id} className={`tool-run-wrap${railRevealCls(Boolean(r?.item))}${wrapRail}`} style={outerStyle}>
           {mark}
           <SubGroupHead
             id={it.id}
@@ -1202,14 +1310,15 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
             railActive={Boolean(r?.active)}
             railDown={Boolean(r?.activeDown)}
             railWait={Boolean(r?.wait)}
+            railCascade={outerIdx}
           />
           {open && <SubGroupRows chat={subChat} keys={sub.head.keys} items={sub.head.members.map(m => items[m] as SubItem)} still={g !== liveAt} />}
         </div>
       )
     }
-    const f = folds.get(g)
     const card = changes.get(g)
-    const directItem = !f && !card && !opened && !mark
+    const finalReasoningIdx = finalReasoningCascade.get(g)
+    const directItem = !f && !card && outerIdx === undefined && !mark
     const view = (
       <ItemView
         key={it.id}
@@ -1222,18 +1331,37 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
         railActive={Boolean(r?.active)}
         railDown={Boolean(r?.activeDown)}
         railWait={Boolean(r?.wait)}
+        railCascade={outerIdx}
+        reasoningReveal={finalReasoningIdx}
         joinTop={directItem && join}
         padBottom={directItem && pad}
       />
     )
     if (!f) {
-      if (card) return <div key={it.id} className={`turn-end${reveal}${wrapRail}`}>{mark}{view}<TurnChangesCard changes={card} /></div>
-      if (opened) return <div key={it.id} className={`turn-reveal${wrapRail}`}>{view}</div>
+      const hasItemRail = Boolean(r?.item)
+      if (card) return <div key={it.id} className={`turn-end${railRevealCls(hasItemRail)}${wrapRail}`} style={outerStyle}>{mark}{view}<TurnChangesCard changes={card} /></div>
+      if (outerIdx !== undefined) return <div key={it.id} className={`${revealCls}${hasItemRail ? ' rail-reveal' : ''}${wrapRail}`} style={outerStyle}>{mark}{view}</div>
       return mark ? <div key={it.id} className={`visit-wrap${wrapRail}`}>{mark}{view}</div> : view
     }
     if (!('head' in f)) return <div key={it.id} className={card ? 'turn-end' : 'folded'}>{mark}{card && <TurnChangesCard changes={card} />}</div>
+    const runHeadReveal = f.open && revealedRuns.current.has(it.id)
+    const runHeadRail = f.open ? r?.runHead : r?.item
+    const runHeadCascade = runHeadReveal || interactedRuns.current.has(it.id) ? undefined : outerIdx
+    const runHeadItem = !f.hidden ? (
+      <ItemView
+        item={it}
+        actions={false}
+        busy={running || previewing}
+        live={g === liveAt}
+        rail={r?.item}
+        railActive={Boolean(r?.active)}
+        railDown={Boolean(r?.activeDown)}
+        railWait={Boolean(r?.wait)}
+        railCascade={runIdx}
+      />
+    ) : null
     return (
-      <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`}>
+      <div key={it.id} className={`tool-run-wrap${railRevealCls(Boolean(runHeadRail))}${wrapRail}`} style={outerStyle}>
         {mark}
         <ToolRunHead
           id={it.id}
@@ -1241,30 +1369,38 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
           open={f.open}
           onToggle={toggleRun}
           live={f.head.running && liveAt >= f.head.start && liveAt < f.head.end && Boolean(folds.get(liveAt)?.hidden)}
-          rail={f.open ? r?.runHead : r?.item}
+          rail={runHeadRail}
           railActive={Boolean(f.open ? r?.runActive : r?.active)}
           railDown={Boolean(f.open ? r?.runActiveDown : r?.activeDown)}
           railWait={Boolean(r?.wait)}
+          railCascade={runHeadCascade}
+          railHeadReveal={runHeadReveal}
         />
-        {!f.hidden && (
-          <ItemView
-            item={it}
-            actions={false}
-            busy={running || previewing}
-            live={g === liveAt}
-            rail={r?.item}
-            railActive={Boolean(r?.active)}
-            railDown={Boolean(r?.activeDown)}
-            railWait={Boolean(r?.wait)}
-          />
-        )}
+        {runHeadItem && (runIdx !== undefined ? <div className={`cascade-sub${r?.item ? ' rail-reveal' : ''}`} style={cascade(runIdx)}>{runHeadItem}</div> : runHeadItem)}
         {card && <TurnChangesCard changes={card} />}
       </div>
     )
   }
 
   return (
-    <div className="chat-wrap">
+    <div
+      className="chat-wrap"
+      onPointerMoveCapture={e => {
+        if (e.pointerType !== 'mouse' || !railShown) return
+        const r = e.currentTarget.getBoundingClientRect()
+        const overPull = Boolean((e.target as Element | null)?.closest?.('.canvas-pull'))
+        const near = !overPull && r.right - e.clientX <= 64
+        if (near !== hoveringEdge.current) onEdgeHover(near)
+      }}
+      onPointerUpCapture={e => {
+        if (e.pointerType !== 'mouse' || !hoveringEdge.current) return
+        const r = e.currentTarget.getBoundingClientRect()
+        if (r.right - e.clientX > 64) onEdgeHover(false)
+      }}
+      onPointerLeave={e => {
+        if (e.pointerType === 'mouse' && hoveringEdge.current) onEdgeHover(false)
+      }}
+    >
     <div
       className={`chat${railShown ? ' railed' : ''}`}
       ref={scroller}
@@ -1331,18 +1467,16 @@ function Chat({ onPick }: { onPick: (t: string) => void }) {
                 rail={turn.open ? r?.turnHead : r?.item}
                 railDown={Boolean(turn.open ? r?.turnActiveDown : r?.activeDown)}
                 railWait={Boolean(r?.wait)}
+                railHeadReveal={turn.open && revealed.current.has(turn.work.key)}
               />
-              {turn.open && drawItem(it, g, null, revealed.current.has(turn.work.key), true)}
+              {turn.open && drawItem(it, g, null, turnCascade.get(g), true)}
               {!turn.open && card && <TurnChangesCard changes={card} />}
             </div>
           )
         }
-        const w = turnFolds.byIndex.get(g)
-        const opened = Boolean(w && g !== w.final && revealed.current.has(w.key) && turnFolds.heads.get(w.head)?.open)
         if (turnFolds.hidden.has(g)) return <div key={it.id} className={card || mark ? 'turn-end' : 'folded'}>{mark}{card && <TurnChangesCard changes={card} />}</div>
-        return drawItem(it, g, mark, opened)
+        return drawItem(it, g, mark, turnCascade.get(g))
       })}
-      <QueuedRows />
       <div className="chat-pad" />
       {showJump && (
         <button
@@ -1482,6 +1616,7 @@ export function App() {
           <CompressHint />
           <TtsPlayer />
           <BgApp />
+          <QueuedDock />
           <Composer injected={injected} onInjected={clearInjected} />
           <TrayHandle />
         </div>

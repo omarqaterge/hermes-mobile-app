@@ -46,18 +46,28 @@ export function Drawer() {
   const aside = useRef<HTMLElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const scrollTimer = useRef(0)
+  const lastScrollAt = useRef(0)
   useEffect(() => () => window.clearTimeout(scrollTimer.current), [])
   const onListScroll = () => {
     const el = listRef.current
     if (!el) return
+    const now = Date.now()
+    lastScrollAt.current = now
     if (!el.classList.contains('scrolling')) el.classList.add('scrolling')
-    window.clearTimeout(scrollTimer.current)
-    scrollTimer.current = window.setTimeout(() => {
-      listRef.current?.classList.remove('scrolling')
-      scrollTimer.current = 0
-    }, 700)
+    if (scrollTimer.current) return
+    const check = () => {
+      const remaining = 700 - (Date.now() - lastScrollAt.current)
+      if (remaining > 16) {
+        scrollTimer.current = window.setTimeout(check, remaining)
+      } else {
+        listRef.current?.classList.remove('scrolling')
+        scrollTimer.current = 0
+      }
+    }
+    scrollTimer.current = window.setTimeout(check, 700)
   }
   useEffect(() => {
+    if (conn !== 'open') return
     if (docked) return refreshPanelValues()
     const el = aside.current
     if (!open || !el) return
@@ -75,11 +85,7 @@ export function Drawer() {
       window.clearTimeout(safety)
       el.removeEventListener('transitionend', go)
     }
-  }, [open, docked, profile])
-
-  useEffect(() => {
-    if (conn === 'open' && (docked || open)) refreshProjects()
-  }, [conn, docked, open, profile])
+  }, [open, docked, profile, conn])
 
   const current = profiles.find(p => p.name === profile)
   const name = botName(current, profile)

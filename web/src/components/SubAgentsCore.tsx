@@ -52,7 +52,7 @@ import { Linked } from './Linked'
 import { plainTitle } from './Title'
 import { Chevron } from './ui'
 import { DrawnMark, useStepEnd } from './AgentMotion'
-import { pauseWhenHidden, stagger } from '../motion'
+import { cascade, pauseWhenHidden, railCascadeClass, stagger } from '../motion'
 import type { RailPos } from '../agentmotion'
 
 export interface SubAgentUi {
@@ -95,7 +95,7 @@ export function subAgentHost(): Record<string, Record<string, unknown>> {
     'components/Title': { plainTitle },
     'components/SubAgentsCore': { useListShown },
     'components/AgentMotion': { DrawnMark, useStepEnd },
-    motion: { pauseWhenHidden, stagger }
+    motion: { cascade, pauseWhenHidden, stagger }
   }
 }
 
@@ -172,7 +172,8 @@ export const SubGroupHead = memo(function SubGroupHead({
   rail,
   railActive = false,
   railDown = false,
-  railWait = false
+  railWait = false,
+  railCascade
 }: {
   id: string
   words: string
@@ -185,6 +186,7 @@ export const SubGroupHead = memo(function SubGroupHead({
   railActive?: boolean
   railDown?: boolean
   railWait?: boolean
+  railCascade?: number
 }) {
   useEffect(() => void loadSubAgentUi().catch(() => {}), []) // ready before the line can be tapped
   // A sub-agent failing on screen gives the line one short shake (agent-motion.css); a second failure shakes it again.
@@ -192,10 +194,16 @@ export const SubGroupHead = memo(function SubGroupHead({
   const shake = useRef('')
   if (failed > seen.current) shake.current = ` step-failed-${failed % 2}`
   seen.current = failed
-  const rc = rail ? ` rail-row${railActive ? ' rail-active' : ''}${railDown ? ' rail-down' : ''}${railWait ? ' rail-wait' : ''}` : ''
+  const rc = rail ? ` rail-row${railActive ? ' rail-active' : ''}${railDown ? ' rail-down' : ''}${railWait ? ' rail-wait' : ''}${railCascadeClass(rail, railCascade)}` : ''
   return (
-    <button className={`tool-run sub-group${running ? ' sub-group-live' : ''}${shake.current}${rc}`} data-rail={rail} aria-expanded={open} onClick={() => { haptic(); onToggle(id) }}>
-      <Icon n="subagent" />
+    <button
+      className={`tool-run sub-group${running ? ' sub-group-live' : ''}${shake.current}${rc}`}
+      data-rail={rail}
+      style={rail && railCascade !== undefined ? cascade(railCascade) : undefined}
+      aria-expanded={open}
+      onClick={() => { haptic(); onToggle(id) }}
+    >
+      <Icon n="subagent" className="sub-group-icon" />
       <span className={`tool-run-label sub-group-words${shimmer ? ' sub-shimmer' : ''}`}>{words}</span>
       {failed > 0 && <span className="sub-group-failed">· {failed} failed</span>}
       <span className="chev"><Chevron open={open} /></span>

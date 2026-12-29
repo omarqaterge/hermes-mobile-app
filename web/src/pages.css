@@ -270,7 +270,8 @@
   border-color: var(--accent-2);
   color: var(--accent-ink);
 }
-:root[data-theme='light'] .screen .mini {
+:root[data-theme='light'] .screen .mini,
+:root[data-theme='light'] :is(.screen, .sheet) .set-value.strong {
   color: var(--glass-accent);
 }
 :root[data-theme='light'] .screen .tag {

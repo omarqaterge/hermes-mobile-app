@@ -192,7 +192,11 @@ module.exports = async t => {
     if (await rail.count()) {
       await wp.waitForFunction(() => document.querySelector('.scrubber')?.getAttribute('aria-valuemax') === '60', null, { timeout: 4000 }).catch(() => {})
       const rb = await rail.boundingBox()
-      await wp.mouse.click(rb.x + rb.width / 2, rb.y + 2)
+      const x = rb.x + rb.width / 2
+      await wp.mouse.move(x, rb.y + rb.height - 2)
+      await wp.mouse.down()
+      await wp.mouse.move(x, rb.y + 1, { steps: 6 })
+      await wp.mouse.up()
       const first = wp.locator('.msg.user').filter({ has: wp.locator('.bubble', { hasText: /^task 0$/ }) }).first()
       const cb = await wp.locator('.chat').boundingBox()
       // Wait for the jump to land (earlier pages + turns are loaded first), then measure.

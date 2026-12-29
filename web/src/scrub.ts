@@ -22,10 +22,88 @@ export interface Mark {
   text: string
 }
 
-/** The rail shows from this many user messages. */
-export const SCRUB_MIN = 6
-/** Maximum visual dashes drawn along the rail so very long chats stay airy while still scrubbing every message. */
-export const SCRUB_MAX_TICKS = 30
+/** The rail shows from this many user messages once the list scrolls. */
+export const SCRUB_MIN = 2
+/** Minimum vertical overflow (px) before the rail mounts when all history is already drawn. */
+export const SCRUB_OVERFLOW_PX = 24
+/** Target spacing (px) between adjacent micro-dashes along the full-height wave rail. */
+export const SCRUB_TICK_GAP_PX = 15
+/** Minimum, fallback, and maximum visual dash counts drawn along the full-height wave rail. */
+export const SCRUB_MIN_TICKS = 12
+export const SCRUB_DEFAULT_TICKS = 30
+export const SCRUB_MAX_TICKS = 80
+/** Maximum vertical drag distance (px) per message step while scrubbing so short chats stay responsive on tall rails. */
+export const SCRUB_MAX_STEP_PX = 20
+
+/** Evenly spaced dash count for a rail of `heightPx` so every screen keeps ~SCRUB_TICK_GAP_PX spacing. */
+export function scrubTickCount(heightPx: number): number {
+  if (!Number.isFinite(heightPx) || heightPx <= 0) return SCRUB_DEFAULT_TICKS
+  const count = Math.round(heightPx / SCRUB_TICK_GAP_PX) + 1
+  return Math.min(SCRUB_MAX_TICKS, Math.max(SCRUB_MIN_TICKS, count))
+}
+
+/** Vertical drag distance (px) needed to step one message given `availPx` of travel room and `remainingSteps` left. */
+export function scrubStepPx(availPx: number, remainingSteps: number): number {
+  if (!Number.isFinite(availPx) || availPx <= 0 || remainingSteps <= 0) return SCRUB_MAX_STEP_PX
+  return Math.min(SCRUB_MAX_STEP_PX, Math.max(1, availPx / remainingSteps))
+}
+
+/** Map `clientY` to a message index relative to the fixed initial touch point `(startY, startMark)`.
+ *  The scrubbing area stays permanently anchored to `(startY, startMark)` for the entire drag gesture:
+ *  short chats step every `SCRUB_MAX_STEP_PX`, long chats scale smoothly across available rail room above/below
+ *  `startY` so dragging to either edge reaches `0`/`max`, overshooting past either bound stays clamped without
+ *  moving the anchor (reversing does not resume scrubbing until re-entering the anchored band), and returning to
+ *  `startY` always yields `startMark` with zero drift. */
+export function scrubMarkForY(
+  startY: number,
+  startMark: number,
+  clientY: number,
+  railTop: number,
+  railHeight: number,
+  markCount: number,
+): number {
+  if (markCount <= 1) return 0
+  const max = markCount - 1
+  const base = Math.min(max, Math.max(0, startMark))
+  if (!Number.isFinite(startY) || !Number.isFinite(clientY)) return base
+  const dy = clientY - startY
+  if (dy === 0) return base
+  const edge = railHeight > 0 ? Math.min(2, railHeight * 0.05) : 0
+  if (dy < 0) {
+    if (base <= 0) return 0
+    if (railHeight > 0 && clientY <= railTop + edge) return 0
+    const availUp = Math.max(1, startY - railTop - 4)
+    const delta =
+      availUp < base * SCRUB_MAX_STEP_PX
+        ? Math.trunc((dy * base) / availUp)
+        : Math.trunc(dy / SCRUB_MAX_STEP_PX)
+    return Math.max(0, base + delta)
+  }
+  if (base >= max) return max
+  if (railHeight > 0 && clientY >= railTop + railHeight - edge) return max
+  const availDown = Math.max(1, railTop + railHeight - startY - 4)
+  const remDown = max - base
+  const delta =
+    availDown < remDown * SCRUB_MAX_STEP_PX
+      ? Math.trunc((dy * remDown) / availDown)
+      : Math.trunc(dy / SCRUB_MAX_STEP_PX)
+  return Math.min(max, base + delta)
+}
+
+/** Fixed-anchor drag step: evaluates `clientY` against the initial `(startY, startMark)` and keeps `anchorY` fixed. */
+export function stepScrubDrag(
+  startY: number,
+  startMark: number,
+  clientY: number,
+  railTop: number,
+  railHeight: number,
+  markCount: number,
+): { anchorY: number; mark: number } {
+  return {
+    anchorY: startY,
+    mark: scrubMarkForY(startY, startMark, clientY, railTop, railHeight, markCount),
+  }
+}
 /** How long the scroll bar stays visible after scrolling stops before fading away (ms). */
 export const SCROLL_FADE_MS = 900
 const MAX_TEXT = 180

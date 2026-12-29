@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The look's two settings and the motion helpers (motion.ts) and the bars' heights (barinsets.ts).
 import { afterEach, expect, test, vi } from 'vitest'
-import { applyLook, defaultGlass, defaultMotion, glassChoice, motionChoice, motionLevel, pauseWhenHidden, setAppAway, setGlass, setMotionLevel, stagger } from './motion'
+import { applyLook, cascade, defaultGlass, defaultMotion, glassChoice, motionChoice, motionLevel, pauseWhenHidden, railCascadeClass, setAppAway, setGlass, setMotionLevel, stagger } from './motion'
 import { barInsets, onBarInsets, refreshBarInsets, watchBars } from './barinsets'
 
 afterEach(() => {
@@ -46,6 +46,16 @@ test('stagger: rows arrive a step apart, the late ones together', () => {
   expect(stagger(0)).toEqual({ animationDelay: '0ms' })
   expect(stagger(3, 30)).toEqual({ animationDelay: '90ms' })
   expect(stagger(40, 30, 10)).toEqual({ animationDelay: '300ms' })
+})
+
+test('cascade: returns integer --cascade-i clamped to [0, max] (default 8 so total reveal stays under 500ms)', () => {
+  expect(cascade(0)).toEqual({ '--cascade-i': 0 })
+  expect(cascade(3)).toEqual({ '--cascade-i': 3 })
+  expect(cascade(8)).toEqual({ '--cascade-i': 8 })
+  expect(cascade(25)).toEqual({ '--cascade-i': 8 })
+  expect(cascade(-4)).toEqual({ '--cascade-i': 0 })
+  expect(cascade(2.9)).toEqual({ '--cascade-i': 2 })
+  expect(cascade(10, 5)).toEqual({ '--cascade-i': 5 })
 })
 
 test('away: every animation stands still, and an element given to pauseWhenHidden too, until the app is back and it is on screen', () => {
@@ -145,4 +155,69 @@ test('Off: every animation and transition in styles.css is named in motion.css, 
     return !named.some(n => motion.includes(`${n},`) || motion.includes(`${n} {`))
   })
   expect(missing).toEqual([])
+})
+
+test('railCascadeClass: assigns head stem vs row segment classes by rail position', () => {
+  expect(railCascadeClass(undefined, 0)).toBe('')
+  expect(railCascadeClass('solo', undefined, true)).toBe('')
+  expect(railCascadeClass('start', undefined, true)).toBe(' cascade-rail-head')
+  expect(railCascadeClass('mid', undefined, true)).toBe(' cascade-rail-head cascade-rail-extend')
+  expect(railCascadeClass('mid', 0)).toBe(' cascade-rail')
+  expect(railCascadeClass('end', 3)).toBe(' cascade-rail cascade-rail-end')
+  expect(railCascadeClass('start', 2)).toBe(' cascade-rail cascade-rail-start')
+  expect(railCascadeClass('solo', 1)).toBe(' cascade-rail')
+  expect(railCascadeClass('mid', undefined, false)).toBe('')
+})
+
+test('Crisp Cascade progressive rail reveal tokens, choreography, and budget obey the motion contract', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { fileURLToPath } = await import('node:url')
+  const rel = './motion.css'
+  const css = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+  expect(css).toContain('@property --cascade-i')
+  expect(css).toContain('inherits: false;')
+
+  const ms = (name: string): number => {
+    const m = css.match(new RegExp(String.raw`${name}:\s*(\d+)ms;`))
+    expect(m, `missing token ${name}`).not.toBeNull()
+    return Number(m![1])
+  }
+  const head = ms('--cascade-head')
+  const staggerMs = ms('--cascade-stagger')
+  const rail = ms('--cascade-rail')
+  const node = ms('--cascade-node')
+  const step = ms('--cascade-step')
+  const sub = ms('--cascade-sub')
+  // Continuous top-to-bottom rail: segment duration covers the stagger stride with slight overlap (no pause/gap),
+  // and worst-case index 8 finishes strictly under 500ms.
+  expect(rail).toBeGreaterThanOrEqual(staggerMs)
+  expect(rail).toBeLessThanOrEqual(staggerMs + 6)
+  expect(head + 8 * staggerMs + Math.max(rail, node, step)).toBeLessThan(500)
+  expect(8 * staggerMs + sub).toBeLessThan(500)
+
+  // Reduced / Off degradation tokens exist.
+  expect(css).toContain('--cascade-node: 120ms;')
+  expect(css).toContain('--cascade-step: 120ms;')
+  expect(css).toContain('--cascade-sub: 110ms;')
+
+  // Rail wrappers and rail rows stay stationary (no vertical translate tearing consecutive ::before segments).
+  expect(css).toMatch(/\.turn-reveal\.rail-reveal,\s*\.cascade-sub\.rail-reveal\s*\{\s*animation:\s*none;\s*\}/)
+  expect(css).toMatch(/\.rail-row\.cascade-rail\s*\{[^}]*animation:\s*none;/)
+  expect(css).toContain('.rail-row.cascade-rail-head::before')
+  expect(css).toContain('.rail-row.cascade-rail::before')
+  expect(css).toContain('.rail-row.cascade-rail::after')
+
+  // All cascade keyframes exist and animate compositor-only properties (translate, scale, opacity).
+  for (const name of ['cascade-step', 'cascade-sub', 'cascade-box', 'cascade-rail', 'cascade-rail-extend', 'cascade-rail-start', 'cascade-node', 'cascade-content']) {
+    const re = new RegExp('@keyframes ' + name + '\\s*\\{([\\s\\S]*?)\\n\\}')
+    const match = css.match(re)
+    expect(match, `missing @keyframes ${name}`).not.toBeNull()
+    const props = [...match![1].matchAll(/([a-z-]+)\s*:/g)].map(m => m[1])
+    for (const p of props) {
+      expect(['translate', 'scale', 'opacity', 'animation-timing-function']).toContain(p)
+    }
+  }
+  // Line draw stays solid (no opacity fade inside cascade-rail) so consecutive segments read as one continuous stroke.
+  const railKf = css.match(/@keyframes cascade-rail\s*\{([\s\S]*?)\n\}/)![1]
+  expect(railKf).not.toContain('opacity')
 })

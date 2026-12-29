@@ -14,11 +14,16 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Rect;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowInsets;
@@ -3940,6 +3945,14 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> web.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP));
         }
 
+        @JavascriptInterface
+        public void vibrateScrub(String key, String level) {
+            if (!ok(key)) return;
+            int intensity = parseScrubIntensity(level);
+            if (intensity <= 0) return;
+            performScrubVibration(intensity);
+        }
+
         /** The canvas pull tab is on screen (true) or gone (false): see applyEdgeGrab. */
         @JavascriptInterface
         public void setEdgeGrab(String key, boolean on) {
@@ -4173,6 +4186,68 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return "?";
             }
+        }
+    }
+
+    private static int parseScrubIntensity(String raw) {
+        if (raw == null) return 0;
+        String s = raw.trim().toLowerCase(java.util.Locale.US);
+        if (s.isEmpty() || "off".equals(s)) return 0;
+        if ("light".equals(s)) return 15;
+        if ("medium".equals(s)) return 35;
+        if ("strong".equals(s)) return 70;
+        try {
+            int val = Integer.parseInt(s);
+            return Math.max(0, Math.min(100, val));
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void performScrubVibration(int intensity) {
+        if (intensity <= 0) return;
+        try {
+            Vibrator v = null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) getApplicationContext().getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) v = vm.getDefaultVibrator();
+            }
+            if (v == null) {
+                v = (Vibrator) getApplicationContext().getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (v == null || !v.hasVibrator()) return;
+            // Always use createOneShot rather than Composition primitives: some vendor vibrator HALs
+            // report primitives supported while ignoring the float scale and playing a fixed waveform.
+            double t = Math.max(0.0, Math.min(1.0, (intensity - 1) / 99.0));
+            double curve = Math.pow(t, 1.35);
+            VibrationEffect effect;
+            if (v.hasAmplitudeControl()) {
+                long durationMs = Math.max(3L, Math.round(3.0 + 15.0 * curve));
+                int amplitude = Math.max(12, Math.min(235, (int) Math.round(12.0 + 223.0 * curve)));
+                effect = VibrationEffect.createOneShot(durationMs, amplitude);
+            } else {
+                long durationMs = Math.max(3L, Math.round(3.0 + 19.0 * curve));
+                effect = VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE);
+            }
+            // Use USAGE_MEDIA rather than USAGE_TOUCH / bare vibrate() (USAGE_UNKNOWN) so the app's own
+            // Vibration strength setting still fires when Android's system Touch feedback is turned off,
+            // while still respecting master vibration and DND. Calling vibrate() directly on the
+            // JavaBridge binder thread avoids UI-frame delay and atomically replaces any in-flight pulse.
+            if (Build.VERSION.SDK_INT >= 33) {
+                VibrationAttributes attrs = new VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_MEDIA)
+                        .build();
+                v.vibrate(effect, attrs);
+            } else {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                v.vibrate(effect, attrs);
+            }
+        } catch (Throwable ignored) {
+            // Vendor vibrator quirks must never interrupt scrubbing.
         }
     }
 }

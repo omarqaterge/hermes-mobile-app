@@ -327,9 +327,163 @@ uri_res = papi.get_nested_counts()
 papi._home = real_home
 check("a profile path with ? and # opens state.db cleanly", uri_res == {"counts": {"p1": 1}}, uri_res)
 
+print("_is_continuation single-parse edge cases")
+parse_calls = []
+real_loads = papi.json.loads
+
+
+def _counting_loads(s, *a, **kw):
+    parse_calls.append(s)
+    return real_loads(s, *a, **kw)
+
+
+papi.json.loads = _counting_loads
+try:
+    check("continuation accepts None and empty without parsing",
+          papi._is_continuation(None) and papi._is_continuation("") and len(parse_calls) == 0, parse_calls)
+    parse_calls.clear()
+    c_ok = papi._is_continuation('{"reasoning_config": {"effort": "high"}}')
+    check("continuation parses valid config once", c_ok and len(parse_calls) == 1, (c_ok, len(parse_calls)))
+    parse_calls.clear()
+    c_del = papi._is_continuation('{"_delegate_from": "p1"}')
+    check("_delegate_from is rejected in a single parse", (not c_del) and len(parse_calls) == 1, (c_del, len(parse_calls)))
+    parse_calls.clear()
+    c_br = papi._is_continuation('{"_branched_from": "p1"}')
+    check("_branched_from is rejected in a single parse", (not c_br) and len(parse_calls) == 1, (c_br, len(parse_calls)))
+    parse_calls.clear()
+    c_bad = papi._is_continuation("{corrupt")
+    check("corrupt JSON is rejected in a single parse", (not c_bad) and len(parse_calls) == 1, (c_bad, len(parse_calls)))
+    check("non-dict JSON and non-string values are rejected",
+          not papi._is_continuation("[1, 2]") and not papi._is_continuation(123) and not papi._is_continuation(b"{}"))
+finally:
+    papi.json.loads = real_loads
+
+print("nested index cache hit and invalidation")
+papi._nested_index_cache.clear()
+opens = [0]
+
+
+def _counting_con(profile=None):
+    opens[0] += 1
+    return real_con(profile)
+
+
+papi._nested_con = _counting_con
+try:
+    c_first = papi.get_nested_counts()["counts"]
+    check("first counts read opens sqlite once", opens[0] == 1 and c_first == {"other": 5000}, (opens[0], c_first))
+    c_first["other"] = 99999  # caller mutation must not poison cache
+    c_hit = papi.get_nested_counts()["counts"]
+    s_hit = papi.get_nested_search("Pad 5004")["hits"]
+    check("unchanged db hits cache for counts and search without opening sqlite",
+          opens[0] == 1 and c_hit == {"other": 5000} and any(h["child"] == "pad-5004" for h in s_hit),
+          (opens[0], c_hit, s_hit))
+    row("main-write-sub", "chat", "Subagent: Fresh main write", "m", kid("low", "chat"), 6000.0)
+    con.commit()
+    c_after = papi.get_nested_counts()["counts"]
+    s_after = papi.get_nested_search("Fresh main")["hits"]
+    check("main-db write invalidates cache immediately and reuses new cache entry",
+          opens[0] == 2 and c_after.get("chat") == 1 and any(h["child"] == "main-write-sub" for h in s_after),
+          (opens[0], c_after, s_after))
+finally:
+    papi._nested_con = real_con
+
+wal_dir = Path(home) / "wal-profile"
+wal_dir.mkdir(parents=True, exist_ok=True)
+wal_db = wal_dir / "state.db"
+wal_con = sqlite3.connect(wal_db)
+wal_con.execute("PRAGMA journal_mode=WAL")
+wal_con.execute("PRAGMA wal_autocheckpoint=0")
+wal_con.executescript("""
+CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, title TEXT, model TEXT, model_config TEXT,
+  started_at REAL, ended_at REAL, end_reason TEXT, message_count INTEGER);
+CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT);
+""")
+wal_con.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)", ("wp", None, "WAL chat", "m", None, 1.0, None, None, 1))
+wal_con.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)", ("wc1", "wp", "Subagent: First wal child", "m", json.dumps(kid("low", "wp")), 2.0, None, None, 1))
+wal_con.commit()
+papi._home = lambda profile=None: wal_dir
+opens = [0]
+papi._nested_con = _counting_con
+try:
+    w1 = papi.get_nested_counts()["counts"]
+    w1_hit = papi.get_nested_counts()["counts"]
+    w1_search = papi.get_nested_search("First wal")["hits"]
+    check("WAL db populates cache once and serves subsequent counts/search from cache",
+          opens[0] == 1 and w1 == {"wp": 1} and w1_hit == {"wp": 1} and len(w1_search) == 1,
+          (opens[0], w1, w1_search))
+    main_stamp_before = papi._file_stamp(wal_db)
+    wal_con.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)", ("wc2", "wp", "Subagent: Second wal child", "m", json.dumps(kid("high", "wp")), 3.0, None, None, 1))
+    wal_con.commit()
+    main_stamp_after = papi._file_stamp(wal_db)
+    w2 = papi.get_nested_counts()["counts"]
+    w2_search = papi.get_nested_search("Second wal")["hits"]
+    check("WAL-only write invalidates cache immediately even when main db stamp is unchanged",
+          main_stamp_before == main_stamp_after and opens[0] == 2 and w2 == {"wp": 2}
+          and any(h["child"] == "wc2" for h in w2_search),
+          (main_stamp_before == main_stamp_after, opens[0], w2, w2_search))
+finally:
+    papi._nested_con = real_con
+    papi._home = lambda profile=None: db.parent
+    wal_con.close()
+
+print("batched first-user-message fetch across multi-depth tree")
+row("tree-root", None, "Tree root")
+for i in range(4):
+    row(f"d1-{i}", "tree-root", f"Subagent: Depth1 title {i} #2", "m", kid("low", "tree-root"), 20.0 + i)
+    row(f"d2-{i}", f"d1-{i}", f"Subagent: Depth2 title {i} #3", "m", kid("medium", f"d1-{i}"), 30.0 + i)
+for i in range(2):
+    row(f"d3-{i}", f"d2-{i}", f"Subagent: Depth3 title {i}", "m", kid("high", f"d2-{i}"), 40.0 + i)
+con.execute("INSERT INTO messages (session_id, role, content) VALUES ('d1-0','user','First goal d1-0')")
+con.execute("INSERT INTO messages (session_id, role, content) VALUES ('d1-0','user','Later message d1-0')")
+con.execute("INSERT INTO messages (session_id, role, content) VALUES ('d1-1','user','[\"json-array\"]')")
+con.execute("INSERT INTO messages (session_id, role, content) VALUES ('d2-2','assistant','Assistant first')")
+con.execute("INSERT INTO messages (session_id, role, content) VALUES ('d2-2','user','  Trimmed goal d2-2  ')")
+con.execute("INSERT INTO messages (session_id, role, content) VALUES ('d3-1','user','Deep goal d3-1')")
+con.commit()
+msg_queries = []
+
+
+class _MsgCountCon:
+    def __init__(self, c):
+        self.c = c
+
+    def execute(self, sql, *a):
+        if "FROM messages" in sql:
+            msg_queries.append(sql)
+        return self.c.execute(sql, *a)
+
+    def __getattr__(self, name):
+        return getattr(self.c, name)
+
+
+papi._nested_con = lambda profile=None: (lambda c: _MsgCountCon(c) if c is not None else None)(real_con(profile))
+try:
+    tree_kids = papi.get_nested("tree-root")["children"]
+finally:
+    papi._nested_con = real_con
+tree_by = {c["id"]: c for c in tree_kids}
+check("multi-depth tree batches message queries to one per depth level",
+      len(tree_by) == 10 and len(msg_queries) == 3, (len(tree_by), len(msg_queries)))
+check("batched goals preserve exact first-user-message and title fallback precedence",
+      tree_by["d1-0"]["goal"] == "First goal d1-0"
+      and tree_by["d1-1"]["goal"] == "Depth1 title 1"
+      and tree_by["d1-2"]["goal"] == "Depth1 title 2"
+      and tree_by["d2-2"]["goal"] == "Trimmed goal d2-2"
+      and tree_by["d3-0"]["goal"] == "Depth3 title 0"
+      and tree_by["d3-1"]["goal"] == "Deep goal d3-1",
+      {k: tree_by[k]["goal"] for k in ("d1-0", "d1-1", "d1-2", "d2-2", "d3-0", "d3-1")})
+
 con.execute("DROP TABLE messages")
 con.commit()
-check("an unreadable table answers empty", papi.get_nested("chat")["children"] == [])
+dropped_kids = {c["id"]: c for c in papi.get_nested("chat")["children"]}
+check("dropped messages table falls back cleanly to title goals",
+      "sub-a" in dropped_kids and dropped_kids["sub-a"]["goal"] == "Read the docs"
+      and "sub-b" in dropped_kids and dropped_kids["sub-b"]["goal"] == "Write it",
+      {k: dropped_kids[k]["goal"] for k in ("sub-a", "sub-b") if k in dropped_kids})
+con.execute("DROP TABLE sessions")
+con.commit()
+check("an unreadable sessions table answers empty", papi.get_nested("chat")["children"] == [])
 con.close()
 papi._home = lambda profile=None: db.parent / "nowhere"
 check("no database: empty answers", papi.get_nested("chat")["children"] == [] and papi.get_nested_counts() == {"counts": {}} and papi.get_nested_search("docs") == {"hits": []})

@@ -743,6 +743,18 @@ describe('DocView code/json Canvas button suppression', () => {
     })
     const mdBtns = [...host.querySelectorAll('.codeblock-bar button')].map(b => b.textContent?.trim())
     expect(mdBtns).toEqual(['Wrap', 'Canvas', 'Copy'])
+    expect(host.querySelector('.codeblock-bar .codeblock-lang')?.textContent).toBe('json')
+    expect(host.querySelectorAll('.codeblock-actions .codeblock-btn svg.ico').length).toBe(3)
+    const wrapBtn = host.querySelector('.codeblock-actions .codeblock-btn') as HTMLButtonElement
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { wrapBtn.click() })
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(wrapBtn.classList.contains('on')).toBe(true)
+    expect(host.querySelector('.codeblock')?.classList.contains('wrap')).toBe(true)
+    const copyBtn = host.querySelector('.codeblock-btn.codeblock-copy') as HTMLButtonElement
+    await act(async () => { copyBtn.click() })
+    expect(copyBtn.textContent?.trim()).toBe('Copied')
+    expect(copyBtn.classList.contains('copied')).toBe(true)
   })
 
   it('renders web addresses in CSV canvas tables as clickable auto-links', async () => {
@@ -966,6 +978,7 @@ describe('CanvasPanel slide-out close', () => {
       expect(document.documentElement.dataset.canvas).toBe('')
       expect(panel.style.width).toBe('420px')
       expect(panel.style.top).toBe('0px')
+      expect(panel.style.left).toBe('auto')
       expect(panel.style.boxShadow).toBe('none')
       expect(panel.style.transform).toBe('translateX(100%)')
 
@@ -977,5 +990,41 @@ describe('CanvasPanel slide-out close', () => {
       if (origMatches) Object.defineProperty(DOCK, 'matches', origMatches)
       else delete (DOCK as { matches?: boolean }).matches
     }
+  })
+})
+
+describe('CanvasPanel full-screen and wide split-view CSS', () => {
+  it('covers the full viewport with no left border on phones while preserving the split-view left border on wide screens', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { fileURLToPath } = await import('node:url')
+    const rel = './styles.css'
+    const css = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+
+    const baseMatch = css.match(/\n\.canvas-panel\s*\{([^}]*)\}/)
+    expect(baseMatch).toBeTruthy()
+    const base = baseMatch![1]
+    expect(base).toMatch(/top:\s*0\s*;/)
+    expect(base).toMatch(/left:\s*0\s*;/)
+    expect(base).toMatch(/right:\s*0\s*;/)
+    expect(base).toMatch(/bottom:\s*0\s*;/)
+    expect(base).toMatch(/width:\s*100%\s*;/)
+    expect(base).toMatch(/border-left:\s*0\s*;/)
+    expect(base).toMatch(/box-shadow:\s*none\s*;/)
+    expect(base).toContain('calc(env(safe-area-inset-top) + 10px)')
+
+    const maxMatch = css.match(/\n\.canvas-panel\.size-max\s*\{([^}]*)\}/)
+    expect(maxMatch).toBeTruthy()
+    const max = maxMatch![1]
+    expect(max).toMatch(/top:\s*0\s*;/)
+    expect(max).toMatch(/left:\s*0\s*;/)
+    expect(max).toMatch(/border-left:\s*0\s*;/)
+    expect(max).toMatch(/padding-top:\s*env\(safe-area-inset-top\)\s*;/)
+
+    const sideMatch = css.match(/html\[data-canvas='side'\]\s+\.canvas-panel\s*\{([^}]*)\}/)
+    expect(sideMatch).toBeTruthy()
+    const side = sideMatch![1]
+    expect(side).toMatch(/left:\s*auto\s*;/)
+    expect(side).toMatch(/width:\s*var\(--canvas-w\)\s*;/)
+    expect(side).toMatch(/border-left:\s*1px solid var\(--border\)\s*;/)
   })
 })

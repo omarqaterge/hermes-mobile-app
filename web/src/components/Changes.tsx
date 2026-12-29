@@ -7,6 +7,7 @@ import { compactCount } from '../toolsay'
 import { Sheet } from './Screens'
 import { Chevron, Collapse } from './ui'
 import { Icon } from './icons'
+import { cascade } from '../motion'
 
 function Stat({ added, removed }: { added: number; removed: number }) {
   return (
@@ -33,10 +34,11 @@ export function TurnChangesCard({ changes }: { changes: TurnChanges }) {
       </button>
       <Collapse open={open}>
         <div className="turn-changes-list">
-          {changes.files.map(f => (
+          {changes.files.map((f, i) => (
             <button
               key={f.path}
-              className="turn-changes-row"
+              className="turn-changes-row cascade-sub"
+              style={cascade(i)}
               onClick={() => {
                 haptic()
                 setFile(f)
@@ -47,7 +49,7 @@ export function TurnChangesCard({ changes }: { changes: TurnChanges }) {
               <Stat added={f.added} removed={f.removed} />
             </button>
           ))}
-          <button className="btn block" onClick={() => setState({ sheet: 'rollback' })}>
+          <button className="btn block cascade-sub" style={cascade(changes.files.length)} onClick={() => setState({ sheet: 'rollback' })}>
             Checkpoints
           </button>
         </div>

@@ -56,3 +56,22 @@ pages all slide directly over the full-size dimmed chat without shrinking the ba
 popovers that open over the side panel (chat row options `SessionMenu`, `FolderMenu`, `ProjectMenu`, and the
 `.drawer-filter-menu` popover) as well as floating hints (`.tray-hint`). Groups inside a glass sheet keep their faint
 solid tint (`--glass-group`), and Glass effects off (`data-glass="off"`) keeps the solid `--surface` fallback everywhere.
+
+**Changed 2026-12-29, owner decision (Exact LC-2 + Zero Edge):** Adopted **Exact LC-2** with **Zero Edge (Pure Depth)**
+across every floating glass surface in the app (`.bar-top`, `.bar-bottom`, `.sheet`, `.drawer`, `.drawer-top`,
+`.drawer-bar`, `.drawer-filter-menu`, `.toast`, `.slash-menu`, `.tray-hint`, `.scrub-bubble`):
+- **Optics:** 14 px blur and 145% saturation everywhere (`--glass-blur: 14px`), with gentle brightness (`0.86` in Dark
+  and OLED, `1.04` in Light) and an even tint floor (`rgba(14, 17, 22, 0.44)` Dark, `rgba(8, 9, 12, 0.50)` OLED,
+  `rgba(252, 250, 246, 0.68)` Light; `--drawer-bar-tint` at `0.34` / `0.38` / `0.52`). `.scrub-bubble` uses the same
+  shared glass tokens instead of a separate liquid-glass rim recipe.
+- **Zero Edge (Pure Depth):** No white inset rings, top specular rims, outer neutral borders, or bar divider hairlines
+  on floating glass surfaces; surfaces separate purely through blur, tint floor, and soft ambient shadow
+  (`--glass-shadow`, `--glass-bar-shadow`, `--glass-bar-bottom-shadow`, `--glass-sheet-shadow`). Subtle inner hairlines
+  (`--glass-edge`) stay only on inner groups, rows, and fields inside a glass surface, and warning/error callouts keep
+  their semantic border colours.
+- **Contrast verification:** Because Exact LC-2 preserves clear frosted translucency instead of crushing backdrop
+  brightness to `0.25`, browser contrast checks (`33-glass-and-motion.cjs`, `35-side-panel.cjs`) verify 4.5:1+ for
+  text, dim, accent, and error tokens over each theme's real chat surfaces (`--bg`, `--user`, and `--raised` /
+  `--surface-2`) rather than artificial pure `#ffffff` / `#000000` backdrops. Solid fallbacks (`data-glass="off"` and
+  `@supports not (backdrop-filter: blur(1px))`) restore solid `--surface` / `--surface-2` with `--border` hairlines
+  and unchanged layout.

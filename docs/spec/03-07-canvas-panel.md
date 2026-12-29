@@ -7,7 +7,7 @@ The canvas is a set of documents that belong to one chat. Hermux writes them wit
 #### What the user sees
 
 - A header button (aria-label Canvas, or "Canvas (Hermux is writing)" while a canvas call streams) with a dot when the chat has documents.
-- A panel that slides in from the right. On a phone it covers the chat. On a wide screen (min-width 700 px: upright tablets, unfolded foldables, landscape) it is a column beside the chat whose width the user drags (see "Divider and width on wide screens" below).
+- A panel that slides in from the right. On a phone it covers the entire screen edge to edge (`top: 0; left: 0; right: 0; bottom: 0`, with no left border or drop shadow, padding content below `env(safe-area-inset-top)`). On a wide screen (min-width 700 px: upright tablets, unfolded foldables, landscape) it is a right-hand column beside the chat (`left: auto`, `1px solid var(--border)` left divider edge) whose width the user drags (see "Divider and width on wide screens" below); full-screen size (`size-max`) covers the full viewport with no left border.
 - Documents show as tabs. Each has a type icon (`TYPE_ICON`): markdown 📝, html 🌐, code 💻, text 📄, json `{ }`, csv ▦, svg 🖼, mermaid ⛓.
 
 #### Ways to open it

@@ -2,6 +2,7 @@
 // Java object (addJavascriptInterface); in a plain browser (development) the same
 // capabilities come from URL parameters or are no-ops.
 import { bootMark } from './boot'
+import { markSettingsDirty } from './settings-dirty'
 
 interface AndroidBridge {
   getToken(): string // dashboard session token, fetched natively (no CORS from file://); blocks the page
@@ -15,6 +16,7 @@ interface AndroidBridge {
   copyText(text: string): void
   copyRich(text: string, html: string): void
   haptic(): void
+  vibrateScrub?(level: string): void
   setEdgeGrab?(on: boolean): void // keep Android's Back gesture off the canvas pull tab at the right edge (API 29+)
   isInForeground(): boolean
   appVersion(): string
@@ -340,6 +342,105 @@ export function haptic(kind?: 'tap' | 'tick' | 'commit'): void {
     }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(kind === 'tick' ? 8 : kind === 'commit' ? 14 : 10)
+    }
+  } catch {
+    /* optional */
+  }
+}
+
+export type ScrubHapticLevel = number
+export const SCRUB_HAPTIC_KEY = 'hm.scrubHaptic'
+export const SCRUB_HAPTIC_MIN = 0
+export const SCRUB_HAPTIC_MAX = 100
+export const SCRUB_HAPTIC_DEFAULT = 1
+const LEGACY_SCRUB_HAPTIC: Record<string, number> = {
+  off: 0,
+  light: 15,
+  medium: 35,
+  strong: 70
+}
+const scrubHapticSubs = new Set<() => void>()
+
+function parseScrubHaptic(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return null
+    return Math.max(SCRUB_HAPTIC_MIN, Math.min(SCRUB_HAPTIC_MAX, Math.round(raw)))
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim().toLowerCase()
+    if (!trimmed) return null
+    if (Object.prototype.hasOwnProperty.call(LEGACY_SCRUB_HAPTIC, trimmed)) {
+      return LEGACY_SCRUB_HAPTIC[trimmed]
+    }
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+      const n = Number(trimmed)
+      if (Number.isFinite(n)) {
+        return Math.max(SCRUB_HAPTIC_MIN, Math.min(SCRUB_HAPTIC_MAX, Math.round(n)))
+      }
+    }
+  }
+  return null
+}
+
+export function normalizeScrubHaptic(raw: unknown): number {
+  const parsed = parseScrubHaptic(raw)
+  return parsed === null ? SCRUB_HAPTIC_DEFAULT : parsed
+}
+
+export function isValidScrubHaptic(value: string): boolean {
+  const trimmed = value.trim().toLowerCase()
+  if (Object.prototype.hasOwnProperty.call(LEGACY_SCRUB_HAPTIC, trimmed)) return true
+  if (!/^\d+$/.test(trimmed)) return false
+  const n = Number(trimmed)
+  return Number.isInteger(n) && n >= SCRUB_HAPTIC_MIN && n <= SCRUB_HAPTIC_MAX
+}
+
+export function savedScrubHaptic(): number {
+  try {
+    const raw = localStorage.getItem(SCRUB_HAPTIC_KEY)
+    if (raw !== null) return normalizeScrubHaptic(raw)
+  } catch {
+    /* ignore */
+  }
+  return SCRUB_HAPTIC_DEFAULT
+}
+
+export function setScrubHaptic(level: number | string): void {
+  const next = normalizeScrubHaptic(level)
+  try {
+    localStorage.setItem(SCRUB_HAPTIC_KEY, String(next))
+  } catch {
+    /* private mode: keep going */
+  }
+  scrubHapticSubs.forEach(fn => fn())
+  markSettingsDirty()
+}
+
+export function reloadScrubHaptic(): void {
+  scrubHapticSubs.forEach(fn => fn())
+}
+
+export function subscribeScrubHaptic(fn: () => void): () => void {
+  scrubHapticSubs.add(fn)
+  return () => scrubHapticSubs.delete(fn)
+}
+
+export function scrubHaptic(override?: number | string): void {
+  const val = override === undefined ? savedScrubHaptic() : parseScrubHaptic(override)
+  if (val === null || val <= 0) return
+  try {
+    const b = typeof window !== 'undefined' ? window.HermesAndroid : undefined
+    if (b) {
+      if (typeof b.vibrateScrub === 'function') {
+        b.vibrateScrub(String(val))
+      } else if (typeof b.haptic === 'function') {
+        b.haptic()
+      }
+      return
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      const t = Math.max(0, Math.min(1, (val - 1) / 99))
+      navigator.vibrate(Math.max(3, Math.round(3 + 15 * Math.pow(t, 1.35))))
     }
   } catch {
     /* optional */

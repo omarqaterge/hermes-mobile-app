@@ -3,7 +3,23 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
-import { RowLine, formatMessageCount, resolveFolderDropIntent, resolveMessageCount, type FolderDragCandidate } from './components/SessionList'
+import {
+  FOLDER_DRAG_HYSTERESIS_PX,
+  FOLDER_NEST_ANCHOR_RADIUS_PX,
+  FOLDER_NEST_CHARGE_MS,
+  FOLDER_NEST_EXIT_HYSTERESIS_PX,
+  FOLDER_NEST_READY_MS,
+  FOLDER_SPRING_EXPAND_MS,
+  RowLine,
+  buildFolderDragSnapshot,
+  createFolderNestDwellState,
+  evaluateFolderNestDwell,
+  formatMessageCount,
+  hasValidFolderDestination,
+  resolveFolderDropIntent,
+  resolveMessageCount,
+  type MeasuredFolderNode
+} from './components/SessionList'
 import { applyLang } from './i18n'
 
 function row(overrides: Partial<SessionListRow> = {}): SessionListRow {
@@ -131,72 +147,465 @@ describe('RowLine', () => {
   })
 })
 
-describe('resolveFolderDropIntent', () => {
-  const mixedCandidates: FolderDragCandidate[] = [
-    { id: 'f1', projectId: undefined, parentId: undefined, siblingIndex: 0, depth: 0, blockTop: 100, blockBottom: 140 },
-    { id: 'f2', projectId: undefined, parentId: undefined, siblingIndex: 1, depth: 0, blockTop: 146, blockBottom: 280 },
-    { id: 'f2a', projectId: undefined, parentId: 'f2', siblingIndex: 0, depth: 1, blockTop: 190, blockBottom: 226 },
-    { id: 'f3', projectId: undefined, parentId: undefined, siblingIndex: 2, depth: 0, blockTop: 286, blockBottom: 400 },
-    { id: 'p1f1', projectId: 'p1', parentId: undefined, siblingIndex: 0, depth: 0, blockTop: 40, blockBottom: 80 }
-  ]
+function mNode(overrides: Partial<MeasuredFolderNode> & { id: string; blockTop: number; blockBottom: number }): MeasuredFolderNode {
+  const headerTop = overrides.headerTop ?? overrides.blockTop
+  const headerBottom = overrides.headerBottom ?? Math.min(overrides.blockBottom, headerTop + 40)
+  return {
+    depth: 0,
+    collapsed: true,
+    hasChildrenOrChats: true,
+    headerTop,
+    headerBottom,
+    children: [],
+    ...overrides
+  }
+}
 
-  it('splits same-level siblings cleanly by vertical midpoint and never emits nest intent', () => {
-    // Root siblings after excluding dragged f4 (original index 3):
-    // f1 mid=120, f2 mid=213, f3 mid=343
-    const beforeF1 = resolveFolderDropIntent(115, mixedCandidates, undefined, undefined, 3, null)
-    expect(beforeF1.intent).toEqual({ kind: 'insert', parentId: undefined, index: 0, lineY: 100, depth: 0 })
-
-    const betweenF1F2 = resolveFolderDropIntent(160, mixedCandidates, undefined, undefined, 3, null)
-    expect(betweenF1F2.intent).toEqual({ kind: 'insert', parentId: undefined, index: 1, lineY: 143, depth: 0 })
-
-    const betweenF2F3 = resolveFolderDropIntent(220, mixedCandidates, undefined, undefined, 3, null)
-    expect(betweenF2F3.intent).toEqual({ kind: 'insert', parentId: undefined, index: 2, lineY: 283, depth: 0 })
-
-    // Below f3 midpoint for original index 3 is a no-op
-    expect(resolveFolderDropIntent(360, mixedCandidates, undefined, undefined, 3, null).intent).toBeNull()
-    // Below f3 midpoint for original index 0 inserts after f3
-    const afterF3 = resolveFolderDropIntent(360, mixedCandidates, undefined, undefined, 0, null)
-    expect(afterF3.intent).toEqual({ kind: 'insert', parentId: undefined, index: 3, lineY: 400, depth: 0 })
+describe('folder drag snapshot & resolveFolderDropIntent', () => {
+  it('exports the exact spec constants', () => {
+    expect(FOLDER_DRAG_HYSTERESIS_PX).toBe(4)
+    expect(FOLDER_NEST_ANCHOR_RADIUS_PX).toBe(6)
+    expect(FOLDER_NEST_CHARGE_MS).toBe(120)
+    expect(FOLDER_NEST_READY_MS).toBe(320)
+    expect(FOLDER_NEST_EXIT_HYSTERESIS_PX).toBe(4)
+    expect(FOLDER_SPRING_EXPAND_MS).toBe(650)
   })
 
-  it('applies a 4px hysteresis deadband around sibling midpoints', () => {
-    // f2 midpoint is 213: start below it (index 2)
-    const belowMid = resolveFolderDropIntent(220, mixedCandidates, undefined, undefined, 3, null)
-    expect(belowMid.intent).toEqual({ kind: 'insert', parentId: undefined, index: 2, lineY: 283, depth: 0 })
-    // Crossing midpoint 213 upward by only 3px (to 210) holds index 2
-    const held = resolveFolderDropIntent(210, mixedCandidates, undefined, undefined, 3, belowMid)
-    expect(held.intent).toEqual({ kind: 'insert', parentId: undefined, index: 2, lineY: 283, depth: 0 })
-    // Crossing beyond 4px (to 208) switches to index 1
-    const switched = resolveFolderDropIntent(208, mixedCandidates, undefined, undefined, 3, held)
+  it('builds a contiguous, non-overlapping full-tree slot partition and suppresses no-op while preserving hysteresis', () => {
+    const tree: MeasuredFolderNode[] = [
+      mNode({ id: 'f1', blockTop: 100, blockBottom: 140 }),
+      mNode({ id: 'f2', blockTop: 146, blockBottom: 186 }),
+      mNode({ id: 'f3', blockTop: 192, blockBottom: 232 }),
+      mNode({ id: 'f4', blockTop: 238, blockBottom: 278 })
+    ]
+    // Dragging f4 (original index 3) leaves f1 (mid 120), f2 (mid 166), f3 (mid 212)
+    const snap = buildFolderDragSnapshot(tree, 'f4')
+    expect(snap.draggedParentId).toBeUndefined()
+    expect(snap.draggedOriginalSiblingIndex).toBe(3)
+    expect(snap.slots).toHaveLength(4)
+    expect(snap.slots[0].minY).toBe(-Infinity)
+    expect(snap.slots[snap.slots.length - 1].maxY).toBe(Infinity)
+    for (let i = 0; i < snap.slots.length; i++) {
+      expect(snap.slots[i].minY).toBeLessThan(snap.slots[i].maxY)
+      if (i > 0) expect(snap.slots[i].minY).toBe(snap.slots[i - 1].maxY)
+    }
+
+    expect(resolveFolderDropIntent(110, snap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 0,
+      lineY: 100,
+      depth: 0
+    })
+    expect(resolveFolderDropIntent(140, snap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 1,
+      lineY: 143,
+      depth: 0
+    })
+    expect(resolveFolderDropIntent(180, snap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 2,
+      lineY: 189,
+      depth: 0
+    })
+    // Original slot (index 3) is suppressed as null while preserving its [212, Infinity] zone
+    const noOpZone = resolveFolderDropIntent(250, snap, null)
+    expect(noOpZone.intent).toBeNull()
+    expect(noOpZone.minY).toBe(212)
+    expect(noOpZone.maxY).toBe(Infinity)
+    // Crossing upward by only 3px (to 209) stays inside the 4px hysteresis deadband of the no-op zone
+    expect(resolveFolderDropIntent(209, snap, noOpZone).intent).toBeNull()
+    // Crossing beyond 4px (to 207) switches to index 2
+    expect(resolveFolderDropIntent(207, snap, noOpZone).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 2,
+      lineY: 189,
+      depth: 0
+    })
+  })
+
+  it('targets open folder chat-area and empty bodies cleanly without dead-zoning or snapping to root', () => {
+    // Open folder f1 with direct chats only (0 subfolders) + open folder f2 with 1 subfolder and direct chats below
+    const tree: MeasuredFolderNode[] = [
+      mNode({
+        id: 'f1',
+        collapsed: false,
+        blockTop: 100,
+        headerTop: 100,
+        headerBottom: 140,
+        chatsTop: 140,
+        chatsBottom: 240,
+        blockBottom: 240,
+        children: []
+      }),
+      mNode({
+        id: 'f2',
+        collapsed: false,
+        blockTop: 246,
+        headerTop: 246,
+        headerBottom: 286,
+        chatsTop: 286,
+        subfoldersBottom: 326,
+        chatsBottom: 420,
+        blockBottom: 420,
+        children: [
+          mNode({
+            id: 'f2a',
+            parentId: 'f2',
+            depth: 1,
+            collapsed: true,
+            blockTop: 288,
+            headerTop: 288,
+            headerBottom: 324,
+            blockBottom: 324
+          })
+        ]
+      }),
+      mNode({ id: 'dragged', blockTop: 426, blockBottom: 466 })
+    ]
+    const snap = buildFolderDragSnapshot(tree, 'dragged')
+
+    // Scrubbing over f1's direct chats (y=190) targets inside f1 at index 0, anchored at chatsTop (140)
+    expect(resolveFolderDropIntent(190, snap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: 'f1',
+      index: 0,
+      lineY: 140,
+      depth: 1
+    })
+    // Bottom exit strip of f1 (y=235, below 240 - 12 = 228) steps out cleanly to root between f1 and f2
+    expect(resolveFolderDropIntent(235, snap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 1,
+      lineY: 243,
+      depth: 0
+    })
+    // Scrubbing over f2's direct chats below f2a (y=370) targets inside f2 at index 1, anchored at subfoldersBottom (326)
+    expect(resolveFolderDropIntent(370, snap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: 'f2',
+      index: 1,
+      lineY: 326,
+      depth: 1
+    })
+    // Bottom exit strip of f2 (y=415) steps out to root index 2 (which is dragged's own original index -> no-op)
+    expect(resolveFolderDropIntent(415, snap, null).intent).toBeNull()
+  })
+
+  it('produces a monotonic nested exit ladder (>= 8px per slot) for multi-level open folders with no direct chats', () => {
+    // 3 nested open folders (depth 0 -> 1 -> 2) with tightly stacked DOM bottom borders (only 4px apart)
+    const tree: MeasuredFolderNode[] = [
+      mNode({
+        id: 'rootA',
+        depth: 0,
+        collapsed: false,
+        blockTop: 100,
+        headerTop: 100,
+        headerBottom: 140,
+        chatsTop: 140,
+        subfoldersBottom: 256,
+        blockBottom: 260,
+        children: [
+          mNode({
+            id: 'midA',
+            parentId: 'rootA',
+            depth: 1,
+            collapsed: false,
+            blockTop: 142,
+            headerTop: 142,
+            headerBottom: 178,
+            chatsTop: 178,
+            subfoldersBottom: 252,
+            blockBottom: 256,
+            children: [
+              mNode({
+                id: 'leafA',
+                parentId: 'midA',
+                depth: 2,
+                collapsed: true,
+                blockTop: 180,
+                headerTop: 180,
+                headerBottom: 216,
+                blockBottom: 216
+              }),
+              mNode({
+                id: 'leafB',
+                parentId: 'midA',
+                depth: 2,
+                collapsed: true,
+                blockTop: 218,
+                headerTop: 218,
+                headerBottom: 250,
+                blockBottom: 250
+              })
+            ]
+          })
+        ]
+      }),
+      mNode({ id: 'rootB', depth: 0, collapsed: true, blockTop: 266, headerTop: 266, headerBottom: 306, blockBottom: 306 }),
+      mNode({ id: 'dragged', depth: 0, collapsed: true, blockTop: 312, headerTop: 312, headerBottom: 352, blockBottom: 352 })
+    ]
+    const snap = buildFolderDragSnapshot(tree, 'dragged')
+
+    // Verify all slots are contiguous, strictly monotonic, and finite slots have >= 8px width
+    for (let i = 0; i < snap.slots.length; i++) {
+      const s = snap.slots[i]
+      expect(s.minY).toBeLessThan(s.maxY)
+      if (i > 0) expect(s.minY).toBe(snap.slots[i - 1].maxY)
+      if (Number.isFinite(s.minY) && Number.isFinite(s.maxY)) {
+        expect(s.maxY - s.minY).toBeGreaterThanOrEqual(8)
+      }
+    }
+
+    // Locate the 3 exit ladder slots stepping out depth 2 -> depth 1 -> depth 0
+    const exitDepth2 = snap.slots.find(s => s.parentId === 'midA' && s.index === 2 && s.depth === 2)!
+    const exitDepth1 = snap.slots.find(s => s.parentId === 'rootA' && s.index === 1 && s.depth === 1)!
+    const exitDepth0 = snap.slots.find(s => s.parentId === undefined && s.index === 1 && s.depth === 0)!
+    expect(exitDepth2).toBeDefined()
+    expect(exitDepth1).toBeDefined()
+    expect(exitDepth0).toBeDefined()
+    expect(exitDepth2.maxY).toBe(exitDepth1.minY)
+    expect(exitDepth1.maxY).toBe(exitDepth0.minY)
+
+    // Scrubbing downward across the ladder visits depth 2 -> depth 1 -> depth 0 in order
+    const mid2 = (exitDepth2.minY + exitDepth2.maxY) / 2
+    const mid1 = (exitDepth1.minY + exitDepth1.maxY) / 2
+    const mid0 = (exitDepth0.minY + exitDepth0.maxY) / 2
+    expect(resolveFolderDropIntent(mid2, snap, null).intent).toMatchObject({ kind: 'insert', parentId: 'midA', index: 2, depth: 2 })
+    expect(resolveFolderDropIntent(mid1, snap, null).intent).toMatchObject({ kind: 'insert', parentId: 'rootA', index: 1, depth: 1 })
+    expect(resolveFolderDropIntent(mid0, snap, null).intent).toMatchObject({ kind: 'insert', parentId: undefined, index: 1, depth: 0 })
+  })
+
+  it('supports cross-level moves, unnesting, and lone subfolder drag eligibility', () => {
+    // Lone subfolder inside a single open root folder must be draggable to unnest above or below parent
+    const loneSubTree: MeasuredFolderNode[] = [
+      mNode({
+        id: 'parent',
+        depth: 0,
+        collapsed: false,
+        blockTop: 100,
+        headerTop: 100,
+        headerBottom: 140,
+        chatsTop: 140,
+        blockBottom: 200,
+        children: [
+          mNode({ id: 'onlyChild', parentId: 'parent', depth: 1, collapsed: true, blockTop: 144, blockBottom: 184 })
+        ]
+      })
+    ]
+    const loneSubSnap = buildFolderDragSnapshot(loneSubTree, 'onlyChild')
+    expect(hasValidFolderDestination(loneSubSnap)).toBe(true)
+    expect(loneSubSnap.nestTargets).toHaveLength(0) // cannot nest into its own direct parent
+    // Above parent headerMid -> unnest to root index 0
+    expect(resolveFolderDropIntent(110, loneSubSnap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 0,
+      lineY: 100,
+      depth: 0
+    })
+    // Inside parent -> no-op (original slot)
+    expect(resolveFolderDropIntent(160, loneSubSnap, null).intent).toBeNull()
+    // Below parent exit strip -> unnest to root index 1
+    expect(resolveFolderDropIntent(210, loneSubSnap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 1,
+      lineY: 200,
+      depth: 0
+    })
+
+    // Truly lone root folder has no valid destinations
+    const loneRootSnap = buildFolderDragSnapshot([mNode({ id: 'solo', blockTop: 100, blockBottom: 140 })], 'solo')
+    expect(hasValidFolderDestination(loneRootSnap)).toBe(false)
+    expect(resolveFolderDropIntent(120, loneRootSnap, null).intent).toBeNull()
+
+    // Newly created second root folder can drag freely
+    const twoRootSnap = buildFolderDragSnapshot(
+      [mNode({ id: 'f1', blockTop: 100, blockBottom: 140 }), mNode({ id: 'f2', blockTop: 146, blockBottom: 186 })],
+      'f2'
+    )
+    expect(hasValidFolderDestination(twoRootSnap)).toBe(true)
+    expect(twoRootSnap.nestTargets.map(t => t.id)).toEqual(['f1'])
+  })
+
+  it('enforces 4px hysteresis deadband around slot boundaries', () => {
+    const tree: MeasuredFolderNode[] = [
+      mNode({ id: 'f1', blockTop: 100, blockBottom: 140 }),
+      mNode({ id: 'f2', blockTop: 146, blockBottom: 186 }),
+      mNode({ id: 'f3', blockTop: 192, blockBottom: 232 }),
+      mNode({ id: 'f4', blockTop: 238, blockBottom: 278 })
+    ]
+    const snap = buildFolderDragSnapshot(tree, 'f4')
+    // f2 midpoint is 166
+    const belowMid = resolveFolderDropIntent(175, snap, null)
+    expect(belowMid.intent).toEqual({ kind: 'insert', parentId: undefined, index: 2, lineY: 189, depth: 0 })
+    // Crossing 166 upward by 3px (163) holds index 2
+    const held = resolveFolderDropIntent(163, snap, belowMid)
+    expect(held.intent).toEqual({ kind: 'insert', parentId: undefined, index: 2, lineY: 189, depth: 0 })
+    // Crossing beyond 4px (161) switches to index 1
+    const switched = resolveFolderDropIntent(161, snap, held)
     expect(switched.intent).toEqual({ kind: 'insert', parentId: undefined, index: 1, lineY: 143, depth: 0 })
-    // Jittering +-1px back toward 209..217 stays locked on index 1
-    const jittered = resolveFolderDropIntent(215, mixedCandidates, undefined, undefined, 3, switched)
+    // Jittering back by +3px past boundary (169) stays locked on index 1
+    const jittered = resolveFolderDropIntent(169, snap, switched)
     expect(jittered.intent).toEqual({ kind: 'insert', parentId: undefined, index: 1, lineY: 143, depth: 0 })
   })
 
-  it('clamps nested subfolder drag inside its parent sibling list and filters cross-project/no-op slots', () => {
-    // Dragging f2b (originally index 1 under f2) well above parent f2 header still clamps to f2 index 0 depth 1
-    const farAboveParent = resolveFolderDropIntent(20, mixedCandidates, undefined, 'f2', 1, null)
-    expect(farAboveParent.intent).toEqual({ kind: 'insert', parentId: 'f2', index: 0, lineY: 190, depth: 1 })
-
-    // Below f2a midpoint (208) resolves to index 1 under f2, which is a no-op for original index 1
-    const sameSlot = resolveFolderDropIntent(360, mixedCandidates, undefined, 'f2', 1, null)
-    expect(sameSlot.intent).toBeNull()
-
-    // Dragging f2a (index 0) below sibling f2b inserts at index 1 under f2
-    const nestedSiblings: FolderDragCandidate[] = [
-      { id: 'f2b', projectId: undefined, parentId: 'f2', siblingIndex: 0, depth: 1, blockTop: 230, blockBottom: 270 }
+  it('strictly excludes dragged folder descendants and enforces projectId scope', () => {
+    const mixedTree: MeasuredFolderNode[] = [
+      mNode({
+        id: 'dragged',
+        depth: 0,
+        collapsed: false,
+        blockTop: 100,
+        headerTop: 100,
+        headerBottom: 140,
+        blockBottom: 220,
+        children: [
+          mNode({
+            id: 'child1',
+            parentId: 'dragged',
+            depth: 1,
+            collapsed: false,
+            blockTop: 144,
+            blockBottom: 216,
+            children: [mNode({ id: 'grandchild1', parentId: 'child1', depth: 2, blockTop: 182, blockBottom: 214 })]
+          })
+        ]
+      }),
+      mNode({ id: 'sibling', depth: 0, blockTop: 226, blockBottom: 266 }),
+      mNode({ id: 'p1f1', projectId: 'p1', depth: 0, blockTop: 300, blockBottom: 340 }),
+      mNode({ id: 'p1f2', projectId: 'p1', depth: 0, blockTop: 346, blockBottom: 386 })
     ]
-    const afterF2b = resolveFolderDropIntent(400, nestedSiblings, undefined, 'f2', 0, null)
-    expect(afterF2b.intent).toEqual({ kind: 'insert', parentId: 'f2', index: 1, lineY: 270, depth: 1 })
 
-    // Strictly scopes by projectId: dragging a p1 folder only sees p1 siblings, never root folders
-    const projOnly = resolveFolderDropIntent(350, mixedCandidates, 'p1', undefined, 1, null)
-    expect(projOnly.intent).toBeNull()
-    const projBefore = resolveFolderDropIntent(50, mixedCandidates, 'p1', undefined, 1, null)
-    expect(projBefore.intent).toEqual({ kind: 'insert', parentId: undefined, index: 0, lineY: 40, depth: 0 })
+    const rootSnap = buildFolderDragSnapshot(mixedTree, 'dragged', undefined)
+    expect(rootSnap.nestTargets.map(t => t.id)).toEqual(['sibling'])
+    expect(rootSnap.slots.every(s => s.parentId !== 'dragged' && s.parentId !== 'child1' && s.parentId !== 'grandchild1')).toBe(true)
+    expect(rootSnap.nestTargets.every(t => t.id !== 'p1f1' && t.id !== 'p1f2')).toBe(true)
 
-    // Empty compatible sibling set returns null
-    expect(resolveFolderDropIntent(100, [], undefined, undefined, 0, null).intent).toBeNull()
+    const projSnap = buildFolderDragSnapshot(mixedTree, 'p1f2', 'p1')
+    expect(projSnap.nestTargets.map(t => t.id)).toEqual(['p1f1'])
+    expect(resolveFolderDropIntent(310, projSnap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 0,
+      lineY: 300,
+      depth: 0
+    })
+  })
+
+  it('handles dwell-to-nest charging, ready, exit hysteresis, jitter tolerance, scrub reset, and spring-expand', () => {
+    const tree: MeasuredFolderNode[] = [
+      mNode({ id: 'f1', collapsed: true, hasChildrenOrChats: true, blockTop: 100, headerTop: 100, headerBottom: 140, blockBottom: 140 }),
+      mNode({ id: 'f2', collapsed: true, hasChildrenOrChats: false, blockTop: 146, headerTop: 146, headerBottom: 186, blockBottom: 186 }),
+      mNode({ id: 'dragged', collapsed: true, blockTop: 192, headerTop: 192, headerBottom: 232, blockBottom: 232 })
+    ]
+    const snap = buildFolderDragSnapshot(tree, 'dragged')
+    const f1Target = snap.nestTargets.find(t => t.id === 'f1')!
+    // headerH = 40 -> pad = min(8, 40 * 0.22 = 8.8) = 8 -> dwell band [108, 132]
+    expect(f1Target.dwellMinY).toBe(108)
+    expect(f1Target.dwellMaxY).toBe(132)
+
+    const expanded = new Set<string>()
+    let dwell = createFolderNestDwellState()
+
+    // Top 22% of header (y=104) is an immediate edge-scrub zone: no dwell starts
+    let res = evaluateFolderNestDwell(dwell, 50, 104, 0, snap, expanded)
+    expect(res.dwell.targetId).toBeNull()
+    dwell = res.dwell
+
+    // Enter inner dwell band of f1 at t=100
+    res = evaluateFolderNestDwell(dwell, 50, 120, 100, snap, expanded)
+    expect(res.dwell.targetId).toBe('f1')
+    expect(res.dwell.phase).toBe('')
+    expect(res.anchorChanged).toBe(true)
+    dwell = res.dwell
+
+    // Jitter within 6px (dx=3, dy=4 => dist=5 <= 6) keeps anchor & timers running
+    res = evaluateFolderNestDwell(dwell, 53, 124, 180, snap, expanded)
+    expect(res.anchorChanged).toBe(false)
+    expect(res.dwell.anchorAt).toBe(100)
+    expect(res.dwell.phase).toBe('')
+    dwell = res.dwell
+
+    // At t=220 (120ms elapsed) -> charging; resolveFolderDropIntent emits nest charging
+    res = evaluateFolderNestDwell(dwell, 53, 124, 220, snap, expanded)
+    expect(res.dwell.phase).toBe('charging')
+    dwell = res.dwell
+    const chargingZone = resolveFolderDropIntent(124, snap, null, { targetFolderId: 'f1', phase: 'charging' })
+    expect(chargingZone.intent).toEqual({ kind: 'nest', targetFolderId: 'f1', phase: 'charging', depth: 0 })
+    // Underlying insert fallback at same py remains available for early release / drop line
+    expect(resolveFolderDropIntent(124, snap, null).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 1,
+      lineY: 143,
+      depth: 0
+    })
+
+    // Scrubbing > 6px (dy from anchor 120 -> 128, dist=8 > 6) while charging resets anchor and reverts to scrub insert
+    res = evaluateFolderNestDwell(dwell, 50, 128, 260, snap, expanded)
+    expect(res.anchorChanged).toBe(true)
+    expect(res.dwell.phase).toBe('')
+    expect(res.dwell.anchorAt).toBe(260)
+    dwell = res.dwell
+
+    // Hold stationary from t=260 -> t=580 (320ms elapsed) -> ready
+    res = evaluateFolderNestDwell(dwell, 51, 128, 580, snap, expanded)
+    expect(res.dwell.phase).toBe('ready')
+    expect(res.becameReady).toBe(true)
+    expect(res.shouldSpringExpandId).toBeNull()
+    dwell = res.dwell
+    expect(resolveFolderDropIntent(128, snap, null, { targetFolderId: 'f1', phase: 'ready' }).intent).toEqual({
+      kind: 'nest',
+      targetFolderId: 'f1',
+      phase: 'ready',
+      depth: 0
+    })
+
+    // Exit hysteresis around full header [100 - 4, 140 + 4] = [96, 144]:
+    // At y=144 (still inside +4px exit hysteresis) stays locked in ready!
+    const stillReady = evaluateFolderNestDwell(dwell, 51, 144, 600, snap, expanded)
+    expect(stillReady.dwell.phase).toBe('ready')
+    expect(stillReady.dwell.targetId).toBe('f1')
+    expect(resolveFolderDropIntent(144, snap, null, { targetFolderId: 'f1', phase: 'ready' }).intent).toEqual({
+      kind: 'nest',
+      targetFolderId: 'f1',
+      phase: 'ready',
+      depth: 0
+    })
+    // At y=145 (beyond +4px hysteresis) unlocks immediately into scrub insert
+    const exitedReady = evaluateFolderNestDwell(dwell, 51, 145, 610, snap, expanded)
+    expect(exitedReady.dwell.phase).toBe('')
+    expect(resolveFolderDropIntent(145, snap, null, { targetFolderId: 'f1', phase: 'ready' }).intent).toEqual({
+      kind: 'insert',
+      parentId: undefined,
+      index: 1,
+      lineY: 143,
+      depth: 0
+    })
+
+    // Stationary for 650ms total (t=260 + 650 = 910) on collapsed f1 with children/chats triggers spring-expand once
+    res = evaluateFolderNestDwell(dwell, 51, 128, 910, snap, expanded)
+    expect(res.shouldSpringExpandId).toBe('f1')
+    expect(res.dwell.phase).toBe('ready')
+    expanded.add('f1')
+    dwell = res.dwell
+    // Subsequent tick does not re-trigger spring-expand (monotonic)
+    const afterSpring = evaluateFolderNestDwell(dwell, 51, 128, 1200, snap, expanded)
+    expect(afterSpring.shouldSpringExpandId).toBeNull()
+    expect(afterSpring.dwell.phase).toBe('ready')
+
+    // Collapsed empty target (f2, hasChildrenOrChats=false) reaches ready at 320ms but never spring-expands at 650ms
+    let d2 = createFolderNestDwellState()
+    d2 = evaluateFolderNestDwell(d2, 50, 166, 0, snap, expanded).dwell
+    const f2At700 = evaluateFolderNestDwell(d2, 50, 166, 700, snap, expanded)
+    expect(f2At700.dwell.phase).toBe('ready')
+    expect(f2At700.shouldSpringExpandId).toBeNull()
   })
 })

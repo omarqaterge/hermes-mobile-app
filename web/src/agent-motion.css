@@ -416,7 +416,8 @@ html[data-motion='full'] .send.mic.on::after {
 .attach-row > .attach-thumb,
 .quote-row > .chip,
 .queued-chip,
-.queued-rows > .queued-msg,
+.queued-dock,
+.queued-dock-item,
 .visit-divider,
 .unread-dot.on-menu,
 .needs-dot.on-menu {

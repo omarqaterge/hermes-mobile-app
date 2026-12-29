@@ -640,7 +640,9 @@ export function CanvasPanel() {
     el.style.pointerEvents = ''
     el.style.width = ''
     el.style.top = ''
+    el.style.left = ''
     el.style.paddingTop = ''
+    el.style.borderLeft = ''
     el.style.boxShadow = ''
     el.style.animation = keepNoAnim ? 'none' : ''
     el.removeAttribute('aria-hidden')
@@ -684,13 +686,16 @@ export function CanvasPanel() {
     // Read live computed values before mutating inline styles (e.g. animation: none would reset a mid-canvas-in transform).
     const cur = cs.transform
     const padTop = cs.paddingTop
+    const borderLeft = cs.borderLeft
     const docked = DOCK.matches && size === 'side'
     if (docked) {
       // Keep the docked column's exact geometry while html[data-canvas] clears so the chat expands in sync without snapping.
       const w = el.getBoundingClientRect().width
       if (w > 0) el.style.width = `${w}px`
       el.style.top = '0px'
+      el.style.left = 'auto'
       if (padTop) el.style.paddingTop = padTop
+      if (borderLeft) el.style.borderLeft = borderLeft
       el.style.boxShadow = 'none'
     }
     el.style.animation = 'none'

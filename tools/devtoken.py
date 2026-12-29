@@ -31,6 +31,10 @@ def local_auth():
 
 def key() -> str:
     k = os.environ.get("HM_EVENT_KEY", "").strip()
+    if not k:
+        kf = os.environ.get("HM_EVENT_KEY_FILE", "").strip()
+        if kf and os.path.exists(kf):
+            k = Path(kf).read_text().strip()
     if not k and os.path.exists(KEY_FILE):
         k = Path(KEY_FILE).read_text().strip()
     return k
