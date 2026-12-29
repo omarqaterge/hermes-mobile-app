@@ -423,7 +423,7 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
   scroll-padding-bottom: var(--bar-bottom, 0px);
 }
 .chat-wrap > .chat > .jump {
-  bottom: calc(4px + var(--bar-bottom, 0px));
+  bottom: calc(2px + var(--bar-bottom, 0px));
 }
 .chat-wrap > .chat > .pull-hint {
   bottom: var(--bar-bottom, 0px);

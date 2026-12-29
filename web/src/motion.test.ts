@@ -118,6 +118,20 @@ test('bars: their heights become the list padding and listeners hear a change', 
   stop()
 })
 
+test('jump button sits 2 px above its bottom limit in both base and glass layouts', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { fileURLToPath } = await import('node:url')
+  const read = (f: string) => readFileSync(fileURLToPath(new URL(f, import.meta.url)), 'utf8')
+  const styles = read('./styles.css')
+  const glass = read('./glass.css')
+  const baseJump = styles.match(/\.jump\s*\{([^}]*)\}/)
+  const glassJump = glass.match(/\.chat-wrap\s*>\s*\.chat\s*>\s*\.jump\s*\{([^}]*)\}/)
+  expect(baseJump, 'missing .jump rule in styles.css').not.toBeNull()
+  expect(glassJump, 'missing .chat-wrap > .chat > .jump rule in glass.css').not.toBeNull()
+  expect(baseJump![1]).toMatch(/\bbottom:\s*2px;/)
+  expect(glassJump![1]).toMatch(/\bbottom:\s*calc\(2px \+ var\(--bar-bottom, 0px\)\);/)
+})
+
 // Off names the older animations one by one (a `*` rule would slow every restyle): this keeps the list whole.
 test('Off: every animation and transition in styles.css is named in motion.css, so Off makes it instant', async () => {
   const { readFileSync } = await import('node:fs')

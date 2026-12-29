@@ -1341,7 +1341,7 @@ textarea {
 
 .jump {
   position: sticky;
-  bottom: 4px;
+  bottom: 2px;
   align-self: center;
   width: 38px;
   height: 38px;

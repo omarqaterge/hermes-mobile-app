@@ -46,10 +46,15 @@ export interface OverscrollOptions {
   edges?: OverscrollEdges
   extraSkip?: string
   canStart?: (e: TouchEvent | WheelEvent) => boolean
+  maxTouchPull?: number
+  touchResist?: number
+  maxWheelPull?: number
+  wheelResist?: number
 }
 
-/** Imperative rubber-band overscroll installer for Settings screens (both edges) and the Chat list (top edge only).
- *  Pulls smoothly past enabled edges on touch drag and wheel scroll, then springs back on release. Respects `html[data-motion="off"]`. */
+/** Imperative rubber-band overscroll installer for Settings screens and the side-panel chat list (both edges), and the
+ *  Chat list (top edge only). Pulls smoothly past enabled edges on touch drag and wheel scroll, then springs back on
+ *  release. Respects `html[data-motion="off"]`. */
 export function installOverscrollBounce(
   scroller: HTMLElement,
   target: OverscrollTarget,
@@ -59,6 +64,10 @@ export function installOverscrollBounce(
   const allowTop = edges === 'both' || edges === 'top'
   const allowBottom = edges === 'both' || edges === 'bottom'
   const { extraSkip, canStart } = options
+  const maxTouchPull = options.maxTouchPull ?? MAX_TOUCH_PULL
+  const touchResist = options.touchResist ?? TOUCH_RESIST
+  const maxWheelPull = options.maxWheelPull ?? MAX_WHEEL_PULL
+  const wheelResist = options.wheelResist ?? WHEEL_RESIST
 
   let activeTouchId: number | null | undefined = null
   let hasActiveTouch = false
@@ -268,7 +277,7 @@ export function installOverscrollBounce(
       return
     }
     if (e.cancelable) e.preventDefault()
-    touchOffset = damp(pull, MAX_TOUCH_PULL, TOUCH_RESIST)
+    touchOffset = damp(pull, maxTouchPull, touchResist)
     apply(touchOffset)
   }
   const onTouchEnd = (e: TouchEvent) => {
@@ -298,7 +307,7 @@ export function installOverscrollBounce(
       wheelRaw = nextRaw
     }
     if (e.cancelable) e.preventDefault()
-    apply(damp(wheelRaw, MAX_WHEEL_PULL, WHEEL_RESIST))
+    apply(damp(wheelRaw, maxWheelPull, wheelResist))
     clearWheelTimer()
     wheelTimer = window.setTimeout(springBack, WHEEL_IDLE_MS)
   }
