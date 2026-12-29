@@ -21,7 +21,7 @@ import { TurnChangesCard } from './components/Changes'
 import { Chevron, Collapse } from './components/ui'
 import { Composer } from './components/Composer'
 import { TrayHandle } from './components/Tray'
-import { QueuedRows } from './components/Queued'
+import { QueuedDock } from './components/Queued'
 import { Scrubber, paintRail } from './components/Scrubber'
 import { SCROLL_FADE_MS, SCRUB_MIN, SCRUB_OVERFLOW_PX, mergeScrubMarks, railPosition, readLine } from './scrub'
 import { TtsPlayer } from './components/TtsPlayer'
@@ -1462,7 +1462,6 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
         if (turnFolds.hidden.has(g)) return <div key={it.id} className={card || mark ? 'turn-end' : 'folded'}>{mark}{card && <TurnChangesCard changes={card} />}</div>
         return drawItem(it, g, mark, turnCascade.get(g))
       })}
-      <QueuedRows />
       <div className="chat-pad" />
       {showJump && (
         <button
@@ -1602,6 +1601,7 @@ export function App() {
           <CompressHint />
           <TtsPlayer />
           <BgApp />
+          <QueuedDock />
           <Composer injected={injected} onInjected={clearInjected} />
           <TrayHandle />
         </div>

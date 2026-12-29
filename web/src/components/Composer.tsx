@@ -17,7 +17,7 @@ import { clearStashes, deleteStash, editStash, getStash, pushStash, stashes, use
 import { StashSheet } from './StashSheet'
 import { confirmDialog } from '../dialog'
 import { AutoButton } from './AutoAccess'
-import { QUEUE_MAX, enqueue, useQueue } from '../queue'
+import { QUEUE_MAX, enqueue, setPaused, useQueue } from '../queue'
 import { clearQuotes, removeQuote, setQuotes, useQuotes, withQuotes } from '../quote'
 import { resolveModelBrand } from '../brand-logos'
 import { Icon } from './icons'
@@ -262,6 +262,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
       // Waits for the end of the running reply (queue.ts); the quotes go with it, as in a normal send.
       if (!chatId || slash || attachments.length) return
       if (!enqueue(chatId, full.trim())) return void toast(`The queue is full (${QUEUE_MAX} messages)`, 'error')
+      setPaused(chatId, false)
       setText('')
       if (qs.length) clearQuotes()
       return
@@ -711,8 +712,8 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
               onClick={() => void send(undefined, 'queue')}
               disabled={busy || !!opening || !chatId || text.trimStart().startsWith('/') || attachments.length > 0 || queue.items.length >= QUEUE_MAX}
             >
-              <Icon n="send" size={20} />
-              <Icon n="clock" size={13} strokeWidth={2.6} className="queue-badge" />
+              <Icon n="clock" size={14} />
+              <span>{t('composer.queue')}</span>
             </button>
           </Fragment>
         ) : (

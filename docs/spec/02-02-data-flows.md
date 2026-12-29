@@ -49,8 +49,10 @@ Each flow lists the steps in the order the code runs them. "Page" = the WebView 
    `interrupt()`, did not end with an error, that is `message.complete` with `error` or `failure_reason`, and its
    `prompt.submit` did not fail), the queue is not paused, no approval or question is open (`requests`), Hermes is
    connected and no attachment is waiting, `drainQueue` takes the first queued message (`takeFirst`) and sends it
-   with `sendPrompt`. Its reply ends the next turn, which sends the next one. After a Stop, an error or a send Hermes refused the queue is
-   paused instead (the messages behind a refused one stay queued), and so is a chat just opened. `drainQueue(chat, true)` (the Resume button) ignores the pause.
+   with `sendPrompt`. Its reply ends the next turn, which sends the next one. If `drainQueue(chat, false)` is blocked by
+   open `requests` or waiting composer `attachments` while messages are queued, it pauses the queue (`setPaused(chat, true)`)
+   so the collapsible queued dock shows `Queue paused` and `Resume` instead of stalling silently. After a Stop, an error or a send Hermes refused the queue is
+   paused instead (the messages behind a refused one stay queued), and so is a chat just opened. Queueing a new follow-up clears the pause (`setPaused(chatId, false)`). `drainQueue(chat, true)` (the Resume button) ignores the pause.
    If the send throws, the message goes back to the front and the queue is paused with an error toast.
 8. A missed `message.complete` can't leave the spinner on: every 15 s, if the chat is running and no event came for
    45 s, `syncRunning` asks `session.resume`; when Hermes says it is no longer running, the stored transcript

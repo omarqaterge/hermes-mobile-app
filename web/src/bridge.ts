@@ -352,7 +352,7 @@ export type ScrubHapticLevel = number
 export const SCRUB_HAPTIC_KEY = 'hm.scrubHaptic'
 export const SCRUB_HAPTIC_MIN = 0
 export const SCRUB_HAPTIC_MAX = 100
-export const SCRUB_HAPTIC_DEFAULT = 20
+export const SCRUB_HAPTIC_DEFAULT = 1
 const LEGACY_SCRUB_HAPTIC: Record<string, number> = {
   off: 0,
   light: 15,

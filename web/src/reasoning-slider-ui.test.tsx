@@ -160,12 +160,12 @@ describe('ReasoningSlider UI: slot-roll animation, ANSI block style, and scrubbi
       act(() => { dispatchPointer(bar, 'pointermove', xFor('low') + 20) })
       expect(vibrateScrubMock).not.toHaveBeenCalled()
 
-      // Crossing into medium -> vibrates immediately once with default '20'
+      // Crossing into medium -> vibrates immediately once with default '1'
       act(() => { dispatchPointer(bar, 'pointermove', xFor('medium')) })
       expect(bar.getAttribute('data-effort')).toBe('medium')
       expect(bar.querySelector('.rs-layer.base .rs-slot-inner')?.classList.contains('rs-roll-up')).toBe(true)
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
-      expect(vibrateScrubMock).toHaveBeenLastCalledWith('20')
+      expect(vibrateScrubMock).toHaveBeenLastCalledWith('1')
 
       // Staying within medium does not re-fire
       act(() => { dispatchPointer(bar, 'pointermove', xFor('medium') + 12) })
@@ -255,7 +255,7 @@ describe('ReasoningSlider UI: slot-roll animation, ANSI block style, and scrubbi
       // Tapping a different level vibrates exactly once (not again on pointerup)
       act(() => { dispatchPointer(bar, 'pointerdown', xFor('high')) })
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
-      expect(vibrateScrubMock).toHaveBeenLastCalledWith('20')
+      expect(vibrateScrubMock).toHaveBeenLastCalledWith('1')
       act(() => { dispatchPointer(bar, 'pointerup', xFor('high')) })
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
       expect(changes.at(-1)).toBe('high')
@@ -295,7 +295,7 @@ describe('ReasoningSlider UI: slot-roll animation, ANSI block style, and scrubbi
       })
       expect(changes).toEqual(['high'])
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
-      expect(vibrateScrubMock).toHaveBeenLastCalledWith('20')
+      expect(vibrateScrubMock).toHaveBeenLastCalledWith('1')
       expect(bar.getAttribute('data-effort')).toBe('high')
       expect(bar.querySelector('.rs-layer.base .rs-slot-inner')?.classList.contains('rs-roll-up')).toBe(true)
 

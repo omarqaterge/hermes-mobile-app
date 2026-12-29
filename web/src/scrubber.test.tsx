@@ -351,14 +351,14 @@ describe('Scrubber mouse hover and drag', () => {
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 396 })
       expect(vibrateScrubMock).not.toHaveBeenCalled()
 
-      // Stepping across three messages triggers default intensity (20) once per transition
+      // Stepping across three messages triggers default intensity (1) once per transition
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 380 })
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 360 })
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 340 })
       expect(vibrateScrubMock).toHaveBeenCalledTimes(3)
-      expect(vibrateScrubMock).toHaveBeenNthCalledWith(1, '20')
-      expect(vibrateScrubMock).toHaveBeenNthCalledWith(2, '20')
-      expect(vibrateScrubMock).toHaveBeenNthCalledWith(3, '20')
+      expect(vibrateScrubMock).toHaveBeenNthCalledWith(1, '1')
+      expect(vibrateScrubMock).toHaveBeenNthCalledWith(2, '1')
+      expect(vibrateScrubMock).toHaveBeenNthCalledWith(3, '1')
       dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 340 })
 
       // Switching intensity to 15 and 75 forwards numeric string to native vibrateScrub
@@ -392,7 +392,7 @@ describe('Scrubber mouse hover and drag', () => {
       expect(legacyHapticMock).not.toHaveBeenCalled()
       expect(navVibrateMock).not.toHaveBeenCalled()
 
-      // Legacy string values migrate cleanly to numeric intensities and invalid values fall back to default 20
+      // Legacy string values migrate cleanly to numeric intensities and invalid values fall back to default 1
       expect(normalizeScrubHaptic('off')).toBe(0)
       expect(normalizeScrubHaptic('light')).toBe(15)
       expect(normalizeScrubHaptic('medium')).toBe(35)
@@ -410,7 +410,7 @@ describe('Scrubber mouse hover and drag', () => {
       localStorage.setItem(SCRUB_HAPTIC_KEY, 'off')
       expect(savedScrubHaptic()).toBe(0)
       localStorage.setItem(SCRUB_HAPTIC_KEY, 'turbo')
-      expect(savedScrubHaptic()).toBe(20)
+      expect(savedScrubHaptic()).toBe(1)
 
       // Older shell without vibrateScrub falls back to native.haptic()
       window.HermesAndroid = { haptic: legacyHapticMock } as unknown as typeof window.HermesAndroid
@@ -455,8 +455,8 @@ describe('Scrubber mouse hover and drag', () => {
       expect(input.min).toBe('0')
       expect(input.max).toBe('100')
       expect(input.step).toBe('1')
-      expect(input.value).toBe('20')
-      expect(readValue()).toBe('20%')
+      expect(input.value).toBe('1')
+      expect(readValue()).toBe('1%')
       expect(host.querySelector('.set-title')?.textContent).toBe('Vibration strength')
       expect(host.querySelector('.set-sub')?.textContent).toBe('Vibration strength for the chat scrub bar and reasoning slider')
 

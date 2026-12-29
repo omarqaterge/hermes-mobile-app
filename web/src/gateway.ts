@@ -1796,7 +1796,13 @@ export function drainQueue(chat: string, force: boolean): void {
   const s = getState()
   const a = s.active
   if (!a || a.storedId !== chat || a.running || s.conn !== 'open' || s.opening) return
-  if (!force && (isPaused(chat) || s.requests.length > 0 || a.attachments.length > 0)) return
+  if (!force) {
+    if (isPaused(chat)) return
+    if (s.requests.length > 0 || a.attachments.length > 0) {
+      if (queuedFor(chat).length) setPaused(chat, true)
+      return
+    }
+  }
   setPaused(chat, false)
   const q = takeFirst(chat)
   if (!q) return
