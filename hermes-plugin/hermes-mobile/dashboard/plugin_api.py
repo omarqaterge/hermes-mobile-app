@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter()
 _log = logging.getLogger(__name__)
@@ -2011,6 +2011,7 @@ class OrderPrefs(BaseModel):
     pinned: list[str] = []
     manual: Optional[list[str]] = None
     folders: list[ChatFolderPrefs] = []
+    projectChats: dict[str, list[str]] = Field(default_factory=dict)
     at: int = 0  # client clock, ms: newest wins
 
 

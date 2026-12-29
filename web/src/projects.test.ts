@@ -7,6 +7,7 @@ import { PANEL_VALUES_TTL_MS } from './panelvalues'
 import { setState } from './store'
 
 const rpcMock = vi.fn()
+const apiMock = vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({}))
 
 vi.mock('./gateway', () => ({
   rpc: (...args: unknown[]) => rpcMock(...args),
@@ -16,7 +17,7 @@ vi.mock('./gateway', () => ({
 }))
 
 vi.mock('./api', () => ({
-  api: vi.fn(async () => ({})),
+  api: (...args: unknown[]) => apiMock(...args),
   qs: () => ''
 }))
 
@@ -67,6 +68,8 @@ describe('projects store caching, throttling, and race safety', () => {
   beforeEach(() => {
     localStorage.clear()
     rpcMock.mockReset()
+    apiMock.mockReset()
+    apiMock.mockResolvedValue({})
     setState({ conn: 'open', profile: 'default' })
     P.resetProjects()
   })
@@ -265,6 +268,152 @@ describe('projects store caching, throttling, and race safety', () => {
     })
     expect(m.getSnap().loadingSessions['p1']).toBeUndefined()
     expect(m.getSnap().sessions['p1']).toEqual([])
+    m.unmount()
+  })
+
+  it('addProjectSessionLocal and removeProjectSessionLocal update state, cache, and emit optimistically', async () => {
+    rpcMock.mockImplementation(async (method: string) => {
+      if (method === 'projects.list') return { projects: [{ id: 'p1', name: 'Proj 1' }], active_id: 'p1' }
+      return {}
+    })
+    const m = mountProjects('default')
+    await act(async () => {
+      P.refreshProjects(true)
+      await flush()
+    })
+
+    act(() => {
+      P.addProjectSessionLocal('p1', { id: 'c1', title: 'First', last_active: 100 })
+      P.addProjectSessionLocal('p1', { id: 'c2', title: 'Second', last_active: 200 })
+      P.addProjectSessionLocal('p1', { id: 'c3', title: 'Middle', last_active: 150 }, 1)
+    })
+    expect(m.getSnap().sessions['p1']?.map(s => s.id)).toEqual(['c2', 'c3', 'c1'])
+
+    // Re-adding an existing session dedupes and preserves missing fields.
+    act(() => {
+      P.addProjectSessionLocal('p1', { id: 'c1' }, 0)
+    })
+    expect(m.getSnap().sessions['p1']?.map(s => s.id)).toEqual(['c1', 'c2', 'c3'])
+    expect(m.getSnap().sessions['p1']?.[0].title).toBe('First')
+
+    // Persisted in localStorage cache.
+    const cached = JSON.parse(localStorage.getItem('hm.projects.v1.default') || 'null')
+    expect(cached.sessions.p1.map((s: { id: string }) => s.id)).toEqual(['c1', 'c2', 'c3'])
+
+    // Removing updates snapshot and cache.
+    act(() => {
+      P.removeProjectSessionLocal('p1', 'c2')
+    })
+    expect(m.getSnap().sessions['p1']?.map(s => s.id)).toEqual(['c1', 'c3'])
+    const cachedAfter = JSON.parse(localStorage.getItem('hm.projects.v1.default') || 'null')
+    expect(cachedAfter.sessions.p1.map((s: { id: string }) => s.id)).toEqual(['c1', 'c3'])
+    m.unmount()
+  })
+
+  it('assignChatToProject persists via membership PATCH when backend supports project_id/project_membership', async () => {
+    apiMock.mockResolvedValueOnce({ ok: true, project_id: 'p1' })
+    rpcMock.mockResolvedValue({
+      project: { previewSessions: [{ id: 'c1', title: 'Chat 1', last_active: 500 }] }
+    })
+    const m = mountProjects('default')
+    let res!: Awaited<ReturnType<typeof P.assignChatToProject>>
+    await act(async () => {
+      res = await P.assignChatToProject({ id: 'p1', name: 'One', primary_path: '/work/one' }, { id: 'c1', title: 'Chat 1' })
+      await flush()
+    })
+    expect(res).toEqual({ ok: true, persistedVia: 'membership' })
+    expect(apiMock).toHaveBeenCalledWith('PATCH', '/api/sessions/c1', {
+      project_membership: { state: 'assigned', project_id: 'p1' }
+    })
+    expect(rpcMock).not.toHaveBeenCalledWith('session.workspace.move', expect.anything())
+    expect(rpcMock).toHaveBeenCalledWith('projects.project_sessions', { project_id: 'p1', session_limit: 50 })
+    expect(m.getSnap().sessions['p1']?.map(s => s.id)).toEqual(['c1'])
+    m.unmount()
+  })
+
+  it('assignChatToProject falls back to session.workspace.move on Hermes 0.21.5 when PATCH omits project_id', async () => {
+    // Older Hermes 0.21.5 ignores unknown body fields and returns { ok: true } without project_id/project_membership.
+    apiMock.mockResolvedValueOnce({ ok: true })
+    rpcMock.mockImplementation(async (method: string) => {
+      if (method === 'session.workspace.move') return { ok: true }
+      if (method === 'projects.project_sessions') {
+        return { project: { previewSessions: [{ id: 'c2', title: 'Chat 2', last_active: 600 }] } }
+      }
+      return {}
+    })
+    const m = mountProjects('default')
+    let res!: Awaited<ReturnType<typeof P.assignChatToProject>>
+    await act(async () => {
+      res = await P.assignChatToProject(
+        { id: 'p2', name: 'Legacy', folders: [{ path: '/root/projects/legacy' }] },
+        { id: 'c2', title: 'Chat 2' }
+      )
+      await flush()
+    })
+    expect(res).toEqual({ ok: true, persistedVia: 'workspace' })
+    expect(rpcMock).toHaveBeenCalledWith('session.workspace.move', {
+      session_key: 'c2',
+      cwd: '/root/projects/legacy'
+    })
+    expect(rpcMock).toHaveBeenCalledWith('projects.project_sessions', { project_id: 'p2', session_limit: 50 })
+    expect(m.getSnap().sessions['p2']?.map(s => s.id)).toEqual(['c2'])
+    m.unmount()
+  })
+
+  it('assignChatToProject keeps optimistic local assignment for folderless projects or offline backends', async () => {
+    apiMock.mockRejectedValueOnce(new Error('offline'))
+    const m = mountProjects('default')
+    let res!: Awaited<ReturnType<typeof P.assignChatToProject>>
+    await act(async () => {
+      res = await P.assignChatToProject({ id: 'p-nofolder', name: 'Folderless' }, { id: 'c3', title: 'Local Chat' })
+      await flush()
+    })
+    expect(res).toEqual({ ok: true, persistedVia: 'local' })
+    expect(rpcMock).not.toHaveBeenCalled()
+    // Must NOT roll back local assignment.
+    expect(m.getSnap().sessions['p-nofolder']?.map(s => s.id)).toEqual(['c3'])
+
+    // Workspace move failure also keeps optimistic assignment.
+    apiMock.mockResolvedValueOnce({ ok: true })
+    rpcMock.mockRejectedValueOnce(new Error('move failed'))
+    await act(async () => {
+      res = await P.assignChatToProject(
+        { id: 'p-nofolder', name: 'WithDir', primary_path: '/tmp/dir' },
+        { id: 'c4', title: 'Local Chat 2' }
+      )
+      await flush()
+    })
+    expect(res).toEqual({ ok: true, persistedVia: 'local' })
+    expect(m.getSnap().sessions['p-nofolder']?.map(s => s.id)).toEqual(['c4', 'c3'])
+    m.unmount()
+  })
+
+  it('assignChatsToProject assigns deduplicated batches and detachChatFromProject removes locally and best-effort PATCHes', async () => {
+    apiMock.mockResolvedValue({ ok: true, project_membership: { state: 'assigned', project_id: 'p1' } })
+    rpcMock.mockResolvedValue({ project: { previewSessions: [] } })
+    const m = mountProjects('default')
+    await act(async () => {
+      await P.assignChatsToProject({ id: 'p1', name: 'Batch' }, [
+        { id: 'b1', title: 'B1' },
+        { id: 'b2', title: 'B2' },
+        { id: 'b1', title: 'B1 dup' }
+      ])
+    })
+    expect(apiMock).toHaveBeenCalledTimes(2)
+
+    // Seed local sessions, then detach one even if PATCH rejects on an older backend.
+    act(() => {
+      P.addProjectSessionLocal('p1', { id: 'b1', title: 'B1' })
+      P.addProjectSessionLocal('p1', { id: 'b2', title: 'B2' })
+    })
+    apiMock.mockRejectedValueOnce(new Error('405 unsupported'))
+    await act(async () => {
+      await P.detachChatFromProject('p1', 'b1')
+    })
+    expect(m.getSnap().sessions['p1']?.map(s => s.id)).toEqual(['b2'])
+    expect(apiMock).toHaveBeenLastCalledWith('PATCH', '/api/sessions/b1', {
+      project_membership: { state: 'detached' }
+    })
     m.unmount()
   })
 })

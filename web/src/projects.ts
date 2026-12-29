@@ -473,3 +473,129 @@ export async function startProjectChat(p: Project): Promise<boolean> {
     return false
   }
 }
+
+/** Optimistically add or reposition a session in a project's local session list (deduping by id). */
+export function addProjectSessionLocal(
+  projectId: string,
+  session: ProjectSession,
+  atIndex?: number,
+  profile?: string
+): void {
+  const pid = projectId.trim()
+  if (!pid || !session?.id) return
+  const prof = profile ?? getState().profile
+  const entry = entryFor(prof)
+  const curList = entry.snap.sessions[pid] ?? []
+  const existing = curList.find(s => s.id === session.id)
+  const merged: ProjectSession = existing
+    ? {
+        id: session.id,
+        title: session.title ?? existing.title,
+        label: session.label ?? existing.label,
+        last_active: session.last_active ?? existing.last_active
+      }
+    : { ...session }
+  const rest = curList.filter(s => s.id !== session.id)
+  const pos =
+    typeof atIndex === 'number' && Number.isFinite(atIndex)
+      ? Math.max(0, Math.min(Math.floor(atIndex), rest.length))
+      : 0
+  const nextList = [...rest]
+  nextList.splice(pos, 0, merged)
+  entry.snap = {
+    ...entry.snap,
+    sessions: { ...entry.snap.sessions, [pid]: nextList }
+  }
+  writeCachedProjects(prof, entry.snap)
+  emit()
+}
+
+/** Optimistically remove a session from a project's local session list. */
+export function removeProjectSessionLocal(projectId: string, sessionId: string, profile?: string): void {
+  const pid = projectId.trim()
+  if (!pid || !sessionId) return
+  const prof = profile ?? getState().profile
+  const entry = entryFor(prof)
+  const curList = entry.snap.sessions[pid]
+  if (!curList || !curList.some(s => s.id === sessionId)) return
+  const nextList = curList.filter(s => s.id !== sessionId)
+  entry.snap = {
+    ...entry.snap,
+    sessions: { ...entry.snap.sessions, [pid]: nextList }
+  }
+  writeCachedProjects(prof, entry.snap)
+  emit()
+}
+
+/** Assign a chat to a project optimistically, then persist via `PATCH /api/sessions/:id` (project_membership),
+ *  falling back to `session.workspace.move` on older Hermes versions, or keeping local-only assignment. */
+export async function assignChatToProject(
+  project: Project,
+  session: ProjectSession,
+  opts?: { atIndex?: number; profile?: string }
+): Promise<{ ok: boolean; persistedVia: 'membership' | 'workspace' | 'local' }> {
+  const pid = project?.id?.trim()
+  if (!pid || !session?.id) return { ok: false, persistedVia: 'local' }
+  addProjectSessionLocal(pid, session, opts?.atIndex, opts?.profile)
+  const activeProfile = getState().profile
+  const canRefresh = !opts?.profile || opts.profile === activeProfile
+  const patchPath = opts?.profile
+    ? `/api/sessions/${encodeURIComponent(session.id)}?profile=${encodeURIComponent(opts.profile)}`
+    : `/api/sessions/${encodeURIComponent(session.id)}`
+  try {
+    const res = await api<{ ok?: boolean; project_id?: string | null; project_membership?: unknown }>(
+      'PATCH',
+      patchPath,
+      { project_membership: { state: 'assigned', project_id: pid } }
+    )
+    if (res && typeof res === 'object' && ('project_id' in res || 'project_membership' in res)) {
+      if (canRefresh) loadProjectSessions(pid, true)
+      return { ok: true, persistedVia: 'membership' }
+    }
+  } catch {
+    /* fall through to workspace move / local fallback */
+  }
+  const dir = (project.primary_path || project.folders?.[0]?.path || '').trim()
+  if (dir) {
+    try {
+      await rpc('session.workspace.move', { session_key: session.id, cwd: dir })
+      if (canRefresh) loadProjectSessions(pid, true)
+      return { ok: true, persistedVia: 'workspace' }
+    } catch {
+      /* fall through to local */
+    }
+  }
+  return { ok: true, persistedVia: 'local' }
+}
+
+/** Assign multiple chats (e.g. from a moved folder) to a project with bounded concurrency. */
+export async function assignChatsToProject(project: Project, sessions: ProjectSession[]): Promise<void> {
+  if (!project?.id?.trim() || !sessions.length) return
+  const seen = new Set<string>()
+  const unique: ProjectSession[] = []
+  for (const s of sessions) {
+    if (s?.id && !seen.has(s.id)) {
+      seen.add(s.id)
+      unique.push(s)
+    }
+  }
+  const CONCURRENCY = 4
+  for (let i = 0; i < unique.length; i += CONCURRENCY) {
+    const batch = unique.slice(i, i + CONCURRENCY)
+    await Promise.allSettled(batch.map((s, j) => assignChatToProject(project, s, { atIndex: i + j })))
+  }
+}
+
+/** Detach a chat from a project locally and best-effort persist detachment via `PATCH /api/sessions/:id`. */
+export async function detachChatFromProject(projectId: string, sessionId: string): Promise<void> {
+  const pid = projectId.trim()
+  if (!pid || !sessionId) return
+  removeProjectSessionLocal(pid, sessionId)
+  try {
+    await api('PATCH', `/api/sessions/${encodeURIComponent(sessionId)}`, {
+      project_membership: { state: 'detached' }
+    })
+  } catch {
+    /* older backends do not support project_membership */
+  }
+}

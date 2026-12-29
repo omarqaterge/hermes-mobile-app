@@ -17,11 +17,57 @@ export interface Order {
   pinned: string[]
   manual: string[] | null // null or ['#sections', ...ids] for within-section drag order; legacy flat arrays are dropped
   folders: ChatFolder[] // persistent per-profile chat folders (shown after Pinned)
+  projectChats?: Record<string, string[]> // persistent per-profile chat -> project assignments (deduped across projects)
   at?: number // last change (ms); the newest copy wins when syncing with the phone's Hermes
 }
 
 const cleanManual = (m: unknown): string[] | null =>
   Array.isArray(m) && m[0] === SECTION_ORDER_TAG && m.length > 1 ? m : null
+
+const cleanProjectChats = (raw: unknown): Record<string, string[]> | undefined => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const seenChats = new Set<string>()
+  const out: Record<string, string[]> = {}
+  for (const [rawPid, rawIds] of Object.entries(raw as Record<string, unknown>)) {
+    const pid = rawPid.trim()
+    if (!pid || !Array.isArray(rawIds)) continue
+    const list = out[pid] ?? []
+    for (const cid of rawIds) {
+      if (typeof cid === 'string' && cid && !seenChats.has(cid)) {
+        seenChats.add(cid)
+        list.push(cid)
+      }
+    }
+    if (list.length > 0) out[pid] = list
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function stripChatsFromProjectChats(
+  raw: Record<string, string[]> | undefined,
+  chatIds: ReadonlySet<string>,
+  exceptProjectId?: string
+): Record<string, string[]> | undefined {
+  const prev = cleanProjectChats(raw)
+  if (!prev || chatIds.size === 0) return prev
+  const out: Record<string, string[]> = {}
+  for (const [pid, ids] of Object.entries(prev)) {
+    if (exceptProjectId && pid === exceptProjectId) {
+      out[pid] = ids
+      continue
+    }
+    const rest = ids.filter(x => !chatIds.has(x))
+    if (rest.length > 0) out[pid] = rest
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function withProjectChats(o: Order, projectChats: Record<string, string[]> | undefined): Order {
+  const next: Order = { ...o }
+  if (projectChats) next.projectChats = projectChats
+  else delete next.projectChats
+  return next
+}
 
 const cleanFolders = (raw: unknown): ChatFolder[] => {
   if (!Array.isArray(raw)) return []
@@ -86,8 +132,16 @@ const PREFS = '/api/plugins/hermes-mobile/prefs'
 function load(profile: string): Order {
   try {
     const o = JSON.parse(localStorage.getItem(KEY(profile)) || 'null')
-    if (o && Array.isArray(o.pinned))
-      return { pinned: o.pinned, manual: cleanManual(o.manual), folders: cleanFolders(o.folders), at: Number(o.at) || 0 }
+    if (o && Array.isArray(o.pinned)) {
+      const projectChats = cleanProjectChats(o.projectChats)
+      return {
+        pinned: o.pinned,
+        manual: cleanManual(o.manual),
+        folders: cleanFolders(o.folders),
+        ...(projectChats ? { projectChats } : {}),
+        at: Number(o.at) || 0
+      }
+    }
   } catch {
     /* fresh */
   }
@@ -123,7 +177,18 @@ function push(profile: string, o: Order) {
     profile,
     setTimeout(() => {
       pushTimers.delete(profile)
-      api('PUT', `${PREFS}?profile=${encodeURIComponent(profile)}`, { pinned: o.pinned, manual: o.manual, folders: o.folders, at: o.at || 0 }, { profile: false }).catch(() => {})
+      api(
+        'PUT',
+        `${PREFS}?profile=${encodeURIComponent(profile)}`,
+        {
+          pinned: o.pinned,
+          manual: o.manual,
+          folders: o.folders,
+          projectChats: cleanProjectChats(o.projectChats) ?? {},
+          at: o.at || 0
+        },
+        { profile: false }
+      ).catch(() => {})
     }, 1000)
   )
 }
@@ -131,7 +196,11 @@ function push(profile: string, o: Order) {
 export function updateOrder(profile: string, fn: (o: Order) => Order): void {
   const cur = getOrder(profile)
   const updated = fn(cur)
-  const next: Order = { ...updated, folders: cleanFolders(updated.folders), at: Date.now() }
+  const projectChats = cleanProjectChats(updated.projectChats)
+  const next: Order = withProjectChats(
+    { ...updated, folders: cleanFolders(updated.folders), at: Date.now() },
+    projectChats
+  )
   cache.set(profile, next)
   saveLocal(profile, next)
   emit()
@@ -178,11 +247,53 @@ export function ancestorFolderIds(folders: ChatFolder[], folderId: string): Set<
   return out
 }
 
-/** Remove a set of chat ids from folders, automatically deleting any leaf folder that loses its last chat. */
-export function stripChatsFromFolders(folders: ChatFolder[], chatIds: ReadonlySet<string>): ChatFolder[] {
+/** Return `folderId` together with all of its descendant folder ids (empty set if `folderId` does not exist). */
+export function collectFolderSubtreeIds(folders: ChatFolder[], folderId: string): Set<string> {
+  if (!folders.some(f => f.id === folderId)) return new Set()
+  const out = descendantFolderIds(folders, folderId)
+  out.add(folderId)
+  return out
+}
+
+/** Return all unique chat ids contained in `folderId` and all of its descendant subfolders. */
+export function collectFolderChatIds(folders: ChatFolder[], folderId: string): string[] {
+  const byId = new Map(folders.map(f => [f.id, f]))
+  if (!byId.has(folderId)) return []
+  const childrenByParent = new Map<string, ChatFolder[]>()
+  for (const f of folders) {
+    if (!f.parentId) continue
+    const list = childrenByParent.get(f.parentId)
+    if (list) list.push(f)
+    else childrenByParent.set(f.parentId, [f])
+  }
+  const visitedFolders = new Set<string>()
+  const seenChats = new Set<string>()
+  const out: string[] = []
+  const walk = (id: string) => {
+    if (visitedFolders.has(id)) return
+    visitedFolders.add(id)
+    const folder = byId.get(id)
+    if (!folder) return
+    for (const cid of folder.chatIds) {
+      if (cid && !seenChats.has(cid)) {
+        seenChats.add(cid)
+        out.push(cid)
+      }
+    }
+    for (const child of childrenByParent.get(id) ?? []) walk(child.id)
+  }
+  walk(folderId)
+  return out
+}
+
+function stripChatsFromFoldersWhere(
+  folders: ChatFolder[],
+  chatIds: ReadonlySet<string>,
+  shouldStrip: (f: ChatFolder) => boolean
+): ChatFolder[] {
   const out: ChatFolder[] = []
   for (const f of folders) {
-    if (!f.chatIds.some(x => chatIds.has(x))) {
+    if (!shouldStrip(f) || !f.chatIds.some(x => chatIds.has(x))) {
       out.push(f)
       continue
     }
@@ -192,9 +303,68 @@ export function stripChatsFromFolders(folders: ChatFolder[], chatIds: ReadonlySe
   return out
 }
 
+/** Remove a set of chat ids from folders, automatically deleting any leaf folder that loses its last chat. */
+export function stripChatsFromFolders(folders: ChatFolder[], chatIds: ReadonlySet<string>): ChatFolder[] {
+  return stripChatsFromFoldersWhere(folders, chatIds, () => true)
+}
+
 /** Remove a chat id from every folder, automatically deleting any leaf folder that becomes empty. */
 export function stripChatFromFolders(folders: ChatFolder[], chatId: string): ChatFolder[] {
   return stripChatsFromFolders(folders, new Set([chatId]))
+}
+
+/** Assign a chat to a project's `projectChats` list (defaulting to index 0), removing it from any other project's
+ *  `projectChats` and stripping it from folders (all folders by default, or only folders outside `projectId` when
+ *  `opts.keepInSameProjectFolder` is true). */
+export function assignChatToProjectOrder(
+  o: Order,
+  projectId: string,
+  chatId: string,
+  atIndex?: number,
+  opts?: { keepInSameProjectFolder?: boolean }
+): Order {
+  const pid = projectId.trim()
+  if (!pid || !chatId) return o
+  const prev = cleanProjectChats(o.projectChats) ?? {}
+  const nextMap: Record<string, string[]> = {}
+  for (const [k, ids] of Object.entries(prev)) {
+    if (k === pid) continue
+    const rest = ids.filter(x => x !== chatId)
+    if (rest.length > 0) nextMap[k] = rest
+  }
+  const existing = (prev[pid] ?? []).filter(x => x !== chatId)
+  const pos =
+    typeof atIndex === 'number' && Number.isFinite(atIndex)
+      ? Math.max(0, Math.min(Math.floor(atIndex), existing.length))
+      : 0
+  existing.splice(pos, 0, chatId)
+  nextMap[pid] = existing
+  const keepInSameProjectFolder = Boolean(opts?.keepInSameProjectFolder)
+  const folders = keepInSameProjectFolder
+    ? stripChatsFromFoldersWhere(o.folders, new Set([chatId]), f => (f.projectId || undefined) !== pid)
+    : stripChatFromFolders(o.folders, chatId)
+  return withProjectChats({ ...o, folders }, nextMap)
+}
+
+/** Remove a chat from `projectChats` (for `projectId` if specified, or across all projects). */
+export function removeChatFromProjectOrder(o: Order, chatId: string, projectId?: string): Order {
+  if (!chatId || !o.projectChats) return o
+  const prev = cleanProjectChats(o.projectChats)
+  if (!prev) return withProjectChats(o, undefined)
+  const targetPid = projectId?.trim() || undefined
+  let changed = false
+  const nextMap: Record<string, string[]> = {}
+  for (const [pid, ids] of Object.entries(prev)) {
+    if (targetPid && pid !== targetPid) {
+      nextMap[pid] = ids
+      continue
+    }
+    const rest = ids.filter(x => x !== chatId)
+    if (rest.length !== ids.length) changed = true
+    if (rest.length > 0) nextMap[pid] = rest
+  }
+  if (!changed) return o
+  return withProjectChats(o, Object.keys(nextMap).length > 0 ? nextMap : undefined)
 }
 
 /** Pick a default folder name that doesn't collide with existing folders in this profile. */
@@ -241,32 +411,45 @@ export function createFolder(
     ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
     ...(resolvedParentId ? { parentId: resolvedParentId } : {})
   })
+  const projectChats = stripChatsFromProjectChats(o.projectChats, moved, resolvedProjectId)
   return {
     id,
-    order: { ...o, pinned: o.pinned.filter(x => !moved.has(x)), manual, folders }
+    order: withProjectChats({ ...o, pinned: o.pinned.filter(x => !moved.has(x)), manual, folders }, projectChats)
   }
 }
 
-/** Move a chat into an existing folder (removing it from pins, other folders — deleting any leaf source folder that becomes empty — and section manual order) and expand the folder and its ancestors. */
-export function addChatToFolder(o: Order, folderId: string, chatId: string, atIndex?: number): Order {
-  if (!o.folders.some(f => f.id === folderId)) return o
-  const expand = new Set([folderId, ...ancestorFolderIds(o.folders, folderId)])
+/** Move a chat into an existing folder (removing it from pins, other folders — deleting any leaf source folder that becomes empty — other projects' `projectChats`, and section manual order). Expands the folder and its ancestors unless `opts.keepCollapsed` is true. */
+export function addChatToFolder(
+  o: Order,
+  folderId: string,
+  chatId: string,
+  atIndex?: number,
+  opts?: { keepCollapsed?: boolean }
+): Order {
+  const targetFolder = o.folders.find(f => f.id === folderId)
+  if (!targetFolder) return o
+  const keepCollapsed = Boolean(opts?.keepCollapsed)
+  const expand = keepCollapsed ? null : new Set([folderId, ...ancestorFolderIds(o.folders, folderId)])
   const folders: ChatFolder[] = []
   for (const f of o.folders) {
     const rest = f.chatIds.filter(x => x !== chatId)
     if (f.id !== folderId) {
       if (rest.length === f.chatIds.length) {
-        folders.push(expand.has(f.id) ? { ...f, collapsed: false } : f)
+        folders.push(expand?.has(f.id) ? { ...f, collapsed: false } : f)
       } else if (rest.length > 0 || hasChildFolders(o.folders, f.id)) {
-        folders.push({ ...f, chatIds: rest, ...(expand.has(f.id) ? { collapsed: false } : {}) })
+        folders.push({ ...f, chatIds: rest, ...(expand?.has(f.id) ? { collapsed: false } : {}) })
       }
       continue
     }
     const pos = atIndex == null ? rest.length : Math.max(0, Math.min(atIndex, rest.length))
     rest.splice(pos, 0, chatId)
-    folders.push({ ...f, chatIds: rest, collapsed: false })
+    folders.push(keepCollapsed ? { ...f, chatIds: rest } : { ...f, chatIds: rest, collapsed: false })
   }
-  return { ...o, pinned: o.pinned.filter(x => x !== chatId), manual: removeManualId(o.manual, chatId), folders }
+  const projectChats = stripChatsFromProjectChats(o.projectChats, new Set([chatId]), targetFolder.projectId || undefined)
+  return withProjectChats(
+    { ...o, pinned: o.pinned.filter(x => x !== chatId), manual: removeManualId(o.manual, chatId), folders },
+    projectChats
+  )
 }
 
 /** Remove a chat from whichever folder contains it, automatically deleting the leaf folder if it was the last chat. */
@@ -339,8 +522,15 @@ export function moveFolderByStep(o: Order, folderId: string, delta: -1 | 1): Ord
 
 /** Atomically move a folder to `newParentId` (or root of its project scope when omitted) and insert it at `atIndex`
  *  within the target `(projectId, parentId)` sibling group (appending when `atIndex` is omitted). Validates same
- *  `projectId`, non-self, and non-descendant; expands `newParentId` and its ancestors when nesting. */
-export function moveFolder(o: Order, folderId: string, newParentId?: string, atIndex?: number): Order {
+ *  `projectId`, non-self, and non-descendant; expands `newParentId` and its ancestors when nesting unless
+ *  `opts.keepCollapsed` is true. */
+export function moveFolder(
+  o: Order,
+  folderId: string,
+  newParentId?: string,
+  atIndex?: number,
+  opts?: { keepCollapsed?: boolean }
+): Order {
   const target = o.folders.find(f => f.id === folderId)
   if (!target) return o
   const scopeProject = target.projectId || undefined
@@ -383,10 +573,92 @@ export function moveFolder(o: Order, folderId: string, newParentId?: string, atI
   const moved: ChatFolder = { ...target }
   if (cleanParent) moved.parentId = cleanParent
   else delete moved.parentId
-  const expand = cleanParent ? new Set([cleanParent, ...ancestorFolderIds(o.folders, cleanParent)]) : null
+  const keepCollapsed = Boolean(opts?.keepCollapsed)
+  const expand =
+    cleanParent && !keepCollapsed ? new Set([cleanParent, ...ancestorFolderIds(o.folders, cleanParent)]) : null
   const nextFolders = rest.map(f => (expand && expand.has(f.id) ? { ...f, collapsed: false } : f))
   nextFolders.splice(insertAt, 0, moved)
   return { ...o, folders: nextFolders }
+}
+
+/** Move a folder (and cascade `projectId` to all of its descendant subfolders) into `projectId` (or root when
+ *  omitted) and optional `newParentId`, inserting at `atIndex` (or end) within the target `(projectId, parentId)`
+ *  sibling group. Validates `newParentId` (must exist, not self, not descendant, and belong to target `projectId`),
+ *  expands `newParentId` and its ancestors unless `opts.keepCollapsed` is true, and removes subtree chats from `projectChats`. */
+export function moveFolderToProject(
+  o: Order,
+  folderId: string,
+  projectId?: string,
+  newParentId?: string,
+  atIndex?: number,
+  opts?: { keepCollapsed?: boolean }
+): Order {
+  const target = o.folders.find(f => f.id === folderId)
+  if (!target) return o
+  const oldProject = target.projectId || undefined
+  const oldParent = target.parentId || undefined
+  const targetProject = projectId?.trim() || undefined
+  const cleanParent = newParentId?.trim() || undefined
+  const subtree = collectFolderSubtreeIds(o.folders, folderId)
+  if (cleanParent) {
+    if (cleanParent === folderId || subtree.has(cleanParent)) return o
+    const parent = o.folders.find(f => f.id === cleanParent)
+    if (!parent) return o
+    if ((parent.projectId || undefined) !== targetProject) return o
+  }
+  const sameProject = oldProject === targetProject
+  const sameParent = oldParent === cleanParent
+  const oldSiblings = o.folders.filter(
+    f => (f.projectId || undefined) === oldProject && (f.parentId || undefined) === oldParent
+  )
+  const oldIdx = oldSiblings.findIndex(f => f.id === folderId)
+  const rest = o.folders.filter(f => f.id !== folderId)
+  const targetSiblingIndices: number[] = []
+  for (let i = 0; i < rest.length; i++) {
+    const f = rest[i]
+    if ((f.projectId || undefined) === targetProject && (f.parentId || undefined) === cleanParent) {
+      targetSiblingIndices.push(i)
+    }
+  }
+  const hasIndex = typeof atIndex === 'number' && Number.isFinite(atIndex)
+  let pos: number
+  if (!hasIndex) {
+    if (sameProject && sameParent) return o
+    pos = targetSiblingIndices.length
+  } else {
+    pos = Math.max(0, Math.min(Math.floor(atIndex), targetSiblingIndices.length))
+    if (sameProject && sameParent && pos === oldIdx) return o
+  }
+  const insertAt =
+    targetSiblingIndices.length === 0
+      ? rest.length
+      : pos < targetSiblingIndices.length
+        ? targetSiblingIndices[pos]
+        : targetSiblingIndices[targetSiblingIndices.length - 1] + 1
+  const moved: ChatFolder = { ...target }
+  if (targetProject) moved.projectId = targetProject
+  else delete moved.projectId
+  if (cleanParent) moved.parentId = cleanParent
+  else delete moved.parentId
+  const keepCollapsed = Boolean(opts?.keepCollapsed)
+  const expand =
+    cleanParent && !keepCollapsed ? new Set([cleanParent, ...ancestorFolderIds(o.folders, cleanParent)]) : null
+  const nextFolders = rest.map(f => {
+    const inSubtree = subtree.has(f.id)
+    const shouldExpand = Boolean(expand && expand.has(f.id))
+    if (!inSubtree && !shouldExpand) return f
+    const copy: ChatFolder = { ...f }
+    if (inSubtree) {
+      if (targetProject) copy.projectId = targetProject
+      else delete copy.projectId
+    }
+    if (shouldExpand) copy.collapsed = false
+    return copy
+  })
+  nextFolders.splice(insertAt, 0, moved)
+  const subtreeChats = new Set(collectFolderChatIds(o.folders, folderId))
+  const projectChats = stripChatsFromProjectChats(o.projectChats, subtreeChats)
+  return withProjectChats({ ...o, folders: nextFolders }, projectChats)
 }
 
 /** Nest a folder inside `newParentId` (or unnest to top level of its scope when `newParentId` is omitted). Prevents cycles and cross-project nesting. */
@@ -426,16 +698,28 @@ export function syncOrder(profile: string): void {
       const local = getOrder(profile)
       const remote = r.order
       if (remote && Array.isArray(remote.pinned) && (remote.at || 0) > (local.at || 0)) {
+        const hasRemoteProjectChats =
+          remote.projectChats !== undefined &&
+          remote.projectChats !== null &&
+          typeof remote.projectChats === 'object' &&
+          !Array.isArray(remote.projectChats)
+        const projectChats = hasRemoteProjectChats
+          ? cleanProjectChats(remote.projectChats)
+          : cleanProjectChats(local.projectChats)
         const next: Order = {
           pinned: remote.pinned,
           manual: cleanManual(remote.manual),
           folders: Array.isArray(remote.folders) ? cleanFolders(remote.folders) : local.folders,
+          ...(projectChats ? { projectChats } : {}),
           at: remote.at
         }
         cache.set(profile, next)
         saveLocal(profile, next)
         emit()
-      } else if ((local.at || 0) > (remote?.at || 0) || (!remote && (local.pinned.length || local.manual || local.folders.length))) {
+      } else if (
+        (local.at || 0) > (remote?.at || 0) ||
+        (!remote && (local.pinned.length || local.manual || local.folders.length || Boolean(cleanProjectChats(local.projectChats))))
+      ) {
         const o = { ...local, at: local.at || Date.now() }
         cache.set(profile, o)
         saveLocal(profile, o)

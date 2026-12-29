@@ -18,7 +18,8 @@ import {
   hasValidFolderDestination,
   resolveFolderDropIntent,
   resolveMessageCount,
-  type MeasuredFolderNode
+  type MeasuredFolderNode,
+  type MeasuredProjectNode
 } from './components/SessionList'
 import { applyLang } from './i18n'
 
@@ -492,9 +493,84 @@ describe('folder drag snapshot & resolveFolderDropIntent', () => {
     expect(projSnap.nestTargets.map(t => t.id)).toEqual(['p1f1'])
     expect(resolveFolderDropIntent(310, projSnap, null).intent).toEqual({
       kind: 'insert',
+      projectId: 'p1',
       parentId: undefined,
       index: 0,
       lineY: 300,
+      depth: 0
+    })
+  })
+
+  it('resolves cross-project folder intents across collapsed projects, open projects, and root fallback', () => {
+    const p1f1 = mNode({ id: 'p1f1', projectId: 'p1', depth: 0, blockTop: 142, headerTop: 142, headerBottom: 182, blockBottom: 182 })
+    const projects: MeasuredProjectNode[] = [
+      {
+        id: 'p1',
+        collapsed: false,
+        hasFoldersOrChats: true,
+        blockTop: 100,
+        blockBottom: 210,
+        headerTop: 100,
+        headerBottom: 138,
+        bodyTop: 140,
+        bodyBottom: 210,
+        folders: [p1f1]
+      },
+      {
+        id: 'p2',
+        collapsed: true,
+        hasFoldersOrChats: false,
+        blockTop: 216,
+        blockBottom: 256,
+        headerTop: 216,
+        headerBottom: 256,
+        folders: []
+      }
+    ]
+    const rootFolders: MeasuredFolderNode[] = [
+      mNode({ id: 'rf1', depth: 0, blockTop: 300, headerTop: 300, headerBottom: 340, blockBottom: 340 })
+    ]
+
+    // Root folder dragged across projects: open p1 header -> kind=project, p1 body -> insert in p1, collapsed p2 -> kind=project(collapsed)
+    const rootToProjSnap = buildFolderDragSnapshot(rootFolders, 'rf1', undefined, undefined, undefined, projects, { minY: 256, lineY: 280 })
+    expect(hasValidFolderDestination(rootToProjSnap)).toBe(true)
+    expect(resolveFolderDropIntent(120, rootToProjSnap, null).intent).toEqual({
+      kind: 'project',
+      projectId: 'p1',
+      collapsed: false
+    })
+    expect(resolveFolderDropIntent(145, rootToProjSnap, null).intent).toEqual({
+      kind: 'insert',
+      projectId: 'p1',
+      parentId: undefined,
+      index: 0,
+      lineY: 142,
+      depth: 0
+    })
+    expect(resolveFolderDropIntent(236, rootToProjSnap, null).intent).toEqual({
+      kind: 'project',
+      projectId: 'p2',
+      collapsed: true
+    })
+
+    // Project folder dragged out to root when root has no other folders -> rootDropArea fallback slot
+    const projToRootSnap = buildFolderDragSnapshot([], 'p1f1', 'p1', undefined, undefined, projects, { minY: 256, lineY: 280 })
+    expect(hasValidFolderDestination(projToRootSnap)).toBe(true)
+    // Dropping onto p1's own header is a no-op
+    expect(resolveFolderDropIntent(120, projToRootSnap, null).intent).toBeNull()
+    // Dropping onto collapsed p2 targets p2
+    expect(resolveFolderDropIntent(236, projToRootSnap, null).intent).toEqual({
+      kind: 'project',
+      projectId: 'p2',
+      collapsed: true
+    })
+    // Dropping below projects into rootDropArea moves folder back to root
+    expect(resolveFolderDropIntent(300, projToRootSnap, null).intent).toEqual({
+      kind: 'insert',
+      projectId: undefined,
+      parentId: undefined,
+      index: 0,
+      lineY: 280,
       depth: 0
     })
   })

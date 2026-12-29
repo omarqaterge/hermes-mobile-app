@@ -4,11 +4,11 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 const net = vi.hoisted(() => ({
-  puts: [] as { pinned: string[]; at: number }[],
+  puts: [] as { pinned: string[]; projectChats?: Record<string, string[]>; at: number }[],
   answer: null as null | ((v: unknown) => void)
 }))
 vi.mock('./api', () => ({
-  api: vi.fn((method: string, _path: string, body?: { pinned: string[]; at: number }) => {
+  api: vi.fn((method: string, _path: string, body?: { pinned: string[]; projectChats?: Record<string, string[]>; at: number }) => {
     if (method === 'PUT') {
       net.puts.push(body!)
       return Promise.resolve({})
@@ -20,6 +20,9 @@ vi.mock('./api', () => ({
 import {
   addChatToFolder,
   ancestorFolderIds,
+  assignChatToProjectOrder,
+  collectFolderChatIds,
+  collectFolderSubtreeIds,
   createFolder,
   deleteFolder,
   descendantFolderIds,
@@ -28,9 +31,11 @@ import {
   hasChildFolders,
   moveFolder,
   moveFolderByStep,
+  moveFolderToProject,
   nestFolder,
   nextFolderName,
   removeChatFromFolder,
+  removeChatFromProjectOrder,
   renameFolder,
   reorderFolderChats,
   reorderFolders,
@@ -318,5 +323,235 @@ describe('chat folders', () => {
 
     const atEnd = addChatToFolder(atMid, sub.id, 'c-end', 99)
     expect(atEnd.folders.find(f => f.id === sub.id)?.chatIds).toEqual(['c-new0', 'c-1', 'c-mid', 'c-2', 'c-3', 'c-end'])
+  })
+})
+
+describe('project chats and cross-project folder moves', () => {
+  beforeEach(() => {
+    net.puts.length = 0
+    net.answer = null
+    localStorage.clear()
+  })
+
+  test('collectFolderSubtreeIds and collectFolderChatIds gather unique chats across nested folders', () => {
+    const root = createFolder({ pinned: [], manual: null, folders: [] }, 'Root', ['c-1', 'c-2'])
+    const childA = createFolder(root.order, 'ChildA', ['c-3'], undefined, root.id)
+    const childB = createFolder(childA.order, 'ChildB', ['c-4'], undefined, root.id)
+    const grand = createFolder(childB.order, 'Grand', ['c-5', 'c-6'], undefined, childA.id)
+    const other = createFolder(grand.order, 'Other', ['c-9'])
+
+    expect([...collectFolderSubtreeIds(other.order.folders, root.id)].sort()).toEqual(
+      [root.id, childA.id, childB.id, grand.id].sort()
+    )
+    expect(collectFolderSubtreeIds(other.order.folders, 'missing').size).toBe(0)
+    expect(collectFolderChatIds(other.order.folders, root.id)).toEqual(['c-1', 'c-2', 'c-3', 'c-5', 'c-6', 'c-4'])
+    expect(collectFolderChatIds(other.order.folders, childA.id)).toEqual(['c-3', 'c-5', 'c-6'])
+    expect(collectFolderChatIds(other.order.folders, 'missing')).toEqual([])
+  })
+
+  test('assignChatToProjectOrder inserts at index 0 or explicit index, dedupes across projects, and strips folders', () => {
+    const rootF = createFolder({ pinned: [], manual: null, folders: [] }, 'RootF', ['c-1'])
+    const projAF = createFolder(rootF.order, 'ProjAF', ['c-2', 'c-keep'], 'proj-a')
+    const projBF = createFolder(projAF.order, 'ProjBF', ['c-3'], 'proj-b')
+
+    // Assign c-1 to proj-a (default index 0): strips from rootF and deletes emptied leaf folder.
+    const s1 = assignChatToProjectOrder(projBF.order, 'proj-a', 'c-1')
+    expect(s1.projectChats).toEqual({ 'proj-a': ['c-1'] })
+    expect(s1.folders.find(f => f.id === rootF.id)).toBeUndefined()
+
+    // Assign c-2 directly to proj-a (default keepInSameProjectFolder: false) strips it from projAF too.
+    const s2 = assignChatToProjectOrder(s1, 'proj-a', 'c-2')
+    expect(s2.projectChats).toEqual({ 'proj-a': ['c-2', 'c-1'] })
+    expect(s2.folders.find(f => f.id === projAF.id)?.chatIds).toEqual(['c-keep'])
+
+    // Explicit atIndex places chat at requested slot (clamped).
+    const s3 = assignChatToProjectOrder(s2, 'proj-a', 'c-mid', 1)
+    expect(s3.projectChats?.['proj-a']).toEqual(['c-2', 'c-mid', 'c-1'])
+    const s4 = assignChatToProjectOrder(s3, 'proj-a', 'c-end', 99)
+    expect(s4.projectChats?.['proj-a']).toEqual(['c-2', 'c-mid', 'c-1', 'c-end'])
+
+    // keepInSameProjectFolder: true keeps c-keep in projAF while still stripping from folders in other projects.
+    const s5 = assignChatToProjectOrder(s4, 'proj-a', 'c-keep', 0, { keepInSameProjectFolder: true })
+    expect(s5.projectChats?.['proj-a']).toEqual(['c-keep', 'c-2', 'c-mid', 'c-1', 'c-end'])
+    expect(s5.folders.find(f => f.id === projAF.id)?.chatIds).toEqual(['c-keep'])
+
+    // Moving c-3 to proj-a with keepInSameProjectFolder: true still strips it from projBF (different project).
+    const s6 = assignChatToProjectOrder(s5, 'proj-a', 'c-3', 0, { keepInSameProjectFolder: true })
+    expect(s6.folders.find(f => f.id === projBF.id)).toBeUndefined()
+
+    // Moving c-1 from proj-a to proj-b removes it from proj-a and places it in proj-b.
+    const s7 = assignChatToProjectOrder(s6, 'proj-b', 'c-1')
+    expect(s7.projectChats?.['proj-b']).toEqual(['c-1'])
+    expect(s7.projectChats?.['proj-a']).not.toContain('c-1')
+
+    // Moving the last chat out of proj-b prunes proj-b from projectChats.
+    const s8 = assignChatToProjectOrder(s7, 'proj-a', 'c-1')
+    expect(s8.projectChats?.['proj-b']).toBeUndefined()
+    expect(Object.keys(s8.projectChats || {})).toEqual(['proj-a'])
+  })
+
+  test('removeChatFromProjectOrder removes from a specific project or all projects and prunes empty maps', () => {
+    const base = {
+      pinned: [],
+      manual: null,
+      folders: [],
+      projectChats: { 'proj-a': ['c-1', 'c-2'], 'proj-b': ['c-3'] }
+    }
+    // Scoped miss returns identical reference.
+    expect(removeChatFromProjectOrder(base, 'c-1', 'proj-b')).toBe(base)
+    expect(removeChatFromProjectOrder(base, 'missing')).toBe(base)
+
+    const r1 = removeChatFromProjectOrder(base, 'c-1', 'proj-a')
+    expect(r1.projectChats).toEqual({ 'proj-a': ['c-2'], 'proj-b': ['c-3'] })
+
+    const r2 = removeChatFromProjectOrder(r1, 'c-3')
+    expect(r2.projectChats).toEqual({ 'proj-a': ['c-2'] })
+
+    const r3 = removeChatFromProjectOrder(r2, 'c-2')
+    expect(r3.projectChats).toBeUndefined()
+  })
+
+  test('addChatToFolder in a project removes chat from other projects projectChats but keeps same project', () => {
+    const pfA = createFolder({ pinned: [], manual: null, folders: [] }, 'A-Folder', ['c-a'], 'proj-a')
+    const pfB = createFolder(pfA.order, 'B-Folder', ['c-b'], 'proj-b')
+    const withChats = assignChatToProjectOrder(
+      assignChatToProjectOrder(pfB.order, 'proj-a', 'c-1'),
+      'proj-b',
+      'c-2'
+    )
+    // Adding c-1 (currently in proj-a projectChats) into proj-b folder removes it from proj-a projectChats.
+    const movedAcross = addChatToFolder(withChats, pfB.id, 'c-1')
+    expect(movedAcross.folders.find(f => f.id === pfB.id)?.chatIds).toEqual(['c-b', 'c-1'])
+    expect(movedAcross.projectChats?.['proj-a']).toBeUndefined()
+    expect(movedAcross.projectChats?.['proj-b']).toEqual(['c-2'])
+
+    // Adding c-2 (already in proj-b projectChats) into proj-b folder preserves proj-b projectChats.
+    const movedWithin = addChatToFolder(movedAcross, pfB.id, 'c-2')
+    expect(movedWithin.folders.find(f => f.id === pfB.id)?.chatIds).toEqual(['c-b', 'c-1', 'c-2'])
+    expect(movedWithin.projectChats?.['proj-b']).toEqual(['c-2'])
+  })
+
+  test('moveFolderToProject cascades projectId across nested subfolders, orders siblings, and validates parents', () => {
+    const r1 = createFolder({ pinned: [], manual: null, folders: [] }, 'RootOne', ['c-1'])
+    const rSub = createFolder(r1.order, 'RootSub', ['c-2'], undefined, r1.id)
+    const rDeep = createFolder(rSub.order, 'RootDeep', ['c-3'], undefined, rSub.id)
+    const r2 = createFolder(rDeep.order, 'RootTwo', ['c-4'])
+    const pA1 = createFolder(r2.order, 'ProjA1', ['pa-1'], 'proj-a')
+    const pA2 = createFolder(pA1.order, 'ProjA2', ['pa-2'], 'proj-a')
+    const pB1 = createFolder(pA2.order, 'ProjB1', ['pb-1'], 'proj-b')
+    const pBSub = createFolder(pB1.order, 'ProjBSub', ['pb-2'], 'proj-b', pB1.id)
+    const base = {
+      ...pBSub.order,
+      projectChats: { 'proj-a': ['c-2', 'c-other'], 'proj-b': ['c-3'] }
+    }
+    const scopeIds = (o: { folders: typeof base.folders }, projectId?: string, parentId?: string) =>
+      o.folders
+        .filter(f => (f.projectId || undefined) === projectId && (f.parentId || undefined) === parentId)
+        .map(f => f.id)
+
+    // 1. Root -> Project A at index 1: cascades projectId to r1, rSub, rDeep and cleans subtree chats from projectChats.
+    const toProjA = moveFolderToProject(base, r1.id, 'proj-a', undefined, 1)
+    expect(scopeIds(toProjA, 'proj-a')).toEqual([pA1.id, r1.id, pA2.id])
+    expect(scopeIds(toProjA, undefined)).toEqual([r2.id])
+    expect(toProjA.folders.find(f => f.id === r1.id)?.projectId).toBe('proj-a')
+    expect(toProjA.folders.find(f => f.id === rSub.id)?.projectId).toBe('proj-a')
+    expect(toProjA.folders.find(f => f.id === rSub.id)?.parentId).toBe(r1.id)
+    expect(toProjA.folders.find(f => f.id === rDeep.id)?.projectId).toBe('proj-a')
+    expect(toProjA.folders.find(f => f.id === rDeep.id)?.parentId).toBe(rSub.id)
+    expect(toProjA.projectChats).toEqual({ 'proj-a': ['c-other'] })
+
+    // Persisting through updateOrder (which runs cleanFolders) keeps the entire nested hierarchy intact.
+    updateOrder('cascade-check', () => toProjA)
+    const persisted = getOrder('cascade-check')
+    expect(persisted.folders.find(f => f.id === rSub.id)?.parentId).toBe(r1.id)
+    expect(persisted.folders.find(f => f.id === rDeep.id)?.parentId).toBe(rSub.id)
+
+    // 2. Project A -> Project B nested inside collapsed pBSub at index 0: expands pBSub and pB1, cascades proj-b.
+    const collapsedB = toggleFolderCollapsed(toggleFolderCollapsed(toProjA, pB1.id, true), pBSub.id, true)
+    const toProjB = moveFolderToProject(collapsedB, r1.id, 'proj-b', pBSub.id, 0)
+    expect(toProjB.folders.find(f => f.id === r1.id)?.projectId).toBe('proj-b')
+    expect(toProjB.folders.find(f => f.id === r1.id)?.parentId).toBe(pBSub.id)
+    expect(toProjB.folders.find(f => f.id === rSub.id)?.projectId).toBe('proj-b')
+    expect(toProjB.folders.find(f => f.id === rDeep.id)?.projectId).toBe('proj-b')
+    expect(toProjB.folders.find(f => f.id === pB1.id)?.collapsed).toBe(false)
+    expect(toProjB.folders.find(f => f.id === pBSub.id)?.collapsed).toBe(false)
+    expect(scopeIds(toProjB, 'proj-b', pBSub.id)).toEqual([r1.id])
+
+    // 3. Project B -> Root at index 0: removes projectId from r1 and all descendants, clears parentId.
+    const backToRoot = moveFolderToProject(toProjB, r1.id, undefined, undefined, 0)
+    expect(scopeIds(backToRoot, undefined)).toEqual([r1.id, r2.id])
+    expect(backToRoot.folders.find(f => f.id === r1.id)?.projectId).toBeUndefined()
+    expect(backToRoot.folders.find(f => f.id === r1.id)?.parentId).toBeUndefined()
+    expect(backToRoot.folders.find(f => f.id === rSub.id)?.projectId).toBeUndefined()
+    expect(backToRoot.folders.find(f => f.id === rSub.id)?.parentId).toBe(r1.id)
+    expect(backToRoot.folders.find(f => f.id === rDeep.id)?.projectId).toBeUndefined()
+    expect(backToRoot.folders.find(f => f.id === rDeep.id)?.parentId).toBe(rSub.id)
+
+    // 4. Rejects missing folder, missing parent, self, descendant, and parent outside target project scope.
+    expect(moveFolderToProject(backToRoot, 'missing', 'proj-a')).toBe(backToRoot)
+    expect(moveFolderToProject(backToRoot, r1.id, 'proj-a', 'no-parent')).toBe(backToRoot)
+    expect(moveFolderToProject(backToRoot, r1.id, undefined, r1.id)).toBe(backToRoot)
+    expect(moveFolderToProject(backToRoot, r1.id, undefined, rDeep.id)).toBe(backToRoot)
+    expect(moveFolderToProject(backToRoot, r1.id, 'proj-a', pB1.id)).toBe(backToRoot)
+    expect(moveFolderToProject(backToRoot, r1.id, undefined, pA1.id)).toBe(backToRoot)
+    // No-op move in same project + same parent + same slot returns identical reference.
+    expect(moveFolderToProject(backToRoot, r1.id, undefined, undefined, 0)).toBe(backToRoot)
+    expect(moveFolderToProject(backToRoot, r1.id, undefined, undefined)).toBe(backToRoot)
+  })
+
+  test('projectChats loads, cleans, and syncs cleanly with backwards compatibility', async () => {
+    // Legacy stored payload without projectChats loads cleanly.
+    localStorage.setItem(
+      'hm.order.v1.legacy-no-pc',
+      JSON.stringify({ pinned: ['c-1'], manual: null, folders: [], at: 100 })
+    )
+    expect(getOrder('legacy-no-pc').projectChats).toBeUndefined()
+
+    // Dirty stored projectChats is deduped across projects and pruned.
+    localStorage.setItem(
+      'hm.order.v1.dirty-pc',
+      JSON.stringify({
+        pinned: [],
+        manual: null,
+        folders: [],
+        projectChats: {
+          ' proj-a ': ['c-1', 'c-1', '', 42, 'c-2'],
+          'proj-b': ['c-2', 'c-3'],
+          'empty-p': [],
+          '   ': ['c-9']
+        },
+        at: 100
+      })
+    )
+    expect(getOrder('dirty-pc').projectChats).toEqual({
+      'proj-a': ['c-1', 'c-2'],
+      'proj-b': ['c-3']
+    })
+
+    // syncOrder preserves local projectChats when an older plugin omits projectChats.
+    localStorage.setItem(
+      'hm.order.v1.old-plugin-pc',
+      JSON.stringify({ pinned: [], manual: null, folders: [], projectChats: { 'proj-a': ['c-1'] }, at: 100 })
+    )
+    syncOrder('old-plugin-pc')
+    net.answer!({ order: { pinned: ['p-1'], manual: null, folders: [], at: 200 } })
+    await flush()
+    expect(getOrder('old-plugin-pc').pinned).toEqual(['p-1'])
+    expect(getOrder('old-plugin-pc').projectChats).toEqual({ 'proj-a': ['c-1'] })
+
+    // syncOrder adopts remote projectChats (including explicit empty object clearing local).
+    localStorage.setItem(
+      'hm.order.v1.new-plugin-pc',
+      JSON.stringify({ pinned: [], manual: null, folders: [], projectChats: { 'proj-a': ['c-1'] }, at: 100 })
+    )
+    syncOrder('new-plugin-pc')
+    net.answer!({ order: { pinned: [], manual: null, folders: [], projectChats: {}, at: 200 } })
+    await flush()
+    expect(getOrder('new-plugin-pc').projectChats).toBeUndefined()
+
+    // PUT /prefs includes projectChats.
+    updateOrder('push-pc', o => assignChatToProjectOrder(o, 'proj-x', 'c-77'))
+    await new Promise(r => setTimeout(r, 1100))
+    expect(net.puts.some(p => p.projectChats?.['proj-x']?.[0] === 'c-77')).toBe(true)
   })
 })

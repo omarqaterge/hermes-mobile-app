@@ -230,6 +230,7 @@ All go through `rpc` in `gateway.ts`, which adds `profile`. "Used by" = file and
 | `session.steer` | `gateway.ts` `sendPrompt` | A message sent while a turn runs steers it. |
 | `session.title` | `gateway.ts` `renameSession` | Rename the open chat (any chat: `PATCH /api/sessions/{id}` in `renameStored`). |
 | `session.undo` | `gateway.ts` `undoLast` | Undo the last turn, then reload the chat. |
+| `session.workspace.move` | `projects.ts` `assignChatToProject` | Fallback RPC moving a chat into a project's workspace folder when `PATCH /api/sessions/{id}` `project_membership` is unavailable. |
 | `setup.runtime_check` | `components/Setup.tsx` `modelConnected` | Can Hermes serve a model (same resolver as a new chat). |
 | `setup.status` | `components/Setup.tsx` `modelConnected` (fallback); `components/Connect.tsx` `WelcomeBody` | Is a provider configured. |
 | `slash.exec` | `gateway.ts` `runSlash` | Run a slash command; output becomes a notice. |

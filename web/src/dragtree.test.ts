@@ -53,6 +53,7 @@ interface LayoutBuilderOptions {
   scrollLeft?: number
   emptyPinList?: boolean
   includePinList?: boolean
+  includeProjects?: boolean
   includeDateSections?: boolean
 }
 
@@ -63,6 +64,7 @@ function buildSidebarFixture(opts: LayoutBuilderOptions = {}) {
   const scrollLeft = opts.scrollLeft ?? 0
   const emptyPinList = opts.emptyPinList ?? false
   const includePinList = opts.includePinList ?? true
+  const includeProjects = opts.includeProjects ?? true
   const includeDateSections = opts.includeDateSections ?? true
 
   const scroller = document.createElement('div')
@@ -89,6 +91,7 @@ function buildSidebarFixture(opts: LayoutBuilderOptions = {}) {
   y += 46
 
   // Projects section (with open project containing nested folders + direct chat + collapsed project)
+  if (includeProjects) {
   const projectsSec = document.createElement('div')
   projectsSec.className = 'projects-section'
   const projectsSecTop = y
@@ -182,6 +185,8 @@ function buildSidebarFixture(opts: LayoutBuilderOptions = {}) {
   proj1.appendChild(proj1Body)
   place(proj1, proj1Top, y - proj1Top, 8, 264)
   projectsList.appendChild(proj1)
+  els.proj1 = proj1
+  els.proj1DirectChat = proj1DirectChat
   y += 6
 
   // Collapsed project block: proj2
@@ -190,6 +195,7 @@ function buildSidebarFixture(opts: LayoutBuilderOptions = {}) {
   proj2.dataset.projectId = 'proj2'
   place(proj2, y, 36, 8, 264)
   projectsList.appendChild(proj2)
+  els.proj2 = proj2
   y += 36
 
   place(projectsList, projectsListTop, y - projectsListTop)
@@ -197,6 +203,7 @@ function buildSidebarFixture(opts: LayoutBuilderOptions = {}) {
   place(projectsSec, projectsSecTop, y - projectsSecTop)
   scroller.appendChild(projectsSec)
   y += 8
+  }
 
   // View bar & NeedsGroup
   const viewBar = document.createElement('div')
@@ -956,8 +963,8 @@ describe('chat drop-zone hysteresis, trailing unpin/unfolder, and frozen merge t
     expect(resolveChatDropZone(edge - CHAT_DRAG_HYSTERESIS_PX - 0.5, snap, zB)).toBe(zA)
   })
 
-  it('emits trailing unpin/unfolder zones when no date sections exist and top unfolder when no pin list exists', () => {
-    const { scroller } = buildSidebarFixture({ includePinList: false, includeDateSections: false })
+  it('emits trailing unpin/unfolder zones when no date sections exist and top unfolder when no pin list or projects exist', () => {
+    const { scroller } = buildSidebarFixture({ includePinList: false, includeProjects: false, includeDateSections: false })
     const tree = buildDragTreeSnapshot(scroller)
     const snap = buildChatDragSnapshot(tree, { chatId: 'f1_chat1', kind: 'folder', folderId: 'f1' })
     expect(snap.zones[0].kind).toBe('unfolder')
@@ -1617,5 +1624,179 @@ describe('deep subfolder, direct-chats-only, empty, root, and project-scoped fol
     const pBLeaf = tree2.leaves.find(l => l.kind === 'project-block' && l.projectId === 'pB')!
     expect(effectiveLeafShift(pADirectLeaf, computed2.nodeShifts).shift).toBe(36)
     expect(effectiveLeafShift(pBLeaf, computed2.nodeShifts).shift).toBe(36)
+  })
+})
+
+describe('chat & folder drag into, between, and out of projects', () => {
+  it('emits collapsed project, open project direct slots, and open project folder zones for chat drags', () => {
+    const { scroller } = buildSidebarFixture()
+    const tree = buildDragTreeSnapshot(scroller)
+    expect(tree.projectBlocksById.has('proj1')).toBe(true)
+    expect(tree.projectBlocksById.has('proj2')).toBe(true)
+    expect(tree.projectBlocksById.get('proj1')!.collapsed).toBe(false)
+    expect(tree.projectBlocksById.get('proj2')!.collapsed).toBe(true)
+    expect(tree.projectChatsByKey.has('proj1:pdirect1')).toBe(true)
+
+    const snap = buildChatDragSnapshot(tree, { chatId: 't1', kind: 'section', sectionGroup: 'Today' })
+
+    // Collapsed project proj2 is a single collapsed-target zone with orange project highlight and no push-apart
+    const proj2Node = tree.projectBlocksById.get('proj2')!
+    const zProj2 = resolveChatDropZone((proj2Node.top + proj2Node.bottom) / 2, snap, null)
+    expect(zProj2.kind).toBe('project')
+    expect(zProj2.projectId).toBe('proj2')
+    expect(zProj2.isCollapsedTarget).toBe(true)
+    expect(zProj2.isNoOp).toBe(false)
+    expect(zProj2.plan.insert).toBeNull()
+    expect(zProj2.plan.highlight?.kind).toBe('project')
+    expect(zProj2.plan.highlight?.node).toBe(proj2Node)
+    const cProj2 = computeTreeDisplacement(tree, zProj2.plan)
+    assertDisplacementInvariants(tree, cProj2, zProj2.plan, 'chat-into-collapsed-proj2')
+
+    // Open project proj1 header targets direct chat index 0 with real push-apart
+    const proj1Node = tree.projectBlocksById.get('proj1')!
+    const zProj1Head = resolveChatDropZone((proj1Node.headerTop! + proj1Node.headerBottom!) / 2, snap, null)
+    expect(zProj1Head.kind).toBe('project')
+    expect(zProj1Head.projectId).toBe('proj1')
+    expect(zProj1Head.index).toBe(0)
+    expect(zProj1Head.isCollapsedTarget).toBeFalsy()
+    expect(zProj1Head.plan.insert).not.toBeNull()
+    expect(zProj1Head.plan.highlight?.kind).toBe('project')
+    const cProj1Head = computeTreeDisplacement(tree, zProj1Head.plan)
+    assertDisplacementInvariants(tree, cProj1Head, zProj1Head.plan, 'chat-into-open-proj1-slot0')
+
+    // Open project proj1 direct chat bottom half targets index 1
+    const pdirect = tree.projectChatsByKey.get('proj1:pdirect1')!
+    const zProj1After = resolveChatDropZone(pdirect.bottom - 2, snap, null)
+    expect(zProj1After.kind).toBe('project')
+    expect(zProj1After.projectId).toBe('proj1')
+    expect(zProj1After.index).toBe(1)
+    expect(zProj1After.plan.insert).not.toBeNull()
+    const cProj1After = computeTreeDisplacement(tree, zProj1After.plan)
+    assertDisplacementInvariants(tree, cProj1After, zProj1After.plan, 'chat-into-open-proj1-slot1')
+
+    // Open project folder pf1 and collapsed project folder pf2 emit kind=folder with projectId=proj1
+    const pf1Node = tree.foldersById.get('pf1')!
+    const zPf1 = resolveChatDropZone((pf1Node.headerTop! + pf1Node.headerBottom!) / 2, snap, null)
+    expect(zPf1.kind).toBe('folder')
+    expect(zPf1.folderId).toBe('pf1')
+    expect(zPf1.projectId).toBe('proj1')
+    expect(zPf1.isCollapsedTarget).toBeFalsy()
+    const cPf1 = computeTreeDisplacement(tree, zPf1.plan)
+    assertDisplacementInvariants(tree, cPf1, zPf1.plan, 'chat-into-proj1-open-folder')
+
+    const pf2Node = tree.foldersById.get('pf2')!
+    const zPf2 = resolveChatDropZone((pf2Node.top + pf2Node.bottom) / 2, snap, null)
+    expect(zPf2.kind).toBe('folder')
+    expect(zPf2.folderId).toBe('pf2')
+    expect(zPf2.projectId).toBe('proj1')
+    expect(zPf2.isCollapsedTarget).toBe(true)
+    const cPf2 = computeTreeDisplacement(tree, zPf2.plan)
+    assertDisplacementInvariants(tree, cPf2, zPf2.plan, 'chat-into-proj1-collapsed-folder')
+  })
+
+  it('handles dragging a chat out of a project, between projects, and disambiguates duplicate chat IDs', () => {
+    const { scroller, els } = buildSidebarFixture()
+    // Give proj1 direct chat the same ID as a Today chat to verify findChatNode scopes by projectId
+    els.proj1DirectChat.dataset.id = 't1'
+    const tree = buildDragTreeSnapshot(scroller)
+    expect(tree.chatsById.get('t1')).toBeDefined()
+    expect(tree.projectChatsByKey.get('proj1:t1')).toBeDefined()
+    expect(tree.projectChatsByKey.get('proj1:t1')).not.toBe(tree.chatsById.get('t1'))
+
+    const snapFromProj = buildChatDragSnapshot(tree, { chatId: 't1', kind: 'project', projectId: 'proj1' })
+    expect(snapFromProj.draggedNode).toBe(tree.projectChatsByKey.get('proj1:t1'))
+
+    // Dropping back onto proj1's own sole direct slot is a no-op
+    const proj1Node = tree.projectBlocksById.get('proj1')!
+    const zSame = resolveChatDropZone((proj1Node.headerTop! + proj1Node.headerBottom!) / 2, snapFromProj, null)
+    expect(zSame.kind).toBe('project')
+    expect(zSame.projectId).toBe('proj1')
+    expect(zSame.isNoOp).toBe(true)
+
+    // Dragging into proj2 (collapsed, sitting below proj1) keeps proj2 stationary (no upward vacate flee)
+    const proj2Node = tree.projectBlocksById.get('proj2')!
+    const zProj2 = resolveChatDropZone((proj2Node.top + proj2Node.bottom) / 2, snapFromProj, null)
+    expect(zProj2.kind).toBe('project')
+    expect(zProj2.projectId).toBe('proj2')
+    expect(zProj2.isCollapsedTarget).toBe(true)
+    expect(zProj2.plan.vacate).toBeNull()
+    expect(zProj2.plan.draggedLeaves?.leafStart).toBe(tree.projectChatsByKey.get('proj1:t1')!.leafStart)
+
+    // Dragging down onto a date section emits unproject
+    const todayChat = tree.chatsById.get('t2_tall')!
+    const zOut = resolveChatDropZone((todayChat.top + todayChat.bottom) / 2, snapFromProj, null)
+    expect(zOut.kind).toBe('unproject')
+    expect(zOut.isNoOp).toBe(false)
+    const cOut = computeTreeDisplacement(tree, zOut.plan)
+    assertDisplacementInvariants(tree, cOut, zOut.plan, 'chat-unproject-to-date-section')
+  })
+
+  it('computes cross-project folder displacement for root->collapsed project, root->open project, project->project, and project->root', () => {
+    const { scroller } = buildSidebarFixture()
+    const tree = buildDragTreeSnapshot(scroller)
+    const f1Node = tree.foldersById.get('f1')!
+    const f1Step = computeIntraListStep(f1Node, f1Node.parent)
+    const pf1Node = tree.foldersById.get('pf1')!
+    const pf1Step = computeIntraListStep(pf1Node, pf1Node.parent)
+
+    // 1. Root folder f1 -> collapsed project proj2
+    const planCollapsed = resolveFolderInsertDisplacement(
+      tree,
+      'f1',
+      f1Step,
+      { kind: 'project', projectId: 'proj2', collapsed: true },
+      'proj2'
+    )
+    expect(planCollapsed.highlight?.kind).toBe('project')
+    expect(planCollapsed.highlight?.node).toBe(tree.projectBlocksById.get('proj2'))
+    expect(planCollapsed.insert).toBeNull()
+    expect(planCollapsed.vacate).not.toBeNull()
+    const cCollapsed = computeTreeDisplacement(tree, planCollapsed)
+    assertDisplacementInvariants(tree, cCollapsed, planCollapsed, 'folder-root-to-collapsed-proj2')
+
+    // 2. Root folder f1 -> open project proj1 at index 0
+    const planOpenProj = resolveFolderInsertDisplacement(
+      tree,
+      'f1',
+      f1Step,
+      { kind: 'insert', projectId: 'proj1', index: 0 },
+      'proj1'
+    )
+    expect(planOpenProj.highlight?.kind).toBe('project')
+    expect(planOpenProj.highlight?.node).toBe(tree.projectBlocksById.get('proj1'))
+    expect(planOpenProj.insert?.cutLeafIdx).toBe(pf1Node.leafStart)
+    expect(planOpenProj.vacate?.leafStart).toBe(f1Node.leafStart)
+    const cOpenProj = computeTreeDisplacement(tree, planOpenProj)
+    assertDisplacementInvariants(tree, cOpenProj, planOpenProj, 'folder-root-to-open-proj1')
+    expect(effectiveLeafShift(pf1Node, cOpenProj.nodeShifts).shift).toBe(f1Step)
+
+    // 3. Project folder pf1 -> collapsed project proj2 (below pf1 -> anti-flee keeps vacate null)
+    const planProjToProj = resolveFolderInsertDisplacement(
+      tree,
+      'pf1',
+      pf1Step,
+      { kind: 'project', projectId: 'proj2', collapsed: true },
+      'proj2'
+    )
+    expect(planProjToProj.highlight?.kind).toBe('project')
+    expect(planProjToProj.highlight?.node).toBe(tree.projectBlocksById.get('proj2'))
+    expect(planProjToProj.vacate).toBeNull()
+    expect(planProjToProj.draggedLeaves?.leafStart).toBe(pf1Node.leafStart)
+    const cProjToProj = computeTreeDisplacement(tree, planProjToProj)
+    assertDisplacementInvariants(tree, cProjToProj, planProjToProj, 'folder-proj1-to-proj2')
+
+    // 4. Project folder pf1 -> root folders-group at index 0
+    const planProjToRoot = resolveFolderInsertDisplacement(
+      tree,
+      'pf1',
+      pf1Step,
+      { kind: 'insert', projectId: undefined, index: 0 },
+      undefined
+    )
+    expect(planProjToRoot.highlight).toBeNull()
+    expect(planProjToRoot.vacate?.leafStart).toBe(pf1Node.leafStart)
+    expect(planProjToRoot.insert?.cutLeafIdx).toBe(f1Node.leafStart)
+    const cProjToRoot = computeTreeDisplacement(tree, planProjToRoot)
+    assertDisplacementInvariants(tree, cProjToRoot, planProjToRoot, 'folder-proj1-to-root')
   })
 })

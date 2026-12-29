@@ -530,7 +530,15 @@ html[data-glass='off'] .drawer-filter-opt-check {
 .project-block {
   min-width: 0;
   max-width: 100%;
+  box-sizing: border-box;
   border-radius: 14px;
+  border: 1px solid transparent;
+  transition: background var(--motion-quick) var(--ease-fade), border-color var(--motion-quick) var(--ease-fade);
+}
+.project-block.project-drop-hot {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .project-row {
   display: flex;
@@ -578,10 +586,29 @@ html[data-glass='off'] .drawer-filter-opt-check {
   display: grid;
   place-items: center;
   color: var(--p-dim);
+  transition: color var(--motion-quick) var(--ease-fade), transform var(--motion-quick) var(--spring-gentle);
 }
 .project-block.open .project-icon,
-.project-block.active .project-icon {
+.project-block.active .project-icon,
+.project-block.project-drop-hot .project-icon {
   color: var(--accent);
+}
+.project-block.project-drop-hot .project-icon {
+  transform: scale(1.12);
+}
+.project-drop-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 58%;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 .project-meta {
   flex: 1;
@@ -695,6 +722,7 @@ html[data-glass='off'] .drawer-filter-opt-check {
 .drawer-list.is-dragging[data-drop-frame='1'] .folder-block.folder-drop-hot,
 .drawer-list.is-dragging[data-drop-frame='1'] .folder-block.folder-merge-charging,
 .drawer-list.is-dragging[data-drop-frame='1'] .folder-block.folder-merge-ready,
+.drawer-list.is-dragging[data-drop-frame='1'] .project-block.project-drop-hot,
 .drawer-list.is-dragging[data-drop-frame='1'] .pin-list.drop-hot {
   background: transparent;
   border-color: transparent;
@@ -1096,10 +1124,12 @@ html:not([data-motion='off']) .chat-drag-ghost {
   padding: 8px 10px;
 }
 html:not([data-motion='off']) .drawer-list.is-dragging .folder-empty,
-html:not([data-motion='off']) .drawer-list.is-dragging .pin-empty {
+html:not([data-motion='off']) .drawer-list.is-dragging .pin-empty,
+html:not([data-motion='off']) .drawer-list.is-dragging .project-empty {
   transition: opacity var(--motion-quick) var(--ease-fade);
 }
 .drawer-list.is-dragging .folder-block.folder-drop-hot > .folder-chats > .folder-empty,
+.drawer-list.is-dragging .project-block.project-drop-hot > .project-body > .project-empty,
 .drawer-list.is-dragging .pin-list.drop-hot > .pin-empty {
   opacity: 0;
 }
@@ -1199,12 +1229,125 @@ html[data-motion='off'] .folder-charge-ring {
 html[data-motion='reduced'] .folder-block.folder-drop-hot .folder-icon,
 html[data-motion='off'] .folder-block.folder-drop-hot .folder-icon,
 html[data-motion='reduced'] .folder-block.folder-merge-ready .folder-icon,
-html[data-motion='off'] .folder-block.folder-merge-ready .folder-icon {
+html[data-motion='off'] .folder-block.folder-merge-ready .folder-icon,
+html[data-motion='reduced'] .project-block.project-drop-hot .project-icon,
+html[data-motion='off'] .project-block.project-drop-hot .project-icon {
   transform: none;
 }
 html[data-motion='off'] .folder-block,
-html[data-motion='off'] .folder-icon {
+html[data-motion='off'] .folder-icon,
+html[data-motion='off'] .project-block,
+html[data-motion='off'] .project-icon {
   transition: none;
+}
+
+/* Tactile Drop & Catch landing animations (web/src/dragdropfx.ts):
+   Flying ghost overlay, touchdown compression + subtle accent tint, neighbor micro-nudge,
+   collapsed-folder catch pocket, and odometer count tick — gated on full motion and reduced-motion. */
+.fx-drop-ghost {
+  transition: none !important;
+  pointer-events: none;
+  will-change: transform, opacity;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42), 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.folder-catch-pocket {
+  margin-inline-start: 12px;
+  padding-inline-start: 9px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 55%, var(--p-edge));
+  overflow: hidden;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.folder-catch-pocket-inner {
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--accent) 85%, var(--text));
+  box-sizing: border-box;
+}
+.fx-tactile-land,
+.fx-tactile-cancel {
+  position: relative;
+  transform-origin: center;
+}
+html:not([data-motion='off']):not([data-motion='reduced']) .fx-tactile-land {
+  animation: fx-tactile-land 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+html:not([data-motion='off']):not([data-motion='reduced']) .fx-tactile-land::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  animation: fx-tactile-land-tint 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes fx-tactile-land {
+  0% { transform: scale(1.035); }
+  36% { transform: scale(0.982); }
+  70% { transform: scale(1.007); }
+  100% { transform: scale(1); }
+}
+@keyframes fx-tactile-land-tint {
+  0% { opacity: 0.45; }
+  36% { opacity: 1; }
+  100% { opacity: 0; }
+}
+html:not([data-motion='off']):not([data-motion='reduced']) .fx-tactile-cancel {
+  animation: fx-tactile-cancel 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+@keyframes fx-tactile-cancel {
+  0% { transform: scale(1.015); }
+  45% { transform: scale(0.992); }
+  100% { transform: scale(1); }
+}
+html:not([data-motion='off']):not([data-motion='reduced']) .fx-tactile-nudge-up {
+  animation: fx-tactile-nudge-up 290ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+@keyframes fx-tactile-nudge-up {
+  0% { transform: translate3d(0, 0, 0); }
+  35% { transform: translate3d(0, -2.5px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+html:not([data-motion='off']):not([data-motion='reduced']) .fx-tactile-nudge-down {
+  animation: fx-tactile-nudge-down 290ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+@keyframes fx-tactile-nudge-down {
+  0% { transform: translate3d(0, 0, 0); }
+  35% { transform: translate3d(0, 2.5px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+html:not([data-motion='off']):not([data-motion='reduced']) .fx-odometer-in {
+  display: inline-block;
+  animation: fx-odometer-in 320ms var(--spring-bounce);
+  will-change: transform, opacity;
+}
+@keyframes fx-odometer-in {
+  0% { transform: translate3d(0, 11px, 0); opacity: 0; color: var(--accent); }
+  55% { color: var(--accent); }
+  100% { transform: translate3d(0, 0, 0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fx-tactile-land,
+  .fx-tactile-land::after,
+  .fx-tactile-cancel,
+  .fx-tactile-nudge-up,
+  .fx-tactile-nudge-down,
+  .fx-odometer-in {
+    animation: none;
+  }
 }
 
 /* Rows are plain on the glass; a row that moves under a swipe is solid so the strip behind it stays covered. */
