@@ -373,4 +373,38 @@ describe('drawer and SessionList performance invariants', () => {
     await gateway.loadArchived()
     expect(rpcSpy.mock.calls.filter(c => c[0] === 'session.list' && (c[1] as Record<string, unknown>)?.include_hidden)).toHaveLength(2)
   })
+
+  it('loadArchived keeps 2-RPC diff after archiving from a full page so unloaded chats are not shown as archived', async () => {
+    const full = makeRows(100)
+    const hidden = new Set<string>()
+    const rpcSpy = vi.spyOn(gateway.client, 'request').mockImplementation((async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === 'session.set_hidden') {
+        if (params.hidden) hidden.add(String(params.session_id))
+        else hidden.delete(String(params.session_id))
+        return { ok: true }
+      }
+      if (method === 'session.list') {
+        const limit = Number(params.limit || 80)
+        const pool = params.include_hidden ? full : full.filter(s => !hidden.has(s.id))
+        return { sessions: pool.slice(0, limit) }
+      }
+      return {}
+    }) as typeof gateway.client.request)
+
+    setState({ profile: 'default', sessions: [] })
+    await gateway.loadSessions()
+    expect(getState().sessions).toHaveLength(80)
+    expect(gateway.moreSessionsMayExist()).toBe(true)
+
+    // Optimistic archive drops sessions.length from 80 to 79, but moreSessionsMayExist must stay true.
+    await gateway.setArchived('chat-1', true)
+    expect(getState().sessions).toHaveLength(79)
+    expect(gateway.moreSessionsMayExist()).toBe(true)
+
+    const archived = await gateway.loadArchived()
+    expect(archived.map(s => s.id)).toEqual(['chat-1'])
+    // Reset page-full flag for any subsequent test
+    rpcSpy.mockResolvedValueOnce({ sessions: makeRows(2) })
+    await gateway.loadSessions()
+  })
 })

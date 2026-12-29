@@ -396,8 +396,12 @@ let sessionsTimer: ReturnType<typeof setTimeout> | null = null
 /** How many chats the drawer asks for; "Show more" raises it (session.list has a limit but no paging). */
 const SESSIONS_PAGE = 80
 let sessionLimit = SESSIONS_PAGE
+/** True when the last session.list filled its page (survives optimistic archive/delete removals until refreshed). */
+let sessionsPageFull = false
+/** True when local sessions lack an unarchived row until the next session.list completes. */
+let sessionsListStale = false
 /** The last list filled the whole page, so older chats may exist. */
-export const moreSessionsMayExist = (): boolean => getState().sessions.length >= sessionLimit
+export const moreSessionsMayExist = (): boolean => sessionsPageFull || getState().sessions.length >= sessionLimit
 export function loadMoreSessions(): Promise<void> {
   sessionLimit += 100
   return loadSessions(true)
@@ -543,6 +547,8 @@ export async function loadSessions(showLoading = false): Promise<void> {
     if (seq !== sessionsSeq || getState().profile !== profile) return
     bootMark('sessions')
     const rows = r.sessions ?? []
+    sessionsPageFull = rows.length >= sessionLimit
+    sessionsListStale = false
     const unchanged = sameSessionRows(getState().sessions, rows)
     if (!unchanged) {
       setState({ sessions: rows, sessionsLoading: false })
@@ -587,6 +593,8 @@ export async function switchProfile(profile: string): Promise<void> {
   }
   scheduleSettingsMirror()
   sessionLimit = SESSIONS_PAGE
+  sessionsPageFull = false
+  sessionsListStale = false
   setState({ profile, active: null, opening: null, sessions: cachedSessions(profile), sessionsLoading: false, drawer: false, defaultModel: '', ...closeSubSheetIf() })
   void loadSessions()
   void loadDefaultModel(true)
@@ -2683,6 +2691,7 @@ export async function setArchived(storedId: string, archived: boolean): Promise<
       writeSessionsCache(profile, next)
       if (getState().active?.profile === profile && getState().active?.storedId === storedId) startDraft()
     } else {
+      sessionsListStale = true
       setState({ sessionsLoading: false })
     }
     loadSessionsSoon()
@@ -2698,7 +2707,7 @@ export async function loadArchived(force = false): Promise<SessionListResult['se
   if (!force && cached && Date.now() - cached.at < PANEL_VALUES_TTL_MS) return cached.rows
   const cur = getState().sessions
   let rows: SessionListResult['sessions']
-  if (!moreSessionsMayExist() && cur.length > 0) {
+  if (!sessionsListStale && !moreSessionsMayExist() && cur.length > 0) {
     const all = await rpc<SessionListResult>('session.list', { limit: 200, include_hidden: true, profile })
     const shown = new Set(cur.map(s => s.id))
     rows = (all.sessions || []).filter(s => !shown.has(s.id))
