@@ -92,9 +92,9 @@ describe('backup helpers', () => {
     }
   })
 
-  it('finds Scrub vibration under Appearance → Effects via Settings search keywords', () => {
-    for (const q of ['scrub', 'vibration', 'haptic']) {
-      const hit = searchSettings(q).find(h => h.title === 'Scrub vibration')
+  it('finds Vibration strength under Appearance → Effects via Settings search keywords', () => {
+    for (const q of ['vibration strength', 'haptic', 'scrub bar', 'chat scrub', 'reasoning slider']) {
+      const hit = searchSettings(q).find(h => h.title === 'Vibration strength')
       expect(hit).toBeDefined()
       expect(hit?.page).toBe('appearance')
       expect(hit?.where).toBe('Appearance → Effects')

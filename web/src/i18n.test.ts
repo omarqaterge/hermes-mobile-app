@@ -253,8 +253,8 @@ describe('i18n', () => {
     expect(t('settings.fallback.countMany', { count: 2 })).toBe('2 نماذج بديلة')
 
     applyLang('en')
-    expect(t('settings.appearance.scrubVibration')).toBe('Scrub vibration')
-    expect(t('settings.appearance.scrubVibrationSub')).toBe('Vibrate when scrubbing messages or the reasoning slider')
+    expect(t('settings.appearance.scrubVibration')).toBe('Vibration strength')
+    expect(t('settings.appearance.scrubVibrationSub')).toBe('Vibration strength for the chat scrub bar and reasoning slider')
     expect(t('settings.appearance.scrubOff')).toBe('Off')
 
     applyLang('ar')

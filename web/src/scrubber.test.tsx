@@ -422,12 +422,13 @@ describe('Scrubber mouse hover and drag', () => {
 
       // Plain browser falls back to navigator.vibrate with perceptual curve duration
       delete window.HermesAndroid
+      scrubHaptic(1)
       scrubHaptic(15)
       scrubHaptic(35)
       scrubHaptic(70)
       scrubHaptic(100)
       scrubHaptic(0)
-      expect(navVibrateMock.mock.calls).toEqual([[2], [3], [8], [14]])
+      expect(navVibrateMock.mock.calls).toEqual([[3], [4], [7], [12], [18]])
     } finally {
       window.HermesAndroid = origAndroid
       Object.defineProperty(navigator, 'vibrate', { value: origVibrate, configurable: true })
@@ -456,6 +457,8 @@ describe('Scrubber mouse hover and drag', () => {
       expect(input.step).toBe('1')
       expect(input.value).toBe('20')
       expect(readValue()).toBe('20%')
+      expect(host.querySelector('.set-title')?.textContent).toBe('Vibration strength')
+      expect(host.querySelector('.set-sub')?.textContent).toBe('Vibration strength for the chat scrub bar and reasoning slider')
 
       const setSlider = (v: number) => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
@@ -471,10 +474,10 @@ describe('Scrubber mouse hover and drag', () => {
       expect(localStorage.getItem(SCRUB_HAPTIC_KEY)).toBe('30')
       expect(vibrateScrubMock.mock.calls).toEqual([['30']])
 
-      // Rapid drags within 45 ms throttle intermediate pulses
-      vi.advanceTimersByTime(10)
-      setSlider(35)
+      // Rapid drags within 55 ms throttle intermediate pulses
       vi.advanceTimersByTime(15)
+      setSlider(35)
+      vi.advanceTimersByTime(25)
       setSlider(42)
       expect(vibrateScrubMock.mock.calls).toEqual([['30']])
 
@@ -492,8 +495,8 @@ describe('Scrubber mouse hover and drag', () => {
       })
       expect(vibrateScrubMock.mock.calls).toEqual([['30'], ['42']])
 
-      // After >= 45 ms, dragging fires live again without extra settle pulse
-      vi.advanceTimersByTime(50)
+      // After >= 55 ms, dragging fires live again without extra settle pulse
+      vi.advanceTimersByTime(60)
       setSlider(65)
       expect(vibrateScrubMock.mock.calls).toEqual([['30'], ['42'], ['65']])
       act(() => {
@@ -502,7 +505,7 @@ describe('Scrubber mouse hover and drag', () => {
       expect(vibrateScrubMock.mock.calls).toEqual([['30'], ['42'], ['65']])
 
       // Scrubbing to 0 displays Off, persists '0', and stays completely silent
-      vi.advanceTimersByTime(50)
+      vi.advanceTimersByTime(60)
       setSlider(0)
       expect(readValue()).toBe('Off')
       expect(localStorage.getItem(SCRUB_HAPTIC_KEY)).toBe('0')

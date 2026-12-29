@@ -211,7 +211,7 @@ describe('ReasoningSlider UI: slot-roll animation, ANSI block style, and scrubbi
       act(() => { dispatchPointer(bar, 'pointerdown', xFor('medium')) })
       act(() => { dispatchPointer(bar, 'pointermove', xFor('high')) })
       act(() => { dispatchPointer(bar, 'pointerup', xFor('high')) })
-      expect(navVibrateMock.mock.calls).toEqual([[8]])
+      expect(navVibrateMock.mock.calls).toEqual([[12]])
     } finally {
       window.HermesAndroid = origAndroid
       Object.defineProperty(navigator, 'vibrate', { value: origVibrate, configurable: true })

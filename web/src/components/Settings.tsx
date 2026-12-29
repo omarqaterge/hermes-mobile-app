@@ -942,7 +942,7 @@ const MOTION_OPTIONS: Array<{ value: MotionLevel; label: string }> = [
   { value: 'reduced', label: 'Reduced' },
   { value: 'off', label: 'Off' }
 ]
-const SCRUB_PREVIEW_THROTTLE_MS = 45
+const SCRUB_PREVIEW_THROTTLE_MS = 55
 
 export function ScrubVibrationSlider() {
   const { t } = useLang()

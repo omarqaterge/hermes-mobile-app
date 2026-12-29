@@ -439,7 +439,8 @@ export function scrubHaptic(override?: number | string): void {
       return
     }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(Math.max(1, Math.round(1 + 13 * Math.pow(val / 100, 1.65))))
+      const t = Math.max(0, Math.min(1, (val - 1) / 99))
+      navigator.vibrate(Math.max(3, Math.round(3 + 15 * Math.pow(t, 1.35))))
     }
   } catch {
     /* optional */

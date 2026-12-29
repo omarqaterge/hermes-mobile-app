@@ -4217,30 +4217,21 @@ public class MainActivity extends Activity {
                 v = (Vibrator) getApplicationContext().getSystemService(Context.VIBRATOR_SERVICE);
             }
             if (v == null || !v.hasVibrator()) return;
-            double t = Math.max(0, Math.min(100, intensity)) / 100.0;
-            double curve = Math.pow(t, 1.65);
+            // Always use createOneShot rather than Composition primitives: some vendor vibrator HALs
+            // report primitives supported while ignoring the float scale and playing a fixed waveform.
+            double t = Math.max(0.0, Math.min(1.0, (intensity - 1) / 99.0));
+            double curve = Math.pow(t, 1.35);
             VibrationEffect effect;
-            if (Build.VERSION.SDK_INT >= 31 && v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)) {
-                float scale = (float) Math.max(0.05, Math.min(1.0, 0.05 + 0.95 * curve));
-                effect = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale)
-                        .compose();
-            } else if (Build.VERSION.SDK_INT >= 30 && v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
-                float scale = (float) Math.max(0.05, Math.min(0.85, 0.05 + 0.80 * curve));
-                effect = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, scale)
-                        .compose();
+            if (v.hasAmplitudeControl()) {
+                long durationMs = Math.max(3L, Math.round(3.0 + 15.0 * curve));
+                int amplitude = Math.max(12, Math.min(235, (int) Math.round(12.0 + 223.0 * curve)));
+                effect = VibrationEffect.createOneShot(durationMs, amplitude);
             } else {
-                long durationMs = Math.max(1L, Math.round(1.0 + 13.0 * curve));
-                if (v.hasAmplitudeControl()) {
-                    int amplitude = Math.max(8, Math.min(180, (int) Math.round(8.0 + 172.0 * curve)));
-                    effect = VibrationEffect.createOneShot(durationMs, amplitude);
-                } else {
-                    effect = VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE);
-                }
+                long durationMs = Math.max(3L, Math.round(3.0 + 19.0 * curve));
+                effect = VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE);
             }
             // Use USAGE_MEDIA rather than USAGE_TOUCH / bare vibrate() (USAGE_UNKNOWN) so the app's own
-            // Scrub vibration setting still fires when Android's system Touch feedback is turned off,
+            // Vibration strength setting still fires when Android's system Touch feedback is turned off,
             // while still respecting master vibration and DND. Calling vibrate() directly on the
             // JavaBridge binder thread avoids UI-frame delay and atomically replaces any in-flight pulse.
             if (Build.VERSION.SDK_INT >= 33) {
