@@ -15,6 +15,8 @@ import { Sheet } from './Screens'
 import { Row, Section } from './ui'
 import { openLibrary } from '../library'
 import { useLang } from '../i18n'
+import { drawerDragging } from '../drawerdrag'
+import { installOverscrollBounce, type OverscrollOptions } from './useOverscrollBounce'
 
 // The side panel: a glass sheet that lies over the chat (8 px in from the left, top and bottom edges), or, on a wide
 // screen, the docked column. Top, pinned: the Hermux brand header and a circular search button that opens the Search
@@ -22,6 +24,34 @@ import { useLang } from '../i18n'
 // as a translucent glass dock: Settings on the far left, compact bot switcher, and wider New chat pill. Spec 3.13.
 
 const botName = (p?: { display_name?: string | null; name?: string }, fallback = '') => p?.display_name || p?.name || fallback
+
+/** Subtle rubber-band tuning for the side-panel chat list (smaller caps than Settings so edges feel crisp). */
+export const DRAWER_OVERSCROLL_OPTIONS: Readonly<OverscrollOptions> = {
+  edges: 'both',
+  maxTouchPull: 42,
+  touchResist: 160,
+  maxWheelPull: 32,
+  wheelResist: 140,
+  extraSkip: '.drawer-filter-menu, [role="menu"], [role="dialog"], input, textarea, select, [contenteditable]'
+}
+
+/** Guard so side-panel overscroll never interferes with drag-reordering, horizontal swipes, or open sheets/menus. */
+export function canStartDrawerOverscroll(el: HTMLElement): boolean {
+  if (el.classList.contains('is-dragging')) return false
+  if (drawerDragging()) return false
+  if (getState().sheet) return false
+  if (el.querySelector('.session-row.moving, .drawer-filter-menu')) return false
+  if (document.querySelector('.sheet-backdrop, .dialog-backdrop')) return false
+  return true
+}
+
+/** Installs subtle top/bottom rubber-band overscroll on `.drawer-list` using `--overscroll-y` (no wrapper DOM node). */
+export function installDrawerOverscroll(el: HTMLElement): () => void {
+  return installOverscrollBounce(el, { kind: 'css-var', el }, {
+    ...DRAWER_OVERSCROLL_OPTIONS,
+    canStart: () => canStartDrawerOverscroll(el)
+  })
+}
 
 /** What the panel reads when it opens, at most once a minute each: no timer. */
 function refreshPanelValues(): void {
@@ -45,27 +75,11 @@ export function Drawer() {
   // slide and not in the middle of it (the transition's end; one short safety wait if no end comes).
   const aside = useRef<HTMLElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const scrollTimer = useRef(0)
-  const lastScrollAt = useRef(0)
-  useEffect(() => () => window.clearTimeout(scrollTimer.current), [])
-  const onListScroll = () => {
+  useEffect(() => {
     const el = listRef.current
     if (!el) return
-    const now = Date.now()
-    lastScrollAt.current = now
-    if (!el.classList.contains('scrolling')) el.classList.add('scrolling')
-    if (scrollTimer.current) return
-    const check = () => {
-      const remaining = 700 - (Date.now() - lastScrollAt.current)
-      if (remaining > 16) {
-        scrollTimer.current = window.setTimeout(check, remaining)
-      } else {
-        listRef.current?.classList.remove('scrolling')
-        scrollTimer.current = 0
-      }
-    }
-    scrollTimer.current = window.setTimeout(check, 700)
-  }
+    return installDrawerOverscroll(el)
+  }, [])
   useEffect(() => {
     if (conn !== 'open') return
     if (docked) return refreshPanelValues()
@@ -126,7 +140,7 @@ export function Drawer() {
               </button>
             </div>
           </div>
-          <div ref={listRef} className="drawer-list" onScroll={onListScroll}>
+          <div ref={listRef} className="drawer-list">
             <PanelRows go={go} />
             <SessionList />
           </div>

@@ -203,11 +203,32 @@ html[data-glass='off'] .drawer-top::before {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
   touch-action: pan-y;
   contain: layout style;
   padding: 68px 8px 72px;
   scroll-padding-top: 68px;
   scroll-padding-bottom: 72px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.drawer-list::-webkit-scrollbar {
+  display: none;
+}
+/* Subtle top/bottom rubber-band overscroll (Drawer.tsx + useOverscrollBounce.ts): translates direct children via
+   --overscroll-y without adding a wrapper node (preserving dragtree.ts direct-child geometry) and yields while dragging. */
+.drawer-list:not(.is-dragging).overscrolling > :not(.drag-drop-frame):not(.folder-drop-line) {
+  --overscroll-y: inherit;
+  transform: translate3d(0, var(--overscroll-y, 0px), 0);
+  will-change: transform;
+}
+html:not([data-motion='off']) .drawer-list:not(.is-dragging).overscroll-release > :not(.drag-drop-frame):not(.folder-drop-line) {
+  transition: transform 360ms cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-list:not(.is-dragging).overscroll-release > :not(.drag-drop-frame):not(.folder-drop-line) {
+    transition: none;
+  }
 }
 .drawer-list.is-dragging {
   isolation: isolate;
@@ -217,28 +238,6 @@ html[data-glass='off'] .drawer-top::before {
 }
 html:not([data-motion='off']) .drawer-list.is-dragging [data-drag-shifting='1'] {
   transition: transform var(--motion-base) var(--spring-gentle);
-}
-.drawer-list::-webkit-scrollbar {
-  width: 3px;
-}
-.drawer-list::-webkit-scrollbar-track {
-  background: transparent;
-}
-.drawer-list::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 999px;
-}
-.drawer-list.scrolling::-webkit-scrollbar-thumb {
-  background: var(--rail);
-}
-@supports not selector(::-webkit-scrollbar) {
-  .drawer-list {
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
-  }
-  .drawer-list.scrolling {
-    scrollbar-color: var(--rail) transparent;
-  }
 }
 .drawer .dim,
 .drawer .group-title:not(.needs-title) {
