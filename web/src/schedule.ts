@@ -287,7 +287,7 @@ function parseIsoTimestamp(s: string): Date | null {
   return Number.isFinite(dt.getTime()) ? dt : null
 }
 
-const INVALID_HELP = 'Use an interval (every 30m, every 2h), a delay (in 30m), a weekday time (weekdays at 9am), a 5-part cron (0 9 * * *), or an ISO date (2027-01-01T09:00).'
+const INVALID_HELP = 'Try "every 30m", "every 2h", "every day at 9am", "weekdays at 8am", "in 30m", or a date like "2027-01-01 09:00".'
 
 /** Validates a schedule the way Hermes's `cron/jobs.py` does and describes when it will run. */
 export function parseSchedule(raw: string, now = new Date()): ScheduleCheck {
@@ -315,7 +315,7 @@ export function parseSchedule(raw: string, now = new Date()): ScheduleCheck {
   const parts = s.split(/\s+/)
   if (parts.length === 5 && parts.every(p => /^[A-Za-z\d*,-/]+$/.test(p))) {
     const f = parseCronExpr(s)
-    if (!f) return { ok: false, error: `Invalid cron expression “${s}”. Check the 5 fields (minute hour day month weekday).` }
+    if (!f) return { ok: false, error: `Invalid schedule “${s}”. Try "every day at 9am" or check the 5 cron fields (minute hour day month weekday).` }
     const nextRun = nextCronRun(f, now)
     if (!nextRun) return { ok: false, error: `Cron expression “${s}” has no upcoming run.` }
     const expr = parts.join(' ')
@@ -325,7 +325,7 @@ export function parseSchedule(raw: string, now = new Date()): ScheduleCheck {
   // ISO timestamp.
   if (s.includes('T') || /^\d{4}-\d{2}-\d{2}/.test(s)) {
     const dt = parseIsoTimestamp(s)
-    if (!dt) return { ok: false, error: `Invalid date/time “${s}”. Use e.g. 2027-01-01T09:00.` }
+    if (!dt) return { ok: false, error: `Invalid date/time “${s}”. Use e.g. 2027-01-01 09:00.` }
     if (now.getTime() - dt.getTime() > ONESHOT_GRACE_MS) {
       return { ok: false, error: 'That time is in the past. Choose a future date and time.' }
     }
@@ -367,7 +367,15 @@ export function jobEditSchedule(j: Job, now = new Date()): string {
     const so = s as Record<string, unknown>
     const kind = typeof so.kind === 'string' ? so.kind : ''
     if (kind === 'once' && typeof so.run_at === 'string' && so.run_at.trim()) return so.run_at.trim()
-    if (kind === 'cron' && typeof so.expr === 'string' && so.expr.trim()) return so.expr.trim()
+    if (kind === 'cron' && typeof so.expr === 'string' && so.expr.trim()) {
+      const expr = so.expr.trim()
+      if (typeof so.display === 'string' && so.display.trim()) {
+        const disp = so.display.trim()
+        const parsed = parseSchedule(disp, now)
+        if (parsed.ok && parsed.kind === 'cron' && parsed.expr && normExpr(parsed.expr) === normExpr(expr)) return disp
+      }
+      return expr
+    }
     if (kind === 'interval' && typeof so.minutes === 'number' && Number.isFinite(so.minutes) && so.minutes > 0) {
       if (so.minutes % 1440 === 0) return `every ${so.minutes / 1440}d`
       if (so.minutes % 60 === 0) return `every ${so.minutes / 60}h`

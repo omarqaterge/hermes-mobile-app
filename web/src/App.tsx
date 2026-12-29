@@ -43,6 +43,8 @@ import { screenChat, shownItems, shownKey, shownTitle, viewKind, viewSettled } f
 import { backTop } from './backstack'
 import { installSwipeToDrawer, openChatCanvas } from './swipe'
 import { installPullToBtw } from './pullbtw'
+import { installOverscrollBounce } from './components/useOverscrollBounce'
+import { btwOpen } from './btw'
 import { findHit, findMatches, firstRange, hasExactHit, highlightWords } from './jump'
 import { flashClass } from './flash'
 import { useBackHandler } from './backstack'
@@ -1246,8 +1248,21 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   }, [hasList, kind, opening, openingActive]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const el = scroller.current
-    return el ? installPullToBtw(el) : undefined
-  }, [hasList, opening, openingActive])
+    if (!el) return undefined
+    const offBtw = installPullToBtw(el)
+    const offTop = installOverscrollBounce(el, { kind: 'css-var', el }, {
+      edges: 'top',
+      extraSkip: '.scrubber,.html-viewer,.inline-frame,input,textarea,select,[contenteditable],[role=dialog],.hm-openui,pre,table,.katex-display,.mermaid,.diagram,.tts-player',
+      canStart: () => {
+        const s = getState()
+        return !(s.drawer || s.screen || s.sheet || btwOpen() || lockView() || el.classList.contains('pulling'))
+      }
+    })
+    return () => {
+      offBtw()
+      offTop()
+    }
+  }, [hasList, kind, opening, openingActive])
   if (kind === 'loading')
     return (
       <div className="chat chat-skeleton" role="status" aria-label="Opening your chat">

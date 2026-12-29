@@ -144,9 +144,16 @@ describe('jobEditSchedule', () => {
         NOW
       )
     ).toBe('2027-01-01T09:00:00Z')
+    // Plain-English cron display is preserved when it parses to the exact same cron expression.
     expect(
       jobEditSchedule(
-        { schedule: { kind: 'cron', display: 'Every day at 9am', expr: '0 9 * * *' } },
+        { schedule: { kind: 'cron', display: 'every day at 9am', expr: '0 9 * * *' } },
+        NOW
+      )
+    ).toBe('every day at 9am')
+    expect(
+      jobEditSchedule(
+        { schedule: { kind: 'cron', display: 'Every morning around nine', expr: '0 9 * * *' } },
         NOW
       )
     ).toBe('0 9 * * *')

@@ -719,7 +719,7 @@ export function SetupScreen() {
   const bad = checks.filter(c => c.state === 'bad').length
   const waiting = checks.some(c => c.state === 'wait')
   return (
-    <ScreenShell title={t('settings.connection.setupCheck')}>
+    <ScreenShell title={t('settings.connection.setupCheck')} rubberBand>
       <div className={`setup-hero ${bad ? 'bad' : waiting ? 'wait' : 'ok'}`}>
         <span className="setup-hero-mark" aria-hidden="true">{bad ? '!' : waiting ? '…' : <Icon n="check" size="1.1em" />}</span>
         <div>

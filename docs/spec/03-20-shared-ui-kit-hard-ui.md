@@ -180,4 +180,4 @@ stops while the app is away (`setAppAway` sets `<html data-app-away>`) and while
 | `ui.tsx` | Sections, rows, switches, pickers, sliders, segmented control, `EmptyState`, `Collapse`, `Chevron` |
 | `dialog.tsx` | `confirmDialog`, `promptDialog`, `choiceDialog` and their host |
 | `useSheetDrag.ts` | Dragging bottom sheets: down to close, back to their height with a spring, a stretch when pulled up |
-| `useOverscrollBounce.ts` | Rubber-band overscroll at the top and bottom of scrollable Settings pages (`ScreenShell` `rubberBand`), springing back on release and respecting `data-motion="off"` |
+| `useOverscrollBounce.ts` | Rubber-band overscroll (`installOverscrollBounce` + `useOverscrollBounce`) at the top and bottom of Settings pages (`ScreenShell` `rubberBand`, including Setup check) and at the top edge only of the Chat list (`edges: 'top'`, `--overscroll-y`, leaving the bottom for `/btw`), springing back on release and respecting `data-motion="off"` |
