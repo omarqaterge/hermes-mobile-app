@@ -46,6 +46,7 @@ The page reaches Android through the JavaScript interface `HermesAndroid` (class
 | `copyText` | `text` | nothing | Puts plain text on the clipboard. |
 | `copyRich` | `text`, `html` | nothing | Puts HTML with a plain-text fallback on the clipboard. |
 | `haptic` | none | nothing | `performHapticFeedback(KEYBOARD_TAP)` on the `WebView`. |
+| `vibrateScrub` | `level` (`light`, `medium`, `strong`; `off` or anything else is ignored) | nothing | One-shot tactile pulse through `VibratorManager` (API 31+) or `Vibrator` (API 26–30) using `VibrationEffect.createOneShot` (with `hasAmplitudeControl()` amplitudes 75/155/245 at 10/16/28 ms, falling back to `DEFAULT_AMPLITUDE` at 8/16/28 ms) and `VibrationAttributes.USAGE_TOUCH` on API 33+. Used when scrubbing across messages, changing stops on the reasoning slider, and previewing strength in Settings → Appearance → Effects. |
 | `setEdgeGrab` | `on` | nothing | Wide screens: while the canvas pull tab is on screen (3.7), `applyEdgeGrab` keeps Android's Back gesture off a 24 × 200 dp strip at mid-height on the right edge of the `WebView` (`setSystemGestureExclusionRects`, Android 10 / API 29 and newer; 200 dp is Android's per-edge limit), so a swipe from there reaches the page. The rest of the edge keeps Back. A layout listener moves the strip on rotation or resize; `false` clears it. Older Android has no edge gesture and does nothing. |
 | `isInForeground` | none | boolean | The activity's `foreground` flag. |
 | `appVersion` | none | version name, `"?"` if unknown | The installed `versionName`. |

@@ -61,6 +61,7 @@ describe('settings-sync', () => {
     localStorage.setItem('hm.theme', 'oled')
     localStorage.setItem('hm.glass', '0')
     localStorage.setItem('hm.motion', 'reduced')
+    localStorage.setItem('hm.scrubHaptic', 'light')
     localStorage.setItem('hm.modelBar', 'open')
     localStorage.setItem('hm.yolo.v1', '{"s-1":true}')
     localStorage.setItem('hm.drafts.v1', '{"s-1":"secret"}')
@@ -70,6 +71,7 @@ describe('settings-sync', () => {
       'hm.theme': 'oled',
       'hm.glass': '0',
       'hm.motion': 'reduced',
+      'hm.scrubHaptic': 'light',
       'hm.modelBar': 'open'
     })
   })
@@ -83,6 +85,7 @@ describe('settings-sync', () => {
         'hm.textScale': '1.2',
         'hm.glass': '0',
         'hm.motion': 'reduced',
+        'hm.scrubHaptic': 'strong',
         'hm.modelBar': 'open',
         'hm.favModels.v1': JSON.stringify([{ p: 'anthropic', m: 'claude-sonnet-4-5' }]),
         'hm.profile': 'work',
@@ -96,6 +99,7 @@ describe('settings-sync', () => {
     expect(localStorage.getItem('hm.textScale')).toBe('1.2')
     expect(localStorage.getItem('hm.glass')).toBe('0')
     expect(localStorage.getItem('hm.motion')).toBe('reduced')
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('strong')
     expect(localStorage.getItem('hm.modelBar')).toBe('open')
     expect(localStorage.getItem('hm.yolo.v1')).toBeNull()
     expect(localStorage.getItem(SYNCED_KEY)).toBe('1700000000000')
@@ -181,6 +185,7 @@ describe('settings-sync', () => {
       'hm.theme': 'not-a-theme',
       'hm.glass': 'maybe',
       'hm.motion': 'turbo',
+      'hm.scrubHaptic': 'extreme',
       'hm.modelBar': 'floating',
       'hm.textScale': 'NaN',
       'hm.favModels.v1': '{broken json',
@@ -195,6 +200,7 @@ describe('settings-sync', () => {
     expect(localStorage.getItem('hm.theme')).toBeNull()
     expect(localStorage.getItem('hm.glass')).toBeNull()
     expect(localStorage.getItem('hm.motion')).toBeNull()
+    expect(localStorage.getItem('hm.scrubHaptic')).toBeNull()
     expect(localStorage.getItem('hm.modelBar')).toBeNull()
     expect(localStorage.getItem('hm.favModels.v1')).toBeNull()
     expect(localStorage.getItem('hm.tts')).toBeNull()

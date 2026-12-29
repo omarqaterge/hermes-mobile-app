@@ -44,6 +44,7 @@ const nativeShell = () => {
       isSystemDark: key => (k(key, 'isSystemDark'), true),
       setBackground: key => k(key, 'setBackground'),
       haptic: key => k(key, 'haptic'),
+      vibrateScrub: (key, level) => (k(key, 'vibrateScrub'), (window.__scrubHaptics ||= []).push(level)),
       setEdgeGrab: (key, on) => (k(key, 'setEdgeGrab'), (window.__edgeGrab = on)),
       notify: key => k(key, 'notify'),
       cancelNotification: key => k(key, 'cancelNotification'),

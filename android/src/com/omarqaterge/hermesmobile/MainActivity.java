@@ -19,6 +19,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowInsets;
@@ -3940,6 +3944,35 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> web.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP));
         }
 
+        @JavascriptInterface
+        public void vibrateScrub(String key, String level) {
+            if (!ok(key)) return;
+            if (level == null || "off".equals(level)) return;
+            final long durationMs;
+            final int amplitude;
+            final long fallbackDurationMs;
+            switch (level) {
+                case "light":
+                    durationMs = 10L;
+                    amplitude = 75;
+                    fallbackDurationMs = 8L;
+                    break;
+                case "medium":
+                    durationMs = 16L;
+                    amplitude = 155;
+                    fallbackDurationMs = 16L;
+                    break;
+                case "strong":
+                    durationMs = 28L;
+                    amplitude = 245;
+                    fallbackDurationMs = 28L;
+                    break;
+                default:
+                    return;
+            }
+            performScrubVibration(durationMs, amplitude, fallbackDurationMs);
+        }
+
         /** The canvas pull tab is on screen (true) or gone (false): see applyEdgeGrab. */
         @JavascriptInterface
         public void setEdgeGrab(String key, boolean on) {
@@ -4173,6 +4206,35 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return "?";
             }
+        }
+    }
+
+    private void performScrubVibration(long durationMs, int amplitude, long fallbackDurationMs) {
+        try {
+            Vibrator v = null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) getApplicationContext().getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) v = vm.getDefaultVibrator();
+            }
+            if (v == null) {
+                @SuppressWarnings("deprecation")
+                Vibrator legacy = (Vibrator) getApplicationContext().getSystemService(Context.VIBRATOR_SERVICE);
+                v = legacy;
+            }
+            if (v == null || !v.hasVibrator()) return;
+            VibrationEffect effect = v.hasAmplitudeControl()
+                    ? VibrationEffect.createOneShot(durationMs, amplitude)
+                    : VibrationEffect.createOneShot(fallbackDurationMs, VibrationEffect.DEFAULT_AMPLITUDE);
+            if (Build.VERSION.SDK_INT >= 33) {
+                VibrationAttributes attrs = new VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_TOUCH)
+                        .build();
+                v.vibrate(effect, attrs);
+            } else {
+                v.vibrate(effect);
+            }
+        } catch (Throwable ignored) {
+            // Vendor vibrator quirks must never interrupt scrubbing.
         }
     }
 }

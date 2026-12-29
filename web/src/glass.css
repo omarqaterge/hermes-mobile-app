@@ -29,6 +29,15 @@
   --glass-group: rgba(255, 255, 255, 0.05); /* a group inside a glass surface */
   --glass-field: rgba(0, 0, 0, 0.24); /* a text box on glass */
   --scrim: rgba(0, 0, 0, 0.26); /* behind a sheet or dialog */
+  /* Floating frosted glass pane for the scrubber preview card (.scrub-bubble): deeper blur and a cool milky frost
+     so it lifts cleanly off the dark chat without crushing to a black patch, while keeping text and accent >= 4.5:1
+     over both #000 and #fff backdrops. */
+  --scrub-glass-blur: 20px;
+  --scrub-glass-filter: blur(var(--scrub-glass-blur)) saturate(165%) contrast(72%) brightness(0.28);
+  --scrub-glass-tint: rgba(180, 198, 226, 0.15);
+  --scrub-glass-edge: rgba(255, 255, 255, 0.18);
+  --scrub-glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --scrub-glass-accent: #f4c166;
 }
 :root[data-oled] {
   /* Darker and quieter: no coloured light, no sheen, the black page stays black. */
@@ -45,6 +54,11 @@
   --glass-group: rgba(255, 255, 255, 0.04);
   --glass-field: rgba(255, 255, 255, 0.04);
   --scrim: rgba(0, 0, 0, 0.34);
+  --scrub-glass-filter: blur(var(--scrub-glass-blur)) saturate(135%) contrast(78%) brightness(0.28);
+  --scrub-glass-tint: rgba(184, 192, 206, 0.12);
+  --scrub-glass-edge: rgba(255, 255, 255, 0.16);
+  --scrub-glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  --scrub-glass-accent: #f4c166;
 }
 :root[data-theme='light'] {
   --glass-filter: blur(var(--glass-blur)) saturate(140%) contrast(45%) brightness(1.72);
@@ -60,6 +74,11 @@
   --glass-group: rgba(255, 255, 255, 0.28);
   --glass-field: rgba(255, 255, 255, 0.42);
   --scrim: rgba(20, 18, 12, 0.22);
+  --scrub-glass-filter: blur(var(--scrub-glass-blur)) saturate(155%) contrast(48%) brightness(1.75);
+  --scrub-glass-tint: rgba(246, 245, 241, 0.72);
+  --scrub-glass-edge: rgba(29, 28, 25, 0.11);
+  --scrub-glass-shadow: 0 12px 32px rgba(60, 50, 20, 0.16);
+  --scrub-glass-accent: var(--glass-accent);
 }
 /* ── the material ──
    Two forms with the same look. Bars and sheets carry the blur on a layer under their content (`::before`), so the
@@ -103,11 +122,11 @@
   box-shadow: var(--glass-shadow);
 }
 .scrub-bubble {
-  background: var(--glass-tint);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  background: var(--scrub-glass-tint);
+  -webkit-backdrop-filter: var(--scrub-glass-filter);
+  backdrop-filter: var(--scrub-glass-filter);
   border: 0;
-  box-shadow: var(--glass-shadow);
+  box-shadow: inset 0 0 0 1px var(--scrub-glass-edge), var(--scrub-glass-shadow);
 }
 /* Text that is dim, gold or red elsewhere is a little stronger on glass, so it reads over anything. */
 :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .dim,
@@ -144,9 +163,11 @@
 .sheet .usage-refresh-btn,
 .sheet .model-refresh-btn,
 .sheet .model-more-btn,
-.sheet .usage-window-pct.warn,
-.scrub-bubble .scrub-num {
+.sheet .usage-window-pct.warn {
   color: var(--glass-accent);
+}
+.scrub-bubble .scrub-num {
+  color: var(--scrub-glass-accent);
 }
 :is(.sheet, .toast) .menu-item.danger,
 :is(.sheet, .toast) .set-title.danger,
@@ -189,7 +210,7 @@ html[data-glass='off'] .scrub-bubble {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border: 0;
-  box-shadow: var(--glass-shadow);
+  box-shadow: inset 0 0 0 1px var(--border), var(--scrub-glass-shadow);
 }
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .dim,
 html[data-glass='off'] :is(.glass, .sheet, .toast, .slash-menu, .scrub-bubble) .group-title,
@@ -248,6 +269,12 @@ html[data-glass='off'] .toast.toast-error {
   .scrub-bubble,
   .tray-hint {
     background: var(--surface-2);
+  }
+  .scrub-bubble {
+    box-shadow: inset 0 0 0 1px var(--border), var(--scrub-glass-shadow);
+  }
+  .scrub-bubble .scrub-num {
+    color: var(--accent);
   }
 }
 

@@ -81,16 +81,18 @@ test('Worked #s assigns sequential --cascade-i with no gaps across folded ToolRu
   mountChat(items)
   await act(async () => root.render(<Chat onPick={() => {}} />))
 
-  // Closed by default: no turn-reveal or cascade-sub items mounted.
+  // Closed by default: solo rail node (clean circle, no vertical stem) and no turn-reveal or cascade-sub items mounted.
   const turnBtn = host.querySelector('button.turn-work') as HTMLButtonElement | null
   expect(turnBtn).not.toBeNull()
   expect(turnBtn!.getAttribute('aria-expanded')).toBe('false')
+  expect(turnBtn!.getAttribute('data-rail')).toBe('solo')
   expect(host.querySelectorAll('.turn-reveal')).toHaveLength(0)
   expect(host.querySelectorAll('.cascade-sub')).toHaveLength(0)
 
   // Open Worked #s: visible revealed items are [a-think (0), ToolRunHead (1), a-mid (2), terminal t4 (3), final Reasoning (4)].
   // Folded tool-run members t2 and t3 stay hidden and do not leave timing gaps.
   await act(async () => turnBtn!.click())
+  expect(turnBtn!.getAttribute('data-rail')).toBe('start')
   const turnReveals = Array.from(host.querySelectorAll('.turn-reveal'))
   expect(turnReveals.map(cascadeIdxOf)).toEqual(['0', '1', '2', '3', '4'])
 

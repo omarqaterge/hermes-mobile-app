@@ -91,6 +91,15 @@ describe('backup helpers', () => {
       expect(hit?.where).toBe('About & help → Backup')
     }
   })
+
+  it('finds Scrub vibration under Appearance → Effects via Settings search keywords', () => {
+    for (const q of ['scrub', 'vibration', 'haptic']) {
+      const hit = searchSettings(q).find(h => h.title === 'Scrub vibration')
+      expect(hit).toBeDefined()
+      expect(hit?.page).toBe('appearance')
+      expect(hit?.where).toBe('Appearance → Effects')
+    }
+  })
 })
 
 describe('backup import client sync & validation', () => {
@@ -126,6 +135,7 @@ describe('backup import client sync & validation', () => {
         'hm.textScale': '1.2',
         'hm.glass': '0',
         'hm.motion': 'reduced',
+        'hm.scrubHaptic': 'strong',
         'hm.yolo.v1': '{"s-1":true}',
         'unknown.key': 'nope'
       } as Record<string, string>
@@ -134,6 +144,7 @@ describe('backup import client sync & validation', () => {
     expect(localStorage.getItem('hm.textScale')).toBe('1.2')
     expect(localStorage.getItem('hm.glass')).toBe('0')
     expect(localStorage.getItem('hm.motion')).toBe('reduced')
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('strong')
     expect(localStorage.getItem('hm.yolo.v1')).toBeNull()
     expect(localStorage.getItem('unknown.key')).toBeNull()
   })

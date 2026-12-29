@@ -1,6 +1,7 @@
 // The states the agent's animations are tied to (agentmotion.ts): each starts with its state and stops with it.
 import { expect, test } from 'vitest'
 import { composerLight, justSent, liveStep, noteSent, SENT_WINDOW_MS, stepEnd, toolLive, turnTick, workRail, type RailInput } from './agentmotion'
+import { foldMap } from './fold'
 import type { ChatItem } from './store'
 
 test('the composer light: working while a turn or sub-agents run, amber and still while Hermux waits, none at rest', () => {
@@ -121,4 +122,71 @@ test('workRail: links thinking and tool steps into a timeline that stops before 
   const broken = workRail([tool('t1', 'done'), tool('t2', 'done')], { ...empty, breakAt: 1 })
   expect(broken.get(0)).toEqual({ item: 'solo', padBottom: true })
   expect(broken.get(1)).toEqual({ item: 'solo', padBottom: true })
+})
+
+test('workRail: closed Worked, ToolRun, and SubGroup tabs stay solo when alone and connect only to visible adjacent rail rows', () => {
+  const user = (id: string): ChatItem => ({ kind: 'user', id, text: 'hi' }) as ChatItem
+  const tool = (id: string, status: 'done' | 'running'): ChatItem => ({ kind: 'tool', id, name: 'terminal', status }) as unknown as ChatItem
+  const asst = (id: string, text: string, reasoning = ''): ChatItem =>
+    ({ kind: 'assistant', id, text, reasoning, streaming: false }) as ChatItem
+  const sub = (id: string): ChatItem => ({ kind: 'subagent', id }) as ChatItem
+
+  // Closed TurnWorkHead (turnFoldMap puts w.head in both heads and hidden): solo rail node, no dangling connector.
+  const turnItems = [user('u1'), tool('t1', 'done'), tool('t2', 'done'), asst('a1', 'Done.', 'checked')]
+  const closedTurnRail = workRail(turnItems, {
+    turns: { heads: new Map([[1, { open: false }]]), hidden: new Set([1, 2]), quiet: new Set([3]) },
+    folds: new Map(),
+    subs: new Map()
+  })
+  expect(closedTurnRail.get(1)).toEqual({ item: 'solo', padBottom: true })
+  expect(closedTurnRail.get(2)).toBeUndefined()
+  expect(closedTurnRail.get(3)).toBeUndefined()
+
+  // Opening Worked #s connects turnHead down through its revealed steps and final reasoning.
+  const openTurnRail = workRail(turnItems, {
+    turns: { heads: new Map([[1, { open: true }]]), hidden: new Set(), quiet: new Set() },
+    folds: new Map(),
+    subs: new Map()
+  })
+  expect(openTurnRail.get(1)).toEqual({ turnHead: 'start', item: 'mid' })
+  expect(openTurnRail.get(2)).toEqual({ item: 'mid', joinTop: true })
+  expect(openTurnRail.get(3)).toEqual({ item: 'end', joinTop: true })
+
+  // Closed finished ToolRunHead followed by a plain reply: solo (no line under the circle).
+  const doneRunItems = [user('u1'), tool('t1', 'done'), tool('t2', 'done'), tool('t3', 'done'), asst('a1', 'Done.')]
+  const doneRunRail = workRail(doneRunItems, {
+    turns: { heads: new Map(), hidden: new Set(), quiet: new Set() },
+    folds: foldMap(doneRunItems, new Set()),
+    subs: new Map()
+  })
+  expect(doneRunRail.get(1)).toEqual({ item: 'solo', padBottom: true })
+  expect(doneRunRail.get(2)).toBeUndefined()
+  expect(doneRunRail.get(3)).toBeUndefined()
+
+  // Closed running ToolRunHead keeps the last running tool visible below it, so it connects start -> end.
+  const liveRunItems = [user('u1'), tool('t1', 'done'), tool('t2', 'done'), tool('t3', 'running')]
+  const liveRunRail = workRail(liveRunItems, {
+    turns: { heads: new Map(), hidden: new Set(), quiet: new Set() },
+    folds: foldMap(liveRunItems, new Set()),
+    subs: new Map()
+  })
+  expect(liveRunRail.get(1)).toEqual({ item: 'start', active: true, activeDown: true })
+  expect(liveRunRail.get(2)).toBeUndefined()
+  expect(liveRunRail.get(3)).toEqual({ item: 'end', joinTop: true, padBottom: true, active: true })
+
+  // Closed solo SubGroupHead (working): solo rail node with active circle and no dangling line.
+  const subRail = workRail([user('u1'), sub('s1')], {
+    turns: { heads: new Map(), hidden: new Set(), quiet: new Set() },
+    folds: new Map(),
+    subs: new Map([[1, { head: { running: 1 } }]])
+  })
+  expect(subRail.get(1)).toEqual({ item: 'solo', padBottom: true, active: true })
+})
+
+test('solo rail rows omit the vertical ::before line so closed solo work tabs show only a clean circle', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { fileURLToPath } = await import('node:url')
+  const css = readFileSync(fileURLToPath(new URL('./styles.css', import.meta.url)), 'utf8')
+  expect(css).toMatch(/\.rail-row\[data-rail='solo'\]::before\s*\{\s*content:\s*none;\s*\}/)
+  expect(css).toMatch(/\.rail-row\[data-rail='start'\]::before\s*\{[^}]*top:\s*var\(--rail-y\);[^}]*bottom:\s*0;/)
 })

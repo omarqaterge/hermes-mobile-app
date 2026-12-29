@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { haptic } from '../bridge'
+import { scrubHaptic } from '../bridge'
 import { SCRUB_DEFAULT_TICKS, scrubTickCount, stepScrubDrag, type Mark } from '../scrub'
 
 /**
@@ -117,7 +117,6 @@ export function Scrubber({
     if (k !== pickedRef.current) {
       pickedRef.current = k
       setPicked(k)
-      haptic()
     }
   }
   const pickMove = (clientY: number) => {
@@ -136,7 +135,7 @@ export function Scrubber({
       pickedRef.current = stepped.mark
       scrubbedRef.current = true
       setPicked(stepped.mark)
-      haptic()
+      scrubHaptic()
     }
   }
   const finish = (commit: boolean) => {

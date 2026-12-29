@@ -6,7 +6,7 @@ import { LANG_OPTIONS, langNativeName, resolveLang, setLang, useLang, type LangC
 import { autoReadOn, loadVoices, saveTtsConfig, setAutoRead, testVoice, ttsAvailable, ttsConfig, useVoice, type TtsConfig } from '../voice'
 import { confirmDialog } from '../dialog'
 import { confirmLooseApprovals } from '../access-confirm'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, qs, refreshLogins } from '../api'
 import type { ModelOptionsResult } from '@hermes/shared/gateway-contract.generated'
 import type { ReasoningEffortValue } from '@hermes/shared/reasoning-effort'
@@ -36,7 +36,7 @@ import {
 } from '../reasoning-slider'
 import { defaultAccess, errText, loadDefaultModel, loadProfiles, reconnectNow, type Access } from '../gateway'
 import { closeScreen, getState, setState, toast, useStore } from '../store'
-import { appVersion, haptic, openExternal, openRemoteDebugging, phoneDataAllowMore, phoneDataForget, phoneDataLost, phoneDataOpenSettings, phoneDataOverflowed, phoneDataSet, phoneDataState, turnOffRemoteDebugging, type PhoneDataState } from '../bridge'
+import { appVersion, haptic, openExternal, openRemoteDebugging, phoneDataAllowMore, phoneDataForget, phoneDataLost, phoneDataOpenSettings, phoneDataOverflowed, phoneDataSet, phoneDataState, savedScrubHaptic, scrubHaptic, setScrubHaptic, subscribeScrubHaptic, turnOffRemoteDebugging, type PhoneDataState, type ScrubHapticLevel } from '../bridge'
 import { remoteDebugRow, useRemoteDebug } from '../remotedebug'
 import { useBootSummary } from '../boot'
 import { checkForUpdate, isNewer, startUpdate, useUpdate } from '../update'
@@ -942,6 +942,12 @@ const MOTION_OPTIONS: Array<{ value: MotionLevel; label: string }> = [
   { value: 'reduced', label: 'Reduced' },
   { value: 'off', label: 'Off' }
 ]
+const SCRUB_HAPTIC_OPTIONS: Array<{ value: ScrubHapticLevel; label: string }> = [
+  { value: 'off', label: 'Off' },
+  { value: 'light', label: 'Light' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'strong', label: 'Strong' }
+]
 const MODEL_BAR_OPTIONS: Array<{ value: ModelBarMode; label: string }> = [
   { value: 'tucked', label: 'Tucked away' },
   { value: 'open', label: 'Always open' }
@@ -959,6 +965,7 @@ function AppearancePage() {
   }, [])
   const glass = useGlass()
   const motion = useMotionLevel()
+  const scrubVibration = useSyncExternalStore(subscribeScrubHaptic, savedScrubHaptic)
   const modelBar = useTray().mode
   const [theme, setThemeState] = useState<Theme>(savedTheme)
   const sliderPref = useReasoningSlider()
@@ -1021,6 +1028,17 @@ function AppearancePage() {
   const motionOptions: Array<{ value: MotionLevel; label: string }> = MOTION_OPTIONS.map(o => ({
     value: o.value,
     label: o.value === 'full' ? t('settings.appearance.motionFull') : o.value === 'reduced' ? t('settings.appearance.motionReduced') : t('settings.appearance.motionOff')
+  }))
+  const scrubHapticOptions: Array<{ value: ScrubHapticLevel; label: string }> = SCRUB_HAPTIC_OPTIONS.map(o => ({
+    value: o.value,
+    label:
+      o.value === 'off'
+        ? t('settings.appearance.scrubOff')
+        : o.value === 'light'
+          ? t('settings.appearance.scrubLight')
+          : o.value === 'medium'
+            ? t('settings.appearance.scrubMedium')
+            : t('settings.appearance.scrubStrong')
   }))
   const modelBarOptions: Array<{ value: ModelBarMode; label: string }> = MODEL_BAR_OPTIONS.map(o => ({
     value: o.value,
@@ -1298,6 +1316,21 @@ function AppearancePage() {
           </span>
         </div>
         <Segmented options={motionOptions} value={motion} onChange={setMotionLevel} />
+        <div className="set-row static">
+          <span className="set-text">
+            <span className="set-title">{t('settings.appearance.scrubVibration')}</span>
+            <span className="set-sub">{t('settings.appearance.scrubVibrationSub')}</span>
+          </span>
+        </div>
+        <Segmented
+          silent
+          options={scrubHapticOptions}
+          value={scrubVibration}
+          onChange={level => {
+            setScrubHaptic(level)
+            if (level !== 'off') scrubHaptic(level)
+          }}
+        />
       </Section>
       <Section title={t('settings.section.chatScreen')}>
         <div className="set-row static">

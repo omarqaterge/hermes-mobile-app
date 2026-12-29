@@ -2,6 +2,7 @@
 // Java object (addJavascriptInterface); in a plain browser (development) the same
 // capabilities come from URL parameters or are no-ops.
 import { bootMark } from './boot'
+import { markSettingsDirty } from './settings-dirty'
 
 interface AndroidBridge {
   getToken(): string // dashboard session token, fetched natively (no CORS from file://); blocks the page
@@ -15,6 +16,7 @@ interface AndroidBridge {
   copyText(text: string): void
   copyRich(text: string, html: string): void
   haptic(): void
+  vibrateScrub?(level: 'light' | 'medium' | 'strong'): void
   setEdgeGrab?(on: boolean): void // keep Android's Back gesture off the canvas pull tab at the right edge (API 29+)
   isInForeground(): boolean
   appVersion(): string
@@ -340,6 +342,70 @@ export function haptic(kind?: 'tap' | 'tick' | 'commit'): void {
     }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(kind === 'tick' ? 8 : kind === 'commit' ? 14 : 10)
+    }
+  } catch {
+    /* optional */
+  }
+}
+
+export type ScrubHapticLevel = 'off' | 'light' | 'medium' | 'strong'
+export const SCRUB_HAPTIC_KEY = 'hm.scrubHaptic'
+const SCRUB_HAPTIC_LEVELS: readonly ScrubHapticLevel[] = ['off', 'light', 'medium', 'strong']
+const SCRUB_HAPTIC_MS: Record<Exclude<ScrubHapticLevel, 'off'>, number> = {
+  light: 8,
+  medium: 16,
+  strong: 28
+}
+const scrubHapticSubs = new Set<() => void>()
+
+export function isValidScrubHaptic(value: string): value is ScrubHapticLevel {
+  return (SCRUB_HAPTIC_LEVELS as readonly string[]).includes(value)
+}
+
+export function savedScrubHaptic(): ScrubHapticLevel {
+  try {
+    const raw = localStorage.getItem(SCRUB_HAPTIC_KEY)
+    if (raw && isValidScrubHaptic(raw)) return raw
+  } catch {
+    /* ignore */
+  }
+  return 'medium'
+}
+
+export function setScrubHaptic(level: ScrubHapticLevel): void {
+  const next: ScrubHapticLevel = isValidScrubHaptic(level) ? level : 'medium'
+  try {
+    localStorage.setItem(SCRUB_HAPTIC_KEY, next)
+  } catch {
+    /* private mode: keep going */
+  }
+  scrubHapticSubs.forEach(fn => fn())
+  markSettingsDirty()
+}
+
+export function reloadScrubHaptic(): void {
+  scrubHapticSubs.forEach(fn => fn())
+}
+
+export function subscribeScrubHaptic(fn: () => void): () => void {
+  scrubHapticSubs.add(fn)
+  return () => scrubHapticSubs.delete(fn)
+}
+
+export function scrubHaptic(level: ScrubHapticLevel = savedScrubHaptic()): void {
+  if (level === 'off' || !isValidScrubHaptic(level)) return
+  try {
+    const b = typeof window !== 'undefined' ? window.HermesAndroid : undefined
+    if (b) {
+      if (typeof b.vibrateScrub === 'function') {
+        b.vibrateScrub(level)
+      } else if (typeof b.haptic === 'function') {
+        b.haptic()
+      }
+      return
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(SCRUB_HAPTIC_MS[level])
     }
   } catch {
     /* optional */

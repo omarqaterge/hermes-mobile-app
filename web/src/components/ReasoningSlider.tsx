@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { REASONING_EFFORT_VALUES, type ReasoningEffortValue } from '@hermes/shared/reasoning-effort'
-import { haptic } from '../bridge'
+import { scrubHaptic } from '../bridge'
 import { useLang } from '../i18n'
 import { useMotionLevel } from '../motion'
 import { Icon } from './icons'
@@ -362,7 +362,6 @@ export function ReasoningSlider({
   const revertTimerRef = useRef<number | null>(null)
   const stateRef = useRef({
     idx: currentIdx,
-    dragStartIdx: currentIdx,
     targetFill: currentIdx / MAX_IDX,
     fill: currentIdx / MAX_IDX,
     vel: 0,
@@ -373,9 +372,6 @@ export function ReasoningSlider({
     sloshVel: 0,
     bump: 0,
     dragging: false,
-    moved: false,
-    lastHapticX: 0,
-    lastHapticAt: 0,
     droplets: [] as AnsiDroplet[],
     width: 0,
     height: 56,
@@ -1278,7 +1274,7 @@ export function ReasoningSlider({
     }, 1500)
   }
 
-  const commitIndex = (nextIdx: number, kind: 'commit' | 'tick' | 'none' = 'commit') => {
+  const commitIndex = (nextIdx: number) => {
     const clamped = clamp(Math.round(nextIdx), 0, MAX_IDX)
     const st = stateRef.current
     const changed = clamped !== st.idx
@@ -1296,14 +1292,13 @@ export function ReasoningSlider({
       st.vel = 0
     }
     st.needsRedraw = true
-    if (changed && kind !== 'none') {
-      st.lastHapticAt = performance.now()
-      haptic(kind)
+    if (changed) {
+      scrubHaptic()
+      st.onChange(LEVELS[clamped])
     }
-    if (changed) st.onChange(LEVELS[clamped])
   }
 
-  const scrubToClientX = (clientX: number, isDown: boolean) => {
+  const scrubToClientX = (clientX: number) => {
     const bar = barRef.current
     if (!bar) return
     const r = bar.getBoundingClientRect()
@@ -1320,25 +1315,12 @@ export function ReasoningSlider({
     st.needsRedraw = true
 
     const nearest = clamp(Math.round(u * MAX_IDX), 0, MAX_IDX)
-    const now = performance.now()
     if (nearest !== st.idx) {
       const dir: 1 | -1 = nearest < st.idx ? -1 : 1
       st.idx = nearest
-      st.moved = true
-      st.lastHapticX = clientX
-      st.lastHapticAt = now
       pulseDetent(nearest, dir)
       setLocalIdx(nearest)
-      haptic('tick')
-    } else if (isDown) {
-      st.lastHapticX = clientX
-      st.lastHapticAt = now
-      haptic('tap')
-    } else if (Math.abs(clientX - st.lastHapticX) >= 18 && now - st.lastHapticAt >= 65) {
-      st.moved = true
-      st.lastHapticX = clientX
-      st.lastHapticAt = now
-      haptic('tick')
+      scrubHaptic()
     }
   }
 
@@ -1351,11 +1333,11 @@ export function ReasoningSlider({
       try { el.releasePointerCapture(pointerId) } catch { /* ignore */ }
     }
     const snapped = clamp(Math.round(st.targetFill * MAX_IDX), 0, MAX_IDX)
-    const changedFromStart = snapped !== st.dragStartIdx
     const dir: 1 | -1 = snapped < st.idx ? -1 : 1
     if (snapped !== st.idx) {
       st.idx = snapped
       pulseDetent(snapped, dir)
+      scrubHaptic()
     }
     st.targetFill = snapped / MAX_IDX
     st.targetOver = 0
@@ -1372,11 +1354,6 @@ export function ReasoningSlider({
       armRevertGuard()
     }
 
-    const now = performance.now()
-    if ((changedFromStart || st.moved) && now - st.lastHapticAt >= 40) {
-      st.lastHapticAt = now
-      haptic('commit')
-    }
     st.onChange(LEVELS[snapped])
   }
 
@@ -1410,16 +1387,14 @@ export function ReasoningSlider({
         e.stopPropagation()
         const st = stateRef.current
         st.dragging = true
-        st.moved = false
-        st.dragStartIdx = st.idx
         barRef.current?.classList.add('dragging')
         try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
-        scrubToClientX(e.clientX, true)
+        scrubToClientX(e.clientX)
       }}
       onPointerMove={e => {
         if (!stateRef.current.dragging) return
         e.stopPropagation()
-        scrubToClientX(e.clientX, false)
+        scrubToClientX(e.clientX)
       }}
       onPointerUp={e => releaseDrag(e.currentTarget, e.pointerId)}
       onPointerCancel={() => releaseDrag()}

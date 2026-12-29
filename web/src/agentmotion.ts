@@ -172,7 +172,6 @@ export function workRail(items: readonly ChatItem[], o: RailInput): Map<number, 
 
   for (let i = 0; i < items.length; i++) {
     if (o.breakAt !== undefined && i === o.breakAt) flush()
-    if (o.turns.hidden.has(i)) continue
     const turn = o.turns.heads.get(i)
     if (turn) {
       if (!turn.open) {
@@ -180,6 +179,8 @@ export function workRail(items: readonly ChatItem[], o: RailInput): Map<number, 
         continue
       }
       group.push({ idx: i, part: 'turnHead', active: false, endsRail: false, newChild: true })
+    } else if (o.turns.hidden.has(i)) {
+      continue
     }
     const nc = !turn
     const sub = o.subs.get(i)

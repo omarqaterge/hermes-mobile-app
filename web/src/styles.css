@@ -969,8 +969,7 @@ textarea {
   height: var(--rail-y);
 }
 .rail-row[data-rail='solo']::before {
-  top: calc(var(--rail-y) - 9px);
-  height: 18px;
+  content: none;
 }
 .rail-row::after {
   content: '';
@@ -3677,13 +3676,13 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
 .canvas-btn { position: relative; }
 .canvas-dot { position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
 .canvas-panel {
-  position: fixed; top: env(safe-area-inset-top); right: 0; bottom: 0; width: 100%; z-index: 14; display: flex; flex-direction: column;
-  background: var(--bg); border-left: 1px solid var(--border);
-  box-shadow: -8px 0 30px rgba(0, 0, 0, 0.45); animation: canvas-in 0.2s ease;
-  padding: 10px 0 env(safe-area-inset-bottom); transition: transform var(--motion-base) var(--spring-gentle);
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0; width: 100%; z-index: 14; display: flex; flex-direction: column;
+  background: var(--bg); border-left: 0;
+  box-shadow: none; animation: canvas-in 0.2s ease;
+  padding: calc(env(safe-area-inset-top) + 10px) 0 env(safe-area-inset-bottom); transition: transform var(--motion-base) var(--spring-gentle);
 }
 @keyframes canvas-in { from { transform: translateX(100%); } }
-.canvas-panel.size-max { top: 0; border-left: 0; padding-top: env(safe-area-inset-top); z-index: 16; }
+.canvas-panel.size-max { top: 0; left: 0; border-left: 0; box-shadow: none; padding-top: env(safe-area-inset-top); z-index: 16; }
 .canvas-panel.size-max .canvas-head, .canvas-panel.size-max .canvas-toolbar,
 .canvas-panel.size-max .canvas-sel, .canvas-panel.size-max .canvas-ask, .canvas-panel.size-max .canvas-banner { display: none; }
 .canvas-exit { position: fixed; z-index: 17; right: 12px; top: calc(env(safe-area-inset-top) + 10px); width: 40px; height: 40px; border-radius: 50%;
@@ -4384,7 +4383,9 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   }
   html[data-canvas='side'] .canvas-panel {
     top: 0;
+    left: auto;
     width: var(--canvas-w);
+    border-left: 1px solid var(--border);
     box-shadow: none;
     padding-top: env(safe-area-inset-top);
     animation: none;

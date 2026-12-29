@@ -11,7 +11,7 @@ const METHODS = [
   'speak', 'setReadAloud', 'openTtsEngineApp', 'shareText', 'listVoices', 'stopSpeaking', 'ttsControl', 'startListening', 'startListeningOver', 'stopListening', 'cancelListening',
   'listSttModels', 'downloadSttModel', 'cancelSttDownload', 'deleteSttModel', 'setSttModel', 'setSttLanguage', 'testSttModel', 'addSttModelUrl', 'pickSttModelFiles',
   'getToken', 'httpAsync', 'openFile', 'getBaseUrl', 'startHermes', 'watchHermes', 'notify', 'setBackground', 'isSystemDark',
-  'cancelNotification', 'openExternal', 'copyText', 'copyRich', 'haptic', 'setEdgeGrab', 'isInForeground', 'appVersion',
+  'cancelNotification', 'openExternal', 'copyText', 'copyRich', 'haptic', 'vibrateScrub', 'setEdgeGrab', 'isInForeground', 'appVersion',
   'sharedItem', 'mediaBase', 'setLastChat', 'getTokenAsync', 'setupState', 'setupFix', 'isAssistant', 'openAssistantSettings', 'setLockAssist', 'requestUnlock', 'leaveLockScreen', 'signInTermux', 'installUpdate',
   'saveImage', 'shareImage', 'saveBackup', 'saveDownload', 'chatSeen', 'setUnseen', 'installHelperApp', 'probeTermux', 'probeTermuxNow', 'setupCommand', 'setupProgress',
   'bgState', 'bgFrameAsync', 'bgAction',
