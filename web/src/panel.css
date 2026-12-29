@@ -209,15 +209,8 @@ html[data-glass='off'] .drawer-top::before {
   scroll-padding-top: 68px;
   scroll-padding-bottom: 72px;
 }
-.drawer-list [data-section] {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 320px;
-}
 .drawer-list.is-dragging {
   isolation: isolate;
-}
-.drawer-list.is-dragging [data-section] {
-  content-visibility: visible;
 }
 .drawer-list.is-dragging [data-drag-shifting='1'] {
   will-change: transform;
