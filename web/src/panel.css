@@ -37,7 +37,7 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--glass-edge);
+  border: 1px solid transparent;
   border-radius: 24px;
   overflow: hidden;
   background: transparent;
@@ -82,6 +82,8 @@ html[data-glass='off'] .drawer::before {
     --p-edge: var(--border);
     --p-group: var(--surface-2);
     --p-field: var(--bg);
+    border-color: var(--border);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
   }
   .drawer::before {
     background: var(--surface);
@@ -109,7 +111,8 @@ html[data-glass='off'] .drawer::before {
   gap: 8px;
   padding: 10px 12px 10px 16px;
   background: transparent;
-  border-bottom: 1px solid var(--p-edge);
+  border-bottom: 1px solid transparent;
+  box-shadow: var(--glass-bar-shadow);
 }
 .drawer-top::before {
   content: '';
@@ -121,8 +124,12 @@ html[data-glass='off'] .drawer::before {
 }
 html:not([data-glass='off']) .drawer.open .drawer-top::before,
 html:not([data-glass='off']) .drawer.drawer-moving .drawer-top::before {
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+html[data-glass='off'] .drawer-top {
+  border-bottom-color: var(--border);
+  box-shadow: none;
 }
 html[data-glass='off'] .drawer-top::before {
   background: var(--surface);
@@ -130,6 +137,10 @@ html[data-glass='off'] .drawer-top::before {
   backdrop-filter: none;
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .drawer-top {
+    border-bottom-color: var(--border);
+    box-shadow: none;
+  }
   .drawer-top::before {
     background: var(--surface);
   }
@@ -354,10 +365,10 @@ html:not([data-motion='off']) .drawer-list.is-dragging [data-drag-shifting='1'] 
   max-width: min(260px, calc(100vw - 40px));
   padding: 5px;
   border-radius: 14px;
-  background: var(--drawer-bar-tint);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-  border: 1px solid var(--glass-edge);
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 1px solid transparent;
   box-shadow: var(--glass-shadow);
   display: flex;
   flex-direction: column;
@@ -375,6 +386,7 @@ html[data-glass='off'] .drawer-filter-menu {
   .drawer-filter-menu {
     background: var(--surface);
     border-color: var(--border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
   }
 }
 @keyframes filter-pop {
@@ -1231,7 +1243,8 @@ html[data-motion='off'] .folder-icon {
   gap: 6px;
   padding: 10px 10px 12px;
   background: transparent;
-  border-top: 1px solid var(--p-edge);
+  border-top: 1px solid transparent;
+  box-shadow: var(--glass-bar-bottom-shadow);
 }
 .drawer-bar::before {
   content: '';
@@ -1243,8 +1256,12 @@ html[data-motion='off'] .folder-icon {
 }
 html:not([data-glass='off']) .drawer.open .drawer-bar::before,
 html:not([data-glass='off']) .drawer.drawer-moving .drawer-bar::before {
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+html[data-glass='off'] .drawer-bar {
+  border-top-color: var(--border);
+  box-shadow: none;
 }
 html[data-glass='off'] .drawer-bar::before {
   background: var(--surface);
@@ -1252,6 +1269,10 @@ html[data-glass='off'] .drawer-bar::before {
   backdrop-filter: none;
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .drawer-bar {
+    border-top-color: var(--border);
+    box-shadow: none;
+  }
   .drawer-bar::before {
     background: var(--surface);
   }
@@ -1407,8 +1428,8 @@ html[data-glass='off'] .drawer-bar .new-chat {
   html:not([data-side='hidden']):not([data-glass='off']) .drawer-top::before,
   html:not([data-side='hidden']):not([data-glass='off']) .drawer-bar::before {
     background: var(--drawer-bar-tint);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-    backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
   }
   html:not([data-side='hidden']) .drawer-bar .new-chat {
     background: color-mix(in srgb, var(--accent) 16%, transparent);

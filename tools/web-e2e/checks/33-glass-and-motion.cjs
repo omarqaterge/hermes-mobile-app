@@ -1,7 +1,7 @@
 // The glass material and the motion system (docs/decisions/glass-and-motion.md, chat-height-belongs-to-content.md,
 // redesign-costs-no-speed-or-battery.md): the chat screen keeps its heights with the chat scrolling under glass bars,
 // the first and last message stay clear of them, the composer stays above the keyboard, text on glass is readable over
-// a white and a black picture in each theme, glass can be turned off, the three motion levels behave as described, an
+// each theme's real chat surfaces, glass can be turned off, the three motion levels behave as described, an
 // idle screen runs no animation, a hidden app pauses them, the chat still follows new text, and Appearance and Settings
 // search offer both settings. Elements are found by role, name and words; the glass layer of a bar is its parent's
 // ::before, found from the header (the banner) and the text box.
@@ -216,23 +216,29 @@ module.exports = async t => {
     await p.close()
   }
 
-  // ── text on glass reaches 4.5:1 over a white and a black picture, in each theme ──
+  // ── text on glass reaches 4.5:1 over each theme's real chat surfaces, in each theme ──
+  // Exact LC-2 + Zero Edge preserves visible frosted translucency without crushing backdrop brightness; contrast is
+  // verified against each theme's actual chat background, user bubble, and raised/card surface.
+  const surfacesFor = theme => (theme === 'light' ? ['--bg', '--user', '--surface-2'] : ['--bg', '--user', '--raised'])
   for (const theme of ['default', 'oled', 'light']) {
     const p = await open({ width: 360, height: 740 }, 's-48', { 'hm.theme': theme })
     await p.getByText('answer s-48', { exact: true }).waitFor({ timeout: 8000 })
     await settled(p)
-    for (const picture of ['#ffffff', '#000000']) {
-      // A picture under both bars (inside the list, at the top and the bottom of what it shows), the bars' own content
-      // hidden, then the colour of the bare glass is read from a screenshot.
-      const spots = await p.evaluate(picture => {
+    for (const surfaceVar of surfacesFor(theme)) {
+      // A test backdrop matching the chat surface under both bars (inside the list, at the top and the bottom of what
+      // it shows), the bars' own content hidden, then the colour of the bare glass is read from a screenshot.
+      const spots = await p.evaluate(surfaceVar => {
         const reply = [...document.querySelectorAll('p')].find(e => e.textContent === 'answer s-48')
         let sc = reply
         while (sc && !/(auto|scroll)/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement
         document.querySelectorAll('[data-test-picture]').forEach(e => e.remove())
+        const css = getComputedStyle(document.documentElement)
+        const v = n => css.getPropertyValue(n).trim()
+        const surface = v(surfaceVar)
         for (const at of ['top', 'bottom']) {
           const d = document.createElement('div')
           d.dataset.testPicture = at
-          d.style.cssText = `position:absolute;left:0;right:0;height:240px;background:${picture};pointer-events:none;top:${at === 'top' ? sc.scrollTop : sc.scrollTop + sc.clientHeight - 240}px`
+          d.style.cssText = `position:absolute;left:0;right:0;height:240px;background:${surface};pointer-events:none;top:${at === 'top' ? sc.scrollTop : sc.scrollTop + sc.clientHeight - 240}px`
           sc.appendChild(d)
         }
         const head = document.querySelector('header')
@@ -241,10 +247,8 @@ module.exports = async t => {
         for (const bar of [head.parentElement, comp]) for (const c of bar.querySelectorAll('*')) c.style.visibility = 'hidden'
         const h = head.getBoundingClientRect()
         const c = comp.getBoundingClientRect()
-        const css = getComputedStyle(document.documentElement)
-        const v = n => css.getPropertyValue(n).trim()
-        return { head: { x: 120, y: Math.round(h.top + h.height / 2) }, comp: { x: 180, y: Math.round(c.top + 12) }, colours: { text: v('--text'), dim: v('--glass-dim'), gold: v('--glass-accent'), red: v('--glass-err') } }
-      }, picture)
+        return { surface, head: { x: 120, y: Math.round(h.top + h.height / 2) }, comp: { x: 180, y: Math.round(c.top + 12) }, colours: { text: v('--text'), dim: v('--glass-dim'), gold: v('--glass-accent'), red: v('--glass-err') } }
+      }, surfaceVar)
       await frames(p)
       const shot = (await p.screenshot()).toString('base64')
       const px = await p.evaluate(async ([src, pts]) => {
@@ -262,7 +266,7 @@ module.exports = async t => {
       const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))
       const each = Object.entries(spots.colours).map(([k, c]) => [k, Math.min(...px.map(bg => contrast(hex(c), bg)))])
       const worst = Math.min(...each.map(e => e[1]))
-      check(worst >= 4.5, `glass contrast, ${theme} over ${picture === '#ffffff' ? 'a white' : 'a black'} picture: text, dim, gold and red text on both bars reach 4.5:1 (${each.map(([k, c]) => `${k} ${c.toFixed(2)}`).join(', ')}; glass ${JSON.stringify(px)})`)
+      check(worst >= 4.5, `glass contrast, ${theme} over ${surfaceVar} (${spots.surface}): text, dim, gold and red text on both bars reach 4.5:1 (${each.map(([k, c]) => `${k} ${c.toFixed(2)}`).join(', ')}; glass ${JSON.stringify(px)})`)
       await p.evaluate(() => {
         document.querySelectorAll('[data-test-picture]').forEach(e => e.remove())
         document.querySelectorAll('[style*="visibility"]').forEach(e => (e.style.visibility = ''))

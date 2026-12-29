@@ -27,22 +27,27 @@
 | `MenuNote` | A dim note at the end of a menu | |
 | `Segmented` | A row of buttons, one selected; each says whether it is the chosen one (`aria-pressed`), and the chosen one settles in with a small bounce (`motion-choose`) | Used for the text-size choice and the Animations level in Appearance (the Memory screen's two tabs are plain styled buttons) |
 
-**Glass** (`web/src/glass.css`, `docs/decisions/glass-and-motion.md`). Things that float over the chat are a
-translucent material that blurs what lies behind it: the chat screen's two bars (`.bar-top`, `.bar-bottom`, which have
-the `.glass` class; 3.2 Bars), every `.sheet` (sheets, menus, pickers, dialogs, including row/folder/project menus over the side panel), toasts, the filter popover (`.drawer-filter-menu`), the slash-command menu, the tray hint (`.tray-hint`) and the
-scrubber's label. Content never is: messages, cards, the chat list, full screens and anything inside a glass surface
-stay as they were (a group inside a glass surface gets a faint solid tint, `--glass-group`, never a second blur). The material
-sits on `::before` for bars and sheets and directly on smaller popups. An 8 px backdrop blur softens the chat but
-lets broad shapes and colours show through the even tint. No gradient, inset reflection or raised edge is drawn.
-The panel filter accounts for the dim layer behind the original 20 px top corners and plain grip. The tint and
-blur move with the sheet and never intercept a touch. Text keeps at least 4.5:1 contrast over a white or a black picture behind it in all three
-themes, with stronger glass text tokens (`--glass-dim`, `--glass-accent`, `--glass-err`; Dark and OLED keep
-`--glass-accent` at `#d18f2c` to match `--accent`, `docs/decisions/accent-colours.md`). OLED black uses a neutral black tint; Light is a frosted white. Warnings keep their solid
-colour. At most three surfaces blur at once: the two bars, and while a sheet covers the chat its bars stop blurring
+**Glass** (`web/src/glass.css`, `docs/decisions/glass-and-motion.md`). Things that float over the chat use the Exact LC-2
+with Zero Edge (Pure Depth) material, blurring what lies behind them: the chat screen's two bars (`.bar-top`,
+`.bar-bottom`, which have the `.glass` class; 3.2 Bars), every `.sheet` (sheets, menus, pickers, dialogs, including
+row/folder/project menus over the side panel), toasts, the filter popover (`.drawer-filter-menu`), the slash-command
+menu, the tray hint (`.tray-hint`) and the scrubber's label (`.scrub-bubble`). Content never is: messages, cards, the
+chat list, full screens and anything inside a glass surface stay as they were (a group inside a glass surface gets a
+faint solid tint, `--glass-group`, never a second blur). The material sits on `::before` for bars and sheets and
+directly on smaller popups. A 14 px backdrop blur (`saturate(145%)`, brightness `0.86` in Dark/OLED and `1.04` in
+Light) softens the chat while letting broad shapes and colours show clearly through the even tint. No gradient, white
+inset ring, specular rim, outer neutral border, or bar divider hairline is drawn — floating glass surfaces separate
+purely on blur, tint floor, and soft ambient shadow (`--glass-shadow`, `--glass-bar-shadow`, `--glass-bar-bottom-shadow`,
+`--glass-sheet-shadow`), keeping the original 20 px top corners and plain grip. The tint and blur move with the sheet
+and never intercept a touch. Text keeps at least 4.5:1 contrast over each theme's real chat surfaces (`--bg`, `--user`,
+and `--raised` / `--surface-2`) in all three themes, with stronger glass text tokens (`--glass-dim`, `--glass-accent`,
+`--glass-err`; Dark and OLED keep `--glass-accent` at `#d18f2c` to match `--accent`, `docs/decisions/accent-colours.md`).
+OLED black uses a deeper dark neutral veil; Light is a warm frosted white. Warnings keep their solid colour. At most
+three surfaces blur at once: the two bars, and while a sheet covers the chat its bars stop blurring
 (`.app:has(> .sheet-backdrop)`); while a finger is on the scrubber (`<html data-scrubbing>`) a toast is solid. A glass
 surface moves but never fades (a fading element cuts its blur off). With Glass effects off (`html[data-glass='off']`)
-or in a WebView without `backdrop-filter`, the same surfaces are solid `--surface` with the same layout. The scrim
-behind a sheet is a plain dim (`--scrim`), never a full-screen blur.
+or in a WebView without `backdrop-filter`, the same surfaces are solid `--surface` / `--surface-2` with `--border`
+hairlines and the same layout. The scrim behind a sheet is a plain dim (`--scrim`), never a full-screen blur.
 
 **Motion** (`web/src/motion.css`, `web/src/motion.ts`). Everything that moves uses the same springs and lengths
 (2.6). What moves, in Full:

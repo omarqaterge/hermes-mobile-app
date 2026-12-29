@@ -6,13 +6,13 @@ These files carry the plumbing every screen uses. Screens are in 3.
   `motion.css`), applies the saved language (`applyLang`), theme and the look (`applyLook`), opens the first-run flow on a fresh install and renders
   `App` (3.1).
 - `i18n.ts` and `locales/{en,ar,es,fr,de,zh}.ts` — lightweight zero-dependency app internationalisation and RTL support: `LANG_KEY` (`hm.lang`), `LocaleCode`, `LangChoice`, `LangOption`, `LANG_OPTIONS`, `LOCALES`, `MessageKey`, `Messages`, `LangState`, `isValidLang`, `langNativeName`, `savedLang`, `resolveLang`, `isRtl`, `t`, `applyLang` (sets `<html lang>` and `<html dir="rtl|ltr">` live without reload), `setLang` (persists and notifies `settings-dirty.ts`), and `useLang` (`useSyncExternalStore` React hook). English (`locales/en.ts`) is the typed source of truth; `i18n.test.ts` enforces 100% key and `{var}` placeholder parity across all locales.
-- `glass.css` — the glass material (`docs/decisions/glass-and-motion.md`): its tokens per theme (`--glass-filter`,
-  `--glass-panel-filter` for panels over a dimmed backdrop, `--glass-tint`, `--glass-edge`, `--glass-shadow`,
-  `--glass-bar-shadow`, `--glass-dim`, `--glass-accent`, `--glass-err`, `--glass-group`, `--glass-field`, `--scrim`,
-  with `--glass-blur` the shared blur radius), the `.glass` class and the surfaces that carry it
-  (bars, sheets, dialogs, toasts, the slash menu, the scrubber's label), the solid fallback (`html[data-glass='off']`
-  and WebViews without `backdrop-filter`), and the chat screen's layout under its bars (3.2, Bars). Details in 3.20,
-  Glass.
+- `glass.css` — the glass material (`docs/decisions/glass-and-motion.md`, Exact LC-2 + Zero Edge): its tokens per theme
+  (`--glass-filter`, `--glass-panel-filter`, `--glass-tint`, `--drawer-bar-tint`, `--glass-edge` for inner dividers/fields,
+  `--glass-shadow`, `--glass-bar-shadow`, `--glass-bar-bottom-shadow`, `--glass-sheet-shadow`, `--glass-dim`,
+  `--glass-accent`, `--glass-err`, `--glass-group`, `--glass-field`, `--scrim`, with `--glass-blur: 14px`), the `.glass`
+  class and the surfaces that carry it (bars, sheets, dialogs, toasts, the slash menu, the tray hint, the scrubber's
+  label), the solid fallback (`html[data-glass='off']` and WebViews without `backdrop-filter`), and the chat screen's
+  layout under its bars (3.2, Bars). Details in 3.20, Glass.
 - `motion.css` — the motion system: springs (`--spring-settle`, `--spring-bounce`, `--spring-gentle`), the fade curve
   (`--ease-fade`), lengths (`--motion-quick`, `--motion-base`, `--motion-settle`, `--motion-bounce`,
   `--motion-stagger`, `--cascade-stagger`), how far things travel (`--motion-move`), the Crisp Cascade · 0.85x reveal

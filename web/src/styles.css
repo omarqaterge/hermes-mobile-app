@@ -3562,7 +3562,7 @@ button.set-row:active, .set-row[role='presentation']:active { background: var(--
   color: var(--glass-accent);
 }
 :root[data-theme='light'] .sheet-backdrop { background: rgba(20, 18, 12, 0.35); }
-:root[data-theme='light'] .toast { box-shadow: 0 6px 20px rgba(60, 50, 20, 0.18); }
+:root[data-theme='light'][data-glass='off'] .toast { box-shadow: 0 6px 20px rgba(60, 50, 20, 0.18); }
 :root[data-theme='light'] .btn.primary,
 :root[data-theme='light'] .send:not(.mic):not(.live-btn):not(.stop):not(.steer):not(.queue) { color: #fff; }
 :root[data-theme='light'] .btn.danger-solid { color: #fff; }

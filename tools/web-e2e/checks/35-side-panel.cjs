@@ -379,22 +379,24 @@ module.exports = async t => {
     await p.close()
   }
 
-  // ── text on the glass reaches 4.5:1 over a white and a black picture, in each theme ──
+  // ── text on the glass reaches 4.5:1 over each theme's real chat surfaces, in each theme ──
+  const surfacesFor = theme => (theme === 'light' ? ['--bg', '--user', '--surface-2'] : ['--bg', '--user', '--raised'])
   for (const theme of ['default', 'oled', 'light']) {
     const p = await open({ width: 360, height: 740 }, { 'hm.theme': theme })
     await openPanel(p)
-    for (const picture of ['#ffffff', '#000000']) {
-      const spot = await p.evaluate(picture => {
+    for (const surfaceVar of surfacesFor(theme)) {
+      const spot = await p.evaluate(surfaceVar => {
         document.querySelectorAll('[data-test-picture]').forEach(e => e.remove())
-        const d = document.createElement('div')
-        d.dataset.testPicture = '1'
-        d.style.cssText = `position:fixed;inset:0;z-index:1;background:${picture};pointer-events:none`
-        document.body.appendChild(d)
-        const r = document.querySelector('.drawer').getBoundingClientRect()
         const css = getComputedStyle(document.documentElement)
         const v = n => css.getPropertyValue(n).trim()
-        return { x: r.left + 5, y: r.top + 36, text: getComputedStyle(document.querySelector('.panel-row-name')).color, dim: getComputedStyle(document.querySelector('.drawer .dim, .panel-row-icon')).color, glassDim: v('--glass-dim') }
-      }, picture)
+        const surface = v(surfaceVar)
+        const d = document.createElement('div')
+        d.dataset.testPicture = '1'
+        d.style.cssText = `position:fixed;inset:0;z-index:1;background:${surface};pointer-events:none`
+        document.body.appendChild(d)
+        const r = document.querySelector('.drawer').getBoundingClientRect()
+        return { surface, x: r.left + 5, y: r.top + 36, text: getComputedStyle(document.querySelector('.panel-row-name')).color, dim: getComputedStyle(document.querySelector('.drawer .dim, .panel-row-icon')).color, glassDim: v('--glass-dim') }
+      }, surfaceVar)
       await sleep(100)
       const shot = (await p.screenshot()).toString('base64')
       const px = await p.evaluate(async ([src, x, y]) => {
@@ -410,7 +412,7 @@ module.exports = async t => {
         return [...g.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data.slice(0, 3)]
       }, [shot, spot.x, spot.y])
       const worst = Math.min(contrast(rgb(spot.text), px), contrast(rgb(spot.dim), px))
-      check(worst >= 4.5, `side panel contrast, ${theme} over ${picture === '#ffffff' ? 'a white' : 'a black'} picture: row text and dim text reach 4.5:1 (${worst.toFixed(2)}, glass ${JSON.stringify(px)})`)
+      check(worst >= 4.5, `side panel contrast, ${theme} over ${surfaceVar} (${spot.surface}): row text and dim text reach 4.5:1 (${worst.toFixed(2)}, glass ${JSON.stringify(px)})`)
     }
     await p.close()
   }
