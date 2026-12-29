@@ -811,6 +811,7 @@ textarea {
   align-items: center;
   gap: 8px;
   padding: 7px 2px;
+  min-height: 34px;
   font-size: 0.8rem;
   color: var(--dim);
 }
@@ -908,10 +909,14 @@ textarea {
 }
 .rail-row {
   position: relative;
+  --rail-x: 8px;
   --rail-y: 20px;
+  --rail-w: 2px;
+  --rail-node: 8px;
 }
 .reasoning.rail-row {
   --rail-y: 17px;
+  --rail-node: 6px;
   padding-inline-start: 20px;
 }
 .reasoning.rail-row .reasoning-head {
@@ -932,8 +937,10 @@ textarea {
   --rail-y: 22px;
   padding-inline-start: 20px;
 }
+/* Error and risk boxes sit at +20px inline-start with a 1px border (padding box at +21px), so shift --rail-x back to the shared x = 8px track (21px - 13px = 8px). */
 .tool.rail-row.tool-error,
 .tool.rail-row.tool-risk {
+  --rail-x: -13px;
   margin-inline-start: 20px;
   margin-top: 2px;
   margin-bottom: 2px;
@@ -946,13 +953,15 @@ textarea {
 .tool.rail-row.tool-risk.rail-pad {
   margin-bottom: 6px;
 }
-/* Vertical rail line (`::before`) and step node (`::after`), anchored on x = 7px from the inline-start chat edge. */
+/* Vertical rail line (`::before`) and step node (`::after`), anchored on shared x = 8px from the inline-start chat edge.
+   Explicit box-sizing: border-box is required because `*` does not match pseudo-elements. */
 .rail-row::before {
   content: '';
   position: absolute;
-  inset-inline-start: 6.25px;
-  width: 1.5px;
-  border-radius: 1px;
+  box-sizing: border-box;
+  z-index: 0;
+  inset-inline-start: calc(var(--rail-x) - var(--rail-w) / 2);
+  width: var(--rail-w);
   background: var(--rail);
   pointer-events: none;
 }
@@ -974,47 +983,36 @@ textarea {
 .rail-row::after {
   content: '';
   position: absolute;
-  inset-inline-start: 3.5px;
-  top: calc(var(--rail-y) - 3.5px);
-  width: 7px;
-  height: 7px;
+  box-sizing: border-box;
+  z-index: 1;
+  inset-inline-start: calc(var(--rail-x) - var(--rail-node) / 2);
+  top: calc(var(--rail-y) - var(--rail-node) / 2);
+  width: var(--rail-node);
+  height: var(--rail-node);
   border-radius: 50%;
   background: var(--bg);
-  border: 1.5px solid var(--dim);
+  border: 2px solid var(--dim);
   pointer-events: none;
 }
 /* Thinking rows use a softer filled dot on the rail while keeping the brain icon / ThinkOrb beside it. */
 .reasoning.rail-row::after {
-  inset-inline-start: 4px;
-  top: calc(var(--rail-y) - 3px);
-  width: 6px;
-  height: 6px;
   border-width: 0;
-  background: var(--dim);
-  opacity: 0.72;
+  background: color-mix(in srgb, var(--dim) 72%, var(--bg));
 }
-/* Error and risk boxes sit at +20px inline-start with a 1px border (padding box at +21px), so pull their rail line and node back to the shared x = 7px track. */
-.tool.rail-row.tool-error::before,
-.tool.rail-row.tool-risk::before {
-  inset-inline-start: -14.75px;
-}
+/* Error and risk boxes have margin-block: 2px + border: 1px (3px each side from padding box to margin edge). */
 .tool.rail-row.tool-error[data-rail='mid']::before,
 .tool.rail-row.tool-risk[data-rail='mid']::before {
-  top: -4px;
-  bottom: -4px;
+  top: -3px;
+  bottom: -3px;
 }
 .tool.rail-row.tool-error[data-rail='start']::before,
 .tool.rail-row.tool-risk[data-rail='start']::before {
-  bottom: -4px;
+  bottom: -3px;
 }
 .tool.rail-row.tool-error[data-rail='end']::before,
 .tool.rail-row.tool-risk[data-rail='end']::before {
-  top: -4px;
-  height: calc(var(--rail-y) + 4px);
-}
-.tool.rail-row.tool-error::after,
-.tool.rail-row.tool-risk::after {
-  inset-inline-start: -17.5px;
+  top: -3px;
+  height: calc(var(--rail-y) + 3px);
 }
 .tool.rail-row.tool-error::after {
   background: var(--err);

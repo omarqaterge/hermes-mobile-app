@@ -190,3 +190,103 @@ test('solo rail rows omit the vertical ::before line so closed solo work tabs sh
   expect(css).toMatch(/\.rail-row\[data-rail='solo'\]::before\s*\{\s*content:\s*none;\s*\}/)
   expect(css).toMatch(/\.rail-row\[data-rail='start'\]::before\s*\{[^}]*top:\s*var\(--rail-y\);[^}]*bottom:\s*0;/)
 })
+
+test('rail line and circles share exact border-box integer centering across every rail row variant', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { fileURLToPath } = await import('node:url')
+  const css = readFileSync(fileURLToPath(new URL('./styles.css', import.meta.url)), 'utf8')
+  const block = (sel: string): string => {
+    const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
+    const re = new RegExp(String.raw`(?:^|[}\n])\s*` + escaped + String.raw`\s*\{([^}]*)\}`, 'g')
+    const matches = [...css.matchAll(re)].map(m => m[1])
+    expect(matches.length, `missing CSS rule for ${sel}`).toBeGreaterThan(0)
+    return matches.join('\n')
+  }
+  const px = (body: string, prop: string): number => {
+    const m = body.match(new RegExp(String.raw`(?:^|[;\s])` + prop + String.raw`\s*:\s*(-?\d+(?:\.\d+)?)px`))
+    expect(m, `missing ${prop} in rule`).not.toBeNull()
+    return Number(m![1])
+  }
+
+  const base = block('.rail-row')
+  const railX = px(base, '--rail-x')
+  const railW = px(base, '--rail-w')
+  const railNode = px(base, '--rail-node')
+  const defaultY = px(base, '--rail-y')
+  // Even integer widths around an integer axis prevent subpixel drift on high-DPR Android screens.
+  expect(Number.isInteger(railX)).toBe(true)
+  expect(railW % 2).toBe(0)
+  expect(railNode % 2).toBe(0)
+
+  // Pseudo-elements do not inherit `* { box-sizing: border-box }`: both ::before and ::after must declare it explicitly.
+  const lineRule = block('.rail-row::before')
+  const nodeRule = block('.rail-row::after')
+  expect(lineRule).toMatch(/box-sizing:\s*border-box;/)
+  expect(nodeRule).toMatch(/box-sizing:\s*border-box;/)
+  expect(lineRule).toMatch(/z-index:\s*0;/)
+  expect(nodeRule).toMatch(/z-index:\s*1;/)
+  expect(lineRule).toMatch(/inset-inline-start:\s*calc\(var\(--rail-x\)\s*-\s*var\(--rail-w\)\s*\/\s*2\);/)
+  expect(lineRule).toMatch(/width:\s*var\(--rail-w\);/)
+  expect(nodeRule).toMatch(/inset-inline-start:\s*calc\(var\(--rail-x\)\s*-\s*var\(--rail-node\)\s*\/\s*2\);/)
+  expect(nodeRule).toMatch(/top:\s*calc\(var\(--rail-y\)\s*-\s*var\(--rail-node\)\s*\/\s*2\);/)
+  expect(nodeRule).toMatch(/width:\s*var\(--rail-node\);/)
+  expect(nodeRule).toMatch(/height:\s*var\(--rail-node\);/)
+  expect(nodeRule).toMatch(/background:\s*var\(--bg\);/)
+
+  // Reasoning rows: centered dot on same axis, opaque background (no line bleed-through), cancels .msg.assistant 2px padding.
+  const reasoning = block('.reasoning.rail-row')
+  const reasoningNode = px(reasoning, '--rail-node')
+  const reasoningY = px(reasoning, '--rail-y')
+  expect(reasoningNode % 2).toBe(0)
+  const reasoningAfter = block('.reasoning.rail-row::after')
+  expect(reasoningAfter).toMatch(/border-width:\s*0;/)
+  expect(reasoningAfter).not.toMatch(/opacity:/)
+  const assistant = block('.msg.assistant')
+  const assistantPadX = Number(assistant.match(/padding:\s*0\s+(\d+)px/)?.[1])
+  const assistantReasoning = block('.msg.assistant > .reasoning.rail-row')
+  const assistantPull = px(assistantReasoning, 'margin-inline-start')
+  expect(assistantPadX + assistantPull).toBe(0)
+
+  // Error and risk tool boxes: margin-inline-start + 1px border shifts padding box; --rail-x override must return to railX.
+  const errRisk = block('.tool.rail-row.tool-error, .tool.rail-row.tool-risk')
+  const errMarginStart = px(errRisk, 'margin-inline-start')
+  const errRailX = px(errRisk, '--rail-x')
+  const errBorder = Number(block('.tool-error').match(/border:\s*(\d+)px\s+solid/)?.[1])
+  const riskBorder = Number(block('.tool-risk').match(/border:\s*(\d+)px\s+solid/)?.[1])
+  expect(errBorder).toBe(1)
+  expect(riskBorder).toBe(1)
+  expect(errMarginStart + errBorder + errRailX).toBe(railX)
+
+  // Verify every row variant's line center and node center match railX in chat content coordinates.
+  const variants = [
+    { name: 'turn-work / tool-run / sub-group', padBoxX: 0, localRailX: railX, nodeW: railNode, railY: px(block('.tool-run.rail-row, .turn-work.rail-row'), '--rail-y') },
+    { name: 'tool (normal)', padBoxX: 0, localRailX: railX, nodeW: railNode, railY: defaultY },
+    { name: 'tool-error / tool-risk', padBoxX: errMarginStart + errBorder, localRailX: errRailX, nodeW: railNode, railY: defaultY },
+    { name: 'reasoning (in .msg.assistant)', padBoxX: assistantPadX + assistantPull, localRailX: railX, nodeW: reasoningNode, railY: reasoningY },
+    { name: 'reasoning (standalone)', padBoxX: 0, localRailX: railX, nodeW: reasoningNode, railY: reasoningY }
+  ]
+  for (const v of variants) {
+    const lineLeft = v.padBoxX + v.localRailX - railW / 2
+    const lineCenter = lineLeft + railW / 2
+    const nodeLeft = v.padBoxX + v.localRailX - v.nodeW / 2
+    const nodeCenter = nodeLeft + v.nodeW / 2
+    const nodeTop = v.railY - v.nodeW / 2
+    const nodeCenterY = nodeTop + v.nodeW / 2
+    expect(lineCenter, `${v.name} line X`).toBe(railX)
+    expect(nodeCenter, `${v.name} node X`).toBe(railX)
+    expect(nodeCenterY, `${v.name} node Y`).toBe(v.railY)
+    expect(Number.isInteger(lineLeft), `${v.name} lineLeft integer`).toBe(true)
+    expect(Number.isInteger(nodeLeft), `${v.name} nodeLeft integer`).toBe(true)
+    expect(Number.isInteger(nodeTop), `${v.name} nodeTop integer`).toBe(true)
+  }
+
+  // Error/risk vertical seam: margin-top (2px) + border-top (1px) = 3px must match ::before top/bottom/height extension.
+  const errMarginTop = px(errRisk, 'margin-top')
+  const errMarginBottom = px(errRisk, 'margin-bottom')
+  expect(px(block(".tool.rail-row.tool-error[data-rail='mid']::before, .tool.rail-row.tool-risk[data-rail='mid']::before"), 'top')).toBe(-(errMarginTop + errBorder))
+  expect(px(block(".tool.rail-row.tool-error[data-rail='mid']::before, .tool.rail-row.tool-risk[data-rail='mid']::before"), 'bottom')).toBe(-(errMarginBottom + errBorder))
+  expect(px(block(".tool.rail-row.tool-error[data-rail='start']::before, .tool.rail-row.tool-risk[data-rail='start']::before"), 'bottom')).toBe(-(errMarginBottom + errBorder))
+  const errEnd = block(".tool.rail-row.tool-error[data-rail='end']::before, .tool.rail-row.tool-risk[data-rail='end']::before")
+  expect(px(errEnd, 'top')).toBe(-(errMarginTop + errBorder))
+  expect(errEnd).toMatch(new RegExp(String.raw`height:\s*calc\(var\(--rail-y\)\s*\+\s*` + `${errMarginTop + errBorder}` + String.raw`px\);`))
+})

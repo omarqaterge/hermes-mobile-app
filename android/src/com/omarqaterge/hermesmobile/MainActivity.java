@@ -14,6 +14,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Rect;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -3953,19 +3954,19 @@ public class MainActivity extends Activity {
             final long fallbackDurationMs;
             switch (level) {
                 case "light":
-                    durationMs = 10L;
-                    amplitude = 75;
-                    fallbackDurationMs = 8L;
+                    durationMs = 12L;
+                    amplitude = 90;
+                    fallbackDurationMs = 10L;
                     break;
                 case "medium":
-                    durationMs = 16L;
-                    amplitude = 155;
-                    fallbackDurationMs = 16L;
+                    durationMs = 20L;
+                    amplitude = 175;
+                    fallbackDurationMs = 18L;
                     break;
                 case "strong":
-                    durationMs = 28L;
-                    amplitude = 245;
-                    fallbackDurationMs = 28L;
+                    durationMs = 32L;
+                    amplitude = 255;
+                    fallbackDurationMs = 30L;
                     break;
                 default:
                     return;
@@ -4209,6 +4210,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private void performScrubVibration(long durationMs, int amplitude, long fallbackDurationMs) {
         try {
             Vibrator v = null;
@@ -4217,21 +4219,27 @@ public class MainActivity extends Activity {
                 if (vm != null) v = vm.getDefaultVibrator();
             }
             if (v == null) {
-                @SuppressWarnings("deprecation")
-                Vibrator legacy = (Vibrator) getApplicationContext().getSystemService(Context.VIBRATOR_SERVICE);
-                v = legacy;
+                v = (Vibrator) getApplicationContext().getSystemService(Context.VIBRATOR_SERVICE);
             }
             if (v == null || !v.hasVibrator()) return;
             VibrationEffect effect = v.hasAmplitudeControl()
                     ? VibrationEffect.createOneShot(durationMs, amplitude)
                     : VibrationEffect.createOneShot(fallbackDurationMs, VibrationEffect.DEFAULT_AMPLITUDE);
+            // Use USAGE_MEDIA rather than USAGE_TOUCH / bare vibrate() (USAGE_UNKNOWN) so the app's own
+            // Scrub vibration setting still fires when Android's system Touch feedback is turned off,
+            // while still respecting master vibration and DND. Calling vibrate() directly on the
+            // JavaBridge binder thread avoids UI-frame delay and atomically replaces any in-flight pulse.
             if (Build.VERSION.SDK_INT >= 33) {
                 VibrationAttributes attrs = new VibrationAttributes.Builder()
-                        .setUsage(VibrationAttributes.USAGE_TOUCH)
+                        .setUsage(VibrationAttributes.USAGE_MEDIA)
                         .build();
                 v.vibrate(effect, attrs);
             } else {
-                v.vibrate(effect);
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                v.vibrate(effect, attrs);
             }
         } catch (Throwable ignored) {
             // Vendor vibrator quirks must never interrupt scrubbing.
