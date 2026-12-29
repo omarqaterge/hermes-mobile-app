@@ -196,7 +196,8 @@ module.exports = async t => {
     () => check(true, 'settings model picker: New chats use row opens ModelPicker'),
     () => check(false, 'settings model picker: New chats use row opens ModelPicker')
   )
-  await dyn.getByRole('button', { name: /^Show all 33 models$/ }).waitFor({ timeout: 5000 }).then(
+  // Before manual Refresh, the plain read returns 32 models (without mock-live) and replaces the 33-model cache.
+  await dyn.getByRole('button', { name: /^Show all (32|33) models$/ }).waitFor({ timeout: 5000 }).then(
     () => check(true, 'settings model picker: caps large provider list at 24'),
     () => check(false, 'settings model picker: caps large provider list at 24')
   )
