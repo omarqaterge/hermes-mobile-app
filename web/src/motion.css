@@ -26,11 +26,14 @@
   --motion-settle: 400ms; /* sheets, pages */
   --motion-bounce: 480ms; /* the bounce spring's full length */
   --motion-stagger: 28ms; /* between rows arriving in a list */
-  /* Sequential reveal (Crisp Cascade · 0.85x): 8 * 33ms + 212ms = 476ms < 500ms. */
-  --cascade-stagger: 33ms;
-  --cascade-step: 212ms;
-  --cascade-sub: 194ms;
-  --cascade-rail: 200ms;
+  /* Sequential reveal (Crisp Cascade): head stem -> continuous rail -> circle bloom -> content settle.
+     Worst case (index 8): 18ms head + 8 * 34ms stagger + 184ms step = 474ms < 500ms. */
+  --cascade-head: 18ms;
+  --cascade-stagger: 34ms;
+  --cascade-rail: 36ms;
+  --cascade-node: 174ms;
+  --cascade-step: 184ms;
+  --cascade-sub: 170ms;
   /* How far things travel (1 = all the way); Reduced sets no travel, so what remains of an arrival is its fade. */
   --motion-move: 1;
   --motion-dir: 1;
@@ -55,10 +58,12 @@ html[data-motion='reduced'] {
   --motion-settle: 160ms;
   --motion-bounce: 160ms;
   --motion-stagger: 0ms;
+  --cascade-head: 0ms;
   --cascade-stagger: 0ms;
+  --cascade-rail: 0ms;
+  --cascade-node: 120ms;
   --cascade-step: 120ms;
   --cascade-sub: 110ms;
-  --cascade-rail: 0ms;
   --motion-move: 0;
 }
 
@@ -73,10 +78,12 @@ html[data-motion='off'] {
   --motion-settle: 0ms;
   --motion-bounce: 0ms;
   --motion-stagger: 0ms;
+  --cascade-head: 0ms;
   --cascade-stagger: 0ms;
+  --cascade-rail: 0ms;
+  --cascade-node: 0ms;
   --cascade-step: 0ms;
   --cascade-sub: 0ms;
-  --cascade-rail: 0ms;
   --motion-move: 0;
 }
 html[data-motion='off'] .hit-flash,
@@ -256,25 +263,80 @@ html[data-paused] .usage-refresh-bar,
   }
 }
 
-/* ── sequential reveal (Crisp Cascade · 0.85x): opening Worked #s and its collapsible sections cascades visible steps
-   and nested blocks on the compositor (translate, scale, opacity only; closed sections stay unmounted).
-   Every selector ends in a class or `::before` on a class (never `*`, `:is()`, or bare `:nth-child()`). ── */
+/* ── sequential reveal (Crisp Cascade): opening Worked #s or a folded tool run draws the vertical rail continuously
+   from top to bottom (head stem -> row segments at constant speed, no vertical translate on .rail-row so consecutive
+   segments never tear), blooming each circle (::after) and settling its content right as the line reaches it.
+   Compositor-only (translate, scale, opacity); closed sections stay unmounted.
+   Every selector ends in a class or `::before`/`::after` on a class (never `*`, `:is()`, or bare `:nth-child()`). ── */
 .turn-reveal {
-  animation: cascade-step var(--cascade-step) var(--spring-settle) calc(var(--cascade-i, 0) * var(--cascade-stagger)) backwards;
+  animation: cascade-step var(--cascade-step) var(--spring-settle) calc(var(--cascade-head) + var(--cascade-i, 0) * var(--cascade-stagger)) backwards;
 }
 .cascade-sub {
   animation: cascade-sub var(--cascade-sub) var(--spring-settle) calc(var(--cascade-i, 0) * var(--cascade-stagger)) backwards;
 }
+/* Wrappers holding a rail row stay stationary so consecutive ::before line segments remain joined pixel-for-pixel. */
+.turn-reveal.rail-reveal,
+.cascade-sub.rail-reveal {
+  animation: none;
+}
+/* Opening head (Worked #s or ToolRunHead): draws its downward stem from the existing circle first (t = 0). */
+.rail-row.cascade-rail-head::before {
+  transform-origin: top center;
+  animation: cascade-rail calc(var(--cascade-head) * 1.1) linear backwards;
+}
+.rail-row.cascade-rail-head.cascade-rail-extend::before {
+  animation: cascade-rail-extend calc(var(--cascade-head) * 1.1) linear backwards;
+}
+/* Cascaded rail rows: stationary box carrying the shared step delay; ::before draws down, ::after blooms in place,
+   and inner content settles horizontally from the circle without shifting the rail axis. */
 .rail-row.cascade-rail {
-  animation-delay: calc(var(--cascade-i, 0) * var(--cascade-stagger));
+  animation: none;
+  animation-delay: calc(var(--cascade-head) + var(--cascade-i, 0) * var(--cascade-stagger));
+}
+.tool.rail-row.tool-error.cascade-rail,
+.tool.rail-row.tool-risk.cascade-rail {
+  animation: cascade-box var(--cascade-rail) linear backwards;
+  animation-delay: calc(var(--cascade-head) + var(--cascade-i, 0) * var(--cascade-stagger));
 }
 .rail-row.cascade-rail::before {
   transform-origin: top center;
-  animation: cascade-rail var(--cascade-rail) var(--spring-gentle) backwards;
+  animation: cascade-rail var(--cascade-rail) linear backwards;
   animation-delay: inherit;
 }
+.rail-row.cascade-rail.cascade-rail-end::before {
+  animation: cascade-rail var(--cascade-head) linear backwards;
+  animation-delay: inherit;
+}
+.rail-row.cascade-rail.cascade-rail-start::before {
+  animation: cascade-rail-start var(--cascade-rail) linear backwards;
+  animation-delay: inherit;
+}
+.rail-row.cascade-rail::after {
+  animation: cascade-node var(--cascade-node) linear backwards;
+  animation-delay: inherit;
+}
+.rail-row.cascade-rail > .tool-head,
+.rail-row.cascade-rail > .reasoning-head,
+.rail-row.cascade-rail > .reasoning-peek,
+.rail-row.cascade-rail > .tool-run-icons,
+.rail-row.cascade-rail > .tool-run-label,
+.rail-row.cascade-rail > .sub-group-icon,
+.rail-row.cascade-rail > .sub-group-failed,
+.rail-row.cascade-rail > .chev,
+.rail-row.cascade-rail > .spinner {
+  animation: cascade-content var(--cascade-step) linear backwards;
+  animation-delay: inherit;
+}
+html[data-motion='reduced'] .tool.rail-row.tool-error.cascade-rail,
+html[data-motion='reduced'] .tool.rail-row.tool-risk.cascade-rail {
+  animation: cascade-box var(--cascade-step) var(--ease-fade) backwards;
+  animation-delay: 0s;
+}
 html[data-motion='reduced'] .rail-row.cascade-rail::before,
-html[data-motion='off'] .rail-row.cascade-rail::before {
+html[data-motion='off'] .rail-row.cascade-rail::before,
+html[data-motion='reduced'] .rail-row.cascade-rail-head::before,
+html[data-motion='off'] .rail-row.cascade-rail-head::before,
+html[data-motion='off'] .rail-row.cascade-rail::after {
   animation: none;
 }
 @keyframes cascade-step {
@@ -289,10 +351,49 @@ html[data-motion='off'] .rail-row.cascade-rail::before {
     opacity: 0;
   }
 }
+@keyframes cascade-box {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes cascade-rail {
   from {
     scale: 1 calc(1 - var(--motion-move));
+  }
+}
+@keyframes cascade-rail-extend {
+  from {
+    scale: 1 calc(1 - var(--motion-move) * 0.5);
+  }
+}
+@keyframes cascade-rail-start {
+  0%, 42% {
+    scale: 1 calc(1 - var(--motion-move));
+  }
+  100% {
+    scale: 1 1;
+  }
+}
+@keyframes cascade-node {
+  0%, 9% {
+    scale: calc(1 - var(--motion-move) * 0.65);
     opacity: 0;
+    animation-timing-function: var(--spring-bounce);
+  }
+  100% {
+    scale: 1;
+    opacity: 1;
+  }
+}
+@keyframes cascade-content {
+  0%, 8% {
+    translate: calc(var(--motion-move) * var(--motion-dir) * -5px) 0;
+    opacity: 0;
+    animation-timing-function: var(--spring-settle);
+  }
+  100% {
+    translate: 0 0;
+    opacity: 1;
   }
 }
 

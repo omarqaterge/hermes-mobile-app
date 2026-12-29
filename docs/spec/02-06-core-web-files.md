@@ -77,7 +77,7 @@ These files carry the plumbing every screen uses. Screens are in 3.
   wrapper over `METHODS` (2.3).
 - `bridge.ts` — typed wrappers over the native bridge with browser fallbacks: `baseUrl`, `wsUrl` (fresh token per
   connect, `getTokenAsync` with a 15 s limit, `/__token` on the dev server), `startHermes`, `notify` /
-  `cancelNotification`, `appInBackground`, `openExternal`, `copyText` / `copyRich`, `haptic`, `scrubHaptic` / `savedScrubHaptic` / `setScrubHaptic`, native image
+  `cancelNotification`, `appInBackground`, `openExternal`, `copyText` / `copyRich`, `haptic`, `scrubHaptic` / `savedScrubHaptic` / `setScrubHaptic` / `normalizeScrubHaptic`, native image
   save/share (`nativeImage`, `window.__hmImage`), setup facts and fixes (`setupState`, `setupFix`,
   `installHelperApp`, `probeTermux`, `copySetupCommand`, `setupProgress`, `onSetupEvent` fed by
   `window.hermesSetupInstall`, `hermesTermuxProbe`, `hermesSetupLine`, `hermesSetupChanged`), `signInTermux`,

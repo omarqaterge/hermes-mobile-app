@@ -6,7 +6,7 @@
 // are strictly excluded here (see docs/decisions/approval-needs-fingerprint.md).
 // Battery: zero polling timers — only a single debounced PUT after a user setting changes.
 import { api } from './api'
-import { isValidScrubHaptic, reloadScrubHaptic, SCRUB_HAPTIC_KEY } from './bridge'
+import { isValidScrubHaptic, normalizeScrubHaptic, reloadScrubHaptic, SCRUB_HAPTIC_KEY } from './bridge'
 import { reloadCustoms } from './custommodels'
 import { reloadFavs } from './favs'
 import { applyLang, isValidLang, savedLang, t } from './i18n'
@@ -106,6 +106,10 @@ export function collectMirroredSettings(): Record<string, string> {
       if (mirrored != null) out[k] = mirrored
       continue
     }
+    if (k === SCRUB_HAPTIC_KEY) {
+      if (isValidScrubHaptic(v)) out[k] = String(normalizeScrubHaptic(v))
+      continue
+    }
     out[k] = v
   }
   return out
@@ -181,7 +185,8 @@ export function applyMirroredSettings(
   for (const [k, v] of Object.entries(settings)) {
     if (!MIRROR_SET.has(k) || typeof v !== 'string') continue
     if (!isValidSettingValue(k, v)) continue
-    writeLocal(k, v)
+    const stored = k === SCRUB_HAPTIC_KEY ? String(normalizeScrubHaptic(v)) : v
+    writeLocal(k, stored)
     applied.add(k)
   }
   if (applied.size === 0) return 0

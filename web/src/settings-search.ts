@@ -120,7 +120,7 @@ function staticEntries(): SettingsEntry[] {
   e('notifications', 'Sound, vibration and the lock screen', sNotifications, 'Android’s settings for Hermux’s notifications', 'channels sound vibrate lock screen android'),
   e('appearance', t('settings.appearance.glassEffects'), `${sAppearance} → ${t('settings.section.effects')}`, t('settings.appearance.glassEffectsSub'), 'glass blur translucent transparent solid look battery'),
   e('appearance', t('settings.appearance.animations'), `${sAppearance} → ${t('settings.section.effects')}`, 'Full, Reduced or Off', 'animations motion animation reduce remove movement springs battery'),
-  e('appearance', t('settings.appearance.scrubVibration'), `${sAppearance} → ${t('settings.section.effects')}`, t('settings.appearance.scrubVibrationSub'), 'scrub scrubber reasoning slider effort vibration vibrate haptic haptics tactile strength off light medium strong'),
+  e('appearance', t('settings.appearance.scrubVibration'), `${sAppearance} → ${t('settings.section.effects')}`, t('settings.appearance.scrubVibrationSub'), 'scrub scrubber reasoning slider effort vibration vibrate haptic haptics tactile strength intensity percentage subtle off'),
   e('appearance', t('settings.appearance.modelBar'), `${sAppearance} → ${t('settings.section.chatScreen')}`, 'Tucked away or Always open', 'model bar chip auto context ring status tray handle tucked hide show always open'),
   // Voice
   e('voice', t('settings.voice.readAloud'), `${sVoice} → Read aloud`, t('settings.voice.readAloudSub'), 'tts speak speech auto read'),

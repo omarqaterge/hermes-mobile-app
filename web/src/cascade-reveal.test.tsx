@@ -89,21 +89,37 @@ test('Worked #s assigns sequential --cascade-i with no gaps across folded ToolRu
   expect(host.querySelectorAll('.turn-reveal')).toHaveLength(0)
   expect(host.querySelectorAll('.cascade-sub')).toHaveLength(0)
 
-  // Open Worked #s: visible revealed items are [a-think (0), ToolRunHead (1), a-mid (2), terminal t4 (3), final Reasoning (4)].
+  // Open Worked #s: TurnWorkHead draws its downward stem first (.cascade-rail-head), then visible revealed items are
+  // [a-think (0), ToolRunHead (1), a-mid (2), terminal t4 (3), final Reasoning (4)].
   // Folded tool-run members t2 and t3 stay hidden and do not leave timing gaps.
   await act(async () => turnBtn!.click())
   expect(turnBtn!.getAttribute('data-rail')).toBe('start')
+  expect(turnBtn!.classList.contains('cascade-rail-head')).toBe(true)
   const turnReveals = Array.from(host.querySelectorAll('.turn-reveal'))
   expect(turnReveals.map(cascadeIdxOf)).toEqual(['0', '1', '2', '3', '4'])
 
-  // Matching rail rows get .cascade-rail with the exact same --cascade-i as their revealed step.
+  // Rail-bearing wrappers get .rail-reveal (stationary box so vertical rail segments stay joined); plain text a-mid does not.
+  expect(turnReveals[0].classList.contains('rail-reveal')).toBe(true)
+  expect(turnReveals[1].classList.contains('rail-reveal')).toBe(true)
+  expect(turnReveals[2].classList.contains('rail-reveal')).toBe(false)
+  expect(turnReveals[3].classList.contains('rail-reveal')).toBe(true)
+
+  // Matching rail rows get .cascade-rail (+ half-segment start/end modifiers) with the exact same --cascade-i.
   const railRows = Array.from(host.querySelectorAll('.rail-row.cascade-rail'))
-  expect(railRows.length).toBeGreaterThanOrEqual(4)
+  expect(railRows).toHaveLength(4)
   for (const row of railRows) {
     const owner = row.classList.contains('turn-reveal') ? row : row.closest('.turn-reveal')
     expect(owner).not.toBeNull()
     expect(cascadeIdxOf(row)).toBe(cascadeIdxOf(owner!))
   }
+  // Rail segment geometry classes match data-rail positions: a-think (mid), ToolRunHead (end before a-mid), t4 (start), final Reasoning (end).
+  expect(railRows[0].getAttribute('data-rail')).toBe('mid')
+  expect(railRows[1].getAttribute('data-rail')).toBe('end')
+  expect(railRows[1].classList.contains('cascade-rail-end')).toBe(true)
+  expect(railRows[2].getAttribute('data-rail')).toBe('start')
+  expect(railRows[2].classList.contains('cascade-rail-start')).toBe(true)
+  expect(railRows[3].getAttribute('data-rail')).toBe('end')
+  expect(railRows[3].classList.contains('cascade-rail-end')).toBe(true)
 
   // Final answer message itself is not wrapped in .turn-reveal (only its newly revealed Reasoning is).
   const allMsgs = Array.from(host.querySelectorAll('.msg.assistant'))
@@ -112,21 +128,39 @@ test('Worked #s assigns sequential --cascade-i with no gaps across folded ToolRu
   expect(finalMsg.classList.contains('turn-reveal')).toBe(false)
   expect(finalMsg.parentElement?.classList.contains('turn-reveal')).toBe(false)
 
-  // Expand the folded ToolRun (3 read_file calls): revealed members mount with .cascade-sub indices 0, 1, 2.
+  // Expand the folded ToolRun (3 read_file calls): ToolRunHead extends its downward stem (.cascade-rail-head.cascade-rail-extend)
+  // without replaying .cascade-rail, and revealed members mount with stationary .cascade-sub.rail-reveal indices 0, 1, 2.
   const runBtn = host.querySelector('button.tool-run') as HTMLButtonElement | null
   expect(runBtn).not.toBeNull()
   expect(runBtn!.getAttribute('aria-expanded')).toBe('false')
   await act(async () => runBtn!.click())
   expect(runBtn!.getAttribute('aria-expanded')).toBe('true')
+  expect(runBtn!.getAttribute('data-rail')).toBe('mid')
+  expect(runBtn!.classList.contains('cascade-rail-head')).toBe(true)
+  expect(runBtn!.classList.contains('cascade-rail-extend')).toBe(true)
+  expect(runBtn!.classList.contains('cascade-rail')).toBe(false)
 
   const runSubs = Array.from(host.querySelectorAll('.cascade-sub'))
   expect(runSubs.map(cascadeIdxOf)).toEqual(['0', '1', '2'])
-  // Each revealed tool card inside the run also gets matching rail cascade indices.
+  expect(runSubs.every(el => el.classList.contains('rail-reveal'))).toBe(true)
+  // Each revealed tool card inside the run gets matching rail cascade indices, with the last card marked cascade-rail-end.
   const runToolRails = runSubs.map(el => el.querySelector('.tool.rail-row.cascade-rail')).filter(Boolean) as Element[]
   expect(runToolRails.map(cascadeIdxOf)).toEqual(['0', '1', '2'])
-  // Closing the ToolRun hides its members again.
+  expect(runToolRails[0].getAttribute('data-rail')).toBe('mid')
+  expect(runToolRails[1].getAttribute('data-rail')).toBe('mid')
+  expect(runToolRails[2].getAttribute('data-rail')).toBe('end')
+  expect(runToolRails[2].classList.contains('cascade-rail-end')).toBe(true)
+
+  // Closing the ToolRun hides its members again and does not replay .cascade-rail or .cascade-rail-head on ToolRunHead.
   await act(async () => runBtn!.click())
   expect(host.querySelectorAll('.cascade-sub')).toHaveLength(0)
+  expect(runBtn!.classList.contains('cascade-rail-head')).toBe(false)
+  expect(runBtn!.classList.contains('cascade-rail')).toBe(false)
+
+  // Closing Worked #s removes .cascade-rail-head and returns it to solo.
+  await act(async () => turnBtn!.click())
+  expect(turnBtn!.getAttribute('data-rail')).toBe('solo')
+  expect(turnBtn!.classList.contains('cascade-rail-head')).toBe(false)
 })
 
 test('Reasoning keeps body unmounted while closed and cascades rendered Markdown blocks sequentially on open', async () => {
@@ -237,6 +271,31 @@ test('SubGroupRows gives each SubRow .cascade-sub with sequential --cascade-i', 
   expect(rows).toHaveLength(3)
   expect(rows.every(r => r.classList.contains('cascade-sub'))).toBe(true)
   expect(rows.map(cascadeIdxOf)).toEqual(['0', '1', '2'])
+})
+
+test('Standalone ToolRunHead draws its downward stem from solo to start when expanded', async () => {
+  // Turn without a final answer stays unfolded so ToolRunHead renders standalone as a solo rail node.
+  const items: ChatItem[] = [
+    { kind: 'user', id: 'u1', text: 'Read files', at: 1000 },
+    { kind: 'tool', id: 't1', name: 'read_file', args: { path: 'a.ts' }, resultText: 'a', status: 'done', duration: 0.2 },
+    { kind: 'tool', id: 't2', name: 'read_file', args: { path: 'b.ts' }, resultText: 'b', status: 'done', duration: 0.3 },
+    { kind: 'tool', id: 't3', name: 'read_file', args: { path: 'c.ts' }, resultText: 'c', status: 'done', duration: 0.4 }
+  ]
+  mountChat(items, 'chat-standalone-run')
+  await act(async () => root.render(<Chat onPick={() => {}} />))
+
+  const runBtn = host.querySelector('button.tool-run') as HTMLButtonElement | null
+  expect(runBtn).not.toBeNull()
+  expect(runBtn!.getAttribute('data-rail')).toBe('solo')
+  expect(runBtn!.classList.contains('cascade-rail-head')).toBe(false)
+
+  await act(async () => runBtn!.click())
+  expect(runBtn!.getAttribute('data-rail')).toBe('start')
+  expect(runBtn!.classList.contains('cascade-rail-head')).toBe(true)
+  expect(runBtn!.classList.contains('cascade-rail-extend')).toBe(false)
+  const toolRails = Array.from(host.querySelectorAll('.tool.rail-row.cascade-rail'))
+  expect(toolRails.map(cascadeIdxOf)).toEqual(['0', '1', '2'])
+  expect(toolRails[2].classList.contains('cascade-rail-end')).toBe(true)
 })
 
 test('TurnChangesCard keeps file list unmounted while closed and cascades rows sequentially on open', async () => {

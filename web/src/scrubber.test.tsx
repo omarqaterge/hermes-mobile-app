@@ -14,8 +14,9 @@ vi.mock('./bridge', async (importOriginal) => {
   }
 })
 
-import { SCRUB_HAPTIC_KEY, savedScrubHaptic, scrubHaptic, setScrubHaptic } from './bridge'
+import { SCRUB_HAPTIC_DEFAULT, SCRUB_HAPTIC_KEY, normalizeScrubHaptic, savedScrubHaptic, scrubHaptic, setScrubHaptic } from './bridge'
 import { Scrubber, paintRail } from './components/Scrubber'
+import { ScrubVibrationSlider } from './components/Settings'
 import type { Mark } from './scrub'
 
 const MARKS: Mark[] = Array.from({ length: 8 }, (_, i) => ({
@@ -258,7 +259,7 @@ describe('Scrubber mouse hover and drag', () => {
     }
   })
 
-  test('scrubbing from top, middle, or bottom touch point steps in <= 20 px increments on short chats and reverses with zero dead zone', () => {
+  test('scrubbing from top, middle, or bottom touch point steps in <= 20 px increments on short chats with fixed initial anchor', () => {
     const rail = createRef<HTMLDivElement>()
     const pos = { current: 3 }
     const onPick = vi.fn()
@@ -279,7 +280,7 @@ describe('Scrubber mouse hover and drag', () => {
     dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 6, clientX: 354, clientY: 140 })
     expect(onPick).toHaveBeenLastCalledWith(2)
 
-    // Touch near bottom (4 / 4), move 20 px up -> 3 / 4, drag 40 px more -> 1 / 4, overshoot up, reverse 20 px down -> 2 / 4
+    // Touch near bottom (4 / 4), move 20 px up -> 3 / 4, drag 40 px more -> 1 / 4, overshoot stays clamped until re-entering anchored band
     dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 740 })
     expect(host.querySelector('.scrub-bubble')?.textContent).toContain('4 / 4')
     dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 720 })
@@ -289,10 +290,12 @@ describe('Scrubber mouse hover and drag', () => {
     dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 500 })
     expect(host.querySelector('.scrub-bubble')?.textContent).toContain('1 / 4')
     dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 520 })
+    expect(host.querySelector('.scrub-bubble')?.textContent).toContain('1 / 4')
+    dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 700 })
     expect(host.querySelector('.scrub-bubble')?.textContent).toContain('2 / 4')
     expect(host.querySelector('.scrub-bubble')?.textContent).toContain('Short 2')
     expect(host.querySelector<HTMLElement>('.scrub-bubble')?.style.top).toBe('')
-    dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 520 })
+    dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 7, clientX: 354, clientY: 700 })
     expect(onPick).toHaveBeenLastCalledWith(1)
   })
 
@@ -348,40 +351,40 @@ describe('Scrubber mouse hover and drag', () => {
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 396 })
       expect(vibrateScrubMock).not.toHaveBeenCalled()
 
-      // Stepping across three messages triggers default 'medium' strength once per transition
+      // Stepping across three messages triggers default intensity (20) once per transition
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 380 })
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 360 })
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 340 })
       expect(vibrateScrubMock).toHaveBeenCalledTimes(3)
-      expect(vibrateScrubMock).toHaveBeenNthCalledWith(1, 'medium')
-      expect(vibrateScrubMock).toHaveBeenNthCalledWith(2, 'medium')
-      expect(vibrateScrubMock).toHaveBeenNthCalledWith(3, 'medium')
+      expect(vibrateScrubMock).toHaveBeenNthCalledWith(1, '20')
+      expect(vibrateScrubMock).toHaveBeenNthCalledWith(2, '20')
+      expect(vibrateScrubMock).toHaveBeenNthCalledWith(3, '20')
       dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 50, clientX: 354, clientY: 340 })
 
-      // Switching strength to 'light' and 'strong' forwards exact level to native vibrateScrub
+      // Switching intensity to 15 and 75 forwards numeric string to native vibrateScrub
       vibrateScrubMock.mockClear()
-      setScrubHaptic('light')
-      expect(savedScrubHaptic()).toBe('light')
-      expect(localStorage.getItem(SCRUB_HAPTIC_KEY)).toBe('light')
+      setScrubHaptic(15)
+      expect(savedScrubHaptic()).toBe(15)
+      expect(localStorage.getItem(SCRUB_HAPTIC_KEY)).toBe('15')
       dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 51, clientX: 354, clientY: 400 })
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 51, clientX: 354, clientY: 380 })
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
-      expect(vibrateScrubMock).toHaveBeenCalledWith('light')
+      expect(vibrateScrubMock).toHaveBeenCalledWith('15')
       dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 51, clientX: 354, clientY: 380 })
 
       vibrateScrubMock.mockClear()
-      setScrubHaptic('strong')
+      setScrubHaptic(75)
       dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 52, clientX: 354, clientY: 400 })
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 52, clientX: 354, clientY: 380 })
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
-      expect(vibrateScrubMock).toHaveBeenCalledWith('strong')
+      expect(vibrateScrubMock).toHaveBeenCalledWith('75')
       dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 52, clientX: 354, clientY: 380 })
 
-      // Setting 'off' suppresses every vibration path (native vibrateScrub, legacy haptic, navigator.vibrate)
+      // Setting 0 suppresses every vibration path (native vibrateScrub, legacy haptic, navigator.vibrate)
       vibrateScrubMock.mockClear()
       legacyHapticMock.mockClear()
       navVibrateMock.mockClear()
-      setScrubHaptic('off')
+      setScrubHaptic(0)
       dispatchPointer(el, 'pointerdown', { pointerType: 'touch', pointerId: 53, clientX: 354, clientY: 400 })
       dispatchPointer(el, 'pointermove', { pointerType: 'touch', pointerId: 53, clientX: 354, clientY: 340 })
       dispatchPointer(el, 'pointerup', { pointerType: 'touch', pointerId: 53, clientX: 354, clientY: 340 })
@@ -389,28 +392,127 @@ describe('Scrubber mouse hover and drag', () => {
       expect(legacyHapticMock).not.toHaveBeenCalled()
       expect(navVibrateMock).not.toHaveBeenCalled()
 
+      // Legacy string values migrate cleanly to numeric intensities and invalid values fall back to default 20
+      expect(normalizeScrubHaptic('off')).toBe(0)
+      expect(normalizeScrubHaptic('light')).toBe(15)
+      expect(normalizeScrubHaptic('medium')).toBe(35)
+      expect(normalizeScrubHaptic('strong')).toBe(70)
+      expect(normalizeScrubHaptic('-10')).toBe(0)
+      expect(normalizeScrubHaptic('150')).toBe(100)
+      expect(normalizeScrubHaptic('turbo')).toBe(SCRUB_HAPTIC_DEFAULT)
+
+      localStorage.setItem(SCRUB_HAPTIC_KEY, 'light')
+      expect(savedScrubHaptic()).toBe(15)
+      localStorage.setItem(SCRUB_HAPTIC_KEY, 'medium')
+      expect(savedScrubHaptic()).toBe(35)
+      localStorage.setItem(SCRUB_HAPTIC_KEY, 'strong')
+      expect(savedScrubHaptic()).toBe(70)
+      localStorage.setItem(SCRUB_HAPTIC_KEY, 'off')
+      expect(savedScrubHaptic()).toBe(0)
+      localStorage.setItem(SCRUB_HAPTIC_KEY, 'turbo')
+      expect(savedScrubHaptic()).toBe(20)
+
       // Older shell without vibrateScrub falls back to native.haptic()
       window.HermesAndroid = { haptic: legacyHapticMock } as unknown as typeof window.HermesAndroid
-      scrubHaptic('medium')
+      scrubHaptic(35)
       expect(legacyHapticMock).toHaveBeenCalledTimes(1)
       expect(navVibrateMock).not.toHaveBeenCalled()
-      scrubHaptic('off')
+      scrubHaptic(0)
       expect(legacyHapticMock).toHaveBeenCalledTimes(1)
 
-      // Plain browser falls back to navigator.vibrate with distinct durations per level
+      // Plain browser falls back to navigator.vibrate with perceptual curve duration
       delete window.HermesAndroid
-      scrubHaptic('light')
-      scrubHaptic('medium')
-      scrubHaptic('strong')
-      scrubHaptic('off')
-      expect(navVibrateMock.mock.calls).toEqual([[8], [16], [28]])
-
-      // Invalid stored value falls back to default 'medium'
-      localStorage.setItem(SCRUB_HAPTIC_KEY, 'turbo')
-      expect(savedScrubHaptic()).toBe('medium')
+      scrubHaptic(15)
+      scrubHaptic(35)
+      scrubHaptic(70)
+      scrubHaptic(100)
+      scrubHaptic(0)
+      expect(navVibrateMock.mock.calls).toEqual([[2], [3], [8], [14]])
     } finally {
       window.HermesAndroid = origAndroid
       Object.defineProperty(navigator, 'vibrate', { value: origVibrate, configurable: true })
+      localStorage.clear()
+    }
+  })
+
+  test('ScrubVibrationSlider gives live throttled haptic feedback while scrubbing, pulses on settle, and stays silent at 0', () => {
+    const origAndroid = window.HermesAndroid
+    const vibrateScrubMock = vi.fn()
+    vi.useFakeTimers()
+    vi.setSystemTime(1000)
+    try {
+      localStorage.clear()
+      vi.mocked(scrubHaptic).mockClear()
+      window.HermesAndroid = { vibrateScrub: vibrateScrubMock } as unknown as typeof window.HermesAndroid
+
+      act(() => {
+        root.render(<ScrubVibrationSlider />)
+      })
+      const input = host.querySelector('input.slider') as HTMLInputElement
+      const readValue = () => host.querySelector('.set-value')?.textContent
+      expect(input).toBeTruthy()
+      expect(input.min).toBe('0')
+      expect(input.max).toBe('100')
+      expect(input.step).toBe('1')
+      expect(input.value).toBe('20')
+      expect(readValue()).toBe('20%')
+
+      const setSlider = (v: number) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+        setter?.call(input, String(v))
+        act(() => {
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+      }
+
+      // First scrub change fires instant preview vibration
+      setSlider(30)
+      expect(readValue()).toBe('30%')
+      expect(localStorage.getItem(SCRUB_HAPTIC_KEY)).toBe('30')
+      expect(vibrateScrubMock.mock.calls).toEqual([['30']])
+
+      // Rapid drags within 45 ms throttle intermediate pulses
+      vi.advanceTimersByTime(10)
+      setSlider(35)
+      vi.advanceTimersByTime(15)
+      setSlider(42)
+      expect(vibrateScrubMock.mock.calls).toEqual([['30']])
+
+      // Releasing after throttled drag emits an unthrottled settle pulse for the final value
+      act(() => {
+        input.dispatchEvent(new Event('pointerup', { bubbles: true }))
+      })
+      expect(vibrateScrubMock.mock.calls).toEqual([['30'], ['42']])
+
+      // Duplicate release event (e.g. touchend after pointerup) does not double-fire
+      act(() => {
+        const touchEnd = new Event('touchend', { bubbles: true })
+        Object.defineProperty(touchEnd, 'touches', { value: [] })
+        input.dispatchEvent(touchEnd)
+      })
+      expect(vibrateScrubMock.mock.calls).toEqual([['30'], ['42']])
+
+      // After >= 45 ms, dragging fires live again without extra settle pulse
+      vi.advanceTimersByTime(50)
+      setSlider(65)
+      expect(vibrateScrubMock.mock.calls).toEqual([['30'], ['42'], ['65']])
+      act(() => {
+        input.dispatchEvent(new Event('pointerup', { bubbles: true }))
+      })
+      expect(vibrateScrubMock.mock.calls).toEqual([['30'], ['42'], ['65']])
+
+      // Scrubbing to 0 displays Off, persists '0', and stays completely silent
+      vi.advanceTimersByTime(50)
+      setSlider(0)
+      expect(readValue()).toBe('Off')
+      expect(localStorage.getItem(SCRUB_HAPTIC_KEY)).toBe('0')
+      act(() => {
+        input.dispatchEvent(new Event('pointerup', { bubbles: true }))
+      })
+      expect(vibrateScrubMock.mock.calls).toEqual([['30'], ['42'], ['65']])
+    } finally {
+      vi.useRealTimers()
+      window.HermesAndroid = origAndroid
       localStorage.clear()
     }
   })

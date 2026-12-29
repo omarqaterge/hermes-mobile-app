@@ -579,12 +579,14 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   const [turnOpen, setTurnOpen] = useState<{ key: string | undefined; open: ReadonlyMap<string, TurnChoice> }>(() => ({ key: sessionKey, open: new Map() }))
   const revealed = useRef(new Set<string>())
   const revealedRuns = useRef(new Set<string>())
+  const interactedRuns = useRef(new Set<string>())
   let openTurns = turnOpen.open
   if (turnOpen.key !== sessionKey) {
     openTurns = new Map()
     setTurnOpen({ key: sessionKey, open: openTurns })
     revealed.current.clear()
     revealedRuns.current.clear()
+    interactedRuns.current.clear()
   }
   const liveTurn = useRef<string | null>(null)
   useMemo(() => trackThought(items ?? []), [items])
@@ -609,7 +611,11 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     } else {
       revealed.current.delete(w.key)
       const cur = itemsRef.current
-      if (cur) for (const k of w.members) revealedRuns.current.delete(cur[k]?.id ?? '')
+      if (cur) for (const k of w.members) {
+        const id = cur[k]?.id ?? ''
+        revealedRuns.current.delete(id)
+        interactedRuns.current.delete(id)
+      }
     }
     setTurn(w.key, !wasOpen)
   }, [setTurn])
@@ -646,6 +652,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   const subChat = useStore(s => shownKey(s) ?? '')
   const changes = useMemo(() => turnChanges(items ?? [], running), [items, running])
   const toggleRun = useCallback((id: string) => {
+    interactedRuns.current.add(id)
     setOpenRuns(o => {
       const n = new Set(o)
       if (n.delete(id)) revealedRuns.current.delete(id)
@@ -1265,7 +1272,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     const isRunMember = !f && runIdx !== undefined
     const outerIdx = isRunMember ? runIdx : revealIdx
     const revealCls = outerIdx !== undefined ? (isRunMember ? 'cascade-sub' : 'turn-reveal') : ''
-    const reveal = revealCls ? ` ${revealCls}` : ''
+    const railRevealCls = (hasRail: boolean): string => (revealCls ? ` ${revealCls}${hasRail ? ' rail-reveal' : ''}` : '')
     const outerStyle = outerIdx !== undefined ? cascade(outerIdx) : undefined
     const r = railMap.get(g)
     const join = !insideTurn && Boolean(r?.joinTop)
@@ -1276,7 +1283,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
       if (!('head' in sub)) return <div key={it.id} className="folded" />
       const open = openSubs.has(it.id)
       return (
-        <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`} style={outerStyle}>
+        <div key={it.id} className={`tool-run-wrap${railRevealCls(Boolean(r?.item))}${wrapRail}`} style={outerStyle}>
           {mark}
           <SubGroupHead
             id={it.id}
@@ -1316,11 +1323,15 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
       />
     )
     if (!f) {
-      if (card) return <div key={it.id} className={`turn-end${reveal}${wrapRail}`} style={outerStyle}>{mark}{view}<TurnChangesCard changes={card} /></div>
-      if (outerIdx !== undefined) return <div key={it.id} className={`${revealCls}${wrapRail}`} style={outerStyle}>{mark}{view}</div>
+      const hasItemRail = Boolean(r?.item)
+      if (card) return <div key={it.id} className={`turn-end${railRevealCls(hasItemRail)}${wrapRail}`} style={outerStyle}>{mark}{view}<TurnChangesCard changes={card} /></div>
+      if (outerIdx !== undefined) return <div key={it.id} className={`${revealCls}${hasItemRail ? ' rail-reveal' : ''}${wrapRail}`} style={outerStyle}>{mark}{view}</div>
       return mark ? <div key={it.id} className={`visit-wrap${wrapRail}`}>{mark}{view}</div> : view
     }
     if (!('head' in f)) return <div key={it.id} className={card ? 'turn-end' : 'folded'}>{mark}{card && <TurnChangesCard changes={card} />}</div>
+    const runHeadReveal = f.open && revealedRuns.current.has(it.id)
+    const runHeadRail = f.open ? r?.runHead : r?.item
+    const runHeadCascade = runHeadReveal || interactedRuns.current.has(it.id) ? undefined : outerIdx
     const runHeadItem = !f.hidden ? (
       <ItemView
         item={it}
@@ -1335,7 +1346,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
       />
     ) : null
     return (
-      <div key={it.id} className={`tool-run-wrap${reveal}${wrapRail}`} style={outerStyle}>
+      <div key={it.id} className={`tool-run-wrap${railRevealCls(Boolean(runHeadRail))}${wrapRail}`} style={outerStyle}>
         {mark}
         <ToolRunHead
           id={it.id}
@@ -1343,13 +1354,14 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
           open={f.open}
           onToggle={toggleRun}
           live={f.head.running && liveAt >= f.head.start && liveAt < f.head.end && Boolean(folds.get(liveAt)?.hidden)}
-          rail={f.open ? r?.runHead : r?.item}
+          rail={runHeadRail}
           railActive={Boolean(f.open ? r?.runActive : r?.active)}
           railDown={Boolean(f.open ? r?.runActiveDown : r?.activeDown)}
           railWait={Boolean(r?.wait)}
-          railCascade={outerIdx}
+          railCascade={runHeadCascade}
+          railHeadReveal={runHeadReveal}
         />
-        {runHeadItem && (runIdx !== undefined ? <div className="cascade-sub" style={cascade(runIdx)}>{runHeadItem}</div> : runHeadItem)}
+        {runHeadItem && (runIdx !== undefined ? <div className={`cascade-sub${r?.item ? ' rail-reveal' : ''}`} style={cascade(runIdx)}>{runHeadItem}</div> : runHeadItem)}
         {card && <TurnChangesCard changes={card} />}
       </div>
     )
@@ -1440,6 +1452,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
                 rail={turn.open ? r?.turnHead : r?.item}
                 railDown={Boolean(turn.open ? r?.turnActiveDown : r?.activeDown)}
                 railWait={Boolean(r?.wait)}
+                railHeadReveal={turn.open && revealed.current.has(turn.work.key)}
               />
               {turn.open && drawItem(it, g, null, turnCascade.get(g), true)}
               {!turn.open && card && <TurnChangesCard changes={card} />}

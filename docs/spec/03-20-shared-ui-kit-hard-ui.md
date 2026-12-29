@@ -57,14 +57,18 @@ behind a sheet is a plain dim (`--scrim`), never a full-screen blur.
   leaving toast for `TOAST_LEAVE_MS`, 240 ms, hidden from screen readers); banners in the bars fade in;
 - a list that shows once can let its rows arrive in a stagger (`.motion-in` with `stagger(i)`, `motion-row`); the chat
   list does not (it opens many times a day, and a stagger doubled its work);
-- Crisp Cascade · 0.85x sequential reveal: opening a collapsed `Worked #s` turn reveals its visible steps sequentially
-  (`.turn-reveal` with `cascade` in `motion.ts`: `33 ms` `--cascade-stagger` capped at index `8`, `212 ms var(--spring-settle)`
-  `6 px` upward glide + opacity fade via `cascade-step`, and `200 ms var(--spring-gentle)` vertical rail draw via
-  `cascade-rail`, max `476 ms < 500 ms` total); opening any collapsible section inside `Worked #s` (grouped tool runs,
-  sub-agent groups, `Thought` reasoning blocks, individual tool call cards, and expandable `TurnChangesCard` lists) reveals
-  its inner items/sections sequentially via `.cascade-sub` (`194 ms var(--spring-settle)`, `5 px` upward glide + opacity
-  fade, `33 ms` `--cascade-stagger` capped at index `8`, max `458 ms < 500 ms`). Conditional mounting is preserved so closed
-  sections cost nothing (3.3);
+- Crisp Cascade progressive rail reveal: opening a collapsed `Worked #s` turn or folded `ToolRunHead` draws its
+  downward `::before` stem first (`.cascade-rail-head`, `18 ms` `--cascade-head` × `1.1` linear, or `.cascade-rail-extend`
+  for the bottom half when already connected above), handing off at constant speed into each revealed `.rail-row.cascade-rail`
+  segment (`34 ms` `--cascade-stagger` capped at index `8`, `36 ms` `--cascade-rail` linear full draw, `18 ms` half draw for
+  `.cascade-rail-end`); rail rows and `.rail-reveal` wrappers stay vertically stationary so the vertical line stays unbroken,
+  while each circle (`::after`) blooms in place (`cascade-node`, `174 ms`, bouncing in right as the beam reaches `--rail-y`)
+  paired with its content (`cascade-content`, `184 ms` `--cascade-step`, `5 px` horizontal settle + fade; non-rail steps use
+  `.turn-reveal` `cascade-step`, max `474 ms < 500 ms` total). Opening non-rail collapsible sections (sub-agent groups,
+  `Thought` reasoning blocks, individual tool call cards, and `TurnChangesCard` lists) reveals inner items/sections
+  sequentially via `.cascade-sub` (`170 ms var(--spring-settle)`, `5 px` upward glide + opacity fade, `34 ms`
+  `--cascade-stagger` capped at index `8`, max `442 ms < 500 ms`). Conditional mounting is preserved so closed sections cost
+  nothing (3.3);
 - the composer's tray rises from behind the text box and sinks back (`.tray-settle`: `translate` on the settle spring,
   `opacity` on the fade curve), following the finger during a drag on its handle; the handle has no
   shimmer (the text box's light moves while a reply runs); the tray's hint lifts in

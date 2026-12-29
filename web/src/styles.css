@@ -6277,3 +6277,51 @@ img.inline-frame { display: block; max-width: 100%; max-height: 60vh; margin: 0 
   line-height: 1.4;
   margin-top: -2px;
 }
+
+/* Stashed drafts sheet (components/StashSheet.tsx) */
+.stash-item + .stash-item {
+  border-top: 1px solid var(--glass-edge);
+}
+html[data-glass='off'] .stash-item + .stash-item {
+  border-top-color: var(--border);
+}
+.stash-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline-end: 6px;
+}
+.picker-card .stash-pick {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  padding-inline-end: 6px;
+}
+.stash-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.stash-action {
+  color: var(--glass-dim);
+}
+html[data-glass='off'] .stash-action {
+  color: var(--dim);
+}
+.stash-action.danger {
+  color: var(--glass-err);
+}
+html[data-glass='off'] .stash-action.danger {
+  color: var(--err);
+}
+.stash-edit {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+}
+.stash-edit .edit-box {
+  background: var(--bg);
+  border-radius: 12px;
+  min-height: 64px;
+}

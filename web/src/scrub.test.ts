@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { SCRUB_DEFAULT_TICKS, SCRUB_MAX_STEP_PX, SCRUB_MAX_TICKS, SCRUB_MIN, SCRUB_MIN_TICKS, SCRUB_OVERFLOW_PX, mergeScrubMarks, nearestMark, parseUserMarksResponse, railPosition, readLine, scrubStepPx, scrubTickCount, stepScrubDrag, userMarks } from './scrub'
+import { SCRUB_DEFAULT_TICKS, SCRUB_MAX_STEP_PX, SCRUB_MAX_TICKS, SCRUB_MIN, SCRUB_MIN_TICKS, SCRUB_OVERFLOW_PX, mergeScrubMarks, nearestMark, parseUserMarksResponse, railPosition, readLine, scrubMarkForY, scrubStepPx, scrubTickCount, stepScrubDrag, userMarks } from './scrub'
 import type { ChatItem } from './store'
 
 const u = (id: string, text: string, extra: Record<string, unknown> = {}) => ({ kind: 'user', id, text, ...extra }) as ChatItem
@@ -29,66 +29,94 @@ test('scrubStepPx caps step distance on short chats and shrinks smoothly on long
   expect(scrubStepPx(NaN, 5)).toBe(SCRUB_MAX_STEP_PX)
 })
 
-test('stepScrubDrag steps relative to any touch point in short chats and reverses with zero dead zone', () => {
-  // 4 messages on a 700 px rail: moving SCRUB_MAX_STEP_PX up from bottom, middle, or near-top steps immediately
+test('scrubMarkForY and stepScrubDrag stay permanently anchored to the initial touch point when overshooting and reversing', () => {
+  // 4 messages on a 700 px rail: moving SCRUB_MAX_STEP_PX from any touch point steps immediately and never shifts anchorY
   for (const startY of [720, 420, 180]) {
     const up = stepScrubDrag(startY, 2, startY - SCRUB_MAX_STEP_PX, 70, 700, 4)
     expect(up.mark).toBe(1)
-    expect(up.anchorY).toBe(startY - SCRUB_MAX_STEP_PX)
+    expect(up.anchorY).toBe(startY)
     const down = stepScrubDrag(startY, 1, startY + SCRUB_MAX_STEP_PX, 70, 700, 4)
     expect(down.mark).toBe(2)
-    expect(down.anchorY).toBe(startY + SCRUB_MAX_STEP_PX)
+    expect(down.anchorY).toBe(startY)
   }
-  // Keep dragging past the top message -> anchor follows finger so reversing takes only one step
-  const s1 = stepScrubDrag(500, 2, 500 - SCRUB_MAX_STEP_PX, 70, 700, 4)
-  const s2 = stepScrubDrag(s1.anchorY, s1.mark, 200, 70, 700, 4)
-  expect(s2.mark).toBe(0)
-  expect(s2.anchorY).toBe(200)
-  // Overshoot further up at mark 0 -> anchor tracks finger with zero dead zone
-  const s2b = stepScrubDrag(s2.anchorY, s2.mark, 150, 70, 700, 4)
-  expect(s2b.mark).toBe(0)
-  expect(s2b.anchorY).toBe(150)
-  const s3 = stepScrubDrag(s2b.anchorY, s2b.mark, 150 + SCRUB_MAX_STEP_PX, 70, 700, 4)
-  expect(s3.mark).toBe(1)
-  // Overshoot past bottom message (3) -> anchor tracks finger so reversing up takes only one step
-  const s4 = stepScrubDrag(500, 3, 620, 70, 700, 4)
-  expect(s4.mark).toBe(3)
-  expect(s4.anchorY).toBe(620)
-  const s5 = stepScrubDrag(s4.anchorY, s4.mark, 620 - SCRUB_MAX_STEP_PX, 70, 700, 4)
-  expect(s5.mark).toBe(2)
+
+  // Starting on message 2 (of 4, max = 3) at startY = 400 -> anchored scrub band is [360, 420]
+  expect(scrubMarkForY(400, 2, 420, 70, 700, 4)).toBe(3)
+  expect(scrubMarkForY(400, 2, 650, 70, 700, 4)).toBe(3)
+  // Reversing upward outside the anchored band stays clamped at 3
+  for (const y of [600, 500, 440, 421]) {
+    expect(scrubMarkForY(400, 2, y, 70, 700, 4)).toBe(3)
+    expect(stepScrubDrag(400, 2, y, 70, 700, 4)).toEqual({ anchorY: 400, mark: 3 })
+  }
+  // Re-entering the anchored scrub band resumes scrubbing cleanly
+  expect(scrubMarkForY(400, 2, 419, 70, 700, 4)).toBe(2)
+  expect(scrubMarkForY(400, 2, 400, 70, 700, 4)).toBe(2)
+  expect(scrubMarkForY(400, 2, 380, 70, 700, 4)).toBe(1)
+  expect(scrubMarkForY(400, 2, 360, 70, 700, 4)).toBe(0)
+
+  // Overshooting far above message 0 and reversing downward stays clamped at 0 until re-entering [360, 420]
+  for (const y of [100, 150, 250, 359]) {
+    expect(scrubMarkForY(400, 2, y, 70, 700, 4)).toBe(0)
+  }
+  expect(scrubMarkForY(400, 2, 361, 70, 700, 4)).toBe(1)
+  expect(scrubMarkForY(400, 2, 381, 70, 700, 4)).toBe(2)
+  expect(scrubMarkForY(400, 2, 400, 70, 700, 4)).toBe(2)
+
+  // Starting on the last message (max = 3) at startY = 500, dragging far down, then reversing up
+  for (const y of [520, 680, 650, 550, 500, 481]) {
+    expect(scrubMarkForY(500, 3, y, 70, 700, 4)).toBe(3)
+  }
+  expect(scrubMarkForY(500, 3, 500 - SCRUB_MAX_STEP_PX, 70, 700, 4)).toBe(2)
+  expect(scrubMarkForY(500, 3, 500 - 2 * SCRUB_MAX_STEP_PX, 70, 700, 4)).toBe(1)
+  expect(scrubMarkForY(500, 3, 500 - 3 * SCRUB_MAX_STEP_PX, 70, 700, 4)).toBe(0)
+
+  // Symmetric: starting on the first message (0) at startY = 300, dragging far up, then reversing down
+  for (const y of [280, 120, 150, 250, 300, 319]) {
+    expect(scrubMarkForY(300, 0, y, 70, 700, 4)).toBe(0)
+  }
+  expect(scrubMarkForY(300, 0, 300 + SCRUB_MAX_STEP_PX, 70, 700, 4)).toBe(1)
+
+  // Returning to startY always yields startMark with zero drift
+  for (const startMark of [0, 1, 2, 3]) {
+    expect(scrubMarkForY(400, startMark, 400, 70, 700, 4)).toBe(startMark)
+  }
 })
 
-test('stepScrubDrag scales smoothly on 150-message chats from top, middle, or bottom touch points to reach 0 and 149', () => {
+test('scrubMarkForY scales smoothly on 150-message chats from top, middle, or bottom touch points to reach 0 and 149', () => {
   const top = 100
   const height = 400
   const count = 150
-  // Middle touch point dragging incrementally up reaches 0
-  let state = { anchorY: 300, mark: 75 }
+  // Middle touch point dragging up reaches 0, returning to 300 yields 75, continuing down reaches 149
+  let mark = 75
   for (let y = 296; y >= top + 4; y -= 4) {
-    state = stepScrubDrag(state.anchorY, state.mark, y, top, height, count)
+    mark = scrubMarkForY(300, 75, y, top, height, count)
   }
-  expect(state.mark).toBe(0)
-  // Middle touch point dragging incrementally down reaches 149
-  state = { anchorY: 300, mark: 75 }
+  expect(mark).toBe(0)
+  expect(scrubMarkForY(300, 75, 300, top, height, count)).toBe(75)
   for (let y = 304; y <= top + height - 4; y += 4) {
-    state = stepScrubDrag(state.anchorY, state.mark, y, top, height, count)
+    mark = scrubMarkForY(300, 75, y, top, height, count)
   }
-  expect(state.mark).toBe(149)
-  // Bottom touch point dragging up reaches 0
-  state = { anchorY: 480, mark: 149 }
+  expect(mark).toBe(149)
+  // Bottom touch point dragging up reaches 0, overshooting down stays clamped at 149
   for (let y = 476; y >= top + 4; y -= 4) {
-    state = stepScrubDrag(state.anchorY, state.mark, y, top, height, count)
+    mark = scrubMarkForY(480, 149, y, top, height, count)
   }
-  expect(state.mark).toBe(0)
-  // Top touch point dragging down reaches 149
-  state = { anchorY: 120, mark: 0 }
+  expect(mark).toBe(0)
+  expect(scrubMarkForY(480, 149, 650, top, height, count)).toBe(149)
+  expect(scrubMarkForY(480, 149, 480, top, height, count)).toBe(149)
+  // Top touch point dragging down reaches 149, overshooting up stays clamped at 0
   for (let y = 124; y <= top + height - 4; y += 4) {
-    state = stepScrubDrag(state.anchorY, state.mark, y, top, height, count)
+    mark = scrubMarkForY(120, 0, y, top, height, count)
   }
-  expect(state.mark).toBe(149)
+  expect(mark).toBe(149)
+  expect(scrubMarkForY(120, 0, -50, top, height, count)).toBe(0)
+  expect(scrubMarkForY(120, 0, 120, top, height, count)).toBe(0)
   // Reaching the rail edges always lands on first and last messages
-  expect(stepScrubDrag(300, 75, top + 1, top, height, count).mark).toBe(0)
-  expect(stepScrubDrag(300, 75, top + height - 1, top, height, count).mark).toBe(149)
+  expect(scrubMarkForY(300, 75, top + 1, top, height, count)).toBe(0)
+  expect(scrubMarkForY(300, 75, top + height - 1, top, height, count)).toBe(149)
+  // Tricky non-terminating avail/rem ratios reach exact bounds without float-truncation off-by-one
+  expect(scrubMarkForY(204, 49, 104, 100, 208, 99)).toBe(0)
+  expect(scrubMarkForY(204, 49, 304, 100, 208, 99)).toBe(98)
 })
 
 test('userMarks keeps only user items, with their item index', () => {

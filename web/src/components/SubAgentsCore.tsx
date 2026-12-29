@@ -52,7 +52,7 @@ import { Linked } from './Linked'
 import { plainTitle } from './Title'
 import { Chevron } from './ui'
 import { DrawnMark, useStepEnd } from './AgentMotion'
-import { cascade, pauseWhenHidden, stagger } from '../motion'
+import { cascade, pauseWhenHidden, railCascadeClass, stagger } from '../motion'
 import type { RailPos } from '../agentmotion'
 
 export interface SubAgentUi {
@@ -194,7 +194,7 @@ export const SubGroupHead = memo(function SubGroupHead({
   const shake = useRef('')
   if (failed > seen.current) shake.current = ` step-failed-${failed % 2}`
   seen.current = failed
-  const rc = rail ? ` rail-row${railActive ? ' rail-active' : ''}${railDown ? ' rail-down' : ''}${railWait ? ' rail-wait' : ''}${railCascade !== undefined ? ' cascade-rail' : ''}` : ''
+  const rc = rail ? ` rail-row${railActive ? ' rail-active' : ''}${railDown ? ' rail-down' : ''}${railWait ? ' rail-wait' : ''}${railCascadeClass(rail, railCascade)}` : ''
   return (
     <button
       className={`tool-run sub-group${running ? ' sub-group-live' : ''}${shake.current}${rc}`}
@@ -203,7 +203,7 @@ export const SubGroupHead = memo(function SubGroupHead({
       aria-expanded={open}
       onClick={() => { haptic(); onToggle(id) }}
     >
-      <Icon n="subagent" />
+      <Icon n="subagent" className="sub-group-icon" />
       <span className={`tool-run-label sub-group-words${shimmer ? ' sub-shimmer' : ''}`}>{words}</span>
       {failed > 0 && <span className="sub-group-failed">· {failed} failed</span>}
       <span className="chev"><Chevron open={open} /></span>

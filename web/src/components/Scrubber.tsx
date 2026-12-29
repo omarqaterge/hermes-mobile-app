@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { scrubHaptic } from '../bridge'
-import { SCRUB_DEFAULT_TICKS, scrubTickCount, stepScrubDrag, type Mark } from '../scrub'
+import { SCRUB_DEFAULT_TICKS, scrubMarkForY, scrubTickCount, type Mark } from '../scrub'
 
 /**
  * Full-height dynamic index wave rail on the right edge of a scrollable chat: evenly-spaced micro-dashes sized to
@@ -43,7 +43,8 @@ export function Scrubber({
   const hoverTickRef = useRef<number | null>(null)
   const pointerIdRef = useRef<number | null>(null)
   const rectRef = useRef<{ top: number; height: number } | null>(null)
-  const anchorYRef = useRef<number | null>(null)
+  const startYRef = useRef<number | null>(null)
+  const startMarkRef = useRef<number | null>(null)
   const n = marks.length
 
   // Keep ~15 px spacing across phone, tablet, keyboard-up, and desktop heights.
@@ -112,7 +113,8 @@ export function Scrubber({
       setDragTick(hit.tick)
     }
     const k = Math.max(0, Math.min(marks.length - 1, current))
-    anchorYRef.current = clientY
+    startYRef.current = clientY
+    startMarkRef.current = k
     scrubbedRef.current = false
     if (k !== pickedRef.current) {
       pickedRef.current = k
@@ -127,14 +129,13 @@ export function Scrubber({
       dragTickRef.current = hit.tick
       setDragTick(hit.tick)
     }
-    const cur = pickedRef.current ?? Math.max(0, Math.min(marks.length - 1, current))
-    const anchor = anchorYRef.current ?? clientY
-    const stepped = stepScrubDrag(anchor, cur, clientY, r.top, r.height, marks.length)
-    anchorYRef.current = stepped.anchorY
-    if (stepped.mark !== pickedRef.current) {
-      pickedRef.current = stepped.mark
+    const startY = startYRef.current ?? clientY
+    const startMark = startMarkRef.current ?? Math.max(0, Math.min(marks.length - 1, current))
+    const nextMark = scrubMarkForY(startY, startMark, clientY, r.top, r.height, marks.length)
+    if (nextMark !== pickedRef.current) {
+      pickedRef.current = nextMark
       scrubbedRef.current = true
-      setPicked(stepped.mark)
+      setPicked(nextMark)
       scrubHaptic()
     }
   }
@@ -146,7 +147,8 @@ export function Scrubber({
     dragTickRef.current = null
     pointerIdRef.current = null
     rectRef.current = null
-    anchorYRef.current = null
+    startYRef.current = null
+    startMarkRef.current = null
     setPicked(null)
     setDragTick(null)
     onWake?.()
@@ -202,7 +204,8 @@ export function Scrubber({
           pickedRef.current = null
           scrubbedRef.current = false
           dragTickRef.current = null
-          anchorYRef.current = null
+          startYRef.current = null
+          startMarkRef.current = null
           pickStart(e.clientY)
         }}
         onPointerMove={e => {

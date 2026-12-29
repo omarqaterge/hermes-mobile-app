@@ -9,6 +9,7 @@
 // whether battery saver is on (no bridge method tells the page), so it plays no part.
 import { useSyncExternalStore } from 'react'
 import { markSettingsDirty } from './settings-dirty'
+import type { RailPos } from './agentmotion'
 
 export type MotionLevel = 'full' | 'reduced' | 'off'
 
@@ -118,10 +119,22 @@ export function stagger(i: number, step = 28, max = 10): React.CSSProperties {
   return { animationDelay: `${Math.min(Math.max(0, i), max) * step}ms` }
 }
 
-/** Inline `--cascade-i` index for sequential reveal (Crisp Cascade · 0.85x in motion.css: `.turn-reveal`, `.cascade-sub`,
- *  `.cascade-rail`). Capped at `max` (8) so even long turns finish in under 500 ms (`8 * 33 + 212 = 476 ms`). */
+/** Inline `--cascade-i` index for sequential reveal (motion.css: `.turn-reveal`, `.cascade-sub`, `.cascade-rail`).
+ *  Capped at `max` (8) so even long turns finish in under 500 ms (`18 + 8 * 34 + 184 = 474 ms`). */
 export function cascade(i: number, max = 8): React.CSSProperties {
   return { '--cascade-i': Math.min(Math.max(0, Math.floor(i)), max) } as React.CSSProperties
+}
+
+/** Rail cascade classes for a `.rail-row`: head stems draw downward from the existing circle first (`cascade-rail-head`,
+ *  with `cascade-rail-extend` when already connected above), while revealed rows draw their segment (`cascade-rail`, plus
+ *  `cascade-rail-start` / `cascade-rail-end` for half-row segments) and bloom their circle + content in place. */
+export function railCascadeClass(rail?: RailPos, idx?: number, headReveal?: boolean): string {
+  if (!rail) return ''
+  if (headReveal && (rail === 'start' || rail === 'mid')) {
+    return rail === 'mid' ? ' cascade-rail-head cascade-rail-extend' : ' cascade-rail-head'
+  }
+  if (idx === undefined) return ''
+  return ` cascade-rail${rail === 'end' ? ' cascade-rail-end' : rail === 'start' ? ' cascade-rail-start' : ''}`
 }
 
 // ── keeping repeating animations cheap ──────────────────────

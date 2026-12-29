@@ -61,7 +61,7 @@ describe('settings-sync', () => {
     localStorage.setItem('hm.theme', 'oled')
     localStorage.setItem('hm.glass', '0')
     localStorage.setItem('hm.motion', 'reduced')
-    localStorage.setItem('hm.scrubHaptic', 'light')
+    localStorage.setItem('hm.scrubHaptic', '25')
     localStorage.setItem('hm.modelBar', 'open')
     localStorage.setItem('hm.yolo.v1', '{"s-1":true}')
     localStorage.setItem('hm.drafts.v1', '{"s-1":"secret"}')
@@ -71,7 +71,7 @@ describe('settings-sync', () => {
       'hm.theme': 'oled',
       'hm.glass': '0',
       'hm.motion': 'reduced',
-      'hm.scrubHaptic': 'light',
+      'hm.scrubHaptic': '25',
       'hm.modelBar': 'open'
     })
   })
@@ -99,7 +99,7 @@ describe('settings-sync', () => {
     expect(localStorage.getItem('hm.textScale')).toBe('1.2')
     expect(localStorage.getItem('hm.glass')).toBe('0')
     expect(localStorage.getItem('hm.motion')).toBe('reduced')
-    expect(localStorage.getItem('hm.scrubHaptic')).toBe('strong')
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('70')
     expect(localStorage.getItem('hm.modelBar')).toBe('open')
     expect(localStorage.getItem('hm.yolo.v1')).toBeNull()
     expect(localStorage.getItem(SYNCED_KEY)).toBe('1700000000000')
@@ -202,6 +202,18 @@ describe('settings-sync', () => {
     expect(localStorage.getItem('hm.motion')).toBeNull()
     expect(localStorage.getItem('hm.scrubHaptic')).toBeNull()
     expect(localStorage.getItem('hm.modelBar')).toBeNull()
+
+    // Out-of-range numeric scrub haptic values are rejected; valid numeric and legacy values migrate cleanly
+    expect(applyMirroredSettings({ 'hm.scrubHaptic': '-5' })).toBe(0)
+    expect(applyMirroredSettings({ 'hm.scrubHaptic': '101' })).toBe(0)
+    expect(applyMirroredSettings({ 'hm.scrubHaptic': 'light' })).toBe(1)
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('15')
+    expect(applyMirroredSettings({ 'hm.scrubHaptic': 'medium' })).toBe(1)
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('35')
+    expect(applyMirroredSettings({ 'hm.scrubHaptic': 'off' })).toBe(1)
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('0')
+    expect(applyMirroredSettings({ 'hm.scrubHaptic': '42' })).toBe(1)
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('42')
     expect(localStorage.getItem('hm.favModels.v1')).toBeNull()
     expect(localStorage.getItem('hm.tts')).toBeNull()
     expect(localStorage.getItem('hm.yolo.v1')).toBeNull()

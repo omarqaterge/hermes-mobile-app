@@ -144,9 +144,29 @@ describe('backup import client sync & validation', () => {
     expect(localStorage.getItem('hm.textScale')).toBe('1.2')
     expect(localStorage.getItem('hm.glass')).toBe('0')
     expect(localStorage.getItem('hm.motion')).toBe('reduced')
-    expect(localStorage.getItem('hm.scrubHaptic')).toBe('strong')
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('70')
     expect(localStorage.getItem('hm.yolo.v1')).toBeNull()
     expect(localStorage.getItem('unknown.key')).toBeNull()
+
+    // Numeric hm.scrubHaptic values restore directly and out-of-range values are rejected
+    applyImportedState({
+      ok: true,
+      restored_files: 1,
+      skipped: 0,
+      profiles: [],
+      restored_keys: false,
+      app_settings: { 'hm.scrubHaptic': '42' }
+    })
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('42')
+    applyImportedState({
+      ok: true,
+      restored_files: 1,
+      skipped: 0,
+      profiles: [],
+      restored_keys: false,
+      app_settings: { 'hm.scrubHaptic': '150' }
+    })
+    expect(localStorage.getItem('hm.scrubHaptic')).toBe('42')
   })
 })
 

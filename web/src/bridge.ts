@@ -16,7 +16,7 @@ interface AndroidBridge {
   copyText(text: string): void
   copyRich(text: string, html: string): void
   haptic(): void
-  vibrateScrub?(level: 'light' | 'medium' | 'strong'): void
+  vibrateScrub?(level: string): void
   setEdgeGrab?(on: boolean): void // keep Android's Back gesture off the canvas pull tab at the right edge (API 29+)
   isInForeground(): boolean
   appVersion(): string
@@ -348,34 +348,67 @@ export function haptic(kind?: 'tap' | 'tick' | 'commit'): void {
   }
 }
 
-export type ScrubHapticLevel = 'off' | 'light' | 'medium' | 'strong'
+export type ScrubHapticLevel = number
 export const SCRUB_HAPTIC_KEY = 'hm.scrubHaptic'
-const SCRUB_HAPTIC_LEVELS: readonly ScrubHapticLevel[] = ['off', 'light', 'medium', 'strong']
-const SCRUB_HAPTIC_MS: Record<Exclude<ScrubHapticLevel, 'off'>, number> = {
-  light: 8,
-  medium: 16,
-  strong: 28
+export const SCRUB_HAPTIC_MIN = 0
+export const SCRUB_HAPTIC_MAX = 100
+export const SCRUB_HAPTIC_DEFAULT = 20
+const LEGACY_SCRUB_HAPTIC: Record<string, number> = {
+  off: 0,
+  light: 15,
+  medium: 35,
+  strong: 70
 }
 const scrubHapticSubs = new Set<() => void>()
 
-export function isValidScrubHaptic(value: string): value is ScrubHapticLevel {
-  return (SCRUB_HAPTIC_LEVELS as readonly string[]).includes(value)
+function parseScrubHaptic(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return null
+    return Math.max(SCRUB_HAPTIC_MIN, Math.min(SCRUB_HAPTIC_MAX, Math.round(raw)))
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim().toLowerCase()
+    if (!trimmed) return null
+    if (Object.prototype.hasOwnProperty.call(LEGACY_SCRUB_HAPTIC, trimmed)) {
+      return LEGACY_SCRUB_HAPTIC[trimmed]
+    }
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+      const n = Number(trimmed)
+      if (Number.isFinite(n)) {
+        return Math.max(SCRUB_HAPTIC_MIN, Math.min(SCRUB_HAPTIC_MAX, Math.round(n)))
+      }
+    }
+  }
+  return null
 }
 
-export function savedScrubHaptic(): ScrubHapticLevel {
+export function normalizeScrubHaptic(raw: unknown): number {
+  const parsed = parseScrubHaptic(raw)
+  return parsed === null ? SCRUB_HAPTIC_DEFAULT : parsed
+}
+
+export function isValidScrubHaptic(value: string): boolean {
+  const trimmed = value.trim().toLowerCase()
+  if (Object.prototype.hasOwnProperty.call(LEGACY_SCRUB_HAPTIC, trimmed)) return true
+  if (!/^\d+$/.test(trimmed)) return false
+  const n = Number(trimmed)
+  return Number.isInteger(n) && n >= SCRUB_HAPTIC_MIN && n <= SCRUB_HAPTIC_MAX
+}
+
+export function savedScrubHaptic(): number {
   try {
     const raw = localStorage.getItem(SCRUB_HAPTIC_KEY)
-    if (raw && isValidScrubHaptic(raw)) return raw
+    if (raw !== null) return normalizeScrubHaptic(raw)
   } catch {
     /* ignore */
   }
-  return 'medium'
+  return SCRUB_HAPTIC_DEFAULT
 }
 
-export function setScrubHaptic(level: ScrubHapticLevel): void {
-  const next: ScrubHapticLevel = isValidScrubHaptic(level) ? level : 'medium'
+export function setScrubHaptic(level: number | string): void {
+  const next = normalizeScrubHaptic(level)
   try {
-    localStorage.setItem(SCRUB_HAPTIC_KEY, next)
+    localStorage.setItem(SCRUB_HAPTIC_KEY, String(next))
   } catch {
     /* private mode: keep going */
   }
@@ -392,20 +425,21 @@ export function subscribeScrubHaptic(fn: () => void): () => void {
   return () => scrubHapticSubs.delete(fn)
 }
 
-export function scrubHaptic(level: ScrubHapticLevel = savedScrubHaptic()): void {
-  if (level === 'off' || !isValidScrubHaptic(level)) return
+export function scrubHaptic(override?: number | string): void {
+  const val = override === undefined ? savedScrubHaptic() : parseScrubHaptic(override)
+  if (val === null || val <= 0) return
   try {
     const b = typeof window !== 'undefined' ? window.HermesAndroid : undefined
     if (b) {
       if (typeof b.vibrateScrub === 'function') {
-        b.vibrateScrub(level)
+        b.vibrateScrub(String(val))
       } else if (typeof b.haptic === 'function') {
         b.haptic()
       }
       return
     }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(SCRUB_HAPTIC_MS[level])
+      navigator.vibrate(Math.max(1, Math.round(1 + 13 * Math.pow(val / 100, 1.65))))
     }
   } catch {
     /* optional */

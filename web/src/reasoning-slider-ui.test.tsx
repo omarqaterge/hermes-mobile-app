@@ -160,12 +160,12 @@ describe('ReasoningSlider UI: slot-roll animation, ANSI block style, and scrubbi
       act(() => { dispatchPointer(bar, 'pointermove', xFor('low') + 20) })
       expect(vibrateScrubMock).not.toHaveBeenCalled()
 
-      // Crossing into medium -> vibrates immediately once with default 'medium'
+      // Crossing into medium -> vibrates immediately once with default '20'
       act(() => { dispatchPointer(bar, 'pointermove', xFor('medium')) })
       expect(bar.getAttribute('data-effort')).toBe('medium')
       expect(bar.querySelector('.rs-layer.base .rs-slot-inner')?.classList.contains('rs-roll-up')).toBe(true)
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
-      expect(vibrateScrubMock).toHaveBeenLastCalledWith('medium')
+      expect(vibrateScrubMock).toHaveBeenLastCalledWith('20')
 
       // Staying within medium does not re-fire
       act(() => { dispatchPointer(bar, 'pointermove', xFor('medium') + 12) })
@@ -189,29 +189,29 @@ describe('ReasoningSlider UI: slot-roll animation, ANSI block style, and scrubbi
       expect(hapticMock).not.toHaveBeenCalled()
       expect(legacyHapticMock).not.toHaveBeenCalled()
 
-      // Configured strength ('light' / 'strong') is forwarded on each stop crossing
+      // Configured intensity (numeric and migrated legacy) is forwarded on each stop crossing
       vibrateScrubMock.mockClear()
-      setScrubHaptic('light')
+      setScrubHaptic(15)
       act(() => { dispatchPointer(bar, 'pointerdown', xFor('xhigh')) })
       act(() => { dispatchPointer(bar, 'pointermove', xFor('high')) })
       act(() => { dispatchPointer(bar, 'pointerup', xFor('high')) })
-      expect(vibrateScrubMock.mock.calls).toEqual([['light']])
+      expect(vibrateScrubMock.mock.calls).toEqual([['15']])
 
       vibrateScrubMock.mockClear()
       setScrubHaptic('strong')
       act(() => { dispatchPointer(bar, 'pointerdown', xFor('high')) })
       act(() => { dispatchPointer(bar, 'pointermove', xFor('medium')) })
       act(() => { dispatchPointer(bar, 'pointerup', xFor('medium')) })
-      expect(vibrateScrubMock.mock.calls).toEqual([['strong']])
+      expect(vibrateScrubMock.mock.calls).toEqual([['70']])
 
-      // Plain browser fallback uses navigator.vibrate with configured strength
+      // Plain browser fallback uses navigator.vibrate with perceptual duration for configured intensity
       delete window.HermesAndroid
       navVibrateMock.mockClear()
-      setScrubHaptic('strong')
+      setScrubHaptic(70)
       act(() => { dispatchPointer(bar, 'pointerdown', xFor('medium')) })
       act(() => { dispatchPointer(bar, 'pointermove', xFor('high')) })
       act(() => { dispatchPointer(bar, 'pointerup', xFor('high')) })
-      expect(navVibrateMock.mock.calls).toEqual([[28]])
+      expect(navVibrateMock.mock.calls).toEqual([[8]])
     } finally {
       window.HermesAndroid = origAndroid
       Object.defineProperty(navigator, 'vibrate', { value: origVibrate, configurable: true })
@@ -255,16 +255,16 @@ describe('ReasoningSlider UI: slot-roll animation, ANSI block style, and scrubbi
       // Tapping a different level vibrates exactly once (not again on pointerup)
       act(() => { dispatchPointer(bar, 'pointerdown', xFor('high')) })
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
-      expect(vibrateScrubMock).toHaveBeenLastCalledWith('medium')
+      expect(vibrateScrubMock).toHaveBeenLastCalledWith('20')
       act(() => { dispatchPointer(bar, 'pointerup', xFor('high')) })
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
       expect(changes.at(-1)).toBe('high')
 
-      // Setting hm.scrubHaptic = 'off' suppresses vibration for drag, tap, and keyboard
+      // Setting hm.scrubHaptic = '0' (or legacy 'off') suppresses vibration for drag, tap, and keyboard
       vibrateScrubMock.mockClear()
       legacyHapticMock.mockClear()
       navVibrateMock.mockClear()
-      localStorage.setItem(SCRUB_HAPTIC_KEY, 'off')
+      localStorage.setItem(SCRUB_HAPTIC_KEY, '0')
       act(() => { dispatchPointer(bar, 'pointerdown', xFor('low')) })
       act(() => { dispatchPointer(bar, 'pointermove', xFor('medium')) })
       act(() => { dispatchPointer(bar, 'pointermove', xFor('xhigh')) })
@@ -295,7 +295,7 @@ describe('ReasoningSlider UI: slot-roll animation, ANSI block style, and scrubbi
       })
       expect(changes).toEqual(['high'])
       expect(vibrateScrubMock).toHaveBeenCalledTimes(1)
-      expect(vibrateScrubMock).toHaveBeenLastCalledWith('medium')
+      expect(vibrateScrubMock).toHaveBeenLastCalledWith('20')
       expect(bar.getAttribute('data-effort')).toBe('high')
       expect(bar.querySelector('.rs-layer.base .rs-slot-inner')?.classList.contains('rs-roll-up')).toBe(true)
 

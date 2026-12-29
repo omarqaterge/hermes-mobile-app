@@ -36,7 +36,7 @@ import {
 } from '../reasoning-slider'
 import { defaultAccess, errText, loadDefaultModel, loadProfiles, reconnectNow, type Access } from '../gateway'
 import { closeScreen, getState, setState, toast, useStore } from '../store'
-import { appVersion, haptic, openExternal, openRemoteDebugging, phoneDataAllowMore, phoneDataForget, phoneDataLost, phoneDataOpenSettings, phoneDataOverflowed, phoneDataSet, phoneDataState, savedScrubHaptic, scrubHaptic, setScrubHaptic, subscribeScrubHaptic, turnOffRemoteDebugging, type PhoneDataState, type ScrubHapticLevel } from '../bridge'
+import { appVersion, haptic, openExternal, openRemoteDebugging, phoneDataAllowMore, phoneDataForget, phoneDataLost, phoneDataOpenSettings, phoneDataOverflowed, phoneDataSet, phoneDataState, savedScrubHaptic, scrubHaptic, SCRUB_HAPTIC_MAX, SCRUB_HAPTIC_MIN, setScrubHaptic, subscribeScrubHaptic, turnOffRemoteDebugging, type PhoneDataState } from '../bridge'
 import { remoteDebugRow, useRemoteDebug } from '../remotedebug'
 import { useBootSummary } from '../boot'
 import { checkForUpdate, isNewer, startUpdate, useUpdate } from '../update'
@@ -942,12 +942,54 @@ const MOTION_OPTIONS: Array<{ value: MotionLevel; label: string }> = [
   { value: 'reduced', label: 'Reduced' },
   { value: 'off', label: 'Off' }
 ]
-const SCRUB_HAPTIC_OPTIONS: Array<{ value: ScrubHapticLevel; label: string }> = [
-  { value: 'off', label: 'Off' },
-  { value: 'light', label: 'Light' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'strong', label: 'Strong' }
-]
+const SCRUB_PREVIEW_THROTTLE_MS = 45
+
+export function ScrubVibrationSlider() {
+  const { t } = useLang()
+  const scrubVibration = useSyncExternalStore(subscribeScrubHaptic, savedScrubHaptic)
+  const lastPulseAtRef = useRef(-SCRUB_PREVIEW_THROTTLE_MS)
+  const pendingValRef = useRef<number | null>(null)
+
+  const handleChange = (v: number) => {
+    setScrubHaptic(v)
+    if (v <= 0) {
+      pendingValRef.current = null
+      return
+    }
+    const now = Date.now()
+    if (now - lastPulseAtRef.current >= SCRUB_PREVIEW_THROTTLE_MS) {
+      lastPulseAtRef.current = now
+      pendingValRef.current = null
+      scrubHaptic(v)
+    } else {
+      pendingValRef.current = v
+    }
+  }
+
+  const handleCommit = () => {
+    const pending = pendingValRef.current
+    if (pending === null) return
+    pendingValRef.current = null
+    if (pending > 0) {
+      lastPulseAtRef.current = Date.now()
+      scrubHaptic(pending)
+    }
+  }
+
+  return (
+    <SliderRow
+      title={t('settings.appearance.scrubVibration')}
+      sub={t('settings.appearance.scrubVibrationSub')}
+      value={scrubVibration}
+      min={SCRUB_HAPTIC_MIN}
+      max={SCRUB_HAPTIC_MAX}
+      step={1}
+      format={v => (v <= 0 ? t('settings.appearance.scrubOff') : `${v}%`)}
+      onChange={handleChange}
+      onCommit={handleCommit}
+    />
+  )
+}
 const MODEL_BAR_OPTIONS: Array<{ value: ModelBarMode; label: string }> = [
   { value: 'tucked', label: 'Tucked away' },
   { value: 'open', label: 'Always open' }
@@ -965,7 +1007,6 @@ function AppearancePage() {
   }, [])
   const glass = useGlass()
   const motion = useMotionLevel()
-  const scrubVibration = useSyncExternalStore(subscribeScrubHaptic, savedScrubHaptic)
   const modelBar = useTray().mode
   const [theme, setThemeState] = useState<Theme>(savedTheme)
   const sliderPref = useReasoningSlider()
@@ -1028,17 +1069,6 @@ function AppearancePage() {
   const motionOptions: Array<{ value: MotionLevel; label: string }> = MOTION_OPTIONS.map(o => ({
     value: o.value,
     label: o.value === 'full' ? t('settings.appearance.motionFull') : o.value === 'reduced' ? t('settings.appearance.motionReduced') : t('settings.appearance.motionOff')
-  }))
-  const scrubHapticOptions: Array<{ value: ScrubHapticLevel; label: string }> = SCRUB_HAPTIC_OPTIONS.map(o => ({
-    value: o.value,
-    label:
-      o.value === 'off'
-        ? t('settings.appearance.scrubOff')
-        : o.value === 'light'
-          ? t('settings.appearance.scrubLight')
-          : o.value === 'medium'
-            ? t('settings.appearance.scrubMedium')
-            : t('settings.appearance.scrubStrong')
   }))
   const modelBarOptions: Array<{ value: ModelBarMode; label: string }> = MODEL_BAR_OPTIONS.map(o => ({
     value: o.value,
@@ -1316,21 +1346,7 @@ function AppearancePage() {
           </span>
         </div>
         <Segmented options={motionOptions} value={motion} onChange={setMotionLevel} />
-        <div className="set-row static">
-          <span className="set-text">
-            <span className="set-title">{t('settings.appearance.scrubVibration')}</span>
-            <span className="set-sub">{t('settings.appearance.scrubVibrationSub')}</span>
-          </span>
-        </div>
-        <Segmented
-          silent
-          options={scrubHapticOptions}
-          value={scrubVibration}
-          onChange={level => {
-            setScrubHaptic(level)
-            if (level !== 'off') scrubHaptic(level)
-          }}
-        />
+        <ScrubVibrationSlider />
       </Section>
       <Section title={t('settings.section.chatScreen')}>
         <div className="set-row static">

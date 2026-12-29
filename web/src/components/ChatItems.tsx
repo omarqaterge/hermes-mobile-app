@@ -19,7 +19,7 @@ import { Spinner } from './Spinner'
 import { Linked } from './Linked'
 import { VideoEmbeds } from './VideoEmbed'
 import { Icon, type IconName } from './icons'
-import { cascade, lessMotion, pauseWhenHidden } from '../motion'
+import { cascade, lessMotion, pauseWhenHidden, railCascadeClass } from '../motion'
 import { justSent, toolLive, type RailPos } from '../agentmotion'
 import { DrawnMark, ThinkOrb, useStepEnd } from './AgentMotion'
 
@@ -126,7 +126,7 @@ export const ToolCard = memo(function ToolCard({
   return (
     <div
       ref={root}
-      className={`tool tool-${item.status}${item.risk ? ' tool-risk' : ''}${live ? ' step-live' : ''}${ended === 'failed' ? ' step-failed' : ''}${railCls(rail, railActive, railDown, railWait, joinTop, padBottom)}${rail && railCascade !== undefined ? ' cascade-rail' : ''}`}
+      className={`tool tool-${item.status}${item.risk ? ' tool-risk' : ''}${live ? ' step-live' : ''}${ended === 'failed' ? ' step-failed' : ''}${railCls(rail, railActive, railDown, railWait, joinTop, padBottom)}${railCascadeClass(rail, railCascade)}`}
       data-rail={rail}
       style={rail && railCascade !== undefined ? cascade(railCascade) : undefined}
     >
@@ -226,7 +226,8 @@ export const ToolRunHead = memo(function ToolRunHead({
   railActive = false,
   railDown = false,
   railWait = false,
-  railCascade
+  railCascade,
+  railHeadReveal = false
 }: {
   id: string
   run: ToolRun
@@ -238,15 +239,16 @@ export const ToolRunHead = memo(function ToolRunHead({
   railDown?: boolean
   railWait?: boolean
   railCascade?: number
+  railHeadReveal?: boolean
 }) {
   const ref = useRef<HTMLButtonElement>(null)
   useEffect(() => (live && ref.current ? pauseWhenHidden(ref.current) : undefined), [live])
   return (
     <button
       ref={ref}
-      className={`tool-run${run.running ? ' running' : ''}${live ? ' step-live' : ''}${railCls(rail, railActive, railDown, railWait)}${rail && railCascade !== undefined ? ' cascade-rail' : ''}`}
+      className={`tool-run${run.running ? ' running' : ''}${live ? ' step-live' : ''}${railCls(rail, railActive, railDown, railWait)}${railCascadeClass(rail, railCascade, railHeadReveal)}`}
       data-rail={rail}
-      style={rail && railCascade !== undefined ? cascade(railCascade) : undefined}
+      style={rail && !railHeadReveal && railCascade !== undefined ? cascade(railCascade) : undefined}
       aria-expanded={open}
       onClick={() => { haptic(); onToggle(id) }}
     >
@@ -275,7 +277,8 @@ export const TurnWorkHead = memo(function TurnWorkHead({
   arrive = false,
   rail,
   railDown = false,
-  railWait = false
+  railWait = false,
+  railHeadReveal = false
 }: {
   work: TurnWork
   open: boolean
@@ -284,10 +287,11 @@ export const TurnWorkHead = memo(function TurnWorkHead({
   rail?: RailPos
   railDown?: boolean
   railWait?: boolean
+  railHeadReveal?: boolean
 }) {
   return (
     <button
-      className={`turn-work${arrive ? ' arrive' : ''}${railCls(rail, false, railDown, railWait)}`}
+      className={`turn-work${arrive ? ' arrive' : ''}${railCls(rail, false, railDown, railWait)}${railCascadeClass(rail, undefined, railHeadReveal)}`}
       data-rail={rail}
       aria-expanded={open}
       onClick={() => { haptic(); onToggle(work, open) }}
@@ -306,7 +310,7 @@ export const TurnWorkHead = memo(function TurnWorkHead({
   )
 }, (a, b) =>
   // The turns are worked out again on every streamed batch: a line whose words did not change is not drawn again.
-  a.open === b.open && a.arrive === b.arrive && a.onToggle === b.onToggle && a.rail === b.rail && a.railDown === b.railDown && a.railWait === b.railWait &&
+  a.open === b.open && a.arrive === b.arrive && a.onToggle === b.onToggle && a.rail === b.rail && a.railDown === b.railDown && a.railWait === b.railWait && a.railHeadReveal === b.railHeadReveal &&
   a.work.key === b.work.key && a.work.head === b.work.head && a.work.firstFailed === b.work.firstFailed &&
   workLabel(a.work) === workLabel(b.work) && a.work.failed === b.work.failed && a.work.names.join() === b.work.names.join())
 
@@ -366,7 +370,7 @@ function Reasoning({
   const style = railCascade !== undefined && (reveal || hasRailCascade) ? cascade(railCascade) : undefined
   return (
     <div
-      className={`reasoning${open ? ' open' : ''}${withReply ? ' reasoning-above-reply' : ''}${reveal ? ' turn-reveal' : ''}${railCls(rail, railActive, railDown, railWait)}${hasRailCascade ? ' cascade-rail' : ''}`}
+      className={`reasoning${open ? ' open' : ''}${withReply ? ' reasoning-above-reply' : ''}${reveal ? ' turn-reveal' : ''}${railCls(rail, railActive, railDown, railWait)}${railCascadeClass(rail, railCascade)}`}
       data-rail={rail}
       style={style}
     >
@@ -710,7 +714,11 @@ function AssistantMsg({
               withReply={Boolean(item.text)}
             />
           )}
-          {item.text && <Markdown text={item.text} streaming={item.streaming} interactive guard={tainted} />}
+          {item.text && (rail && railCascade !== undefined && reasoningReveal === undefined ? (
+            <div className="turn-reveal" style={cascade(railCascade)}><Markdown text={item.text} streaming={item.streaming} interactive guard={tainted} /></div>
+          ) : (
+            <Markdown text={item.text} streaming={item.streaming} interactive guard={tainted} />
+          ))}
           {item.streaming && item.text && <span className={`caret${live ? '' : ' still'}`} />}
           {item.warning && <div className="warn-line"><Icon n="warning" /> {item.warning}</div>}
           {!item.streaming && item.text && actions && (

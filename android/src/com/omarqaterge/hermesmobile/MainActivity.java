@@ -3948,30 +3948,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void vibrateScrub(String key, String level) {
             if (!ok(key)) return;
-            if (level == null || "off".equals(level)) return;
-            final long durationMs;
-            final int amplitude;
-            final long fallbackDurationMs;
-            switch (level) {
-                case "light":
-                    durationMs = 12L;
-                    amplitude = 90;
-                    fallbackDurationMs = 10L;
-                    break;
-                case "medium":
-                    durationMs = 20L;
-                    amplitude = 175;
-                    fallbackDurationMs = 18L;
-                    break;
-                case "strong":
-                    durationMs = 32L;
-                    amplitude = 255;
-                    fallbackDurationMs = 30L;
-                    break;
-                default:
-                    return;
-            }
-            performScrubVibration(durationMs, amplitude, fallbackDurationMs);
+            int intensity = parseScrubIntensity(level);
+            if (intensity <= 0) return;
+            performScrubVibration(intensity);
         }
 
         /** The canvas pull tab is on screen (true) or gone (false): see applyEdgeGrab. */
@@ -4210,8 +4189,24 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static int parseScrubIntensity(String raw) {
+        if (raw == null) return 0;
+        String s = raw.trim().toLowerCase(java.util.Locale.US);
+        if (s.isEmpty() || "off".equals(s)) return 0;
+        if ("light".equals(s)) return 15;
+        if ("medium".equals(s)) return 35;
+        if ("strong".equals(s)) return 70;
+        try {
+            int val = Integer.parseInt(s);
+            return Math.max(0, Math.min(100, val));
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
     @SuppressWarnings("deprecation")
-    private void performScrubVibration(long durationMs, int amplitude, long fallbackDurationMs) {
+    private void performScrubVibration(int intensity) {
+        if (intensity <= 0) return;
         try {
             Vibrator v = null;
             if (Build.VERSION.SDK_INT >= 31) {
@@ -4222,9 +4217,28 @@ public class MainActivity extends Activity {
                 v = (Vibrator) getApplicationContext().getSystemService(Context.VIBRATOR_SERVICE);
             }
             if (v == null || !v.hasVibrator()) return;
-            VibrationEffect effect = v.hasAmplitudeControl()
-                    ? VibrationEffect.createOneShot(durationMs, amplitude)
-                    : VibrationEffect.createOneShot(fallbackDurationMs, VibrationEffect.DEFAULT_AMPLITUDE);
+            double t = Math.max(0, Math.min(100, intensity)) / 100.0;
+            double curve = Math.pow(t, 1.65);
+            VibrationEffect effect;
+            if (Build.VERSION.SDK_INT >= 31 && v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)) {
+                float scale = (float) Math.max(0.05, Math.min(1.0, 0.05 + 0.95 * curve));
+                effect = VibrationEffect.startComposition()
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, scale)
+                        .compose();
+            } else if (Build.VERSION.SDK_INT >= 30 && v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
+                float scale = (float) Math.max(0.05, Math.min(0.85, 0.05 + 0.80 * curve));
+                effect = VibrationEffect.startComposition()
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, scale)
+                        .compose();
+            } else {
+                long durationMs = Math.max(1L, Math.round(1.0 + 13.0 * curve));
+                if (v.hasAmplitudeControl()) {
+                    int amplitude = Math.max(8, Math.min(180, (int) Math.round(8.0 + 172.0 * curve)));
+                    effect = VibrationEffect.createOneShot(durationMs, amplitude);
+                } else {
+                    effect = VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE);
+                }
+            }
             // Use USAGE_MEDIA rather than USAGE_TOUCH / bare vibrate() (USAGE_UNKNOWN) so the app's own
             // Scrub vibration setting still fires when Android's system Touch feedback is turned off,
             // while still respecting master vibration and DND. Calling vibrate() directly on the
