@@ -316,14 +316,16 @@ async def burst():
 api._phone_cache.clear()
 out = asyncio.run(burst())
 check("overlapping requests share one check (no second rish, no second Shizuku prompt)", len(checks) == 1 and all(o["shizuku"] == "off" for o in out), str(len(checks)))
-api._phone_cache["t"] -= 6
+api._phone_cache["t"] -= 16
 answers["shizuku"] = "ok"
-check("a not-working answer is re-checked after 5 s (the fix shows soon)", asyncio.run(api.phone_access())["shizuku"] == "ok" and len(checks) == 2, str(len(checks)))
-api._phone_cache["t"] -= 6
-check("a working answer stays cached 15 s", asyncio.run(api.phone_access())["shizuku"] == "ok" and len(checks) == 2, str(len(checks)))
-api._phone_cache["t"] -= 10
+check("a not-working answer is re-checked after 15 s (the fix shows soon)", asyncio.run(api.phone_access())["shizuku"] == "ok" and len(checks) == 2, str(len(checks)))
+api._phone_cache["t"] -= 30
+check("a working answer stays cached 60 s", asyncio.run(api.phone_access())["shizuku"] == "ok" and len(checks) == 2, str(len(checks)))
+api._phone_cache["t"] -= 35
 asyncio.run(api.phone_access())
 check("…and is checked again after that", len(checks) == 3, str(len(checks)))
+asyncio.run(api.phone_access(refresh=True))
+check("refresh=True bypasses the cache", len(checks) == 4, str(len(checks)))
 
 print("FAILED" if fails else "all passed")
 sys.exit(1 if fails else 0)

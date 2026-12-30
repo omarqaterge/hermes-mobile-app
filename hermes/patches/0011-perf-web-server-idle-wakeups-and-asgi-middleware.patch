@@ -1,0 +1,991 @@
+From 9dd0b66ba8012ac4ac1ef7c387a5087bbaac4e76 Mon Sep 17 00:00:00 2001
+From: omarqaterge <omarqaterge@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 00:02:57 +0100
+Subject: [PATCH] perf(web_server): eliminate idle uvicorn wakeups and convert
+ middleware to pure ASGI
+
+1. Add _EventDrivenUvicornServer (enabled via HERMES_UVICORN_IDLE_LOOP=1) that
+   parks uvicorn main_loop on an asyncio.Event at 0 Hz instead of polling
+   asyncio.sleep(0.1) at 10 Hz, with date_header=False and a 1s-cached lazy
+   HTTP Date header stamped in _DashboardHealthMiddleware.
+2. Gate the event-loop stall heartbeat behind HERMES_LOOP_HEARTBEAT_S
+   (default 2.0s; <= 0 disables).
+3. Convert all @app.middleware("http") layers in hermes_cli/web_server.py
+   to pure-ASGI middleware classes preserving exact middleware order and
+   security/auth/host-header/plugin-gate semantics without Starlette
+   BaseHTTPMiddleware TaskGroup overhead.
+4. Honor HERMES_THREAD_STACK_KB and HERMES_ANYIO_THREADS at startup/lifespan.
+5. Cache pre-encoded UTF-8 JSON bytes in /api/status snapshot cache hits to
+   skip copy.deepcopy and repeat jsonable_encoder/json.dumps work.
+---
+ hermes_cli/dashboard_auth/middleware.py       |  90 ++++
+ hermes_cli/dashboard_auth/token_auth.py       |  26 ++
+ hermes_cli/web_routers/status.py              |  20 +-
+ hermes_cli/web_server.py                      | 419 ++++++++++++++++--
+ .../test_web_server_idle_and_asgi.py          | 201 +++++++++
+ 5 files changed, 703 insertions(+), 53 deletions(-)
+ create mode 100644 tests/hermes_cli/test_web_server_idle_and_asgi.py
+
+diff --git a/hermes_cli/dashboard_auth/middleware.py b/hermes_cli/dashboard_auth/middleware.py
+index 8edaf14484..d6fded1400 100644
+--- a/hermes_cli/dashboard_auth/middleware.py
++++ b/hermes_cli/dashboard_auth/middleware.py
+@@ -210,6 +210,96 @@ async def gated_auth_middleware(
+     return response
+ 
+ 
++def _append_extra_headers_send(send, extra_headers: list[tuple[bytes, bytes]]):
++    if not extra_headers:
++        return send
++
++    async def _wrapped_send(message):
++        if message.get("type") == "http.response.start":
++            headers = list(message.get("headers") or ())
++            headers.extend(extra_headers)
++            message = {**message, "headers": headers}
++        await send(message)
++
++    return _wrapped_send
++
++
++async def gated_auth_asgi(scope, receive, send, app) -> None:
++    """Pure-ASGI equivalent of :func:`gated_auth_middleware` (no BaseHTTPMiddleware overhead)."""
++    app_obj = scope.get("app")
++    if not getattr(getattr(app_obj, "state", None), "auth_required", False):
++        await app(scope, receive, send)
++        return
++    state = scope.get("state") or {}
++    path = scope.get("path", "")
++    if state.get("token_authenticated", False) or _path_is_public(path):
++        await app(scope, receive, send)
++        return
++
++    request = Request(scope, receive)
++    bearer = _extract_bearer(request)
++    if bearer:
++        try:
++            bearer_session = _verify_access_token(request, access_token=bearer, audit=False)
++        except ProviderError as e:
++            await unreachable_response(str(e))(scope, receive, send)
++            return
++        if bearer_session is not None:
++            request.state.session = bearer_session
++            await app(scope, receive, send)
++            return
++        await _unauth_response(request, reason="invalid_or_expired_session")(scope, receive, send)
++        return
++
++    at, _rt = read_session_cookies(request)
++    provider_hint = read_session_provider(request)
++    if not at and not _rt:
++        auto = _auto_sso_response(request)
++        resp = auto if auto is not None else _unauth_response(request, reason="no_cookie")
++        await resp(scope, receive, send)
++        return
++
++    session = None
++    if at:
++        try:
++            session = _verify_access_token(request, access_token=at, provider_hint=provider_hint)
++        except ProviderError as e:
++            await unreachable_response(str(e))(scope, receive, send)
++            return
++    if session is None:
++        try:
++            refreshed = await run_in_threadpool(
++                _attempt_refresh, request, refresh_token=_rt, provider_hint=provider_hint)
++        except ProviderError as e:
++            await unreachable_response(str(e))(scope, receive, send)
++            return
++        if refreshed is None:
++            await _session_expired_response(request)(scope, receive, send)
++            return
++        new_session, provider = refreshed
++        request.state.session = new_session
++        carrier = Response()
++        set_session_cookies(
++            carrier, access_token=new_session.access_token, refresh_token=new_session.refresh_token,
++            access_token_expires_in=_expires_in_seconds(new_session), use_https=detect_https(request),
++            prefix=prefix_from_request(request), provider=provider)
++        extra = [(k, v) for k, v in carrier.raw_headers if k.lower() == b"set-cookie"]
++        await app(scope, receive, _append_extra_headers_send(send, extra))
++        audit_log(AuditEvent.REFRESH_SUCCESS, provider=provider, user_id=new_session.user_id,
++                  ip=_client_ip(request))
++        return
++
++    request.state.session = session
++    extra_headers: list[tuple[bytes, bytes]] = []
++    if not provider_hint and session.provider:
++        carrier = Response()
++        set_session_provider_cookie(
++            carrier, provider=session.provider, use_https=detect_https(request),
++            prefix=prefix_from_request(request))
++        extra_headers = [(k, v) for k, v in carrier.raw_headers if k.lower() == b"set-cookie"]
++    await app(scope, receive, _append_extra_headers_send(send, extra_headers))
++
++
+ def _attempt_refresh(request: Request, *, refresh_token, provider_hint: str | None = None):
+     """Rotate an expired session via the refresh token; ``(Session, provider_name)`` or ``None``.
+     Concurrent requests carrying the same stale RT are coalesced (``refresh_singleflight``): a
+diff --git a/hermes_cli/dashboard_auth/token_auth.py b/hermes_cli/dashboard_auth/token_auth.py
+index 649bfba113..a4a9a01323 100644
+--- a/hermes_cli/dashboard_auth/token_auth.py
++++ b/hermes_cli/dashboard_auth/token_auth.py
+@@ -94,3 +94,29 @@ async def token_auth_middleware(
+         AuditEvent.TOKEN_AUTH_FAILURE, reason="no_provider_recognises_token", path=path,
+         ip=_client_ip(request))
+     return JSONResponse({"error": "unauthenticated", "detail": "Unauthorized"}, status_code=401)
++
++
++async def token_auth_asgi(scope, receive, send, app) -> None:
++    """Pure-ASGI equivalent of :func:`token_auth_middleware` (no BaseHTTPMiddleware overhead)."""
++    path = scope.get("path", "")
++    if not is_token_route(path):
++        await app(scope, receive, send)
++        return
++    request = Request(scope, receive)
++    principal, unreachable = authenticate_token(request)
++    if principal is not None:
++        state = scope.setdefault("state", {})
++        state["token_principal"] = principal
++        state["token_authenticated"] = True
++        await app(scope, receive, send)
++        return
++    if unreachable:
++        audit_log(
++            AuditEvent.TOKEN_AUTH_FAILURE, provider=unreachable, reason="provider_unreachable",
++            path=path, ip=_client_ip(request))
++        await unreachable_response(unreachable)(scope, receive, send)
++        return
++    audit_log(
++        AuditEvent.TOKEN_AUTH_FAILURE, reason="no_provider_recognises_token", path=path,
++        ip=_client_ip(request))
++    await JSONResponse({"error": "unauthenticated", "detail": "Unauthorized"}, status_code=401)(scope, receive, send)
+diff --git a/hermes_cli/web_routers/status.py b/hermes_cli/web_routers/status.py
+index d679069022..10bd3dba87 100644
+--- a/hermes_cli/web_routers/status.py
++++ b/hermes_cli/web_routers/status.py
+@@ -6,8 +6,8 @@ Extracted from ``hermes_cli.web_server``; app state and helpers are late-bound t
+ """
+ 
+ import concurrent.futures
+-import copy
+ import importlib
++import json
+ import logging
+ import re
+ import asyncio
+@@ -15,11 +15,12 @@ import os
+ import sys
+ import threading
+ import time
+-from fastapi import APIRouter
++from fastapi import APIRouter, HTTPException, Request
++from fastapi.encoders import jsonable_encoder
++from fastapi.responses import Response
+ from hermes_cli.web_deps import LateState, late
+ from hermes_cli.web_server_gateway import _display_system_platform, _profiles_dir_signature
+ from starlette.concurrency import run_in_threadpool
+-from fastapi import HTTPException, Request
+ from gateway.status import (
+     derive_gateway_busy, derive_gateway_drainable, normalize_updated_at, parse_active_agents,
+     profile_platforms_from_multiplexer, resolve_gateway_liveness, retained_gateway_state,
+@@ -67,7 +68,7 @@ _HEALTHY_PLATFORM_STATES = {"connected", "running", "ok"}
+ _STATUS_SNAPSHOT_TTL = 5.0
+ _STATUS_SNAPSHOT_MAX_ENTRIES = 16
+ _STATUS_SNAPSHOT_LOCK = threading.Lock()
+-_STATUS_SNAPSHOT_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
++_STATUS_SNAPSHOT_CACHE: Dict[Tuple[Any, ...], Tuple[float, bytes]] = {}
+ _FTS_REBUILD_IDLE_LOCK = threading.Lock()
+ _FTS_REBUILD_IDLE_CACHE: Dict[str, Tuple[Optional[Tuple[int, int]], Optional[Tuple[int, int]]]] = {}
+ _UNSET = object()
+@@ -649,7 +650,7 @@ async def get_status(profile: Optional[str] = None):
+             with _STATUS_SNAPSHOT_LOCK:
+                 cached_entry = _STATUS_SNAPSHOT_CACHE.get(snapshot_key)
+                 if cached_entry is not None and (now_mono - cached_entry[0]) < ttl:
+-                    return copy.deepcopy(cached_entry[1])
++                    return Response(content=cached_entry[1], media_type="application/json")
+ 
+         current_ver, latest_ver = check_config_version()
+         gateway = await _resolve_gateway_status(profile_dir, _GATEWAY_HEALTH_URL)
+@@ -729,10 +730,17 @@ async def get_status(profile: Optional[str] = None):
+                 "gateway_health_url": _GATEWAY_HEALTH_URL, "gateways": topology["gateways"]})
+ 
+         if snapshot_key is not None and not status.get("shared_profile_warning"):
++            raw_bytes = json.dumps(
++                jsonable_encoder(status),
++                ensure_ascii=False,
++                allow_nan=False,
++                separators=(",", ":"),
++            ).encode("utf-8")
+             with _STATUS_SNAPSHOT_LOCK:
+                 if len(_STATUS_SNAPSHOT_CACHE) >= _STATUS_SNAPSHOT_MAX_ENTRIES:
+                     _STATUS_SNAPSHOT_CACHE.clear()
+-                _STATUS_SNAPSHOT_CACHE[snapshot_key] = (time.monotonic(), copy.deepcopy(status))
++                _STATUS_SNAPSHOT_CACHE[snapshot_key] = (time.monotonic(), raw_bytes)
++            return Response(content=raw_bytes, media_type="application/json")
+ 
+         return status
+     finally:
+diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
+index ae5a33c06c..bf0d043267 100644
+--- a/hermes_cli/web_server.py
++++ b/hermes_cli/web_server.py
+@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
+ 
+ import asyncio
+ from collections import deque
++from email.utils import formatdate as _format_http_date
+ import hmac
+ import logging
+ import os
+@@ -176,8 +177,49 @@ def _start_desktop_cron_ticker(stop_event: "threading.Event", interval: int = 60
+ _DESKTOP_MCP_DISCOVERY_DELAY_S = 1.0
+ 
+ 
++def _apply_anyio_thread_limiter() -> Optional[int]:
++    """Honor ``HERMES_ANYIO_THREADS`` to cap Starlette/FastAPI's default AnyIO worker pool."""
++    raw = os.getenv("HERMES_ANYIO_THREADS")
++    if raw is None or not raw.strip():
++        return None
++    try:
++        limit = int(raw.strip())
++    except ValueError:
++        return None
++    if limit <= 0:
++        return None
++    try:
++        from anyio import to_thread
++        to_thread.current_default_thread_limiter().total_tokens = limit
++        return limit
++    except Exception:
++        return None
++
++
++def _apply_thread_stack_size() -> Optional[int]:
++    """Honor ``HERMES_THREAD_STACK_KB`` (e.g. 512) before background threads spawn."""
++    raw = os.getenv("HERMES_THREAD_STACK_KB")
++    if raw is None or not raw.strip():
++        return None
++    try:
++        kb = int(raw.strip())
++    except ValueError:
++        return None
++    if kb <= 0:
++        return None
++    # Align to 4 KiB page boundary; guard against platform minimums.
++    size_bytes = ((max(kb, 128) * 1024 + 4095) // 4096) * 4096
++    try:
++        threading.stack_size(size_bytes)
++        return size_bytes
++    except (ValueError, RuntimeError) as exc:
++        _log.debug("HERMES_THREAD_STACK_KB=%s ignored: %s", raw, exc)
++        return None
++
++
+ @asynccontextmanager
+ async def _lifespan(app: "FastAPI"):
++    _apply_anyio_thread_limiter()
+     app.state.event_channels = {}  # dict[str, set]
+     app.state.event_lock = asyncio.Lock()
+     app.state.pty_active_session_files = {}  # dict[str, Path]
+@@ -475,6 +517,45 @@ def _has_valid_query_token(request: Request, path: str) -> bool:
+     return bool(token) and hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode())
+ 
+ 
++_SESSION_HEADER_NAME_BYTES = _SESSION_HEADER_NAME.lower().encode("latin-1")
++
++
++def _scope_header(scope: dict, lower_name: bytes) -> str:
++    for k, v in scope.get("headers") or ():
++        if k.lower() == lower_name:
++            return v.decode("latin-1")
++    return ""
++
++
++def _scope_has_valid_session_token(scope: dict) -> bool:
++    session_header: Optional[bytes] = None
++    auth_header: Optional[bytes] = None
++    for k, v in scope.get("headers") or ():
++        kl = k.lower()
++        if kl == _SESSION_HEADER_NAME_BYTES and session_header is None:
++            session_header = v
++        elif kl == b"authorization" and auth_header is None:
++            auth_header = v
++    token_bytes = _SESSION_TOKEN.encode()
++    if session_header and hmac.compare_digest(session_header, token_bytes):
++        return True
++    if auth_header:
++        return hmac.compare_digest(auth_header, b"Bearer " + token_bytes)
++    return False
++
++
++def _scope_has_valid_query_token(scope: dict, path: str) -> bool:
++    if path not in _QUERY_TOKEN_API_PATHS:
++        return False
++    qs = scope.get("query_string") or b""
++    if not qs:
++        return False
++    params = urllib.parse.parse_qs(qs.decode("latin-1"), keep_blank_values=False)
++    vals = params.get("token")
++    token = vals[0] if vals else ""
++    return bool(token) and hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode())
++
++
+ def _require_token(request: Request) -> None:
+     """Authorize a sensitive endpoint, raising 401 if the caller isn't allowed.
+ 
+@@ -621,27 +702,60 @@ def _is_accepted_host(
+     return host_only == bound_lc
+ 
+ 
+-@app.middleware("http")
++_INVALID_HOST_DETAIL = (
++    "Invalid Host header. Dashboard requests must use the "
++    "bound hostname or the configured public hostname."
++)
++
++
+ async def host_header_middleware(request: Request, call_next):
+     """Reject requests whose Host header doesn't match the bound interface (DNS rebinding, GHSA-ppp5-vxwm-4cf7)."""
+-    # app.state.bound_host is set by start_server() at listen time.
+     bound_host = getattr(app.state, "bound_host", None)
+     if bound_host and not _is_accepted_host(
+         request.headers.get("host", ""), bound_host, getattr(app.state, "trusted_public_hosts", frozenset())
+     ):
+-        return JSONResponse(
+-            status_code=400,
+-            content={
+-                "detail": (
+-                    "Invalid Host header. Dashboard requests must use the "
+-                    "bound hostname or the configured public hostname."
+-                ),
+-            },
+-        )
++        return JSONResponse(status_code=400, content={"detail": _INVALID_HOST_DETAIL})
+     return await call_next(request)
+ 
+ 
+-@app.middleware("http")
++class _HostHeaderMiddleware:
++    """Pure-ASGI Host-header validation (DNS rebinding defense, GHSA-ppp5-vxwm-4cf7)."""
++
++    def __init__(self, asgi_app) -> None:
++        self.app = asgi_app
++
++    async def __call__(self, scope, receive, send) -> None:
++        if scope["type"] != "http":
++            await self.app(scope, receive, send)
++            return
++        bound_host = getattr(app.state, "bound_host", None)
++        if bound_host and not _is_accepted_host(
++            _scope_header(scope, b"host"), bound_host, getattr(app.state, "trusted_public_hosts", frozenset())
++        ):
++            resp = JSONResponse(status_code=400, content={"detail": _INVALID_HOST_DETAIL})
++            await resp(scope, receive, send)
++            return
++        await self.app(scope, receive, send)
++
++
++def _is_plugin_api_blocked(plugin_name: str) -> bool:
++    try:
++        # Gate: only serve user plugins that are in plugins.enabled and not in plugins.disabled. This
++        # prevents the frontend from loading JS/CSS from plugins the user has not explicitly activated.
++        # (#46435)
++        from hermes_cli.plugins_cmd import _get_enabled_set, _get_disabled_set
++        enabled_set = _get_enabled_set()
++        disabled_set = _get_disabled_set()
++    except Exception:
++        enabled_set = set()
++        disabled_set = set()
++    # Source from the cached plugin list; unknown => user plugin (safe default — blocks).
++    plugin = next((p for p in _get_dashboard_plugins() if p.get("name") == plugin_name), None)
++    source = plugin.get("source") if plugin else "user"
++    blocked = plugin_name in disabled_set or (source == "user" and plugin_name not in enabled_set)
++    return bool(blocked and source in ("user", "bundled"))
++
++
+ async def _plugin_api_runtime_gate(request: Request, call_next):
+     """Block requests to disabled plugin API routes at request time.
+ 
+@@ -652,38 +766,48 @@ async def _plugin_api_runtime_gate(request: Request, call_next):
+     404, or the status code becomes a plugin-name oracle.
+     """
+     path = request.url.path
+-    # parts: ['', 'api', 'plugins', '<name>', ...]
+     parts = path.split("/")
+     plugin_name = parts[3] if path.startswith("/api/plugins/") and len(parts) >= 4 else ""
+-    # Only gate authenticated requests. Unauthenticated ones fall through so
+-    # auth_middleware / the OAuth gate return 401 first and this route can't
+-    # be used as a plugin-name oracle.
+     if plugin_name and (
+         getattr(request.state, "token_authenticated", False)
+         or getattr(request.app.state, "auth_required", False)
+         or _has_valid_session_token(request)
+         or _has_valid_query_token(request, path)
+     ):
+-        try:
+-            # Gate: only serve user plugins that are in plugins.enabled and not in plugins.disabled. This
+-            # prevents the frontend from loading JS/CSS from plugins the user has not explicitly activated.
+-            # (#46435)
+-            from hermes_cli.plugins_cmd import _get_enabled_set, _get_disabled_set
+-            enabled_set = _get_enabled_set()
+-            disabled_set = _get_disabled_set()
+-        except Exception:
+-            enabled_set = set()
+-            disabled_set = set()
+-        # Source from the cached plugin list; unknown => user plugin (safe default — blocks).
+-        plugin = next((p for p in _get_dashboard_plugins() if p.get("name") == plugin_name), None)
+-        source = plugin.get("source") if plugin else "user"
+-        blocked = plugin_name in disabled_set or (source == "user" and plugin_name not in enabled_set)
+-        if blocked and source in ("user", "bundled"):
++        if _is_plugin_api_blocked(plugin_name):
+             return JSONResponse(status_code=404, content={"detail": "Plugin not found"})
+     return await call_next(request)
+ 
+ 
+-@app.middleware("http")
++class _PluginApiRuntimeGateMiddleware:
++    """Pure-ASGI runtime disable gate for ``/api/plugins/{name}/...``."""
++
++    def __init__(self, asgi_app) -> None:
++        self.app = asgi_app
++
++    async def __call__(self, scope, receive, send) -> None:
++        if scope["type"] != "http":
++            await self.app(scope, receive, send)
++            return
++        path = scope.get("path", "")
++        if path.startswith("/api/plugins/"):
++            parts = path.split("/")
++            plugin_name = parts[3] if len(parts) >= 4 else ""
++            state = scope.get("state") or {}
++            app_obj = scope.get("app") or app
++            if plugin_name and (
++                state.get("token_authenticated", False)
++                or getattr(getattr(app_obj, "state", None), "auth_required", False)
++                or _scope_has_valid_session_token(scope)
++                or _scope_has_valid_query_token(scope, path)
++            ):
++                if _is_plugin_api_blocked(plugin_name):
++                    resp = JSONResponse(status_code=404, content={"detail": "Plugin not found"})
++                    await resp(scope, receive, send)
++                    return
++        await self.app(scope, receive, send)
++
++
+ async def _dashboard_auth_gate(request: Request, call_next):
+     """OAuth gate — active only when start_server flags ``auth_required``; pass-through on loopback.
+ 
+@@ -693,7 +817,24 @@ async def _dashboard_auth_gate(request: Request, call_next):
+     return await gated_auth_middleware(request, call_next)
+ 
+ 
+-@app.middleware("http")
++class _DashboardAuthGateMiddleware:
++    """Pure-ASGI OAuth/cookie gate (zero overhead pass-through on loopback)."""
++
++    def __init__(self, asgi_app) -> None:
++        self.app = asgi_app
++
++    async def __call__(self, scope, receive, send) -> None:
++        if scope["type"] != "http":
++            await self.app(scope, receive, send)
++            return
++        app_obj = scope.get("app") or app
++        if not getattr(getattr(app_obj, "state", None), "auth_required", False):
++            await self.app(scope, receive, send)
++            return
++        from hermes_cli.dashboard_auth.middleware import gated_auth_asgi
++        await gated_auth_asgi(scope, receive, send, self.app)
++
++
+ async def auth_middleware(request: Request, call_next):
+     """Require the session token on all /api/ routes except the public list.
+ 
+@@ -715,7 +856,34 @@ async def auth_middleware(request: Request, call_next):
+     return await call_next(request)
+ 
+ 
+-@app.middleware("http")
++class _AuthMiddleware:
++    """Pure-ASGI loopback session-token gate for ``/api/*``."""
++
++    def __init__(self, asgi_app) -> None:
++        self.app = asgi_app
++
++    async def __call__(self, scope, receive, send) -> None:
++        if scope["type"] != "http":
++            await self.app(scope, receive, send)
++            return
++        path = scope.get("path", "")
++        state = scope.get("state") or {}
++        app_obj = scope.get("app") or app
++        if (
++            not state.get("token_authenticated", False)
++            and not getattr(getattr(app_obj, "state", None), "auth_required", False)
++            and path.startswith("/api/")
++            and path not in _PUBLIC_API_PATHS
++            and not path.startswith("/api/mcp/oauth/callback/")
++            and not _scope_has_valid_session_token(scope)
++            and not _scope_has_valid_query_token(scope, path)
++        ):
++            resp = JSONResponse(status_code=401, content={"detail": "Unauthorized"})
++            await resp(scope, receive, send)
++            return
++        await self.app(scope, receive, send)
++
++
+ async def _token_auth_seam(request: Request, call_next):
+     """Outermost auth seam: bearer-token auth for opted-in routes (registered LAST = runs FIRST).
+ 
+@@ -727,6 +895,34 @@ async def _token_auth_seam(request: Request, call_next):
+     return await token_auth_middleware(request, call_next)
+ 
+ 
++class _TokenAuthSeamMiddleware:
++    """Pure-ASGI bearer-token auth seam for explicitly registered token routes."""
++
++    def __init__(self, asgi_app) -> None:
++        self.app = asgi_app
++
++    async def __call__(self, scope, receive, send) -> None:
++        if scope["type"] != "http":
++            await self.app(scope, receive, send)
++            return
++        ta_mod = sys.modules.get("hermes_cli.dashboard_auth.token_auth")
++        if ta_mod is None:
++            # No token route can be registered before the module is imported.
++            await self.app(scope, receive, send)
++            return
++        await ta_mod.token_auth_asgi(scope, receive, send, self.app)
++
++
++# Preserve exact middleware registration order (Starlette runs last-added outermost):
++# CORSMiddleware (innermost) -> _HostHeaderMiddleware -> _PluginApiRuntimeGateMiddleware
++# -> _DashboardAuthGateMiddleware -> _AuthMiddleware -> _TokenAuthSeamMiddleware -> _DashboardHealthMiddleware.
++app.add_middleware(_HostHeaderMiddleware)
++app.add_middleware(_PluginApiRuntimeGateMiddleware)
++app.add_middleware(_DashboardAuthGateMiddleware)
++app.add_middleware(_AuthMiddleware)
++app.add_middleware(_TokenAuthSeamMiddleware)
++
++
+ _DASHBOARD_HEALTH_WINDOW_SECONDS = 300.0
+ 
+ 
+@@ -780,7 +976,20 @@ class DashboardHealth:
+ DASHBOARD_HEALTH = DashboardHealth()
+ 
+ 
+-@app.middleware("http")
++_HTTP_DATE_CACHE_SEC: int = -1
++_HTTP_DATE_CACHE_BYTES: bytes = b""
++
++
++def _cached_http_date_header() -> bytes:
++    """Return RFC 9110 HTTP Date header bytes cached per integer second."""
++    global _HTTP_DATE_CACHE_SEC, _HTTP_DATE_CACHE_BYTES
++    sec = int(time.time())
++    if sec != _HTTP_DATE_CACHE_SEC:
++        _HTTP_DATE_CACHE_BYTES = _format_http_date(sec, usegmt=True).encode("latin-1")
++        _HTTP_DATE_CACHE_SEC = sec
++    return _HTTP_DATE_CACHE_BYTES
++
++
+ async def _dashboard_health_middleware(request: Request, call_next):
+     """Outermost middleware (registered last): count unhandled exceptions and 5xx; re-raises, never alters."""
+     try:
+@@ -793,6 +1002,43 @@ async def _dashboard_health_middleware(request: Request, call_next):
+     return response
+ 
+ 
++class _DashboardHealthMiddleware:
++    """Pure-ASGI outermost middleware: record unhandled exceptions and 5xx, and lazily stamp
++    a 1-second-cached HTTP ``Date`` header when uvicorn runs with ``date_header=False``."""
++
++    def __init__(self, asgi_app) -> None:
++        self.app = asgi_app
++
++    async def __call__(self, scope, receive, send) -> None:
++        if scope["type"] != "http":
++            await self.app(scope, receive, send)
++            return
++        path = scope.get("path", "")
++        lazy_date = bool(getattr(app.state, "_lazy_date_header", False))
++
++        async def _send(message) -> None:
++            if message.get("type") == "http.response.start":
++                status_code = int(message.get("status", 200))
++                if status_code >= 500:
++                    DASHBOARD_HEALTH.record_error(f"http_{status_code}", path)
++                if lazy_date:
++                    raw_headers = message.get("headers") or ()
++                    if not any(k.lower() == b"date" for k, _ in raw_headers):
++                        headers = list(raw_headers)
++                        headers.append((b"date", _cached_http_date_header()))
++                        message = {**message, "headers": headers}
++            await send(message)
++
++        try:
++            await self.app(scope, receive, _send)
++        except Exception as exc:
++            DASHBOARD_HEALTH.record_error(type(exc).__name__, path)
++            raise
++
++
++app.add_middleware(_DashboardHealthMiddleware)
++
++
+ # Authenticated-route self-test: one in-process request per minute against a
+ # cheap DB-touching route, catching "liveness fine but every authed request 500s".
+ _DASHBOARD_SELFTEST_INTERVAL_SECONDS = 60.0
+@@ -1201,6 +1447,77 @@ def _configure_auth_gate(
+         )
+ 
+ 
++def _uvicorn_idle_loop_enabled() -> bool:
++    raw = (os.getenv("HERMES_UVICORN_IDLE_LOOP") or "").strip().lower()
++    return raw in ("1", "true", "yes", "on")
++
++
++def _loop_heartbeat_interval_seconds() -> float:
++    """Read ``HERMES_LOOP_HEARTBEAT_S`` (default 2.0 s; <= 0 disables the heartbeat)."""
++    raw = os.getenv("HERMES_LOOP_HEARTBEAT_S")
++    if raw is None or not raw.strip():
++        return 2.0
++    try:
++        return float(raw)
++    except (ValueError, TypeError):
++        return 2.0
++
++
++_EVENT_DRIVEN_UVICORN_CLS_CACHE: Dict[int, type] = {}
++
++
++def _make_event_driven_uvicorn_server_cls(uvicorn_mod):
++    """Build (and cache) a ``uvicorn.Server`` subclass whose ``main_loop`` parks on
++    an ``asyncio.Event`` at 0 Hz instead of polling ``asyncio.sleep(0.1)`` at 10 Hz."""
++    base = uvicorn_mod.Server
++    cached = _EVENT_DRIVEN_UVICORN_CLS_CACHE.get(id(base))
++    if cached is not None:
++        return cached
++
++    class _EventDrivenUvicornServer(base):
++        """Drop uvicorn's 10 Hz ``main_loop`` poll to 0 Hz when idle.
++
++        Wakes immediately on SIGINT/SIGTERM/``handle_exit`` or programmatic
++        ``server.should_exit = True``.
++        """
++
++        def __init__(self, config) -> None:
++            self._exit_event: Optional[asyncio.Event] = None
++            self._exit_loop: Optional[asyncio.AbstractEventLoop] = None
++            super().__init__(config)
++
++        @property
++        def should_exit(self) -> bool:
++            return bool(self.__dict__.get("_should_exit", False))
++
++        @should_exit.setter
++        def should_exit(self, value: bool) -> None:
++            self.__dict__["_should_exit"] = value
++            if value and self._exit_event is not None and self._exit_loop is not None:
++                try:
++                    self._exit_loop.call_soon_threadsafe(self._exit_event.set)
++                except RuntimeError:
++                    pass
++
++        async def main_loop(self) -> None:
++            if (
++                getattr(self.config, "limit_max_requests", None) is not None
++                or getattr(self.config, "date_header", True)
++                or getattr(self.config, "callback_notify", None) is not None
++            ):
++                return await super().main_loop()
++            self._exit_loop = asyncio.get_running_loop()
++            self._exit_event = asyncio.Event()
++            if await self.on_tick(0):
++                return
++            if self.should_exit:
++                return
++            await self._exit_event.wait()
++
++    _EVENT_DRIVEN_UVICORN_CLS_CACHE[id(base)] = _EventDrivenUvicornServer
++    return _EventDrivenUvicornServer
++
++
+ def _build_uvicorn_server(host: str, port: int, *, ssh_isolated: bool = False):
+     """Build the uvicorn ``Config`` + ``Server`` for this bind (reads ``app.state.auth_required``).
+ 
+@@ -1246,6 +1563,8 @@ def _build_uvicorn_server(host: str, port: int, *, ssh_isolated: bool = False):
+         served_app = wrap_asgi_with_ws_tracking(app, app.state.ssh_isolated_clients)
+         ping_interval, ping_timeout = TUNNEL_WS_PING_INTERVAL_S, TUNNEL_WS_PING_TIMEOUT_S
+ 
++    idle_loop = _uvicorn_idle_loop_enabled()
++    app.state._lazy_date_header = idle_loop
+     config = uvicorn.Config(
+         served_app, host=host, port=port, log_level="warning",
+         # Off by default so _ws_client_is_allowed sees the real peer, not
+@@ -1258,7 +1577,11 @@ def _build_uvicorn_server(host: str, port: int, *, ssh_isolated: bool = False):
+         ws_ping_interval=ping_interval,
+         ws_ping_timeout=ping_timeout,
+         ws_max_size=_DESKTOP_ATTACHMENT_WS_MAX_BYTES,
++        date_header=not idle_loop,
+     )
++    if idle_loop:
++        server_cls = _make_event_driven_uvicorn_server_cls(uvicorn)
++        return config, server_cls(config)
+     return config, uvicorn.Server(config)
+ 
+ 
+@@ -1444,21 +1767,22 @@ def _on_server_started(
+ 
+     _best_effort("loop noise filter install", _install_noise_filter)
+ 
+-    # Loop heartbeat watchdog (CF-1): a 2s call_later tick whose drift equals
+-    # any GIL stall, so a stalled-loop WS drop is diagnosable from the log.
++    # Loop heartbeat watchdog (CF-1): a configurable call_later tick whose drift
++    # equals any GIL stall (default 2s; HERMES_LOOP_HEARTBEAT_S<=0 disables).
+     # call_later (not a task) dies with the loop — nothing to cancel.
+-    _hb_interval = 2.0
+-    _hb_stall_threshold = 5.0
+-    _hb_loop = asyncio.get_running_loop()
++    _hb_interval = _loop_heartbeat_interval_seconds()
++    if _hb_interval > 0:
++        _hb_stall_threshold = max(5.0, _hb_interval * 2.5)
++        _hb_loop = asyncio.get_running_loop()
+ 
+-    def _loop_heartbeat(expected: float) -> None:
+-        now = _hb_loop.time()
+-        drift = now - expected
+-        if drift > _hb_stall_threshold:
+-            _log.warning("event loop stalled %.1fs (GIL pressure suspected)", drift)
+-        _hb_loop.call_later(_hb_interval, _loop_heartbeat, now + _hb_interval)
++        def _loop_heartbeat(expected: float) -> None:
++            now = _hb_loop.time()
++            drift = now - expected
++            if drift > _hb_stall_threshold:
++                _log.warning("event loop stalled %.1fs (GIL pressure suspected)", drift)
++            _hb_loop.call_later(_hb_interval, _loop_heartbeat, now + _hb_interval)
+ 
+-    _hb_loop.call_later(_hb_interval, _loop_heartbeat, _hb_loop.time() + _hb_interval)
++        _hb_loop.call_later(_hb_interval, _loop_heartbeat, _hb_loop.time() + _hb_interval)
+ 
+ 
+ def _windows_serve_loop_factory(config):
+@@ -1545,6 +1869,7 @@ def start_server(
+     until the ready sentinel is written so its SDK import can't hold the GIL
+     against the pre-bind path.
+     """
++    _apply_thread_stack_size()
+     _apply_ssh_session_token(ssh_session_token or "")
+     _apply_ssh_owner_nonce(ssh_owner_nonce)
+ 
+diff --git a/tests/hermes_cli/test_web_server_idle_and_asgi.py b/tests/hermes_cli/test_web_server_idle_and_asgi.py
+new file mode 100644
+index 0000000000..f7e48632f8
+--- /dev/null
++++ b/tests/hermes_cli/test_web_server_idle_and_asgi.py
+@@ -0,0 +1,201 @@
++"""Regression tests for Patch 0011: pure-ASGI middleware stack, event-driven uvicorn
++main_loop, configurable loop heartbeat, thread/AnyIO limits, and cached /api/status bytes."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import threading
++import time
++from unittest.mock import MagicMock
++
++import pytest
++from starlette.middleware.base import BaseHTTPMiddleware
++from starlette.testclient import TestClient
++
++
++def test_web_server_has_no_base_http_middleware_and_preserves_order():
++    import hermes_cli.web_server as ws
++
++    cls_names = [m.cls.__name__ for m in ws.app.user_middleware]
++    for m in ws.app.user_middleware:
++        assert not issubclass(m.cls, BaseHTTPMiddleware), (
++            f"{m.cls.__name__} must be pure ASGI, not BaseHTTPMiddleware"
++        )
++
++    # Starlette stores user_middleware outermost-first (last add_middleware at index 0).
++    expected_subsequence = [
++        "_DashboardHealthMiddleware",
++        "_TokenAuthSeamMiddleware",
++        "_AuthMiddleware",
++        "_DashboardAuthGateMiddleware",
++        "_PluginApiRuntimeGateMiddleware",
++        "_HostHeaderMiddleware",
++        "CORSMiddleware",
++    ]
++    positions = [cls_names.index(name) for name in expected_subsequence]
++    assert positions == sorted(positions), (
++        f"Middleware order changed: {cls_names}"
++    )
++
++
++def test_pure_asgi_host_auth_and_lazy_date_headers(monkeypatch):
++    import hermes_cli.web_server as ws
++
++    orig_bound = getattr(ws.app.state, "bound_host", None)
++    orig_trusted = getattr(ws.app.state, "trusted_public_hosts", frozenset())
++    orig_auth_req = getattr(ws.app.state, "auth_required", False)
++    orig_lazy_date = getattr(ws.app.state, "_lazy_date_header", False)
++    try:
++        ws.app.state.bound_host = "127.0.0.1"
++        ws.app.state.trusted_public_hosts = frozenset()
++        ws.app.state.auth_required = False
++        ws.app.state._lazy_date_header = True
++
++        client = TestClient(ws.app, raise_server_exceptions=False)
++
++        # Host header rejection (GHSA-ppp5-vxwm-4cf7)
++        bad = client.get("/api/health", headers={"host": "evil.example:9119"})
++        assert bad.status_code == 400
++        assert "Invalid Host header" in bad.json()["detail"]
++
++        # Valid host + public health endpoint gets lazy RFC 9110 Date header
++        ok = client.get("/api/health", headers={"host": "127.0.0.1:9119"})
++        assert ok.status_code == 200
++        assert "date" in ok.headers
++        assert ok.headers["date"].endswith("GMT")
++
++        # Unauthenticated private API route blocked with 401 by pure-ASGI _AuthMiddleware
++        unauth = client.get("/api/config", headers={"host": "127.0.0.1:9119"})
++        assert unauth.status_code == 401
++
++        # Authenticated with session token passes _AuthMiddleware
++        authed = client.get(
++            "/api/config",
++            headers={
++                "host": "127.0.0.1:9119",
++                ws._SESSION_HEADER_NAME: ws._SESSION_TOKEN,
++            },
++        )
++        assert authed.status_code == 200
++    finally:
++        ws.app.state.bound_host = orig_bound
++        ws.app.state.trusted_public_hosts = orig_trusted
++        ws.app.state.auth_required = orig_auth_req
++        ws.app.state._lazy_date_header = orig_lazy_date
++
++
++def test_event_driven_uvicorn_server_parks_at_zero_hz_and_wakes(monkeypatch):
++    import uvicorn
++    import hermes_cli.web_server as ws
++
++    monkeypatch.setenv("HERMES_UVICORN_IDLE_LOOP", "1")
++    config, server = ws._build_uvicorn_server("127.0.0.1", 9119)
++    assert config.date_header is False
++    assert ws.app.state._lazy_date_header is True
++    assert server.__class__.__name__ == "_EventDrivenUvicornServer"
++
++    ticks = []
++
++    async def counting_on_tick(counter: int) -> bool:
++        ticks.append(counter)
++        return server.should_exit
++
++    server.on_tick = counting_on_tick  # type: ignore[method-assign]
++
++    async def _run():
++        task = asyncio.create_task(server.main_loop())
++        await asyncio.sleep(0.25)
++        # Traditional uvicorn wakes every 0.1s (2-3 ticks); event-driven runs only initial tick 0.
++        assert ticks == [0]
++        assert not task.done()
++        started = time.monotonic()
++        server.should_exit = True
++        await asyncio.wait_for(task, timeout=1.0)
++        assert time.monotonic() - started < 0.5
++
++    asyncio.run(_run())
++
++    # Default (env unset) preserves standard uvicorn.Server and date_header=True.
++    monkeypatch.delenv("HERMES_UVICORN_IDLE_LOOP", raising=False)
++    config2, server2 = ws._build_uvicorn_server("127.0.0.1", 9119)
++    assert config2.date_header is True
++    assert type(server2) is uvicorn.Server
++
++
++def test_loop_heartbeat_env_gate_and_resource_tunables(monkeypatch):
++    import hermes_cli.web_server as ws
++
++    monkeypatch.delenv("HERMES_LOOP_HEARTBEAT_S", raising=False)
++    assert ws._loop_heartbeat_interval_seconds() == pytest.approx(2.0)
++
++    monkeypatch.setenv("HERMES_LOOP_HEARTBEAT_S", "0")
++    assert ws._loop_heartbeat_interval_seconds() == pytest.approx(0.0)
++
++    monkeypatch.setenv("HERMES_LOOP_HEARTBEAT_S", "15")
++    assert ws._loop_heartbeat_interval_seconds() == pytest.approx(15.0)
++
++    # HERMES_ANYIO_THREADS updates default AnyIO thread limiter inside an event loop
++    monkeypatch.setenv("HERMES_ANYIO_THREADS", "14")
++    from anyio import to_thread
++
++    async def _check_limiter():
++        limiter = to_thread.current_default_thread_limiter()
++        orig_tokens = limiter.total_tokens
++        try:
++            assert ws._apply_anyio_thread_limiter() == 14
++            assert limiter.total_tokens == 14
++        finally:
++            limiter.total_tokens = orig_tokens
++
++    asyncio.run(_check_limiter())
++
++    # HERMES_THREAD_STACK_KB aligns to 4 KiB and sets threading.stack_size
++    monkeypatch.setenv("HERMES_THREAD_STACK_KB", "512")
++    orig_stack = threading.stack_size()
++    try:
++        applied = ws._apply_thread_stack_size()
++        assert applied == 512 * 1024
++        assert threading.stack_size() == 512 * 1024
++    finally:
++        threading.stack_size(orig_stack)
++
++
++def test_status_snapshot_cache_stores_preencoded_json_bytes(monkeypatch):
++    import hermes_cli.web_routers.status as status_mod
++    import hermes_cli.web_server as ws
++
++    with status_mod._STATUS_SNAPSHOT_LOCK:
++        status_mod._STATUS_SNAPSHOT_CACHE.clear()
++
++    monkeypatch.setenv("HERMES_STATUS_CACHE_TTL_S", "30")
++    monkeypatch.setattr(status_mod, "_status_probes_unpatched", lambda: True)
++
++    orig_bound = getattr(ws.app.state, "bound_host", None)
++    orig_auth_req = getattr(ws.app.state, "auth_required", False)
++    try:
++        ws.app.state.bound_host = None
++        ws.app.state.auth_required = False
++        client = TestClient(ws.app)
++        headers = {ws._SESSION_HEADER_NAME: ws._SESSION_TOKEN}
++
++        r1 = client.get("/api/status", headers=headers)
++        assert r1.status_code == 200
++        with status_mod._STATUS_SNAPSHOT_LOCK:
++            assert len(status_mod._STATUS_SNAPSHOT_CACHE) == 1
++            _ts, raw_bytes = next(iter(status_mod._STATUS_SNAPSHOT_CACHE.values()))
++            assert isinstance(raw_bytes, bytes)
++            assert json.loads(raw_bytes) == r1.json()
++
++        # On warm hit, jsonable_encoder must not be called again.
++        enc_spy = MagicMock(side_effect=AssertionError("jsonable_encoder called on cache hit"))
++        monkeypatch.setattr(status_mod, "jsonable_encoder", enc_spy)
++        r2 = client.get("/api/status", headers=headers)
++        assert r2.status_code == 200
++        assert r2.content == raw_bytes
++        assert r2.json() == r1.json()
++    finally:
++        ws.app.state.bound_host = orig_bound
++        ws.app.state.auth_required = orig_auth_req
++        with status_mod._STATUS_SNAPSHOT_LOCK:
++            status_mod._STATUS_SNAPSHOT_CACHE.clear()

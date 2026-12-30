@@ -10,7 +10,7 @@
 #   hermes-debian --restart            stop Hermes's dashboard and what runs it (by command line); the hermes-services loop starts it again
 #   hermes-debian --open PATH          open a file Hermes sees (a Debian path) in an Android app
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
-d=$(cat "$HOME/.hermes-mobile/distro" 2>/dev/null)
+d=""; [ -r "$HOME/.hermes-mobile/distro" ] && read -r d < "$HOME/.hermes-mobile/distro"
 [ "$d" = chroot ] || d=proot
 ROOTFS="$PREFIX/var/lib/$d-distro/containers/debian/rootfs"
 # What every process of the dashboard has on its command line. Hermes's launcher starts Python without the word "hermes"
@@ -19,6 +19,8 @@ DASH='dashboard --host 127.0.0.1 --port 9119'
 
 # chroot-distro gives Debian a fresh /dev. Termux:API's commands (they call Android's `am`) need the property area and
 # /dev/socket from the real one, and /dev/binder links into the binderfs chroot-distro does bring along.
+# Never allow a caller's shell env to disable proot's seccomp-bpf filter (which doubles ptrace overhead and battery drain).
+unset PROOT_NO_SECCOMP
 CD=(chroot-distro login -b /dev/__properties__ -b /dev/socket debian --)
 FIX='for b in binder hwbinder vndbinder; do [ -e /dev/$b ] || [ ! -e /dev/binderfs/$b ] || ln -s /dev/binderfs/$b /dev/$b; done 2>/dev/null; '
 login() {
@@ -31,7 +33,7 @@ login_rc() {
   local f rc
   mkdir -p "$HOME/.hermes-mobile"; f=$(mktemp "$HOME/.hermes-mobile/rc.XXXXXX") || exit 1
   "${CD[@]}" sh -c "$FIX"'"$@"; echo $? > "$0"' "$f" "$@"
-  rc=$(cat "$f" 2>/dev/null); rm -f "$f"
+  rc=""; [ -r "$f" ] && read -r rc < "$f"; rm -f "$f"
   exit "${rc:-1}"
 }
 
@@ -50,18 +52,38 @@ case "${1:-}" in
       mkdir -p "$(dirname "$ROOTFS$3")" && rm -rf "$ROOTFS$3" && cp -r "$src" "$ROOTFS$3"
     fi ;;
   --restart)
+    # Tell hermes-services this exit is intentional so it restarts immediately instead of sleeping 10 s.
+    mkdir -p "$HOME/.hermes-mobile" && : > "$HOME/.hermes-mobile/restart-now"
     if [ "$d" = chroot ]; then
       # The dashboard runs as root, which Termux can neither see nor stop. "[d]" keeps pkill from matching su's own
       # command line (killed, su would leave the terminal in raw mode).
       su -c "pkill -9 -f '[d]${DASH#d}'" </dev/null 2>/dev/null
     else
-      # Python first, then what runs it. A Python that outlives its proot gets "Function not implemented" from its system
-      # calls and fills dashboard.log with tracebacks that read as a crash.
+      # Python first (graceful SIGTERM so uvicorn flushes SQLite WAL and closes children), polling up to 2.5 s before
+      # escalating to SIGKILL, then stop any surviving outer wrapper. A Python that outlives its proot gets
+      # "Function not implemented" from its system calls and fills dashboard.log with tracebacks that read as a crash.
       outer=" $(pgrep -f "hermes $DASH" | tr '\n' ' ')"
+      py_pids=()
       for pid in $(pgrep -f "$DASH"); do
-        case "$outer" in *" $pid "*) ;; *) kill -9 "$pid" 2>/dev/null ;; esac
+        case "$outer" in *" $pid "*) ;; *) py_pids+=("$pid") ;; esac
       done
-      kill -9 $outer 2>/dev/null
+      if [ "${#py_pids[@]}" -gt 0 ]; then
+        kill -TERM "${py_pids[@]}" 2>/dev/null
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
+          alive=0
+          for pid in "${py_pids[@]}"; do
+            kill -0 "$pid" 2>/dev/null && { alive=1; break; }
+          done
+          [ "$alive" = 0 ] && break
+          sleep 0.2
+        done
+        for pid in "${py_pids[@]}"; do
+          kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+        done
+      fi
+      for pid in $outer; do
+        kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+      done
     fi
     true ;;
   --open)

@@ -60,11 +60,13 @@ GIT_TIMEOUT = 60
 # ── paths & config ───────────────────────────────────────────
 
 def hermes_home() -> Path:
-    return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes").expanduser()
+    raw = (os.environ.get("HERMES_HOME") or "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".hermes"
 
 
 def sync_dir() -> Path:
-    return Path(os.environ.get("HERMES_MEMORY_SYNC_DIR") or hermes_home() / "memory-sync")
+    raw = (os.environ.get("HERMES_MEMORY_SYNC_DIR") or "").strip()
+    return Path(raw).expanduser() if raw else hermes_home() / "memory-sync"
 
 
 def repo_dir() -> Path:
@@ -268,8 +270,13 @@ def merge(local: list, remote: dict, base, device: str, allow_mass_delete: bool 
 
 # ── git ──────────────────────────────────────────────────────
 
+_GIT_READONLY_CMDS = frozenset({"status", "diff", "remote", "log", "rev-parse", "show"})
+
+
 def git(*args, check=True, timeout=GIT_TIMEOUT):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true")
+    if args and args[0] in _GIT_READONLY_CMDS:
+        env["GIT_OPTIONAL_LOCKS"] = "0"
     r = subprocess.run(["git", "-C", str(repo_dir()), *args], capture_output=True, text=True,
                        timeout=timeout, env=env)
     if check and r.returncode != 0:
@@ -277,8 +284,21 @@ def git(*args, check=True, timeout=GIT_TIMEOUT):
     return r
 
 
+REMOTE_SECTION_RE = re.compile(r'^\s*\[remote\s+"[^"]+"\]', re.IGNORECASE | re.MULTILINE)
+INCLUDE_SECTION_RE = re.compile(r'^\s*\[include(?:If\b[^\]]*)?\]', re.IGNORECASE | re.MULTILINE)
+
+
 def has_remote() -> bool:
-    return bool(git("remote", check=False).stdout.strip())
+    cfg = repo_dir() / ".git" / "config"
+    try:
+        text = cfg.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return bool(git("remote", check=False).stdout.strip())
+    if REMOTE_SECTION_RE.search(text):
+        return True
+    if INCLUDE_SECTION_RE.search(text):
+        return bool(git("remote", check=False).stdout.strip())
+    return False
 
 
 def repo_heal(log):

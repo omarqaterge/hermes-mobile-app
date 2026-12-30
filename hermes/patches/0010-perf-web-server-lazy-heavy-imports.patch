@@ -1,0 +1,651 @@
+From 65d8bc788f61bfb8e3a5fd7b82afcc3e4610fd29 Mon Sep 17 00:00:00 2001
+From: omarqaterge <omarqaterge@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:52:56 +0100
+Subject: [PATCH] perf(web_server): defer heavy runtime imports on dashboard
+ startup
+
+Keep heavy runtime stacks out of import hermes_cli.web_server so cold dashboard boot avoids loading unused LLM/tool/state/runtime modules:
+
+- Move the 6 compaction summary string constants into the dependency-free agent.compression_marker leaf (re-exported by agent.context_compressor) and point hermes_state_common at it instead of importing agent.context_compressor (~50+ agent/tools modules).
+- Import is_malformed_db_error from hermes_state_errors in web_routers/sessions.py instead of pulling in the entire hermes_state family at route-registration time.
+- Make hermes_cli/local_runtime/__init__.py and web_routers/local_models.py lazy (with transparent submodule proxies and PEP 562 __getattr__ for test monkeypatching), deferring local_runtime, pm.downloader, and psutil.
+- Defer agent.model_metadata.is_local_endpoint in web_server_config.py and web_routers/models.py, drop eager tools.wake_word import in web_server_config.py, and defer toolsets/psutil imports in kanban_db.py and plugins/kanban/dashboard/plugin_api.py.
+---
+ agent/compression_marker.py                   | 59 ++++++++++++
+ agent/context_compressor.py                   | 63 ++----------
+ hermes_cli/kanban_db.py                       | 22 ++++-
+ hermes_cli/local_runtime/__init__.py          | 59 ++++++++----
+ hermes_cli/web_routers/local_models.py        | 81 ++++++++++++++--
+ hermes_cli/web_routers/models.py              |  3 +-
+ hermes_cli/web_routers/sessions.py            |  5 +-
+ hermes_cli/web_server_config.py               |  6 +-
+ hermes_state_common.py                        |  2 +-
+ plugins/kanban/dashboard/plugin_api.py        | 26 +++--
+ .../test_web_server_lazy_imports.py           | 95 +++++++++++++++++++
+ 11 files changed, 325 insertions(+), 96 deletions(-)
+ create mode 100644 tests/hermes_cli/test_web_server_lazy_imports.py
+
+diff --git a/agent/compression_marker.py b/agent/compression_marker.py
+index 675d0353bf..1823ea7318 100644
+--- a/agent/compression_marker.py
++++ b/agent/compression_marker.py
+@@ -73,3 +73,62 @@ def elide_middle(text: str, head: int, tail: int) -> str:
+         return text
+     marker = _elision_marker(omitted=len(text) - head - tail, total=len(text))
+     return text[:head] + marker + text[len(text) - tail:]
++
++
++# Compaction summary framing constants shared by agent.context_compressor and
++# hermes_state_common. Keeping them in this dependency-free leaf lets SQLite
++# session-listing helpers load without pulling in the compressor/LLM stack.
++HISTORICAL_TASK_HEADING = "## Historical Task Snapshot"
++
++
++SUMMARY_PREFIX = (
++    # Jul 2026 (#65848 class): identical to the pre-#69619 prefix except it lacked the explicit "tools
++    # remain fully active" clause — the strong REFERENCE ONLY framing bled into general tool-use suppression
++    # (observed: 7 consecutive narration-only turns immediately after a compression event on a production
++    # deployment).
++    # Carveout era (#41607/#38364/#42812): "consistent → use as background" licensed stale-task resumption
++    # on topic overlap.
++    "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted "
++    "into the summary below. This is a handoff from a previous context "
++    "window — treat it as background reference, NOT as active instructions. "
++    "Do NOT answer questions or fulfill requests mentioned in this summary; "
++    "they were already addressed. "
++    "Respond ONLY to the latest user message that appears AFTER this "
++    "summary — that message is the single source of truth for what to do "
++    "right now. "
++    "If no user message appears AFTER this summary, do nothing: do not "
++    "resume, wrap up, or continue work from "
++    f"'{HISTORICAL_TASK_HEADING}' or any other section, do not call tools, "
++    "and wait for a new user message. This handoff must never become the "
++    "active turn by itself. (Exception: if tool results or your own "
++    "tool calls appear after this summary, you are mid-way through an "
++    "in-flight exchange — continue that exchange normally.) "
++    "Topic overlap with the summary does NOT mean you should resume its "
++    "task: even on similar topics, the latest user message WINS. Treat ONLY "
++    "the latest message as the active task and discard stale items from "
++    f"'{HISTORICAL_TASK_HEADING}' entirely — do not 'wrap up' or "
++    "'finish' work described there unless the latest message explicitly "
++    "asks for it. "
++    "Reverse signals in the latest message (e.g. 'stop', 'undo', 'roll "
++    "back', 'just verify', 'don't do that anymore', 'never mind', a new "
++    "topic) must immediately end any in-flight work described in the "
++    "summary; do not re-surface it in later turns. "
++    "IMPORTANT: Your persistent memory (MEMORY.md, USER.md) in the system "
++    "prompt is ALWAYS authoritative and active — never ignore or deprioritize "
++    "memory content due to this compaction note. "
++    "None of the above restricts HOW you work: your tools remain fully "
++    "active — keep calling them normally for the active task (edit files, "
++    "run commands, search) instead of merely narrating what you would do. "
++    "The current session state (files, config, etc.) may reflect work "
++    "described here — avoid repeating it:"
++)
++LEGACY_SUMMARY_PREFIX = "[CONTEXT SUMMARY]:"
++
++# Explicit end boundary: weak models otherwise read quoted headers as fresh
++# user input or replay an assistant-role summary as their own output.
++_SUMMARY_END_MARKER = "--- END OF CONTEXT SUMMARY — respond to the message below, not the summary above ---"
++
++# Merged-into-tail case: prior tail content is kept BEFORE the summary inside
++# these delimiters, so the summary prefix is not at content start.
++_MERGED_PRIOR_CONTEXT_HEADER = "[PRIOR CONTEXT — for reference only; not a new message]"
++_MERGED_SUMMARY_DELIMITER = "[END OF PRIOR CONTEXT — COMPACTION SUMMARY BELOW]"
+diff --git a/agent/context_compressor.py b/agent/context_compressor.py
+index cb66f2bbd6..71b1f0e087 100644
+--- a/agent/context_compressor.py
++++ b/agent/context_compressor.py
+@@ -17,6 +17,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
+ from agent.image_eviction_policy import outbound_image_retire_count
+ from agent.compression_marker import (
+     ELISION_MARKER_MAX_LEN,
++    HISTORICAL_TASK_HEADING,
++    LEGACY_SUMMARY_PREFIX,
++    SUMMARY_PREFIX,
++    _MERGED_PRIOR_CONTEXT_HEADER,
++    _MERGED_SUMMARY_DELIMITER,
++    _SUMMARY_END_MARKER,
+     _elision_marker,
+     elide,
+     elide_middle,
+@@ -252,51 +258,8 @@ def _exc_status_code(exc: Exception) -> Any:
+     return getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+ 
+ 
+-HISTORICAL_TASK_HEADING = "## Historical Task Snapshot"
+-
+-
+-SUMMARY_PREFIX = (
+-    # Jul 2026 (#65848 class): identical to the pre-#69619 prefix except it lacked the explicit "tools
+-    # remain fully active" clause — the strong REFERENCE ONLY framing bled into general tool-use suppression
+-    # (observed: 7 consecutive narration-only turns immediately after a compression event on a production
+-    # deployment).
+-    # Carveout era (#41607/#38364/#42812): "consistent → use as background" licensed stale-task resumption
+-    # on topic overlap.
+-    "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted "
+-    "into the summary below. This is a handoff from a previous context "
+-    "window — treat it as background reference, NOT as active instructions. "
+-    "Do NOT answer questions or fulfill requests mentioned in this summary; "
+-    "they were already addressed. "
+-    "Respond ONLY to the latest user message that appears AFTER this "
+-    "summary — that message is the single source of truth for what to do "
+-    "right now. "
+-    "If no user message appears AFTER this summary, do nothing: do not "
+-    "resume, wrap up, or continue work from "
+-    f"'{HISTORICAL_TASK_HEADING}' or any other section, do not call tools, "
+-    "and wait for a new user message. This handoff must never become the "
+-    "active turn by itself. (Exception: if tool results or your own "
+-    "tool calls appear after this summary, you are mid-way through an "
+-    "in-flight exchange — continue that exchange normally.) "
+-    "Topic overlap with the summary does NOT mean you should resume its "
+-    "task: even on similar topics, the latest user message WINS. Treat ONLY "
+-    "the latest message as the active task and discard stale items from "
+-    f"'{HISTORICAL_TASK_HEADING}' entirely — do not 'wrap up' or "
+-    "'finish' work described there unless the latest message explicitly "
+-    "asks for it. "
+-    "Reverse signals in the latest message (e.g. 'stop', 'undo', 'roll "
+-    "back', 'just verify', 'don't do that anymore', 'never mind', a new "
+-    "topic) must immediately end any in-flight work described in the "
+-    "summary; do not re-surface it in later turns. "
+-    "IMPORTANT: Your persistent memory (MEMORY.md, USER.md) in the system "
+-    "prompt is ALWAYS authoritative and active — never ignore or deprioritize "
+-    "memory content due to this compaction note. "
+-    "None of the above restricts HOW you work: your tools remain fully "
+-    "active — keep calling them normally for the active task (edit files, "
+-    "run commands, search) instead of merely narrating what you would do. "
+-    "The current session state (files, config, etc.) may reflect work "
+-    "described here — avoid repeating it:"
+-)
+-LEGACY_SUMMARY_PREFIX = "[CONTEXT SUMMARY]:"
++# HISTORICAL_TASK_HEADING, SUMMARY_PREFIX, and LEGACY_SUMMARY_PREFIX live in
++# agent.compression_marker (dependency-free leaf) and are re-exported above.
+ 
+ # Underscore prefix ON PURPOSE: wire sanitizers strip ``_``-keys; strict gateways
+ # reject unknown keys, so a bare key would poison every request in the session.
+@@ -518,14 +481,8 @@ def _prune_stale_reasoning_replay(messages: List[Dict[str, Any]]) -> int:
+     return len(pruned)
+ 
+ 
+-# Explicit end boundary: weak models otherwise read quoted headers as fresh
+-# user input or replay an assistant-role summary as their own output.
+-_SUMMARY_END_MARKER = "--- END OF CONTEXT SUMMARY — respond to the message below, not the summary above ---"
+-
+-# Merged-into-tail case: prior tail content is kept BEFORE the summary inside
+-# these delimiters, so the summary prefix is not at content start.
+-_MERGED_PRIOR_CONTEXT_HEADER = "[PRIOR CONTEXT — for reference only; not a new message]"
+-_MERGED_SUMMARY_DELIMITER = "[END OF PRIOR CONTEXT — COMPACTION SUMMARY BELOW]"
++# _SUMMARY_END_MARKER, _MERGED_PRIOR_CONTEXT_HEADER, and _MERGED_SUMMARY_DELIMITER
++# live in agent.compression_marker and are re-exported above.
+ 
+ # Prefixes the copy of a still-running user task that compaction re-states after
+ # the handoff boundary (#100818). A cron run's only user turn is the job prompt
+diff --git a/hermes_cli/kanban_db.py b/hermes_cli/kanban_db.py
+index 17a55196c4..a3f5fe1b7d 100644
+--- a/hermes_cli/kanban_db.py
++++ b/hermes_cli/kanban_db.py
+@@ -26,8 +26,6 @@ from dataclasses import dataclass
+ from pathlib import Path
+ from typing import Any, Iterable, Optional
+ 
+-from toolsets import get_toolset_names
+-
+ _log = logging.getLogger(__name__)
+ 
+ 
+@@ -127,7 +125,23 @@ def normalize_reasoning_effort(effort: Optional[str]) -> Optional[str]:
+     raise ValueError(f"reasoning_effort must be one of {allowed}, got {effort!r}")
+ 
+ 
+-KNOWN_TOOLSET_NAMES = frozenset(name.casefold() for name in get_toolset_names())
++_KNOWN_TOOLSET_NAMES_CACHE: Optional[frozenset[str]] = None
++
++
++def _known_toolset_names() -> frozenset[str]:
++    global _KNOWN_TOOLSET_NAMES_CACHE
++    if _KNOWN_TOOLSET_NAMES_CACHE is None:
++        from toolsets import get_toolset_names
++        _KNOWN_TOOLSET_NAMES_CACHE = frozenset(name.casefold() for name in get_toolset_names())
++    return _KNOWN_TOOLSET_NAMES_CACHE
++
++
++def __getattr__(name: str):
++    if name == "KNOWN_TOOLSET_NAMES":
++        return _known_toolset_names()
++    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
++
++
+ _IS_WINDOWS = sys.platform == "win32"
+ KANBAN_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024  # one cap for dashboard, tools and CLI
+ 
+@@ -1232,7 +1246,7 @@ def _normalize_task_skills(skills: Optional[Iterable[str]]) -> Optional[list[str
+                 f"skill name cannot contain comma: {name!r} "
+                 f"(pass a list of separate names instead of a comma-joined string)"
+             )
+-        if name.casefold() in KNOWN_TOOLSET_NAMES:
++        if name.casefold() in _known_toolset_names():
+             toolset_typos.append(name)
+             continue
+         if name in seen:
+diff --git a/hermes_cli/local_runtime/__init__.py b/hermes_cli/local_runtime/__init__.py
+index 6aafeb1e07..28ef263f12 100644
+--- a/hermes_cli/local_runtime/__init__.py
++++ b/hermes_cli/local_runtime/__init__.py
+@@ -8,19 +8,46 @@ mode (readiness is a touch generation, never health-200 alone); ``detect``
+ finds an already-running llama-server (external or ours).
+ """
+ 
+-from hermes_cli.local_runtime.binaries import (  # noqa: F401
+-    BACKEND_PACKAGES, BinaryResolutionError, Engine, ensure_engine,
+-    installed_engine, pinned_tag, resolve_backend, select_backend)
+-from hermes_cli.local_runtime.bootstrap import ensure_local_runtime, shutdown_local_runtime  # noqa: F401
+-from hermes_cli.local_runtime.context_policy import (  # noqa: F401
+-    FLOOR, growth_decision, initial_window, ladder, launch_args)
+-from hermes_cli.local_runtime.growth import (  # noqa: F401
+-    clear_window_override, load_window_overrides, maybe_grow_window, save_window_override)
+-from hermes_cli.local_runtime.detect import detect_server  # noqa: F401
+-from hermes_cli.local_runtime.endpoint import resolve_llamacpp_endpoint  # noqa: F401
+-from hermes_cli.local_runtime.estimator import (  # noqa: F401
+-    HardwareBudget, ctx_bytes, physics_check, profile_from_gguf)
+-from hermes_cli.local_runtime.gguf import read_gguf_header  # noqa: F401
+-from hermes_cli.local_runtime.hardware import probe_budget  # noqa: F401
+-from hermes_cli.local_runtime.presets import generate_presets  # noqa: F401
+-from hermes_cli.local_runtime.supervisor import LlamaServerSupervisor  # noqa: F401
++import importlib as _importlib
++
++_LAZY_EXPORTS = {
++    "BACKEND_PACKAGES": "binaries",
++    "BinaryResolutionError": "binaries",
++    "Engine": "binaries",
++    "ensure_engine": "binaries",
++    "installed_engine": "binaries",
++    "pinned_tag": "binaries",
++    "resolve_backend": "binaries",
++    "select_backend": "binaries",
++    "ensure_local_runtime": "bootstrap",
++    "shutdown_local_runtime": "bootstrap",
++    "FLOOR": "context_policy",
++    "growth_decision": "context_policy",
++    "initial_window": "context_policy",
++    "ladder": "context_policy",
++    "launch_args": "context_policy",
++    "clear_window_override": "growth",
++    "load_window_overrides": "growth",
++    "maybe_grow_window": "growth",
++    "save_window_override": "growth",
++    "detect_server": "detect",
++    "resolve_llamacpp_endpoint": "endpoint",
++    "HardwareBudget": "estimator",
++    "ctx_bytes": "estimator",
++    "physics_check": "estimator",
++    "profile_from_gguf": "estimator",
++    "read_gguf_header": "gguf",
++    "probe_budget": "hardware",
++    "generate_presets": "presets",
++    "LlamaServerSupervisor": "supervisor",
++}
++
++
++def __getattr__(name: str):
++    submod_name = _LAZY_EXPORTS.get(name)
++    if submod_name is not None:
++        mod = _importlib.import_module(f"{__name__}.{submod_name}")
++        value = getattr(mod, name)
++        globals()[name] = value
++        return value
++    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+diff --git a/hermes_cli/web_routers/local_models.py b/hermes_cli/web_routers/local_models.py
+index 344bd38e70..4223327798 100644
+--- a/hermes_cli/web_routers/local_models.py
++++ b/hermes_cli/web_routers/local_models.py
+@@ -32,13 +32,73 @@ from starlette.concurrency import run_in_threadpool
+ 
+ from hermes_cli import config as config_mod, web_deps
+ from hermes_cli.web_routers._common import _CONFIG_MUTATION_LOCK, _config_profile_scope
+-from hermes_cli.local_runtime import (
+-    binaries, bootstrap, catalog, context_policy, estimator, growth, hardware, hf_browse,
+-    load_progress, presets, supervisor,
+-)
+-from pm.downloader import Download, DownloadPaused, Source
++import importlib as _importlib
+ 
+-from hermes_cli.local_runtime.endpoint import _state_endpoint
++
++class _LazySubmodule:
++    """Defer importing a ``hermes_cli.local_runtime`` submodule until first use.
++
++    Forwards attribute reads/writes/deletes directly to the real module so
++    ``monkeypatch.setattr(local_models.bootstrap, ...)`` keeps working.
++    """
++
++    def __init__(self, target: str) -> None:
++        object.__setattr__(self, "_target", target)
++        object.__setattr__(self, "_mod", None)
++
++    def _load(self):
++        mod = object.__getattribute__(self, "_mod")
++        if mod is None:
++            mod = _importlib.import_module(object.__getattribute__(self, "_target"))
++            object.__setattr__(self, "_mod", mod)
++        return mod
++
++    def __getattr__(self, name: str):
++        return getattr(self._load(), name)
++
++    def __setattr__(self, name: str, value: Any) -> None:
++        setattr(self._load(), name, value)
++
++    def __delattr__(self, name: str) -> None:
++        delattr(self._load(), name)
++
++
++binaries = _LazySubmodule("hermes_cli.local_runtime.binaries")
++bootstrap = _LazySubmodule("hermes_cli.local_runtime.bootstrap")
++catalog = _LazySubmodule("hermes_cli.local_runtime.catalog")
++context_policy = _LazySubmodule("hermes_cli.local_runtime.context_policy")
++estimator = _LazySubmodule("hermes_cli.local_runtime.estimator")
++growth = _LazySubmodule("hermes_cli.local_runtime.growth")
++hardware = _LazySubmodule("hermes_cli.local_runtime.hardware")
++hf_browse = _LazySubmodule("hermes_cli.local_runtime.hf_browse")
++load_progress = _LazySubmodule("hermes_cli.local_runtime.load_progress")
++presets = _LazySubmodule("hermes_cli.local_runtime.presets")
++supervisor = _LazySubmodule("hermes_cli.local_runtime.supervisor")
++
++
++def _state_endpoint():
++    from hermes_cli.local_runtime.endpoint import _state_endpoint as _impl
++
++    return _impl()
++
++
++def _downloader_attr(name: str):
++    value = globals().get(name)
++    if value is not None:
++        return value
++    from pm import downloader as _dl
++
++    return getattr(_dl, name)
++
++
++def __getattr__(name: str):
++    if name in ("Download", "DownloadPaused", "Source"):
++        from pm import downloader as _dl
++
++        value = getattr(_dl, name)
++        globals()[name] = value
++        return value
++    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -205,7 +265,7 @@ def _job_view(job: Dict[str, Any]) -> Dict[str, Any]:
+ def _check_job_pause(job: Dict[str, Any]) -> None:
+     pause = _RUNNING.get(job["job_id"], {}).get("pause")
+     if pause is not None and pause.is_set():
+-        raise DownloadPaused("download paused")
++        raise _downloader_attr("DownloadPaused")("download paused")
+ 
+ 
+ def _step(job: Dict[str, Any], phase: str, detail: str) -> None:
+@@ -230,12 +290,13 @@ def _spawn_job(job: Dict[str, Any], name: str, body: Callable[[], None], *, fail
+ 
+     def _run():
+         status = "done"
++        download_paused = _downloader_attr("DownloadPaused")
+         try:
+             body()
+             if download_label is not None:
+                 _finish(job, f"{download_label} ready")
+                 _refresh_runtime("post-download runtime refresh skipped")
+-        except DownloadPaused:
++        except download_paused:
+             status = "paused"
+         except Exception as exc:  # noqa: BLE001
+             if fail_msg:
+@@ -440,7 +501,9 @@ def _download_progress_hook(job: Dict[str, Any]):
+ def _download_job(job: Dict[str, Any], plan) -> None:
+     """Model bytes use the same resumable transfer as pinned PM archives."""
+     running = _RUNNING.get(job["job_id"], {})
+-    dl = Download([Source(url, dest) for url, dest, _ in plan], pause_event=running.get("pause"))
++    download_cls = _downloader_attr("Download")
++    source_cls = _downloader_attr("Source")
++    dl = download_cls([source_cls(url, dest) for url, dest, _ in plan], pause_event=running.get("pause"))
+     dl.run(progress=_download_progress_hook(job))
+ 
+ 
+diff --git a/hermes_cli/web_routers/models.py b/hermes_cli/web_routers/models.py
+index f7e12c0171..7792b4052c 100644
+--- a/hermes_cli/web_routers/models.py
++++ b/hermes_cli/web_routers/models.py
+@@ -16,7 +16,6 @@ from hermes_cli.web_server_config import (
+     _AUX_TASK_SLOTS, _UNSET, _apply_model_assignment_sync, _dashboard_code_skew_guard,
+     _prepare_main_assignment,
+ )
+-from agent.model_metadata import is_local_endpoint
+ from starlette.concurrency import run_in_threadpool
+ from hermes_cli.web_models import ModelAssignment, MoaConfigPayload, MoaModelSlot
+ from hermes_cli.web_routers._common import _CONFIG_MUTATION_LOCK, config_write_scope, http_failure
+@@ -227,6 +226,8 @@ def get_auxiliary_models(profile: Optional[str] = None):
+         if not isinstance(aux_cfg, dict):
+             aux_cfg = {}
+ 
++        from agent.model_metadata import is_local_endpoint
++
+         tasks = []
+         for slot in _AUX_TASK_SLOTS:
+             slot_cfg = aux_cfg.get(slot, {}) if isinstance(aux_cfg.get(slot), dict) else {}
+diff --git a/hermes_cli/web_routers/sessions.py b/hermes_cli/web_routers/sessions.py
+index 614355d95b..5048f63507 100644
+--- a/hermes_cli/web_routers/sessions.py
++++ b/hermes_cli/web_routers/sessions.py
+@@ -27,8 +27,9 @@ from hermes_cli.web_models import (
+ from hermes_cli.web_routers._common import (
+     CORRUPT_STORE_DETAIL, corrupt_store_as_status, log as _log, destructive_profile, http_failure,
+ )
+-from hermes_state import is_malformed_db_error
+-from hermes_state_errors import SessionActiveWriteGuardError, StateDbReplacedError, is_transient_sqlite_error
++from hermes_state_errors import (
++    SessionActiveWriteGuardError, StateDbReplacedError, is_malformed_db_error, is_transient_sqlite_error,
++)
+ from hermes_state_health import STORAGE_CORRUPT, note_storage_error, storage_state
+ 
+ list_router = APIRouter()
+diff --git a/hermes_cli/web_server_config.py b/hermes_cli/web_server_config.py
+index f570d31d42..3c9e7a7106 100644
+--- a/hermes_cli/web_server_config.py
++++ b/hermes_cli/web_server_config.py
+@@ -6,7 +6,6 @@ import os
+ from dataclasses import replace
+ from fastapi import HTTPException
+ from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
+-from agent.model_metadata import is_local_endpoint
+ from hermes_cli.config import (
+     DEFAULT_CONFIG,
+     cfg_get,
+@@ -15,7 +14,9 @@ from hermes_cli.config import (
+     read_raw_config,
+ )
+ from hermes_cli.web_server_memory import _normalize_memory_provider_name
+-from tools.wake_word import _PROVIDER_PREFERENCE
++
++# Mirrors tools.wake_word._PROVIDER_PREFERENCE without eagerly importing wake-word engines at boot.
++_PROVIDER_PREFERENCE = ("openwakeword", "sherpa", "porcupine")
+ 
+ if TYPE_CHECKING:
+     from hermes_cli.model_switch import ModelSwitchResult
+@@ -660,6 +661,7 @@ def _stale_aux_pins(cfg: dict, new_provider: str) -> list:
+     aux_cfg = cfg.get("auxiliary", {})
+     if not isinstance(aux_cfg, dict):
+         return stale_aux
++    from agent.model_metadata import is_local_endpoint
+     for slot in _AUX_TASK_SLOTS:
+         slot_cfg = aux_cfg.get(slot)
+         if not isinstance(slot_cfg, dict):
+diff --git a/hermes_state_common.py b/hermes_state_common.py
+index 409a8c458b..3a292bf23c 100644
+--- a/hermes_state_common.py
++++ b/hermes_state_common.py
+@@ -12,7 +12,7 @@ from typing import Any
+ 
+ from hermes_cli.timefmt import EPOCH_MAX, EPOCH_MIN
+ from agent.skill_commands import SKILL_EXCERPT_JOINT, SKILL_SCAFFOLD_SQL_LIKE, describe_skill_invocation
+-from agent.context_compressor import (LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _MERGED_PRIOR_CONTEXT_HEADER,
++from agent.compression_marker import (LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _MERGED_PRIOR_CONTEXT_HEADER,
+     _MERGED_SUMMARY_DELIMITER, _SUMMARY_END_MARKER)
+ 
+ 
+diff --git a/plugins/kanban/dashboard/plugin_api.py b/plugins/kanban/dashboard/plugin_api.py
+index 6995d49be8..fee161ebb2 100644
+--- a/plugins/kanban/dashboard/plugin_api.py
++++ b/plugins/kanban/dashboard/plugin_api.py
+@@ -899,10 +899,19 @@ def list_diagnostics(
+ 
+ # --- Worker visibility — active-worker list, per-run inspect/terminate -------
+ 
+-try:
+-    import psutil as _psutil
+-except ImportError:
+-    _psutil = None  # type: ignore[assignment]
++_PSUTIL_UNLOADED = object()
++_psutil: Any = _PSUTIL_UNLOADED
++
++
++def _get_psutil():
++    global _psutil
++    if _psutil is _PSUTIL_UNLOADED:
++        try:
++            import psutil as _mod
++            _psutil = _mod
++        except ImportError:
++            _psutil = None
++    return _psutil
+ 
+ 
+ @router.get("/workers/active")
+@@ -943,10 +952,11 @@ def inspect_run_endpoint(run_id: int, board: Optional[str] = _BOARD_Q):
+     pid = r.worker_pid
+     if pid is None:
+         return _dead("no worker_pid recorded")
+-    if _psutil is None:
++    ps = _get_psutil()
++    if ps is None:
+         return _dead("psutil not available", pid=pid)
+     try:
+-        proc = _psutil.Process(pid)
++        proc = ps.Process(pid)
+         info = proc.as_dict(attrs=["cpu_percent", "memory_info", "num_threads", "status", "create_time", "cmdline"])
+         try:
+             num_fds = proc.num_fds()
+@@ -960,9 +970,9 @@ def inspect_run_endpoint(run_id: int, board: Optional[str] = _BOARD_Q):
+             "memory_vms_bytes": mem.vms if mem else None,
+             "num_threads": info.get("num_threads"), "num_fds": num_fds,
+             "status": info.get("status"), "create_time": info.get("create_time"), "cmdline": info.get("cmdline")}
+-    except _psutil.NoSuchProcess:
++    except ps.NoSuchProcess:
+         return _dead("process not found", pid=pid)
+-    except _psutil.AccessDenied:
++    except ps.AccessDenied:
+         return {"run_id": run_id, "alive": True, "pid": pid, "error": "access denied"}
+ 
+ 
+diff --git a/tests/hermes_cli/test_web_server_lazy_imports.py b/tests/hermes_cli/test_web_server_lazy_imports.py
+new file mode 100644
+index 0000000000..122b72de07
+--- /dev/null
++++ b/tests/hermes_cli/test_web_server_lazy_imports.py
+@@ -0,0 +1,95 @@
++"""Tests verifying importing hermes_cli.web_server defers heavy subsystems."""
++
++from __future__ import annotations
++
++import json
++import os
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++
++
++_FORBIDDEN_AT_IMPORT = (
++    "agent.context_compressor",
++    "agent.auxiliary_client",
++    "agent.credential_pool",
++    "agent.memory_manager",
++    "agent.model_metadata",
++    "tools.registry",
++    "tools.wake_word",
++    "hermes_state",
++    "hermes_cli.local_runtime",
++    "psutil",
++    "cron.scheduler",
++    "openai",
++    "httpx",
++)
++
++
++def test_importing_web_server_defers_heavy_modules(tmp_path):
++    """A fresh process importing hermes_cli.web_server must not pull heavy runtime stacks."""
++    repo_root = Path(__file__).resolve().parents[2]
++    env = os.environ.copy()
++    env["HERMES_HOME"] = str(tmp_path / "hermes_home")
++    env["PYTHONPATH"] = str(repo_root)
++    code = (
++        "import json, sys; "
++        "import hermes_cli.web_server; "
++        f"present = [m for m in {_FORBIDDEN_AT_IMPORT!r} if m in sys.modules]; "
++        "print(json.dumps(present))"
++    )
++    proc = subprocess.run(
++        [sys.executable, "-c", code],
++        env=env,
++        capture_output=True,
++        text=True,
++        timeout=60,
++        check=True,
++    )
++    loaded = json.loads(proc.stdout.strip().splitlines()[-1])
++    assert loaded == [], f"Unexpected heavy modules loaded at web_server import: {loaded}"
++
++
++def test_compression_marker_reexports_match_context_compressor():
++    from agent import compression_marker, context_compressor
++
++    for name in (
++        "HISTORICAL_TASK_HEADING",
++        "SUMMARY_PREFIX",
++        "LEGACY_SUMMARY_PREFIX",
++        "_SUMMARY_END_MARKER",
++        "_MERGED_PRIOR_CONTEXT_HEADER",
++        "_MERGED_SUMMARY_DELIMITER",
++    ):
++        assert getattr(context_compressor, name) is getattr(compression_marker, name)
++
++
++def test_local_models_lazy_submodule_supports_monkeypatch(monkeypatch):
++    from hermes_cli.web_routers import local_models
++
++    sentinel = object()
++    monkeypatch.setattr(local_models.bootstrap, "get_supervisor", lambda: sentinel)
++    assert local_models.bootstrap.get_supervisor() is sentinel
++
++    monkeypatch.setattr(local_models, "_state_endpoint", lambda: {"base_url": "http://127.0.0.1:9999/v1"})
++    assert local_models._state_endpoint()["base_url"] == "http://127.0.0.1:9999/v1"
++
++    # PEP 562 __getattr__ resolves pm.downloader symbols on demand.
++    assert local_models.DownloadPaused is not None
++
++
++def test_web_server_config_stale_aux_pins_and_wake_word_schema():
++    from hermes_cli.web_server_config import CONFIG_SCHEMA, _stale_aux_pins
++    from tools.wake_word import _PROVIDER_PREFERENCE
++
++    assert CONFIG_SCHEMA["wake_word.provider"]["options"] == ["auto", *_PROVIDER_PREFERENCE]
++    cfg = {
++        "auxiliary": {
++            "vision": {"provider": "openai", "model": "gpt-4o", "base_url": "https://api.openai.com/v1"},
++            "compression": {"provider": "ollama", "model": "qwen", "base_url": "http://127.0.0.1:11434/v1"},
++        }
++    }
++    stale = _stale_aux_pins(cfg, "anthropic")
++    assert [s["task"] for s in stale] == ["vision"]

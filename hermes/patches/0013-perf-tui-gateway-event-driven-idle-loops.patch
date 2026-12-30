@@ -1,0 +1,523 @@
+From c8f2ab9e54ed2de604b60f47a2da68d334d791c3 Mon Sep 17 00:00:00 2001
+From: omarqaterge <omarqaterge@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 00:12:02 +0100
+Subject: [PATCH] perf(tui_gateway): event-driven idle loops for rooms,
+ notifications, and display watch
+
+1. Park HostedRoomRuntime._worker_loop on self._wake.wait() (0 Hz) when
+   zero hosted rooms, active room workers, or leases exist, releasing any
+   stale idle leases once rooms become empty; wake immediately on room
+   creation, task admission, stop, or groups.promote.
+2. Add _NotifStopSentinel in tui_gateway/session_notifications.py so
+   _NotifStopEvent wakes custom queues without stdlib Queue.not_empty
+   internals immediately on stop_event.set() instead of polling in 0.5 s
+   slices, while filtering sentinels from drain loops.
+3. Honor HERMES_DISPLAY_LEASE_POLL_S in tui_gateway/methods_display_watch.py
+   (positive overrides _LEASE_POLL_S; <= 0 disables periodic polling after
+   the initial seed pass).
+---
+ .../test_tui_gateway_idle_loops.py            | 195 ++++++++++++++++++
+ tui_gateway/hosted_room_driver.py             |  31 ++-
+ tui_gateway/methods_display_watch.py          |  24 ++-
+ tui_gateway/methods_groups.py                 |   6 +-
+ tui_gateway/session_notifications.py          |  87 ++++++--
+ 5 files changed, 314 insertions(+), 29 deletions(-)
+ create mode 100644 tests/tui_gateway/test_tui_gateway_idle_loops.py
+
+diff --git a/tests/tui_gateway/test_tui_gateway_idle_loops.py b/tests/tui_gateway/test_tui_gateway_idle_loops.py
+new file mode 100644
+index 0000000000..d069e2d57b
+--- /dev/null
++++ b/tests/tui_gateway/test_tui_gateway_idle_loops.py
+@@ -0,0 +1,195 @@
++"""Regression tests for Patch 0013: event-driven idle loops in tui_gateway.
++
++Covers:
++1. HostedRoomRuntime parks on _wake.wait() at 0 Hz when 0 hosted rooms exist
++   and wakes immediately on wakeup() / stop().
++2. groups.promote wakes an active HostedRoomService.
++3. session_notifications _NotifStopEvent wakes custom queues via _NotifStopSentinel
++   without finite 0.5 s polling loops.
++4. methods_display_watch honors HERMES_DISPLAY_LEASE_POLL_S (including <= 0 disable).
++"""
++
++from __future__ import annotations
++
++import contextlib
++import queue
++import threading
++import time
++from pathlib import Path
++
++import pytest
++
++from gateway import hosted_rooms
++from tui_gateway.hosted_room_driver import HostedRoomBinding, HostedRoomRuntime
++
++
++class _DummyRPC:
++    def list_sessions(self, *, profile: str) -> list[dict]:
++        return []
++
++    def create_session(self, *, profile: str, title: str | None = None) -> dict:
++        return {"session_id": "s1"}
++
++    def resume_session(self, *, profile: str, session_id: str) -> dict:
++        return {"session_id": session_id}
++
++    def session_state(self, *, profile: str, session_id: str) -> dict:
++        return {"running": False}
++
++    def session_history(self, *, profile: str, session_id: str) -> list[dict]:
++        return []
++
++    def send_prompt(self, *, profile: str, session_id: str, prompt: str) -> dict:
++        return {"run_id": "r1"}
++
++    def interrupt(self, *, profile: str, session_id: str) -> dict:
++        return {"interrupted": True}
++
++    def approve(self, *, session_id: str, request_id: str, choice: str) -> dict:
++        return {"ok": True}
++
++
++def _wait_until(pred, timeout: float = 2.0) -> bool:
++    deadline = time.monotonic() + timeout
++    while time.monotonic() < deadline:
++        if pred():
++            return True
++        time.sleep(0.01)
++    return pred()
++
++
++def test_hosted_room_runtime_parks_at_zero_hz_when_empty_and_wakes_on_room_add(tmp_path: Path):
++    db = tmp_path / "state.db"
++    bindings: list[HostedRoomBinding] = []
++    prepared: list[str] = []
++
++    runtime = HostedRoomRuntime(
++        db_path=db,
++        rooms=lambda: tuple(bindings),
++        rpc=_DummyRPC(),
++        turn_lock=lambda _profile: contextlib.nullcontext(),
++        prepare_room=lambda b: prepared.append(b.room_id),
++        poll_interval_seconds=0.02,
++        active_poll_interval_seconds=0.01,
++    )
++    runtime.start()
++    try:
++        assert _wait_until(lambda: runtime.status()["cycles"] >= 1)
++        cycles_after_boot = runtime.status()["cycles"]
++        # Wait >10x poll_interval_seconds: parked on _wake.wait(), zero extra cycles.
++        time.sleep(0.22)
++        assert runtime.status()["cycles"] == cycles_after_boot
++
++        # Create a real hosted room and wake the runtime.
++        room = hosted_rooms.create_room(
++            db,
++            room_id="room-idle-wake",
++            name="Idle Wake",
++            members=[{"member_id": "m1", "profile": "default", "handle": "@m1", "target": {}}],
++            authority_gateway_id="gw-local",
++        )
++        bindings.append(
++            HostedRoomBinding(
++                room_id=room["room_id"],
++                gateway_id=room["authority_gateway_id"],
++                authority_epoch=int(room["authority_epoch"]),
++            )
++        )
++        runtime.wakeup()
++        assert _wait_until(lambda: "room-idle-wake" in prepared)
++
++        # Remove all rooms: runtime releases idle leases and parks at 0 Hz again.
++        bindings.clear()
++        runtime.wakeup()
++        assert _wait_until(lambda: not runtime.status()["leased_rooms"])
++        # Wait for the post-release parked cycle to finish.
++        time.sleep(0.06)
++        cycles_parked_again = runtime.status()["cycles"]
++        time.sleep(0.20)
++        assert runtime.status()["cycles"] == cycles_parked_again
++    finally:
++        t0 = time.monotonic()
++        assert runtime.stop(timeout=2.0) is True
++        assert time.monotonic() - t0 < 1.0
++
++
++def test_notif_wait_queue_uses_shutdown_sentinel_on_custom_queue_without_polling():
++    from tui_gateway import server
++
++    class _CustomQueue:
++        """Minimal queue without stdlib Queue.not_empty internals."""
++
++        def __init__(self) -> None:
++            self._inner: queue.Queue = queue.Queue()
++            self.get_calls: list[tuple[bool, float | None]] = []
++
++        def put(self, item) -> None:
++            self._inner.put(item)
++
++        def get(self, block: bool = True, timeout: float | None = None):
++            self.get_calls.append((block, timeout))
++            return self._inner.get(block=block, timeout=timeout)
++
++    q = _CustomQueue()
++    stop = server._NotifStopEvent()
++    stop.bind_queue(q)
++    got = []
++
++    def waiter():
++        got.append(server._notif_wait_queue(q, stop, None))
++
++    t = threading.Thread(target=waiter, daemon=True)
++    t.start()
++    time.sleep(0.08)
++    # Single blocking get(timeout=None), zero 0.5s polling retries.
++    assert len(q.get_calls) == 1
++    assert q.get_calls[0] == (True, None)
++
++    started = time.monotonic()
++    stop.set()
++    t.join(timeout=1.0)
++    assert not t.is_alive()
++    assert time.monotonic() - started < 0.5
++    assert got == [None]
++
++
++def test_display_lease_poll_env_var(monkeypatch, tmp_path):
++    from tui_gateway import server
++
++    monkeypatch.delenv("HERMES_DISPLAY_LEASE_POLL_S", raising=False)
++    assert server._lease_poll_interval_seconds() == pytest.approx(server._LEASE_POLL_S)
++
++    monkeypatch.setenv("HERMES_DISPLAY_LEASE_POLL_S", "30")
++    assert server._lease_poll_interval_seconds() == pytest.approx(30.0)
++
++    monkeypatch.setenv("HERMES_DISPLAY_LEASE_POLL_S", "0")
++    assert server._lease_poll_interval_seconds() is None
++
++    monkeypatch.setenv("HERMES_DISPLAY_LEASE_POLL_S", "-5")
++    assert server._lease_poll_interval_seconds() is None
++
++    monkeypatch.setenv("HERMES_DISPLAY_LEASE_POLL_S", "not-a-float")
++    assert server._lease_poll_interval_seconds() == pytest.approx(server._LEASE_POLL_S)
++
++    # Verify _ensure_lease_watcher runs one seed pass and exits when disabled (<= 0).
++    monkeypatch.setenv("HERMES_DISPLAY_LEASE_POLL_S", "0")
++    monkeypatch.setattr(server, "_hermes_home", str(tmp_path))
++    monkeypatch.setattr(server, "_served_profile_homes", [])
++    was_started = server._lease_watcher_started.is_set()
++    server._lease_watcher_started.clear()
++    try:
++        before_threads = {t.ident for t in threading.enumerate() if t.name == "hermes-lease-watcher"}
++        server._ensure_lease_watcher()
++        assert _wait_until(
++            lambda: all(
++                not t.is_alive()
++                for t in threading.enumerate()
++                if t.name == "hermes-lease-watcher" and t.ident not in before_threads
++            ),
++            timeout=2.0,
++        )
++    finally:
++        if was_started:
++            server._lease_watcher_started.set()
++        else:
++            server._lease_watcher_started.clear()
+diff --git a/tui_gateway/hosted_room_driver.py b/tui_gateway/hosted_room_driver.py
+index 922e88c5d3..f328b70c09 100644
+--- a/tui_gateway/hosted_room_driver.py
++++ b/tui_gateway/hosted_room_driver.py
+@@ -424,13 +424,21 @@ class HostedRoomRuntime:
+             while not self._stop.is_set():
+                 # Clear before work so a write racing the cycle forces a follow-up pass.
+                 self._wake.clear()
++                has_work = True
+                 try:
+-                    self._run_cycle()
++                    has_work = self._run_cycle()
+                 except Exception as exc:  # keep independent rooms serviceable
+                     self._record_error(f"worker cycle failed: {exc}")
+                 with self._status_lock:
+                     self._cycles += 1
+-                self._wake.wait(self.poll_interval_seconds)
++                if self._stop.is_set():
++                    break
++                if has_work:
++                    self._wake.wait(self.poll_interval_seconds)
++                else:
++                    # Zero hosted rooms, active room workers, or leases: park at 0 Hz until
++                    # wakeup() (room create/promote/send) or stop() sets the event.
++                    self._wake.wait()
+         finally:
+             while True:
+                 with self._status_lock:
+@@ -441,30 +449,34 @@ class HostedRoomRuntime:
+                     room_thread.join(self.active_poll_interval_seconds)
+             self._release_idle_leases()
+ 
+-    def _run_cycle(self) -> None:
++    def _run_cycle(self) -> bool:
+         with self._status_lock:
+             supervisor = self._thread
+         if threading.current_thread() is not supervisor:
+-            for binding in tuple(self._rooms_provider()):
++            bindings = tuple(self._rooms_provider())
++            for binding in bindings:
+                 if self._stop.is_set():
+-                    return
++                    return False
+                 self._run_room_once(binding)
+-            return
++            return bool(bindings)
+         with self._status_lock:
+             self._room_threads = {
+                 room_id: t for room_id, t in self._room_threads.items() if t.is_alive()}
+             available = self.max_concurrent_rooms - len(self._room_threads)
+             active_rooms = set(self._room_threads)
+         if available <= 0:
+-            return
++            return True
+         bindings = tuple(self._rooms_provider())
+         if not bindings:
+-            return
++            if not active_rooms and self._leases:
++                self._release_idle_leases()
++            with self._status_lock:
++                return bool(self._room_threads or self._leases)
+         start = self._room_schedule_cursor % len(bindings)
+         self._room_schedule_cursor = (start + 1) % len(bindings)
+         for binding in bindings[start:] + bindings[:start]:
+             if self._stop.is_set() or available <= 0:
+-                return
++                return True
+             if binding.room_id in active_rooms:
+                 continue
+             room_thread = threading.Thread(
+@@ -475,6 +487,7 @@ class HostedRoomRuntime:
+             active_rooms.add(binding.room_id)
+             available -= 1
+             room_thread.start()
++        return True
+ 
+     def _run_room_once(self, binding: HostedRoomBinding) -> None:
+         try:
+diff --git a/tui_gateway/methods_display_watch.py b/tui_gateway/methods_display_watch.py
+index 9e0ce28c98..9fbb837e55 100644
+--- a/tui_gateway/methods_display_watch.py
++++ b/tui_gateway/methods_display_watch.py
+@@ -11,6 +11,7 @@ the epoch moves. Bodies are rebound onto server.py's globals (method_ctx.bind_mo
+ 
+ from __future__ import annotations
+ 
++import os
+ import threading
+ import time
+ from pathlib import Path
+@@ -18,6 +19,24 @@ from pathlib import Path
+ from .method_ctx import bind_module
+ 
+ _LEASE_POLL_S = 0.5
++
++
++def _lease_poll_interval_seconds() -> float | None:
++    """Resolve display lease watcher poll interval.
++
++    Honors ``HERMES_DISPLAY_LEASE_POLL_S`` when set: positive values override
++    ``_LEASE_POLL_S``; values ``<= 0`` disable periodic polling after the
++    initial seed pass. Unset or invalid values fall back to ``_LEASE_POLL_S``.
++    """
++    raw = os.environ.get("HERMES_DISPLAY_LEASE_POLL_S")
++    if raw is not None and raw.strip():
++        try:
++            val = float(raw.strip())
++        except ValueError:
++            pass
++        else:
++            return None if val <= 0.0 else val
++    return float(_LEASE_POLL_S)
+ _lease_watcher_started = threading.Event()
+ # profile key → last epoch broadcast or seen (in-process transitions record theirs too, so a change
+ # made by THIS process is not re-broadcast when its file write is noticed a tick later).
+@@ -137,7 +156,10 @@ def _ensure_lease_watcher() -> None:
+                 _poll_runtime_files()
+             except Exception:  # noqa: BLE001 - a torn read must not kill the watcher
+                 logger.debug("lease watcher poll failed", exc_info=True)
+-            time.sleep(_LEASE_POLL_S)
++            interval = _lease_poll_interval_seconds()
++            if interval is None:
++                return
++            time.sleep(interval)
+     threading.Thread(target=_loop, name="hermes-lease-watcher", daemon=True).start()
+ 
+ 
+diff --git a/tui_gateway/methods_groups.py b/tui_gateway/methods_groups.py
+index 5778910f21..cf1bf52119 100644
+--- a/tui_gateway/methods_groups.py
++++ b/tui_gateway/methods_groups.py
+@@ -512,7 +512,11 @@ def _(rid, params: dict, db_path) -> dict:
+         return _err(rid, 4118, "promotion requires confirm=true acknowledging the previous "
+                     "authority can no longer commit")
+     reason = params.get("reason", "authority-unreachable")
+-    return _ok(rid, promote_replica(db_path, room_id=params.get("room_id"), reason=reason))
++    promoted = promote_replica(db_path, room_id=params.get("room_id"), reason=reason)
++    service = get_hosted_room_service()
++    if service is not None:
++        service.wakeup()
++    return _ok(rid, promoted)
+ 
+ 
+ _passthrough(
+diff --git a/tui_gateway/session_notifications.py b/tui_gateway/session_notifications.py
+index 15519149ab..dd55ddebc5 100644
+--- a/tui_gateway/session_notifications.py
++++ b/tui_gateway/session_notifications.py
+@@ -728,6 +728,15 @@ def _notification_poller_loop(stop_event: threading.Event, sid: str, session: di
+ _NOTIF_IDLE_WAIT_SECONDS = 30.0
+ 
+ 
++class _NotifStopSentinel:
++    """Shutdown sentinel pushed onto custom queues without a ``not_empty`` condition."""
++
++    __slots__ = ("stop_event",)
++
++    def __init__(self, stop_event: threading.Event) -> None:
++        self.stop_event = stop_event
++
++
+ class _NotifStopEvent(threading.Event):
+     """Stop event that wakes a blocked completion_queue wait immediately on ``set()``."""
+ 
+@@ -742,12 +751,16 @@ class _NotifStopEvent(threading.Event):
+         if self.is_set():
+             self._notify_queue(q)
+ 
+-    @staticmethod
+-    def _notify_queue(q) -> None:
++    def _notify_queue(self, q) -> None:
+         cond = getattr(q, "not_empty", None)
+         if cond is not None:
+             with cond:
+                 cond.notify_all()
++            return
++        put = getattr(q, "put", None)
++        if callable(put):
++            with contextlib.suppress(Exception):
++                put(_NotifStopSentinel(self))
+ 
+     def set(self) -> None:
+         super().set()
+@@ -799,7 +812,9 @@ def _notif_wait_queue(q, stop_event: threading.Event, timeout: float | None):
+ 
+     When ``stop_event`` is a ``_NotifStopEvent`` bound to a stdlib ``Queue``,
+     waits directly on ``q.not_empty`` without a short polling timeout and wakes
+-    immediately on either ``q.put()`` or ``stop_event.set()``.
++    immediately on either ``q.put()`` or ``stop_event.set()``. On custom queues
++    without ``not_empty``, blocks directly in ``q.get(timeout=...)`` and wakes
++    on the ``_NotifStopSentinel`` pushed by ``stop_event.set()``.
+     """
+     if (
+         isinstance(stop_event, _NotifStopEvent)
+@@ -810,20 +825,49 @@ def _notif_wait_queue(q, stop_event: threading.Event, timeout: float | None):
+     ):
+         with q.not_empty:
+             deadline = None if timeout is None else (time.monotonic() + timeout)
+-            while not q._qsize() and not stop_event.is_set():
+-                if deadline is None:
+-                    q.not_empty.wait()
+-                else:
+-                    remaining = deadline - time.monotonic()
+-                    if remaining <= 0.0:
++            while True:
++                while not q._qsize() and not stop_event.is_set():
++                    if deadline is None:
++                        q.not_empty.wait()
++                    else:
++                        remaining = deadline - time.monotonic()
++                        if remaining <= 0.0:
++                            return None
++                        q.not_empty.wait(remaining)
++                if stop_event.is_set() or not q._qsize():
++                    return None
++                item = q._get()
++                q.not_full.notify()
++                if isinstance(item, _NotifStopSentinel):
++                    if item.stop_event is stop_event:
+                         return None
+-                    q.not_empty.wait(remaining)
+-            if stop_event.is_set() or not q._qsize():
+-                return None
+-            item = q._get()
+-            q.not_full.notify()
++                    continue
++                return item
++    if isinstance(stop_event, _NotifStopEvent):
++        # Custom queue without stdlib condition internals: stop_event.set() pushes a
++        # _NotifStopSentinel, so q.get() can block for the full wait without 0.5s slices.
++        deadline = None if timeout is None else (time.monotonic() + timeout)
++        while not stop_event.is_set():
++            if deadline is None:
++                wait_arg = None
++            else:
++                remaining = deadline - time.monotonic()
++                if remaining <= 0.0:
++                    return None
++                wait_arg = remaining
++            try:
++                item = q.get(timeout=wait_arg) if wait_arg is not None else q.get()
++            except Exception:
++                if deadline is not None and time.monotonic() >= deadline:
++                    return None
++                continue
++            if isinstance(item, _NotifStopSentinel):
++                if stop_event.is_set() or item.stop_event is stop_event:
++                    return None
++                continue
+             return item
+-    # Fallback for external callers passing a plain threading.Event or custom queue:
++        return None
++    # Fallback for external callers passing a plain threading.Event:
+     # slice long waits so stop_event.set() is observed promptly.
+     deadline = None if timeout is None else (time.monotonic() + timeout)
+     while not stop_event.is_set():
+@@ -835,9 +879,12 @@ def _notif_wait_queue(q, stop_event: threading.Event, timeout: float | None):
+                 return None
+             slice_s = min(remaining, 0.5)
+         try:
+-            return q.get(timeout=slice_s)
++            item = q.get(timeout=slice_s)
+         except Exception:
+             continue
++        if isinstance(item, _NotifStopSentinel):
++            continue
++        return item
+     return None
+ 
+ 
+@@ -902,9 +949,11 @@ def _notification_poller_scoped_loop(stop_event: threading.Event, sid: str, sess
+         ready = [evt]
+         for _ in range(queue.qsize()):
+             try:
+-                ready.append(queue.get_nowait())
++                nxt = queue.get_nowait()
+             except Exception:
+                 break
++            if not isinstance(nxt, _NotifStopSentinel):
++                ready.append(nxt)
+         try:
+             handle(ready, None)
+         except Exception as exc:
+@@ -917,9 +966,11 @@ def _notification_poller_scoped_loop(stop_event: threading.Event, sid: str, sess
+     ready = []
+     for _ in range(queue.qsize()):
+         try:
+-            ready.append(queue.get_nowait())
++            nxt = queue.get_nowait()
+         except Exception:
+             break
++        if not isinstance(nxt, _NotifStopSentinel):
++            ready.append(nxt)
+     handle(ready, deferred)
+     for evt in deferred:
+         queue.put(evt)

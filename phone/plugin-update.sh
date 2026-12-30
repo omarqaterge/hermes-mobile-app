@@ -122,7 +122,8 @@ case "$mode" in
     say SWAPPED ;;
   commit) rm -rf "$W/old"; rm -f "$W/pending"; ticker_shim; say COMMITTED ;;
   tickershim) ticker_shim; say TICKER ;;  # a current plugin (check): the stand-in, if an earlier update didn't write it
-  scripts)  # NAME...: the SHA-256 of each Termux script the installed plugin carries
+  scripts)  # [--tickershim] NAME...: the SHA-256 of each Termux script the installed plugin carries
+    if [ "${1:-}" = --tickershim ]; then ticker_shim; shift; fi
     for n in "$@"; do
       f="$P/phone-scripts/$n"
       [ -f "$f" ] && [ ! -L "$f" ] && say SCRIPT "$n" "$(sha "$f" | cut -d' ' -f1)"
@@ -420,8 +421,9 @@ note_sha() {  # NAME SHA
   { grep -v "^$1 " "$SCRIPTS_SHA" 2>/dev/null; echo "$1 $2"; } > "$SCRIPTS_SHA.tmp" && mv -f "$SCRIPTS_SHA.tmp" "$SCRIPTS_SHA"
 }
 sync_scripts() {
-  local list n want f tmp have known bad=""
-  list=$(deb scripts $SCRIPTS 2>/dev/null)
+  local list n want f tmp have known bad="" shim=""
+  [ "${1:-}" = --tickershim ] && shim=--tickershim
+  list=$(deb scripts $shim $SCRIPTS 2>/dev/null)
   printf '%s\n' "$list" | grep -qx 'HMPLUGIN LISTED' || { say SCRIPTS fail no-answer; return 0; }
   mkdir -p "$HOME/bin" 2>/dev/null
   for n in $SCRIPTS; do
@@ -444,7 +446,7 @@ sync_scripts() {
   return 0
 }
 scripts_if_current() {  # the plugin's state line: a current plugin's scripts (a copy that failed before is tried again)
-  case "$1" in "HMPLUGIN STATE current "*|"HMPLUGIN STATE adopted "*) sync_scripts; deb tickershim >/dev/null 2>&1; stop_old_ticker ;; esac
+  case "$1" in "HMPLUGIN STATE current "*|"HMPLUGIN STATE adopted "*) sync_scripts --tickershim; stop_old_ticker ;; esac
   return 0
 }
 inspect() {  # APK_STAMP APK_HASH FORCE: settles an interrupted swap first; sets $line and $legacy

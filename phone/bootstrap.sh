@@ -218,13 +218,24 @@ fi
 nopath <<'PROFILE'
 # proot-distro appends Termux bin dirs to PATH; Termux binaries are Android/bionic
 # builds (e.g. its python3.14) and must never be picked up inside Debian.
-PATH=$(printf %s "$PATH" | tr : "\n" | grep -v "^/data/data/com.termux" | paste -sd: -)
+_hm_p="" _hm_r="$PATH:"
+while [ -n "$_hm_r" ]; do
+  _hm_d=${_hm_r%%:*}
+  _hm_r=${_hm_r#*:}
+  case "$_hm_d" in
+    ""|/data/data/com.termux*) ;;
+    *) _hm_p="${_hm_p:+$_hm_p:}$_hm_d" ;;
+  esac
+done
+PATH=$_hm_p
+unset _hm_p _hm_r _hm_d
 export PATH
 PROFILE
 # CHROMIUM_LIBS: the shared libraries Hermes's browser (Chromium, downloaded by its installer) needs to start; minimal Debian
 # has none of them and neither installer adds them (without them: "libglib-2.0.so.0: cannot open shared object file").
+BASE_PKGS="curl git ca-certificates xz-utils procps libatomic1"
 CHROMIUM_LIBS="libglib2.0-0t64 libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64"
-deb "export DEBIAN_FRONTEND=noninteractive; apt-get update -y && apt-get install -y curl git ca-certificates xz-utils procps libatomic1 && apt-get install -y --no-install-recommends $CHROMIUM_LIBS"
+deb "_s=\$(dpkg -s $BASE_PKGS $CHROMIUM_LIBS 2>/dev/null) && ! printf '%s\n' \"\$_s\" | grep '^Status:' | grep -qv 'install ok installed' || { export DEBIAN_FRONTEND=noninteractive; apt-get update -y && apt-get install -y $BASE_PKGS && apt-get install -y --no-install-recommends $CHROMIUM_LIBS; }"
 
 step hermes "Hermux agent (most of the wait)"
 # libatomic1 (above): the glibc Node.js Hermes downloads links it, minimal Debian lacks it, and the pinned build's installer
@@ -275,6 +286,8 @@ else
   curl -fsSL --retry 4 --retry-delay 15 "$RAW/phone/install.sh" -o "$HOME/hm-install.sh"
   HM_NO_APK=1 bash "$HOME/hm-install.sh"
 fi
+# Precompile Hermes agent bytecode after install/patch so cold starts skip parsing .py under proot.
+deb 'py=""; for _p in /root/.hermes/installs/*/environments/*/venv/bin/python3; do [ -x "$_p" ] && { [ -z "$py" ] || [ "$_p" -nt "$py" ]; } && py=$_p; done; [ -n "$py" ] || py=$(command -v python3 2>/dev/null || true); [ -n "$py" ] && [ -d /root/.hermes/hermes-agent ] && "$py" -m compileall -q /root/.hermes/hermes-agent 2>/dev/null || true'
 # Termux:Boot (if installed) starts Hermes after a reboot.
 mkdir -p "$HOME/.termux/boot"
 printf '#!/data/data/com.termux/files/usr/bin/bash\n~/bin/hermes-services\n' > "$HOME/.termux/boot/10-hermes"

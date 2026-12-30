@@ -1,0 +1,714 @@
+From ae1f5ed00ea8cf29a465c233f6b864430241e74d Mon Sep 17 00:00:00 2001
+From: omarqaterge <omarqaterge@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:43:01 +0100
+Subject: [PATCH] perf(dashboard): gate idle loops and startup warmup,
+ event-driven reaper/notif wait
+
+Allow HERMES_DASHBOARD_SELFTEST_INTERVAL (<= 0 disables), HERMES_DISABLE_EAGER_WARMUP, and HERMES_AUTO_ARCHIVE_INITIAL_DELAY_S to control dashboard background work. Park PtySessionRegistry reaper on an asyncio.Event while empty, and replace the fixed 0.5s completion_queue poll in session_notifications with an event-driven idle wait that wakes immediately on queue put or shutdown.
+---
+ hermes_cli/pty_session.py                     |  32 ++-
+ hermes_cli/web_server.py                      |  17 +-
+ hermes_cli/web_server_lifecycle.py            |   8 +
+ hermes_cli/web_server_sessions.py             |  21 +-
+ tests/hermes_cli/test_dashboard_idle_loops.py | 194 ++++++++++++++++++
+ tui_gateway/session_notifications.py          | 186 +++++++++++++++--
+ 6 files changed, 434 insertions(+), 24 deletions(-)
+ create mode 100644 tests/hermes_cli/test_dashboard_idle_loops.py
+
+diff --git a/hermes_cli/pty_session.py b/hermes_cli/pty_session.py
+index c10ebccb3d..b31fdbf222 100644
+--- a/hermes_cli/pty_session.py
++++ b/hermes_cli/pty_session.py
+@@ -157,8 +157,15 @@ class RegistryFull(Exception):
+ 
+ 
+ async def run_reaper(registry: "PtySessionRegistry", *, interval: float = 60.0) -> None:
+-    """Periodically reap idle/dead keep-alive sessions. Cancelled on shutdown."""
++    """Periodically reap idle/dead keep-alive sessions. Cancelled on shutdown.
++
++    When the registry has no active PTY sessions, wait on its registration
++    event instead of waking on a fixed timer.
++    """
+     while True:
++        has_sessions = getattr(registry, "has_sessions", None)
++        if callable(has_sessions) and not has_sessions():
++            await registry.wait_for_session()
+         await asyncio.sleep(interval)
+         try:
+             await registry.reap_idle()
+@@ -183,6 +190,23 @@ class PtySessionRegistry:
+         # already serialized globally for the same reason, and a spawn only
+         # delays NEW chats. Per-key locks if spawn throughput ever matters.
+         self._attach_lock = asyncio.Lock()
++        self._nonempty = asyncio.Event()
++
++    def has_sessions(self) -> bool:
++        return bool(self._sessions)
++
++    async def wait_for_session(self) -> None:
++        if self._sessions:
++            self._nonempty.set()
++            return
++        self._nonempty.clear()
++        await self._nonempty.wait()
++
++    def _sync_nonempty(self) -> None:
++        if self._sessions:
++            self._nonempty.set()
++        else:
++            self._nonempty.clear()
+ 
+     async def attach_or_spawn(self, key: str, *, spawn: Callable[[], object]) -> Tuple[PtySession, bool]:
+         await self.reap_idle()
+@@ -193,6 +217,7 @@ class PtySessionRegistry:
+             if existing is not None:                       # dead remnant
+                 await existing.close()
+                 self._sessions.pop(key, None)
++                self._sync_nonempty()
+             if len(self._sessions) >= self._max:
+                 self._reap_one_idle_or_raise()
+             # PTY spawn does blocking fork/exec work — keep it off the event loop.
+@@ -201,6 +226,7 @@ class PtySessionRegistry:
+             session = PtySession(key, bridge, buffer_cap=self._buffer_cap, read_timeout=self._read_timeout)
+             await session.start()
+             self._sessions[key] = session
++            self._nonempty.set()
+             return session, True
+ 
+     async def close_other_sessions(self, prefix: str, *, keep_key: str) -> None:
+@@ -224,6 +250,7 @@ class PtySessionRegistry:
+                     # until its next keystroke fails with 1013.
+                     await _close_ws(session._ws, WS_CLOSE_SUPERSEDED)
+                     await session.close()
++            self._sync_nonempty()
+ 
+     def detach(self, key: str, ws) -> None:
+         s = self._sessions.get(key)
+@@ -243,6 +270,7 @@ class PtySessionRegistry:
+             session = self._sessions.pop(key, None)
+             if session is not None:
+                 await session.close()
++        self._sync_nonempty()
+ 
+     def _reap_one_idle_or_raise(self) -> None:
+         idle = [s for s in self._sessions.values() if not s.attached and s.last_detached_at is not None]
+@@ -250,6 +278,7 @@ class PtySessionRegistry:
+             raise RegistryFull()
+         oldest = min(idle, key=lambda s: s.last_detached_at or 0.0)
+         self._sessions.pop(oldest.key, None)
++        self._sync_nonempty()
+         asyncio.create_task(oldest.close())
+ 
+     async def close_all(self) -> None:
+@@ -259,3 +288,4 @@ class PtySessionRegistry:
+             session = self._sessions.pop(key, None)
+             if session is not None:
+                 await session.close()
++        self._sync_nonempty()
+diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
+index 287a341f01..ae5a33c06c 100644
+--- a/hermes_cli/web_server.py
++++ b/hermes_cli/web_server.py
+@@ -799,6 +799,17 @@ _DASHBOARD_SELFTEST_INTERVAL_SECONDS = 60.0
+ _DASHBOARD_SELFTEST_ROUTE = "/api/sessions?limit=1"
+ 
+ 
++def _dashboard_selftest_interval_seconds() -> float:
++    """Read ``HERMES_DASHBOARD_SELFTEST_INTERVAL`` (default 60.0 s; <= 0 disables the loop)."""
++    raw = os.getenv("HERMES_DASHBOARD_SELFTEST_INTERVAL")
++    if raw is None or not raw.strip():
++        return _DASHBOARD_SELFTEST_INTERVAL_SECONDS
++    try:
++        return float(raw)
++    except (ValueError, TypeError):
++        return _DASHBOARD_SELFTEST_INTERVAL_SECONDS
++
++
+ async def _dashboard_selftest_once() -> None:
+     """Run one authenticated in-process self-test request and record it."""
+     try:
+@@ -816,13 +827,17 @@ async def _dashboard_selftest_once() -> None:
+ 
+ async def _dashboard_selftest_loop() -> None:
+     """Periodic self-test driver started from the lifespan."""
++    interval = _dashboard_selftest_interval_seconds()
++    if interval <= 0:
++        _log.debug("dashboard self-test disabled via HERMES_DASHBOARD_SELFTEST_INTERVAL")
++        return
+     try:
+         import httpx  # noqa: F401
+     except ImportError:
+         _log.debug("httpx unavailable — dashboard self-test disabled")
+         return
+     while True:
+-        await asyncio.sleep(_DASHBOARD_SELFTEST_INTERVAL_SECONDS)
++        await asyncio.sleep(interval)
+         # OAuth-gated binds don't honour the session token; the probe would false-alarm 401.
+         if getattr(app.state, "auth_required", False):
+             continue
+diff --git a/hermes_cli/web_server_lifecycle.py b/hermes_cli/web_server_lifecycle.py
+index e51196af24..dd11598bbc 100644
+--- a/hermes_cli/web_server_lifecycle.py
++++ b/hermes_cli/web_server_lifecycle.py
+@@ -137,6 +137,11 @@ def _parent_start_markers_match(actual: str, expected: str) -> bool:
+     return actual_unix_ms == expected_unix_ms
+ 
+ 
++def _eager_warmup_disabled() -> bool:
++    raw = (os.getenv("HERMES_DISABLE_EAGER_WARMUP") or "").strip().lower()
++    return raw in {"1", "true", "yes", "on"}
++
++
+ def _warm_gateway_module() -> None:
+     """Pre-import heavy modules so the event loop is not stalled on first use.
+ 
+@@ -145,6 +150,9 @@ def _warm_gateway_module() -> None:
+     gateway.ready→resolve_skin, model.options) pulled them in on the loop
+     thread (#60800). Warm them all off-loop while the socket is already open.
+     """
++    if _eager_warmup_disabled():
++        _log.debug("eager gateway warmup skipped via HERMES_DISABLE_EAGER_WARMUP")
++        return
+     for mod in (
+         "hermes_cli.gateway",
+         "hermes_cli.auth",  # provider auth state → copilot_auth → subprocess
+diff --git a/hermes_cli/web_server_sessions.py b/hermes_cli/web_server_sessions.py
+index e7ca183d5b..3bae33541d 100644
+--- a/hermes_cli/web_server_sessions.py
++++ b/hermes_cli/web_server_sessions.py
+@@ -4,6 +4,7 @@ heal, latest-descendant lookup and the auto-archive ticker.
+ 
+ import logging
+ import asyncio
++import os
+ import threading
+ import time
+ from pathlib import Path
+@@ -308,20 +309,36 @@ def _maybe_run_skill_maintenance(started_at: float) -> None:
+             _log.debug("serve skill sync tick skipped: %s", exc)
+ 
+ 
++_AUTO_ARCHIVE_DEFAULT_INITIAL_DELAY_S = 90.0
++
++
++def _auto_archive_initial_delay_seconds(default: float = _AUTO_ARCHIVE_DEFAULT_INITIAL_DELAY_S) -> float:
++    """Read ``HERMES_AUTO_ARCHIVE_INITIAL_DELAY_S`` (default 90.0 s)."""
++    raw = os.getenv("HERMES_AUTO_ARCHIVE_INITIAL_DELAY_S")
++    if raw is None or not raw.strip():
++        return default
++    try:
++        val = float(raw)
++        return val if val >= 0 else default
++    except (ValueError, TypeError):
++        return default
++
++
+ async def _auto_archive_ticker_loop(
+-    interval_s: float = 3600.0, initial_delay_s: float = 90.0) -> None:
++    interval_s: float = 3600.0, initial_delay_s: Optional[float] = None) -> None:
+     """Poll maintenance for this serve profile, including Desktop-only installs.
+ 
+     Individual chores own their config/interval gates. Curator additionally uses
+     real chat inactivity; merely keeping a Desktop WebSocket open is not activity.
+     """
+     started_at = time.time()
++    delay_s = _auto_archive_initial_delay_seconds() if initial_delay_s is None else initial_delay_s
+ 
+     def _sweep() -> None:
+         _maybe_auto_archive_for_profile(None)
+         _maybe_run_skill_maintenance(started_at)
+ 
+-    await asyncio.sleep(initial_delay_s)
++    await asyncio.sleep(delay_s)
+     while True:
+         try:
+             await asyncio.to_thread(_sweep)
+diff --git a/tests/hermes_cli/test_dashboard_idle_loops.py b/tests/hermes_cli/test_dashboard_idle_loops.py
+new file mode 100644
+index 0000000000..7471fc4c89
+--- /dev/null
++++ b/tests/hermes_cli/test_dashboard_idle_loops.py
+@@ -0,0 +1,194 @@
++"""Tests for dashboard idle-loop gates, event-driven PTY reaper, and notification wait."""
++
++from __future__ import annotations
++
++import asyncio
++import builtins
++import queue
++import threading
++import time
++
++import pytest
++
++
++def test_selftest_interval_env_and_disable(monkeypatch):
++    from hermes_cli import web_server
++
++    monkeypatch.delenv("HERMES_DASHBOARD_SELFTEST_INTERVAL", raising=False)
++    assert web_server._dashboard_selftest_interval_seconds() == pytest.approx(60.0)
++
++    monkeypatch.setenv("HERMES_DASHBOARD_SELFTEST_INTERVAL", "120")
++    assert web_server._dashboard_selftest_interval_seconds() == pytest.approx(120.0)
++
++    monkeypatch.setenv("HERMES_DASHBOARD_SELFTEST_INTERVAL", "not-a-number")
++    assert web_server._dashboard_selftest_interval_seconds() == pytest.approx(60.0)
++
++    calls = []
++
++    async def fake_once():
++        calls.append(1)
++
++    monkeypatch.setattr(web_server, "_dashboard_selftest_once", fake_once)
++    for val in ("0", "-5"):
++        monkeypatch.setenv("HERMES_DASHBOARD_SELFTEST_INTERVAL", val)
++        asyncio.run(asyncio.wait_for(web_server._dashboard_selftest_loop(), timeout=1.0))
++    assert calls == []
++
++
++def test_eager_warmup_env_gate(monkeypatch):
++    from hermes_cli import web_server_lifecycle as wsl
++
++    imported = []
++    real_import = builtins.__import__
++
++    def tracking_import(name, *args, **kwargs):
++        if name.startswith("hermes_cli."):
++            imported.append(name)
++            return object()
++        return real_import(name, *args, **kwargs)
++
++    monkeypatch.setattr(builtins, "__import__", tracking_import)
++
++    for truthy in ("1", "true", "TRUE", "yes"):
++        imported.clear()
++        monkeypatch.setenv("HERMES_DISABLE_EAGER_WARMUP", truthy)
++        wsl._warm_gateway_module()
++        assert imported == []
++
++    monkeypatch.setenv("HERMES_DISABLE_EAGER_WARMUP", "0")
++    wsl._warm_gateway_module()
++    assert "hermes_cli.gateway" in imported
++
++
++def test_auto_archive_initial_delay_env(monkeypatch):
++    from hermes_cli import web_server_sessions as wss
++
++    monkeypatch.delenv("HERMES_AUTO_ARCHIVE_INITIAL_DELAY_S", raising=False)
++    assert wss._auto_archive_initial_delay_seconds() == pytest.approx(90.0)
++
++    monkeypatch.setenv("HERMES_AUTO_ARCHIVE_INITIAL_DELAY_S", "600")
++    assert wss._auto_archive_initial_delay_seconds() == pytest.approx(600.0)
++
++    monkeypatch.setenv("HERMES_AUTO_ARCHIVE_INITIAL_DELAY_S", "-1")
++    assert wss._auto_archive_initial_delay_seconds() == pytest.approx(90.0)
++
++    sleeps = []
++
++    async def fake_sleep(delay):
++        sleeps.append(delay)
++        raise asyncio.CancelledError()
++
++    monkeypatch.setattr(wss.asyncio, "sleep", fake_sleep)
++    monkeypatch.setenv("HERMES_AUTO_ARCHIVE_INITIAL_DELAY_S", "420")
++    with pytest.raises(asyncio.CancelledError):
++        asyncio.run(wss._auto_archive_ticker_loop())
++    assert sleeps == [420.0]
++
++    sleeps.clear()
++    with pytest.raises(asyncio.CancelledError):
++        asyncio.run(wss._auto_archive_ticker_loop(initial_delay_s=12.0))
++    assert sleeps == [12.0]
++
++
++def test_pty_reaper_parks_when_empty_and_wakes_on_registration():
++    from hermes_cli.pty_session import PtySessionRegistry, run_reaper
++
++    class FakeBridge:
++        def __init__(self):
++            self.closed = False
++            self._eof = threading.Event()
++
++        def read(self, timeout):
++            if self._eof.wait(timeout=min(timeout, 0.02)):
++                return None
++            return b""
++
++        async def write(self, data):
++            return True
++
++        def close(self):
++            self.closed = True
++            self._eof.set()
++
++    async def _run():
++        reg = PtySessionRegistry(ttl=0.01, max_sessions=4, buffer_cap=1024, read_timeout=0.02)
++        reap_calls = []
++        orig_reap = reg.reap_idle
++
++        async def counting_reap(*args, **kwargs):
++            reap_calls.append(time.monotonic())
++            return await orig_reap(*args, **kwargs)
++
++        reg.reap_idle = counting_reap  # type: ignore[method-assign]
++        task = asyncio.create_task(run_reaper(reg, interval=0.02))
++        try:
++            await asyncio.sleep(0.08)
++            # Empty registry: reaper is parked on the event, zero timer wakeups.
++            assert reap_calls == []
++
++            bridge = FakeBridge()
++            session, created = await reg.attach_or_spawn("k1", spawn=lambda: bridge)
++            assert created is True
++            reap_calls.clear()  # ignore attach_or_spawn's initial reap_idle
++            session.alive = False
++            bridge._eof.set()
++
++            deadline = time.monotonic() + 1.0
++            while reg.has_sessions() and time.monotonic() < deadline:
++                await asyncio.sleep(0.01)
++            assert not reg.has_sessions()
++            assert len(reap_calls) >= 1
++
++            # Once empty again, reaper returns to waiting on the event.
++            count_after_reap = len(reap_calls)
++            await asyncio.sleep(0.08)
++            assert len(reap_calls) == count_after_reap
++        finally:
++            task.cancel()
++            with pytest.raises(asyncio.CancelledError):
++                await task
++            await reg.close_all()
++
++    asyncio.run(_run())
++
++
++def test_notif_poller_idle_wait_and_immediate_wake(monkeypatch):
++    from tui_gateway import server
++
++    monkeypatch.delenv("HERMES_NOTIF_IDLE_WAIT_S", raising=False)
++    assert server._notif_next_wait_seconds(10.0, 10.0, 10.0, 10.0, has_active_work=True) == pytest.approx(5.0)
++    assert server._notif_next_wait_seconds(10.0, 10.0, 10.0, 10.0, has_active_work=False) == pytest.approx(30.0)
++
++    monkeypatch.setenv("HERMES_NOTIF_IDLE_WAIT_S", "0")
++    assert server._notif_next_wait_seconds(10.0, 10.0, 10.0, 10.0, has_active_work=False) is None
++
++    # Event-driven wait wakes immediately on queue.put() even with timeout=None.
++    q: queue.Queue = queue.Queue()
++    stop = server._NotifStopEvent()
++    stop.bind_queue(q)
++    got = []
++
++    def waiter():
++        got.append(server._notif_wait_queue(q, stop, None))
++
++    t = threading.Thread(target=waiter, daemon=True)
++    started = time.monotonic()
++    t.start()
++    time.sleep(0.03)
++    q.put({"type": "completion", "id": "1"})
++    t.join(timeout=1.0)
++    assert not t.is_alive()
++    assert got == [{"type": "completion", "id": "1"}]
++    assert time.monotonic() - started < 1.0
++
++    # Event-driven wait wakes immediately on stop.set() even with timeout=None.
++    got.clear()
++    t2 = threading.Thread(target=waiter, daemon=True)
++    started = time.monotonic()
++    t2.start()
++    time.sleep(0.03)
++    stop.set()
++    t2.join(timeout=1.0)
++    assert not t2.is_alive()
++    assert got == [None]
++    assert time.monotonic() - started < 1.0
+diff --git a/tui_gateway/session_notifications.py b/tui_gateway/session_notifications.py
+index b17807be8c..15519149ab 100644
+--- a/tui_gateway/session_notifications.py
++++ b/tui_gateway/session_notifications.py
+@@ -5,6 +5,7 @@ desktop UI wiring, HUD surface note. Bodies are rebound onto server.py's globals
+ from __future__ import annotations
+ 
+ import contextlib
++import threading
+ 
+ from .method_ctx import bind_module
+ 
+@@ -225,7 +226,7 @@ def _notif_gateway_owns_heartbeat(session: dict, session_key: str) -> bool:
+         return False
+ 
+ 
+-def _maybe_fire_tui_heartbeat_tick(sid: str, session: dict) -> None:
++def _maybe_fire_tui_heartbeat_tick(sid: str, session: dict) -> bool:
+     """Fire a due /heartbeat prompt for an idle TUI/Desktop/dashboard session (#102056, #103044).
+ 
+     ``/heartbeat`` runs in the slash worker, whose CLI watchdog queues the due prompt into a
+@@ -234,21 +235,25 @@ def _maybe_fire_tui_heartbeat_tick(sid: str, session: dict) -> None:
+     idle session first (a racing user prompt wins), then re-enter through ``_run_prompt_submit`` as a
+     plain user turn. A dispatch that never starts a turn rewinds the persisted fire so the tick stays
+     due instead of being silently consumed.
++
++    Returns True when this session owns an active heartbeat timer.
+     """
+     try:
+         from hermes_cli.heartbeat import HeartbeatManager
+     except Exception:
+-        return
++        return False
+     if not (sid_key := session.get("session_key") or ""):
+-        return
++        return False
+     mgr = HeartbeatManager(session_id=sid_key)
+-    if not mgr.is_active() or not mgr.state.is_due() or _notif_gateway_owns_heartbeat(session, sid_key):
+-        return  # not due, or the gateway poller owns the routed conversation — stays due there
++    if not mgr.is_active() or _notif_gateway_owns_heartbeat(session, sid_key):
++        return False
++    if not mgr.state.is_due():
++        return True  # active, not yet due
+     if not _notif_claim_turn(session):
+-        return  # busy — the tick coalesces to the next idle poll
++        return True  # busy — the tick coalesces to the next idle poll
+     if not (prompt := mgr.due_prompt()):
+         _notif_release_turn(session)
+-        return
++        return True
+     started = False
+     try:
+         _emit("status.update", sid, {"kind": "heartbeat", "text": f"♥ heartbeat #{mgr.state.fire_count} firing…"})
+@@ -260,6 +265,7 @@ def _maybe_fire_tui_heartbeat_tick(sid: str, session: dict) -> None:
+         _notif_release_turn(session)
+         with contextlib.suppress(Exception):
+             mgr.abandon_fire()
++    return True
+ 
+ 
+ def _loop_route_is_gateway_chat(state) -> bool:
+@@ -270,23 +276,29 @@ def _loop_route_is_gateway_chat(state) -> bool:
+     return bool(route.get("platform") and route.get("chat_id"))
+ 
+ 
+-def _maybe_fire_tui_loop_tick(sid: str, session: dict) -> None:
++def _maybe_fire_tui_loop_tick(sid: str, session: dict) -> bool:
+     """Fire a due /loop wakeup for an idle TUI/Desktop/dashboard session (per-session poller, coarse cadence). Claims
+-    the session (running=True) before dispatching so a racing user prompt wins; the post-turn hook completes the tick."""
++    the session (running=True) before dispatching so a racing user prompt wins; the post-turn hook completes the tick.
++
++    Returns True when this session owns an active /loop timer.
++    """
+     try:
+         from hermes_cli.loops import LoopManager, goal_blocks_loop_tick
+     except Exception:
+-        return
++        return False
+     if not (sid_key := session.get("session_key") or ""):
+-        return
++        return False
+     mgr = LoopManager(session_id=sid_key)
+-    if not mgr.is_due() or goal_blocks_loop_tick(sid_key) or _loop_route_is_gateway_chat(mgr.state):
+-        return  # not due, or the gateway's wakeup scanner owns the routed chat — stays due there
++    active = bool(mgr.is_active()) and not _loop_route_is_gateway_chat(mgr.state)
++    if not active:
++        return False
++    if not mgr.is_due() or goal_blocks_loop_tick(sid_key):
++        return True  # active, not due (or deferred by goal)
+     if not _notif_claim_turn(session):
+-        return  # busy — stays due, next poll retries
++        return True  # busy — stays due, next poll retries
+     if not (wakeup := mgr.fire_tick()):
+         _notif_release_turn(session)
+-        return
++        return True
+     rid = f"__loop__{int(time.time() * 1000)}"
+     try:
+         _notif_loop_status(sid, f"↻ /loop wakeup #{mgr.state.ticks_fired if mgr.state else '?'} firing…")
+@@ -300,6 +312,7 @@ def _maybe_fire_tui_loop_tick(sid: str, session: dict) -> None:
+         _notif_release_turn(session)
+         with contextlib.suppress(Exception):
+             mgr.abandon_tick()
++    return True
+ 
+ 
+ def _kb_first_line(value: Any, limit: int) -> str:
+@@ -712,6 +725,122 @@ def _notification_poller_loop(stop_event: threading.Event, sid: str, session: di
+         _notification_poller_scoped_loop(stop_event, sid, session)
+ 
+ 
++_NOTIF_IDLE_WAIT_SECONDS = 30.0
++
++
++class _NotifStopEvent(threading.Event):
++    """Stop event that wakes a blocked completion_queue wait immediately on ``set()``."""
++
++    def __init__(self) -> None:
++        super().__init__()
++        self._queue = None
++        self._queue_lock = threading.Lock()
++
++    def bind_queue(self, q) -> None:
++        with self._queue_lock:
++            self._queue = q
++        if self.is_set():
++            self._notify_queue(q)
++
++    @staticmethod
++    def _notify_queue(q) -> None:
++        cond = getattr(q, "not_empty", None)
++        if cond is not None:
++            with cond:
++                cond.notify_all()
++
++    def set(self) -> None:
++        super().set()
++        with self._queue_lock:
++            q = self._queue
++        if q is not None:
++            self._notify_queue(q)
++
++
++def _notif_idle_wait_seconds() -> float | None:
++    """Wait timeout when no background processes or /loop timers are active.
++
++    Defaults to 30 s; values <= 0 disable periodic idle wakeups (wait until a
++    queue event or stop_event arrives).
++    """
++    val = env_float("HERMES_NOTIF_IDLE_WAIT_S", _NOTIF_IDLE_WAIT_SECONDS)
++    return None if val <= 0 else val
++
++
++def _notif_next_wait_seconds(
++    now: float,
++    last_bot_poll: float,
++    last_loop_poll: float,
++    last_kanban_poll: float,
++    *,
++    has_active_work: bool,
++) -> float | None:
++    """Compute how long the notification poller should wait before its next pass."""
++    if not has_active_work:
++        idle = _notif_idle_wait_seconds()
++        if idle is None:
++            return None
++        due = min(
++            last_bot_poll + max(_BOT_DELIVERY_POLL_SECONDS, idle),
++            last_loop_poll + max(_LOOP_POLL_SECONDS, idle),
++            last_kanban_poll + max(_KANBAN_POLL_SECONDS, idle),
++        )
++        return max(0.05, due - now)
++    due = min(
++        last_bot_poll + _BOT_DELIVERY_POLL_SECONDS,
++        last_loop_poll + _LOOP_POLL_SECONDS,
++        last_kanban_poll + _KANBAN_POLL_SECONDS,
++    )
++    return max(0.05, due - now)
++
++
++def _notif_wait_queue(q, stop_event: threading.Event, timeout: float | None):
++    """Wait for one event from ``q`` or until ``stop_event`` / ``timeout``.
++
++    When ``stop_event`` is a ``_NotifStopEvent`` bound to a stdlib ``Queue``,
++    waits directly on ``q.not_empty`` without a short polling timeout and wakes
++    immediately on either ``q.put()`` or ``stop_event.set()``.
++    """
++    if (
++        isinstance(stop_event, _NotifStopEvent)
++        and hasattr(q, "not_empty")
++        and hasattr(q, "_qsize")
++        and hasattr(q, "_get")
++        and hasattr(q, "not_full")
++    ):
++        with q.not_empty:
++            deadline = None if timeout is None else (time.monotonic() + timeout)
++            while not q._qsize() and not stop_event.is_set():
++                if deadline is None:
++                    q.not_empty.wait()
++                else:
++                    remaining = deadline - time.monotonic()
++                    if remaining <= 0.0:
++                        return None
++                    q.not_empty.wait(remaining)
++            if stop_event.is_set() or not q._qsize():
++                return None
++            item = q._get()
++            q.not_full.notify()
++            return item
++    # Fallback for external callers passing a plain threading.Event or custom queue:
++    # slice long waits so stop_event.set() is observed promptly.
++    deadline = None if timeout is None else (time.monotonic() + timeout)
++    while not stop_event.is_set():
++        if deadline is None:
++            slice_s = 0.5
++        else:
++            remaining = deadline - time.monotonic()
++            if remaining <= 0.0:
++                return None
++            slice_s = min(remaining, 0.5)
++        try:
++            return q.get(timeout=slice_s)
++        except Exception:
++            continue
++    return None
++
++
+ def _notification_poller_scoped_loop(stop_event: threading.Event, sid: str, session: dict) -> None:
+     """Daemon thread (started by _init_session()) that drains the process-global completion_queue for this session
+     (ownership routing: _notif_handle_event) and polls ``kanban_notify_subs`` every ``_KANBAN_POLL_SECONDS`` — the
+@@ -726,10 +855,13 @@ def _notification_poller_scoped_loop(stop_event: threading.Event, sid: str, sess
+     from tools.process_registry_notifications import format_process_notification
+     process_registry.restore_completions()  # first consumer in a TUI process (#123265)
+     queue = process_registry.completion_queue
++    if isinstance(stop_event, _NotifStopEvent):
++        stop_event.bind_queue(queue)
+     emitted = session.setdefault("_notification_emitted", set())
+     handle = lambda events, deferred: _notif_handle_ready(  # noqa: E731
+         sid, session, events, emitted, process_registry, format_process_notification, deferred)
+     last_kanban_poll = last_loop_poll = last_bot_poll = 0.0
++    loop_or_heartbeat_active = False
+     while not stop_event.is_set() and not session.get("_finalized"):
+         now = time.monotonic()
+         # Completions whose owner process died after this one started (#97202); throttled per profile home.
+@@ -741,17 +873,31 @@ def _notification_poller_scoped_loop(stop_event: threading.Event, sid: str, sess
+         # as kanban dispatch). An active non-parked /goal owns the idle boundary and defers the loop tick.
+         if now - last_loop_poll >= _LOOP_POLL_SECONDS:
+             last_loop_poll = now
++            active_timer = False
+             for what, fire in (("loop wakeup", _maybe_fire_tui_loop_tick), ("heartbeat", _maybe_fire_tui_heartbeat_tick)):
+                 try:
+-                    fire(sid, session)
++                    if fire(sid, session):
++                        active_timer = True
+                 except Exception as tick_exc:
+                     _notif_log_failure(f"{what} poll failed", tick_exc)
++            loop_or_heartbeat_active = active_timer
+         if now - last_kanban_poll >= _KANBAN_POLL_SECONDS:
+             last_kanban_poll = now
+             _notif_poll_kanban(sid, session)
+-        try:
+-            evt = queue.get(timeout=0.5)
+-        except Exception:
++        has_active_work = (
++            loop_or_heartbeat_active
++            or bool(getattr(process_registry, "_running", None))
++            or bool(session.get("_kanban_pending"))
++        )
++        wait_s = _notif_next_wait_seconds(
++            time.monotonic(),
++            last_bot_poll,
++            last_loop_poll,
++            last_kanban_poll,
++            has_active_work=has_active_work,
++        )
++        evt = _notif_wait_queue(queue, stop_event, wait_s)
++        if evt is None:
+             continue
+         ready = [evt]
+         for _ in range(queue.qsize()):
+@@ -831,7 +977,7 @@ _notification_pollers: list = []
+ def _start_notification_poller(sid: str, session: dict) -> threading.Event:
+     """Start the background notification poller for a TUI session (thread name is greppable)."""
+     _wire_desktop_sinks()
+-    stop = threading.Event()
++    stop = _NotifStopEvent()
+     t = threading.Thread(target=_notification_poller_loop, args=(stop, sid, session), daemon=True, name=f"tui-notif-poller-{sid}")
+     _notification_pollers[:] = [(s, th) for (s, th) in _notification_pollers if th.is_alive()] + [(stop, t)]
+     t.start()

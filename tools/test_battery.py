@@ -225,11 +225,11 @@ papi._watchers_slowed = False
 done = papi.slow_desktop_watchers()
 w = {k: v[0] for k, v in watches.items()}
 check("sessions.changed stays quick (2 s)", w["sessions.changed"] == 2.0, w)
-check("cron 5 s, desktop-only watches 30 s", w["cron.changed"] == 5.0 and w["pet.changed"] == 30.0, w)
+check("cron and desktop-only watches 30 s", w["cron.changed"] == 30.0 and w["pet.changed"] == 30.0, w)
 check("a slower interval is never lowered", w["slow.already"] == 60.0, w)
 check("same dict object mutated (the thread holds it)", srv._CHANGE_WATCHES is watches and watches["pet.changed"][1] is sig)
-check("lease 5 s, kanban/bot mailbox 30 s, /loop untouched",
-      (srv._LEASE_POLL_S, srv._KANBAN_POLL_SECONDS, srv._BOT_DELIVERY_POLL_SECONDS, srv._LOOP_POLL_SECONDS) == (5.0, 30.0, 30.0, 5.0))
+check("lease, kanban and bot mailbox 30 s, /loop untouched",
+      (srv._LEASE_POLL_S, srv._KANBAN_POLL_SECONDS, srv._BOT_DELIVERY_POLL_SECONDS, srv._LOOP_POLL_SECONDS) == (30.0, 30.0, 30.0, 5.0))
 real_monotonic = time.monotonic
 time.monotonic = lambda: 3.0  # 3 s after boot (a fresh CI runner, or a phone where Hermes starts at boot)
 try:
@@ -251,13 +251,18 @@ reg = types.SimpleNamespace(completion_queue=_queue.Queue())
 got = papi.slow_background_polls(groups=types.SimpleNamespace(_service=types.SimpleNamespace(runtime=rt)), registry=reg)
 check("room idle poll 25 s (under the 30 s lease), active poll untouched",
       rt.poll_interval_seconds == 25.0 and rt.active_poll_interval_seconds == 0.25 and got.get("room") == 25.0, got)
+check("notification queue idle wait configured to 30 s", papi._NOTIF_QUEUE_WAIT == 30.0, papi._NOTIF_QUEUE_WAIT)
 q = reg.completion_queue
+orig_wait = papi._NOTIF_QUEUE_WAIT
+papi._NOTIF_QUEUE_WAIT = 1.2
 t0 = time.monotonic()
 try:
     q.get(timeout=0.5)
 except _queue.Empty:
     pass
-check("poller's 0.5 s wait stretched to 2.5 s", 2.3 < time.monotonic() - t0 < 3.5, time.monotonic() - t0)
+finally:
+    papi._NOTIF_QUEUE_WAIT = orig_wait
+check("poller's 0.5 s wait stretched to _NOTIF_QUEUE_WAIT", 1.0 < time.monotonic() - t0 < 2.2, time.monotonic() - t0)
 threading.Timer(0.2, lambda: q.put({"type": "completion"})).start()
 t0 = time.monotonic()
 check("…but an event still wakes it at once", q.get(timeout=0.5) == {"type": "completion"} and time.monotonic() - t0 < 1)

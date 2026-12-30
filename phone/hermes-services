@@ -1,16 +1,39 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Keeps Hermes running on an Android phone: sshd, the web dashboard (auto-restart), memory sync
-# every 10 min, the cron ticker, and the Hermux app's status/notification service.
+# (event-driven + 30 min remote pull), the cron ticker, and the Hermux app's status/notification service.
 # Idempotent: safe to run from boot, widget, the app, or by hand.
 #
 # Battery: no permanent `termux-wake-lock` (it kept the phone out of deep sleep around the clock).
 # The Hermux app holds a wake lock only while Hermes works, and wakes the phone for due cron jobs.
+# Fast-path idempotency (zero forks): if this boot already unlocked, no retired bot-keeper remains,
+# and all active supervisor loops are alive, exit immediately without spawning cat/pgrep/wc/hermes-debian.
+_pid_alive() {
+  local _p=""
+  [ -r "$1" ] && read -r _p < "$1" && [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null
+}
+_boot=""; [ -r /proc/sys/kernel/random/boot_id ] && read -r _boot < /proc/sys/kernel/random/boot_id
+_unlk=""; [ -r "$HOME/.hermes-mobile/unlocked" ] && read -r _unlk < "$HOME/.hermes-mobile/unlocked"
+_pref="${PREFIX:-/data/data/com.termux/files/usr}"
+_ms_rel=/root/.hermes/scripts/hermes_memory_sync.py
+if [ -n "$_boot" ] && [ "$_boot" = "$_unlk" ] \
+   && [ ! -f "$HOME/logs/bot-keeper.pid" ] \
+   && _pid_alive "$HOME/logs/dashboard.pid" \
+   && _pid_alive "$HOME/logs/cron-ticker.pid" \
+   && _pid_alive "$HOME/logs/app-keeper.pid"; then
+  _ms_ok=1
+  if [ -f "$HOME/logs/memory-sync.pid" ] || [ -f "$_pref/var/lib/proot-distro/containers/debian/rootfs$_ms_rel" ]; then
+    _pid_alive "$HOME/logs/memory-sync.pid" || _ms_ok=0
+  fi
+  if [ "$_ms_ok" = 1 ] && { [ ! -r "$_pref/var/run/sshd.pid" ] || _pid_alive "$_pref/var/run/sshd.pid"; }; then
+    exit 0
+  fi
+fi
 mkdir -p ~/logs ~/.hermes-mobile
-boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
-if [ -z "$boot" ] || [ "$(cat ~/.hermes-mobile/unlocked 2>/dev/null)" != "$boot" ]; then
+boot="$_boot"
+if [ -z "$boot" ] || [ "$_unlk" != "$boot" ]; then
   # Once per boot: drop a lock taken by an older version of this script or by the boot script.
   termux-wake-unlock
-  [ -n "$boot" ] && echo "$boot" > ~/.hermes-mobile/unlocked
+  [ -n "$boot" ] && printf '%s\n' "$boot" > ~/.hermes-mobile/unlocked
 fi
 lock='^[[:space:]]*termux-wake-lock[[:space:]]*$'  # only a line that is just the command
 [ -f ~/.termux/boot/10-hermes ] && grep -q "$lock" ~/.termux/boot/10-hermes && sed -i "/$lock/d" ~/.termux/boot/10-hermes
@@ -33,8 +56,9 @@ for f in ~/logs/*.log; do [ -f "$f" ] && trim_log "$f" 2097152 524288; done
 dash_port=${HM_DASH_PORT:-9119}  # the tests' free port; on a phone always the one in the dashboard's command below
 app_port=${HM_APP_PORT:-9121}  # the app's listener (the tests' free port)
 # The keeper verifies the app's listener every round (1) or every Nth round, with a bare connect in between (battery).
-keeper_hello_every=${HM_KEEPER_HELLO_EVERY:-1}
-case "$keeper_hello_every" in ''|*[!0-9]*|0) keeper_hello_every=1 ;; esac
+# Default 6 = HMAC hello every 30 min; zero-fork /dev/tcp connect every 5 min.
+keeper_hello_every=${HM_KEEPER_HELLO_EVERY:-6}
+case "$keeper_hello_every" in ''|*[!0-9]*|0) keeper_hello_every=6 ;; esac
 hm_local="$HOME/bin/hm-local"  # local authentication's client: it verifies a local server; the key never leaves it
 why_of() {  # hm-local's exit code -> the reason's name (empty: verified, or no answer about the server at all)
   case "$1" in 3) echo no_answer ;; 4) echo no_hello ;; 5) echo old_version ;; 6) echo bad_addr ;; 7) echo unknown_kid ;;
@@ -56,7 +80,8 @@ local_port_event() {  # PORT STATE: tell the app, through hm-local (it verifies 
 }
 dash_answers() {  # the port gives an HTTP reply: Debian's Python serves it. A bare connect isn't enough: a Python left without its
   # proot (hermes-debian --restart) keeps the port open and never replies. A refused port costs nothing and reaches no Python.
-  ( exec 3<>"/dev/tcp/127.0.0.1/$dash_port" && printf 'HEAD /api/status HTTP/1.0\r\n\r\n' >&3 && IFS= read -r -t 5 line <&3 \
+  # Probes a lightweight route (not /api/status, which parses config.yaml and opens SQLite).
+  ( exec 3<>"/dev/tcp/127.0.0.1/$dash_port" && printf 'HEAD /api/plugins/hermes-mobile/plugin-info HTTP/1.0\r\n\r\n' >&3 && IFS= read -r -t 5 line <&3 \
     && [ "${line#HTTP/}" != "$line" ] ) 2>/dev/null
 }
 # A dashboard this loop didn't start can hold the port: its old loop was stopped (killing a loop leaves its program running),
@@ -93,11 +118,16 @@ wait_other_dashboard() {
   if [ -n "$dash_taken" ]; then dash_taken=""; local_line port_ok dashboard; local_port_event dashboard ok; fi
   [ "$dash_seen" = ours ] || return 1
   echo "$(date -u +%FT%TZ) hermes-services: a dashboard this loop did not start answers on port $dash_port; waiting for it to stop" >> ~/logs/dashboard.log
-  # A plain HTTP probe each minute (no Python); every fifth one also asks again whether it is still ours.
-  local n=0
-  while dash_answers; do
+  # Wait via zero-cost PID kill -0 when the dashboard process is observable (proot); fall back to lightweight HTTP
+  # probe when not (chroot or tests). Every fifth minute verifies it is still ours.
+  local n=0 dpid=""
+  dpid=$(pgrep -u "$(id -u)" -f "[d]ashboard --host 127[.]0[.]0[.]1 --port $dash_port" 2>/dev/null | tail -1)
+  while if [ -n "$dpid" ]; then kill -0 "$dpid" 2>/dev/null; else dash_answers; fi; do
     sleep 60; n=$((n + 1))
-    if [ $((n % 5)) = 0 ]; then dash_state; [ "$dash_seen" = ours ] || break; fi
+    if [ $((n % 5)) = 0 ]; then
+      dash_state; [ "$dash_seen" = ours ] || break
+      [ -n "$dpid" ] && ! kill -0 "$dpid" 2>/dev/null && dpid=""
+    fi
   done
   return 0
 }
@@ -136,8 +166,20 @@ keep_app() {
 }
 run_loop() {  # name, command...
   local name=$1; shift
-  local pidf=~/logs/$name.pid
-  if [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; then return; fi
+  local pidf=~/logs/$name.pid _pid=""
+  if [ -r "$pidf" ] && read -r _pid < "$pidf" && [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then return; fi
+  # keep_app sleeps 300 s per round: keep its loop in-process so run_loop does not exit, sleep 10 s, and fork trim_log every 310 s.
+  if [ "$name" = app-keeper ] && [ "${1:-}" = keep_app ]; then
+    ( trim_log ~/logs/$name.log 2097152 524288
+      exec < /dev/null >> ~/logs/$name.log 2>&1
+      _kr=0
+      while true; do
+        "$@"
+        _kr=$((_kr + 1)); [ $((_kr % 288)) = 0 ] && trim_log ~/logs/$name.log 2097152 524288
+      done ) &
+    echo $! > "$pidf"
+    return
+  fi
   # A program that keeps ending at once (a dashboard already running without this loop, say) waits longer each time, up to
   # 5 min: a Debian start every 14 s all day costs real battery. One that ran for a minute or more starts again after 10 s.
   ( delay=10
@@ -149,6 +191,10 @@ run_loop() {  # name, command...
       rc=$?
       # Two loops end every few minutes on purpose (they sleep, then exit): only a failure counts for those.
       case "$name:$rc" in memory-sync:0 | app-keeper:0) ;; *) loop_exit "$name" "$rc" ;; esac
+      # Intentional restart (hermes-debian --restart): skip the 10 s crash wait.
+      if [ "$name" = dashboard ] && [ -f "$HOME/.hermes-mobile/restart-now" ]; then
+        rm -f "$HOME/.hermes-mobile/restart-now"; delay=10; continue
+      fi
       if [ $((SECONDS - started)) -ge 60 ]; then delay=10; sleep 10; continue; fi
       sleep "$delay"
       delay=$((delay * 2)); [ "$delay" -gt 300 ] && delay=300
@@ -159,20 +205,62 @@ run_loop() {  # name, command...
 # without it is proot-distro.
 deb="$HOME/bin/hermes-debian"
 [ -x "$deb" ] || deb="proot-distro login debian --"
-PY='PY=$(ls -t /root/.hermes/installs/*/environments/*/venv/bin/python3 2>/dev/null | head -1)'
-run_loop dashboard $deb bash -lc "exec hermes dashboard --host 127.0.0.1 --port 9119 --no-open"
-# Memory sync is optional (only when its script is installed); without the guard it would start Debian every 10 min for nothing.
+PY='PY=""; for _p in /root/.hermes/installs/*/environments/*/venv/bin/python3; do [ -x "$_p" ] && { [ -z "$PY" ] || [ "$_p" -nt "$PY" ]; } && PY=$_p; done'
+run_loop dashboard $deb env PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072 HERMES_DASHBOARD_SELFTEST_INTERVAL=0 HERMES_DISABLE_EAGER_WARMUP=1 HERMES_AUTO_ARCHIVE_INITIAL_DELAY_S=3600 HERMES_WATCHER_MIN_TICK_S=2.0 HERMES_WATCHER_IDLE_TICK_S=60.0 HERMES_STATUS_CACHE_TTL_S=10 HERMES_DISABLE_NOUS_KEEPALIVE=1 HERMES_GATEWAY_HEARTBEAT_REFRESH_S=0 HERMES_UVICORN_IDLE_LOOP=1 HERMES_LOOP_HEARTBEAT_S=0 HERMES_SQLITE_CACHE_KB=2000 HERMES_ANYIO_THREADS=12 HERMES_THREAD_STACK_KB=512 HERMES_DISPLAY_LEASE_POLL_S=30 hermes dashboard --host 127.0.0.1 --port 9119 --no-open
+# Memory sync is optional (only when its script is installed); without the guard it would start Debian for nothing.
+# Under proot when Termux has python3 + git and can directly read/write the rootfs, run natively in Termux (zero proot!).
+# Poll the dirty marker and local memory file mtimes every 300 s in pure bash (0 forks), and pull remotes every 30 min.
 ms=/root/.hermes/scripts/hermes_memory_sync.py
+distro=""; [ -r "$HOME/.hermes-mobile/distro" ] && read -r distro < "$HOME/.hermes-mobile/distro"
+[ "$distro" = chroot ] || distro=proot
+rootfs="$_pref/var/lib/$distro-distro/containers/debian/rootfs"
+mem_changed() {  # HERMES_HOME: 0 if any local memory file is newer than the last sync status
+  local ref="$1/memory-sync/status.json" f
+  [ -f "$ref" ] || return 0
+  for f in "$1"/memories/MEMORY.md "$1"/memories/USER.md "$1"/profiles/*/memories/MEMORY.md "$1"/profiles/*/memories/USER.md; do
+    [ -f "$f" ] && [ "$f" -nt "$ref" ] && return 0
+  done
+  return 1
+}
+memory_sync_loop() {
+  local remote_every=${HM_MEMSYNC_REMOTE_EVERY:-1800} poll=${HM_MEMSYNC_POLL:-300}
+  local hhome="$rootfs/root/.hermes" dirty="$rootfs/root/.hermes/mobile/memory-dirty"
+  local native=0 readable=0 last_sync=$((SECONDS - remote_every)) runs=0 rc
+  if [ "$distro" = proot ] && [ -r "$rootfs$ms" ] && [ -w "$hhome" ]; then
+    readable=1
+    command -v python3 >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && native=1
+  fi
+  while true; do
+    local due=0
+    if [ "$readable" = 1 ]; then
+      if [ -f "$dirty" ] || mem_changed "$hhome" || [ $((SECONDS - last_sync)) -ge "$remote_every" ]; then due=1; fi
+    else
+      if [ $((SECONDS - last_sync)) -ge "$remote_every" ]; then due=1; fi
+    fi
+    if [ "$due" = 1 ]; then
+      [ "$readable" = 1 ] && [ -f "$dirty" ] && rm -f "$dirty"
+      if [ "$native" = 1 ]; then
+        HOME="$rootfs/root" HERMES_HOME="$hhome" python3 "$rootfs$ms" sync; rc=$?
+      else
+        $deb python3 "$ms" sync; rc=$?
+      fi
+      [ "$rc" = 0 ] || return "$rc"
+      last_sync=$SECONDS
+      runs=$((runs + 1)); [ $((runs % 48)) = 0 ] && trim_log ~/logs/memory-sync.log 2097152 524288
+    fi
+    if [ "$readable" = 1 ]; then sleep "$poll"; else sleep "$remote_every"; fi
+  done
+}
 if [ -x "$HOME/bin/hermes-debian" ]; then has_ms() { "$HOME/bin/hermes-debian" --exists $ms; }
-else has_ms() { [ -f $PREFIX/var/lib/proot-distro/containers/debian/rootfs$ms ]; }; fi
-has_ms && run_loop memory-sync bash -c "$deb python3 $ms sync; rc=\$?; sleep 590; exit \$rc"
+else has_ms() { [ -f "$rootfs$ms" ]; }; fi
+has_ms && run_loop memory-sync memory_sync_loop
 # The ticker ships in the plugin folder, so a plugin update brings it along; an older install has only the installer's copy.
-run_loop cron-ticker $deb bash -lc "$PY; T=/root/.hermes/plugins/hermes-mobile/cron_ticker.py; [ -f \$T ] || T=/root/.hermes/scripts/cron_ticker.py; exec \$PY \$T"
+run_loop cron-ticker $deb bash -lc "$PY; export MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072; T=/root/.hermes/plugins/hermes-mobile/cron_ticker.py; [ -f \$T ] || T=/root/.hermes/scripts/cron_ticker.py; exec \$PY \$T"
 # The always-on bot keeper (a 4 s loop) and its messaging gateway are retired: the app is the only front
 # end. Stop a keeper left running by an older version of this script, then the keeper process and gateway.
 if [ -f ~/logs/bot-keeper.pid ]; then
-  pid=$(cat ~/logs/bot-keeper.pid)
-  kill -0 "$pid" 2>/dev/null && kill "$pid"  # the restart loop (exact PID); its keeper is stopped below
+  pid=""; [ -r ~/logs/bot-keeper.pid ] && read -r pid < ~/logs/bot-keeper.pid
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && kill "$pid"  # the restart loop (exact PID); its keeper is stopped below
   rm -f ~/logs/bot-keeper.pid
   $deb bash -lc "$PY; \$PY /root/.hermes/plugins/hermes-mobile/bots.py off" >> ~/logs/bot-keeper.log 2>&1
 fi

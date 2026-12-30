@@ -56,7 +56,7 @@ esac
 EOF
 chmod +x "$t/pgrep-bin/pgrep"
 PATH="$t/pgrep-bin:$PATH" bash "$hd" --restart
-wait "$py" 2>/dev/null; check "--restart kills Python, which has no \"hermes\" on its command line" "$?" 137
+wait "$py" 2>/dev/null; check "--restart stops Python cleanly with SIGTERM (even without 'hermes' on cmdline)" "$?" 143
 wait "$outer" 2>/dev/null; check "--restart kills what runs it" "$?" 137
 kill -0 "$other" 2>/dev/null; check "--restart leaves other processes alone" "$?" 0
 kill -9 "$other" 2>/dev/null; wait "$other" 2>/dev/null
