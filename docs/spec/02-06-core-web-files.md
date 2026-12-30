@@ -150,12 +150,47 @@ These files carry the plumbing every screen uses. Screens are in 3.
 - `boot.ts` — start-up timing marks (`bootMark`, `lastBoot`, `bootSummary`; `onBootMark` tells listeners about each new mark and `useBootSummary` is the live line for Settings) in `hm.boot.v1`; the shell logs its own
   stages to logcat tag `hmboot`.
 - `lazy.ts` — `runLazy(id, global)`: big optional bundles (Mermaid as `hm-mermaid`, OpenUI as `hm-openui`, KaTeX and
-  highlight.js as `hm-rich`, the sub-agent rows and sheet as `hm-subagents`) ship in `index.html` as inert `<script type="text/hm-lazy">` text (`vite.config.ts`
-  `lazyBundle`) and are run once, on first use; a failed load can be retried. `hm-subagents` (`subagents-ui-entry.tsx`:
-  `components/SubAgents.tsx`, `subagents-view.ts`, `subagents.css`, about 20 KB) is part of the running app rather than a
-  library, so the `hostedByApp` plugin of `vite.config.ts` gives it no copies: each of its imports of React or of `src/` reads
-  from `window.__hmSubAgentHost`, the object `subAgentHost` builds just before it runs and which is removed right after.
-  `window.__hmSubAgents` is what the bundle hands back. `subagents-host.test.ts` checks that every name it imports is there.
+  highlight.js as `hm-rich`, sub-agent rows and sheet as `hm-subagents` via `subagents-ui-entry.tsx` and
+  `subagents-view.ts`, Settings/Bots as `hm-settings`, hub screens as `hm-screens`, first-run setup as `hm-setup`,
+  modals/sheets as `hm-modals`, Canvas as `hm-canvas`, drag-tree as `hm-dragtree`, vendor brand SVGs as
+  `hm-brand-logos`, and non-English locales as `hm-locale-*`) ship as external `web/dist/lazy/*.js` files
+  (`vite.config.ts` `lazyBundle`, served over `https://hm-asset.invalid/lazy/*.js` in Android WebView and `/lazy/*.js`
+  in `devserver.py`) and run once on first use; a failed load can be retried. App-owned bundles built with `hostedByApp`
+  share one React/store instance through `lazy-host.ts` (`window.__hmHost`, aliased to `window.__hmSubAgentHost`).
+  `lazy-host.test.ts` and `subagents-host.test.ts` check that every hosted import is present.
+- `lazy-host.ts` — builds and installs `window.__hmHost` (aliased to `window.__hmSubAgentHost`) before any hosted lazy
+  bundle runs so all external IIFE bundles share a single React, ReactDOM, and store instance.
+- `stream-tail.ts` — external per-item streaming tail store (`useSyncExternalStore`) that routes pure text and reasoning
+  deltas directly to the active streaming `AssistantMsg` and rAF-batched scroll pin without cloning `active.items` or
+  re-rendering `Chat` on every flush.
+- `diagnostics-prefs.ts` — main-bundle diagnostic logging toggle, clear, and plugin-sync helpers (`diagnosticsEnabled`,
+  `setDiagnosticsEnabled`, `clearDiagnostics`, `flushDiagToPlugin`) kept separate from `report.ts` so startup never
+  pulls report collection into `index.html`.
+- `report-open.ts` — lightweight open/close store (`openReport`, `closeReport`, `useReportOpen`) for the Report a
+  problem sheet so error views and Settings never import `Report.tsx` into the main bundle.
+- `reasoning-slider-store.ts` — lightweight main-bundle preference store for the reasoning slider (shared by
+  `settings-sync.ts` and `lazy-host.ts`), keeping the full ASCII/block style definitions inside lazy bundles.
+- `setup-boot.ts` — boot-time welcome state and setup probes (`welcomeDone`, `markWelcomeDone`, `modelConnected`)
+  extracted from `Setup.tsx` so initial startup never pulls the Setup UI into `index.html`.
+- `dragtree-lazy.ts` and `dragtree-entry.ts` — lazy loader (`getDragTree`, `loadDragTree`) and `hm-dragtree` bundle
+  entry (`dragtree.ts` + `dragdropfx.ts`) prefetched when the side-panel chat list mounts.
+- `brand-logos-entry.ts` — `hm-brand-logos` lazy bundle entry exposing `BRAND_SVGS` on `window.__hmBrandLogos` on demand.
+- `canvas-entry.tsx`, `modals-entry.tsx`, `screens-entry.tsx`, `settings-entry.tsx`, and `setup-entry.tsx` — Vite lazy
+  IIFE bundle entries for `hm-canvas`, `hm-modals`, `hm-screens`, `hm-settings`, and `hm-setup`.
+- `CanvasCore.tsx` (in `components/`) — main-bundle 1-selector gates (`CanvasPull`, `CanvasPanel`) that load `hm-canvas`
+  only when the Canvas panel opens.
+- `ModalsCore.tsx` (in `components/`) — main-bundle 1-selector gates and lazy loaders for `hm-modals` (`BtwSheet`,
+  `StatsCard`, `WhatsNewAfterUpdate`, `StarCard`, `ReportHost`, and chat sheets) with zero chunk load while closed.
+- `LazyScreens.tsx` (in `components/`) — zero-flicker lazy loaders for `hm-settings`, `hm-screens`, and `hm-setup`,
+  rendering a matching `ScreenShell` on frame 0 while the local script runs.
+- `Shell.tsx` (in `components/`) — shared screen, sheet, and loader chrome (`ScreenShell`, `Sheet`, `TYPE_ICON`)
+  decoupled from `Screens.tsx` and `Canvas.tsx` so main and lazy bundles share one lightweight shell.
+- `SetUi.tsx` (in `components/`) — shared settings UI helpers (`ModelPicker`, `ProfileChips`, `forProfiles`,
+  `setProfileModel`, `profileLabel`) decoupled from `Settings.tsx` to avoid circular imports.
+- `ChatMenuHeader.tsx` (in `components/`) — shared chat menu title and inline-rename header used by `SessionList.tsx`
+  and lazy `ChatMenu.tsx`.
+- `HermuxMark.tsx` (in `components/`) — standalone Hermux SVG emblem decoupled from `brand-logos-data.ts` so first
+  paint never loads vendor logos.
 - `mdsplit.ts` — `splitStream`: cuts a streaming reply's Markdown into parts at the start of top-level blocks, so only
   the last part is read again on each update (3.3, "A reply that arrives in pieces"). `REMARK` is the list of Markdown
   extensions the splitter and `Markdown` share; `MIN_PART` the shortest finished part.
@@ -230,6 +265,7 @@ All go through `rpc` in `gateway.ts`, which adds `profile`. "Used by" = file and
 | `session.steer` | `gateway.ts` `sendPrompt` | A message sent while a turn runs steers it. |
 | `session.title` | `gateway.ts` `renameSession` | Rename the open chat (any chat: `PATCH /api/sessions/{id}` in `renameStored`). |
 | `session.undo` | `gateway.ts` `undoLast` | Undo the last turn, then reload the chat. |
+| `session.workspace.move` | `projects.ts` `assignChatToProject` | Fallback RPC moving a chat into a project's workspace folder when `PATCH /api/sessions/{id}` `project_membership` is unavailable. |
 | `setup.runtime_check` | `components/Setup.tsx` `modelConnected` | Can Hermes serve a model (same resolver as a new chat). |
 | `setup.status` | `components/Setup.tsx` `modelConnected` (fallback); `components/Connect.tsx` `WelcomeBody` | Is a provider configured. |
 | `slash.exec` | `gateway.ts` `runSlash` | Run a slash command; output becomes a notice. |

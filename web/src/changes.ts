@@ -22,8 +22,18 @@ export const EDIT_TOOLS = new Set(['write_file', 'patch'])
 /** Longest diff text kept per file. */
 export const MAX_DIFF = 200000
 
+const MAX_DIFF_CACHE = 256
+const diffCountCache = new Map<string, { added: number; removed: number }>()
+const toolCountCache = new WeakMap<ChatItem, { added: number; removed: number }>()
+
 /** Count added and removed lines of a unified diff (file headers and hunk headers do not count). */
 export function diffCounts(diff: string): { added: number; removed: number } {
+  const hit = diffCountCache.get(diff)
+  if (hit) {
+    diffCountCache.delete(diff)
+    diffCountCache.set(diff, hit)
+    return hit
+  }
   let added = 0
   let removed = 0
   for (const l of stripAnsi(diff).split('\n')) {
@@ -31,17 +41,29 @@ export function diffCounts(diff: string): { added: number; removed: number } {
     if (l.startsWith('+')) added++
     else if (l.startsWith('-')) removed++
   }
-  return { added, removed }
+  const res = { added, removed }
+  if (diffCountCache.size >= MAX_DIFF_CACHE) {
+    const first = diffCountCache.keys().next().value
+    if (first !== undefined) diffCountCache.delete(first)
+  }
+  diffCountCache.set(diff, res)
+  return res
 }
 
 const lines = (v: unknown) => (typeof v === 'string' && v ? v.split('\n').length : 0)
 
 /** `+N −M` of one finished edit tool, from its diff or, without one, from its arguments. */
 function toolCounts(it: Extract<ChatItem, { kind: 'tool' }>): { added: number; removed: number } {
-  if (it.inlineDiff) return diffCounts(it.inlineDiff)
-  const a = it.args ?? {}
-  if (it.name === 'write_file') return { added: lines(a.content), removed: 0 }
-  return { added: lines(a.new_string), removed: lines(a.old_string) }
+  const cached = toolCountCache.get(it)
+  if (cached) return cached
+  let res: { added: number; removed: number }
+  if (it.inlineDiff) res = diffCounts(it.inlineDiff)
+  else {
+    const a = it.args ?? {}
+    res = it.name === 'write_file' ? { added: lines(a.content), removed: 0 } : { added: lines(a.new_string), removed: lines(a.old_string) }
+  }
+  toolCountCache.set(it, res)
+  return res
 }
 
 /** Map from the index of each finished turn's last item to that turn's changes (only turns with changes). */

@@ -2,11 +2,10 @@ import { useBackHandler } from '../backstack'
 import { confirmDialog } from '../dialog'
 import { canvasOpenBlockReason, openFileInCanvas } from '../canvas'
 import { useSheetDrag } from './useSheetDrag'
-import { useOverscrollBounce } from './useOverscrollBounce'
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api, ApiError, qs } from '../api'
-import { errText, newSession, resumeSession, rpc } from '../gateway'
+import { errText, loadProfiles, newSession, resumeSession, rpc } from '../gateway'
 import { closeScreen, setState, toast, useStore } from '../store'
 import { haptic, openFile } from '../bridge'
 import { Markdown } from './Markdown'
@@ -14,143 +13,34 @@ import { DocView, HeldScope } from './DocView'
 import { Media } from './Media'
 import { previewKind, type PreviewKind } from '../filekind'
 import { Linked } from './Linked'
-import { ReportLink } from './Report'
-import { LOAD_LIMIT_MS, timeLimit, TimeLimitError } from '../timelimit'
+import { EmbeddedShell, LoadError, ReportLink, ScreenShell, Sheet, Status, useLoader } from './Shell'
+
+export { EmbeddedShell, LoadError, ScreenShell, Sheet, Status, useLoader }
 import { Icon, iconOf, type IconName } from './icons'
 import { EmptyState } from './ui'
 import { BotTag } from './BotTag'
+import { ProfileAvatarBadge } from './ProfileAvatar'
+import {
+  ALL_PROFILES,
+  filterAndGroupSkills,
+  formatSkillCategory,
+  mergeSkillsAcrossProfiles,
+  nextGlobalToggle,
+  orderSkillProfiles,
+  scopeSingleProfile,
+  skillTabLabel,
+  type ScopedSkill,
+  type SkillRow
+} from '../skills-scope'
 import { jobPaused, jobRunning, lastFailed, lastRunWords, nextRunWords, type Job } from '../jobwords'
 import { refreshPanelValues } from '../panelvalues'
 import { refreshProjects, resolveProjectIcon, type Project } from '../projects'
 import { ProjectSheet } from './ProjectSheet'
 import { jobEditSchedule, parseSchedule, scheduleMismatch, type ValidSchedule } from '../schedule'
 import { useLang } from '../i18n'
+import { LOAD_LIMIT_MS, timeLimit, TimeLimitError } from '../timelimit'
 
-// ── shared building blocks ──────────────────────────────────
-
-/** Inside the Library page a part (Canvases, Files, Projects) is a ScreenShell without its own bar: its buttons go into
- *  the Library's top bar (`slot`) and its body is shown as it is. */
-export const EmbeddedShell = createContext<{ slot: HTMLElement | null } | null>(null)
-
-export function ScreenShell({ title, actions, children, onBack, className, rubberBand = false, resetKey }: { title: string; actions?: ReactNode; children: ReactNode; onBack?: () => void; className?: string; rubberBand?: boolean; resetKey?: string | number }) {
-  const { t } = useLang()
-  const embedded = useContext(EmbeddedShell)
-  const titleId = useId()
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const innerRef = useRef<HTMLDivElement>(null)
-  useOverscrollBounce(scrollRef, innerRef, rubberBand && !embedded, resetKey)
-  if (embedded) return <>{embedded.slot && actions ? createPortal(actions, embedded.slot) : null}{children}</>
-  // The page is a region named by its title, and the title its level-1 heading: screen readers and the browser checks
-  // find the open page by role and name. Neither changes anything on screen.
-  return (
-    <div className={className ? `screen ${className}` : 'screen'} role="region" aria-labelledby={titleId}>
-      <header className="topbar">
-        <button className="back-btn" aria-label={t('common.back')} onClick={() => (onBack ? onBack() : closeScreen())}>
-          <Icon n="left" size={22} strokeWidth={2.4} />
-        </button>
-        <div className="title-btn">
-          <span className="title" id={titleId} role="heading" aria-level={1}>{title}</span>
-        </div>
-        {actions}
-      </header>
-      <div className="screen-body" ref={rubberBand ? scrollRef : undefined}>
-        {rubberBand ? <div className="screen-body-inner" ref={innerRef}>{children}</div> : children}
-      </div>
-    </div>
-  )
-}
-
-export function Sheet({ title, onClose, children, tall = true }: { title: ReactNode; onClose: () => void; children: ReactNode; tall?: boolean }) {
-  const drag = useSheetDrag(onClose)
-  useBackHandler(onClose)
-  return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className={`sheet${tall ? ' tall' : ''}`} role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
-        <div className="sheet-grip" />
-        <div className="sheet-title">{title}</div>
-        {children}
-      </div>
-    </div>
-  )
-}
-
-/**
- * Loads once per `deps` change; `reload` loads again. A load that takes longer than LOAD_LIMIT_MS ends in an error (so
- * "Loading…" never stays), and its answer still fills the screen if it comes later. Only the latest load counts.
- */
-export function useLoader<T>(load: () => Promise<T>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const seq = useRef(0)
-  const reload = useCallback(() => {
-    const n = ++seq.current
-    const mine = () => n === seq.current
-    setLoading(true)
-    setError('')
-    const p = load()
-    const got = (d: T) => {
-      if (!mine()) return
-      setData(d)
-      setError('')
-    }
-    const failed = (e: unknown) => mine() && setError(errText(e))
-    timeLimit(p, LOAD_LIMIT_MS)
-      .then(got, e => {
-        failed(e)
-        if (e instanceof TimeLimitError) p.then(got, failed) // a late answer still counts
-      })
-      .finally(() => mine() && setLoading(false))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps)
-  useEffect(reload, [reload])
-  return { data, error, loading, reload, setData }
-}
-
-/** A load's error with "Try again", in a notice. */
-/** Opens Setup check, like its other links (Back from it goes to the chat). */
-function openSetupCheck() {
-  haptic()
-  setState({ sheet: null, screen: 'setup' })
-}
-
-export function LoadError({ error, onRetry }: { error: string; onRetry?: () => void }) {
-  const { t } = useLang()
-  // The dashboard didn't answer at all (api.ts): Setup check finds and fixes what stopped it.
-  const unreachable = error.startsWith('Hermux unreachable')
-  return (
-    <div className="notice notice-error load-error">
-      <span>
-        <Linked text={error} />{' '}
-        {unreachable && (
-          <>
-            <button className="report-link" onClick={openSetupCheck}>
-              {t('settings.connection.setupCheck')}
-            </button>
-            {' · '}
-          </>
-        )}
-        <ReportLink />
-      </span>
-      {onRetry && (
-        <button className="btn" onClick={onRetry}>
-          {t('common.tryAgain')}
-        </button>
-      )}
-    </div>
-  )
-}
-
-/** A list's load state: the error, "Loading…", or when it is empty `emptyState` (an `EmptyState`, ui.tsx) or else the
- *  dim `emptyText`. */
-export function Status({ loading, error, empty, emptyText, emptyState, onRetry }: { loading: boolean; error: string; empty: boolean; emptyText: string; emptyState?: ReactNode; onRetry?: () => void }) {
-  const { t } = useLang()
-  if (error) return <LoadError error={error} onRetry={onRetry} />
-  if (loading && empty) return <div className="dim pad">{t('common.loading')}</div>
-  if (empty && emptyState) return <>{emptyState}</>
-  if (empty && emptyText) return <div className="dim pad">{emptyText}</div>
-  return null
-}
+// ── shared building blocks live in ./Shell (re-exported above) ──
 
 function fmtTime(v: unknown): string {
   if (v == null || v === '') return '—'
@@ -170,52 +60,191 @@ function fmtSize(n?: number | null): string {
 
 // ── Skills ───────────────────────────────────────────────────
 
-interface SkillRow {
-  name: string
-  description?: string
-  category?: string
-  enabled?: boolean
-  usage?: number
-  provenance?: string
-}
-
-export function SkillsScreen({ onUse }: { onUse: (text: string) => void }) {
+export function SkillsScreen({ onUse, scope, setScope }: { onUse: (text: string) => void; scope?: string; setScope?: (s: string) => void }) {
   const { t } = useLang()
-  const profile = useStore(s => s.profile)
-  const { data, error, loading, setData } = useLoader(() => api<SkillRow[]>('GET', '/api/skills'), [profile])
+  const current = useStore(s => s.profile)
+  const storeProfiles = useStore(s => s.profiles)
+  useEffect(() => {
+    void loadProfiles()
+  }, [])
+
+  const orderedProfiles = useMemo(
+    () => orderSkillProfiles(storeProfiles, scope && scope !== ALL_PROFILES ? scope : current),
+    [storeProfiles, scope, current]
+  )
+  const profileNames = useMemo(() => orderedProfiles.map(p => p.name), [orderedProfiles])
+  const profileKey = profileNames.join('\0')
+  const labelFor = useCallback(
+    (name: string) => {
+      const p = orderedProfiles.find(x => x.name === name)
+      return skillTabLabel(p || { name, is_default: name === 'default' }, t('skills.defaultTab'))
+    },
+    [orderedProfiles, t]
+  )
+
+  const [tab, setTab] = useState<string>(() => scope || current || 'default')
+  useEffect(() => {
+    if (tab !== ALL_PROFILES && profileNames.length && !profileNames.includes(tab)) {
+      setTab(profileNames[0])
+    }
+  }, [tab, profileNames])
+
+  const selectTab = (next: string) => {
+    if (next === tab) return
+    haptic()
+    setTab(next)
+    if (next !== ALL_PROFILES && setScope) setScope(next)
+  }
+
+  const [byProfile, setByProfile] = useState<Record<string, SkillRow[]>>({})
+  const byProfileRef = useRef(byProfile)
+  byProfileRef.current = byProfile
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const loadSeq = useRef(0)
+
+  const fetchProfileSkills = useCallback(
+    (prof: string) => api<SkillRow[]>('GET', `/api/skills?${qs({ profile: prof })}`, undefined, { profile: false }),
+    []
+  )
+
+  const reload = useCallback(() => {
+    const n = ++loadSeq.current
+    const mine = () => n === loadSeq.current
+    setLoading(true)
+    setError('')
+    const targets = tab === ALL_PROFILES ? profileNames : [tab]
+    const run = async () => {
+      if (targets.length === 1) {
+        const rows = await fetchProfileSkills(targets[0])
+        return { ok: { [targets[0]]: rows }, failed: [] as string[] }
+      }
+      const settled = await Promise.allSettled(targets.map(p => fetchProfileSkills(p)))
+      const ok: Record<string, SkillRow[]> = {}
+      const failed: string[] = []
+      let firstErr: unknown = null
+      settled.forEach((res, idx) => {
+        const p = targets[idx]
+        if (res.status === 'fulfilled') ok[p] = res.value
+        else {
+          if (!firstErr) firstErr = res.reason
+          failed.push(`${labelFor(p)}: ${errText(res.reason)}`)
+        }
+      })
+      if (!Object.keys(ok).length && firstErr) throw firstErr
+      return { ok, failed }
+    }
+    const p = run()
+    const got = (res: { ok: Record<string, SkillRow[]>; failed: string[] }) => {
+      if (!mine()) return
+      setByProfile(prev => ({ ...prev, ...res.ok }))
+      setError('')
+      if (res.failed.length) toast(res.failed.join(' · '), 'error', 6000)
+    }
+    const failed = (e: unknown) => mine() && setError(errText(e))
+    timeLimit(p, LOAD_LIMIT_MS)
+      .then(got, e => {
+        failed(e)
+        if (e instanceof TimeLimitError) p.then(got, failed)
+      })
+      .finally(() => mine() && setLoading(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, profileKey, fetchProfileSkills])
+
+  useEffect(reload, [reload])
+
   const [q, setQ] = useState('')
   const [onlyOn, setOnlyOn] = useState(false)
-  const [open, setOpen] = useState<SkillRow | null>(null)
+  const [openName, setOpenName] = useState<string | null>(null)
   const [content, setContent] = useState<string | null>(null)
 
-  const groups = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    const out: Record<string, SkillRow[]> = {}
-    for (const s of data || []) {
-      if (onlyOn && !s.enabled) continue
-      if (needle && !`${s.name} ${s.description || ''} ${s.category || ''}`.toLowerCase().includes(needle)) continue
-      ;(out[s.category || 'general'] ||= []).push(s)
-    }
-    return Object.entries(out).sort(([a], [b]) => a.localeCompare(b))
-  }, [data, q, onlyOn])
+  const isGlobal = tab === ALL_PROFILES
+  const hasTabData = isGlobal ? profileNames.some(p => byProfile[p] !== undefined) : byProfile[tab] !== undefined
+  const skills = useMemo<ScopedSkill[]>(() => {
+    if (!hasTabData) return []
+    if (isGlobal) return mergeSkillsAcrossProfiles(byProfile, profileNames)
+    return scopeSingleProfile(byProfile[tab] || [], tab)
+  }, [hasTabData, isGlobal, byProfile, profileNames, tab])
 
-  const toggle = async (s: SkillRow) => {
+  const allMerged = useMemo<ScopedSkill[]>(() => {
+    const loadedNames = profileNames.filter(p => byProfile[p] !== undefined)
+    if (!loadedNames.length) return []
+    return mergeSkillsAcrossProfiles(byProfile, loadedNames)
+  }, [byProfile, profileNames])
+
+  const groups = useMemo(() => filterAndGroupSkills(skills, q, onlyOn), [skills, q, onlyOn])
+
+  const openSkill = useMemo(() => {
+    if (!openName) return null
+    return allMerged.find(s => s.name === openName) || skills.find(s => s.name === openName) || null
+  }, [openName, allMerged, skills])
+
+  const applyToggle = async (skillName: string, targetProfiles: string[], enabled: boolean) => {
+    if (!targetProfiles.length) return
     haptic()
-    const enabled = !s.enabled
-    setData(d => (d || []).map(x => (x.name === s.name ? { ...x, enabled } : x)))
-    try {
-      await api('PUT', '/api/skills/toggle', { name: s.name, enabled, profile })
-    } catch (e) {
-      setData(d => (d || []).map(x => (x.name === s.name ? { ...x, enabled: !enabled } : x)))
-      toast(errText(e), 'error')
+    const prevEnabled: Record<string, boolean> = {}
+    for (const p of targetProfiles) {
+      const row = byProfileRef.current[p]?.find(x => x.name === skillName)
+      prevEnabled[p] = Boolean(row?.enabled)
+    }
+    const setProfilesState = (updates: Record<string, boolean>) => {
+      setByProfile(prev => {
+        const next = { ...prev }
+        for (const [p, val] of Object.entries(updates)) {
+          if (!next[p]) continue
+          next[p] = next[p].map(x => (x.name === skillName ? { ...x, enabled: val } : x))
+        }
+        return next
+      })
+    }
+    const optimistic: Record<string, boolean> = {}
+    for (const p of targetProfiles) optimistic[p] = enabled
+    setProfilesState(optimistic)
+
+    const settled = await Promise.allSettled(
+      targetProfiles.map(p => api('PUT', `/api/skills/toggle?${qs({ profile: p })}`, { name: skillName, enabled, profile: p }, { profile: false }))
+    )
+    const rollback: Record<string, boolean> = {}
+    const errors: string[] = []
+    settled.forEach((res, idx) => {
+      if (res.status === 'rejected') {
+        const p = targetProfiles[idx]
+        rollback[p] = prevEnabled[p]
+        errors.push(targetProfiles.length > 1 ? `${labelFor(p)}: ${errText(res.reason)}` : errText(res.reason))
+      }
+    })
+    if (Object.keys(rollback).length) setProfilesState(rollback)
+    if (errors.length) toast(errors.join(' · '), 'error', targetProfiles.length > 1 ? 6000 : 4000)
+  }
+
+  const toggleRow = (s: ScopedSkill) => {
+    if (isGlobal) {
+      const next = nextGlobalToggle(s)
+      const targets = s.profiles.filter(p => (next ? !s.enabledIn.includes(p) : s.enabledIn.includes(p)))
+      void applyToggle(s.name, targets.length ? targets : s.profiles, next)
+    } else {
+      void applyToggle(s.name, [tab], !s.enabled)
     }
   }
 
-  const view = async (s: SkillRow) => {
-    setOpen(s)
+  const view = async (s: ScopedSkill) => {
+    setOpenName(s.name)
     setContent(null)
+    if (orderedProfiles.length > 1) {
+      const missing = profileNames.filter(p => byProfileRef.current[p] === undefined)
+      if (missing.length) {
+        void Promise.allSettled(missing.map(p => fetchProfileSkills(p))).then(results => {
+          const extra: Record<string, SkillRow[]> = {}
+          results.forEach((res, idx) => {
+            if (res.status === 'fulfilled') extra[missing[idx]] = res.value
+          })
+          if (Object.keys(extra).length) setByProfile(prev => ({ ...prev, ...extra }))
+        })
+      }
+    }
     try {
-      const r = await api<Record<string, unknown>>('GET', `/api/skills/content?${qs({ name: s.name })}`)
+      const contentProfile = isGlobal ? s.profiles[0] || current : tab
+      const r = await api<Record<string, unknown>>('GET', `/api/skills/content?${qs({ name: s.name, profile: contentProfile })}`, undefined, { profile: false })
       // Drop the YAML front matter (name/version/tags); it renders as one giant heading otherwise.
       setContent(String(r?.content ?? r?.markdown ?? r?.text ?? '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ''))
     } catch (e) {
@@ -223,21 +252,78 @@ export function SkillsScreen({ onUse }: { onUse: (text: string) => void }) {
     }
   }
 
-  const total = data?.length ?? 0
-  const on = (data || []).filter(s => s.enabled).length
+  const total = skills.length
+  const on = skills.filter(s => s.state !== 'off').length
+  const multiProfile = storeProfiles.length >= 2
+  const topAction = !multiProfile ? null : isGlobal ? (
+    <span className="topbar-bot" role="note" aria-label={t('skills.allProfilesAria')}>
+      <Icon n="globe" size={14} />
+      <span className="topbar-bot-name">{t('skills.allTab')}</span>
+    </span>
+  ) : (
+    <BotTag profile={tab} />
+  )
+  const scopeSummary = isGlobal
+    ? orderedProfiles.length > 1
+      ? t('skills.scopeAllMany', { count: orderedProfiles.length })
+      : t('skills.scopeAllOne')
+    : t('skills.scopeProfile', { name: labelFor(tab) })
+
   return (
-    <ScreenShell title={`${t('hub.skills')}${total ? ` · ${t('hub.skillsHeaderOn', { on, total })}` : ''}`} actions={<BotTag />}>
-      <div className="screen-tools">
-        <input className="search" placeholder="Search skills…" value={q} onChange={e => setQ(e.target.value)} />
-        <button className={`pill${onlyOn ? ' on' : ''}`} onClick={() => setOnlyOn(v => !v)}>
-          Enabled
+    <ScreenShell title={`${t('hub.skills')}${total ? ` · ${t('hub.skillsHeaderOn', { on, total })}` : ''}`} actions={topAction}>
+      <div className="skills-tabs" role="tablist" aria-label={t('skills.profilesAria')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isGlobal}
+          className={`skills-tab${isGlobal ? ' on' : ''}`}
+          onClick={() => selectTab(ALL_PROFILES)}
+        >
+          <Icon n="globe" size={15} />
+          <span className="skills-tab-label">{t('skills.allTab')}</span>
+        </button>
+        {orderedProfiles.map(p => {
+          const active = tab === p.name
+          const label = skillTabLabel(p, t('skills.defaultTab'))
+          return (
+            <button
+              key={p.name}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`skills-tab${active ? ' on' : ''}`}
+              onClick={() => selectTab(p.name)}
+            >
+              <ProfileAvatarBadge profile={p.name} label={label} size="xs" />
+              <span className="skills-tab-label">{label}</span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="skills-summary">
+        <span className="skills-scope-label">{scopeSummary}</span>
+        {hasTabData && total > 0 && <span className="skills-count">{t('hub.skillsHeaderOn', { on, total })}</span>}
+      </div>
+      <div className="screen-tools skills-tools">
+        <div className="set-search skills-search">
+          <Icon n="search" size={16} className="skills-search-icon" />
+          <input placeholder={t('skills.searchPlaceholder')} value={q} onChange={e => setQ(e.target.value)} />
+          {q && (
+            <button type="button" className="set-search-clear" aria-label="Clear search" onClick={() => setQ('')}>
+              <Icon n="close" size={15} />
+            </button>
+          )}
+        </div>
+        <button type="button" className={`pill${onlyOn ? ' on' : ''}`} aria-pressed={onlyOn} onClick={() => setOnlyOn(v => !v)}>
+          {t('skills.filterEnabled')}
         </button>
       </div>
       <Status
-        loading={loading}
-        error={error}
-        empty={!data?.length}
+        loading={loading && !hasTabData}
+        error={!hasTabData ? error : ''}
+        empty={!skills.length}
         emptyText=""
+        onRetry={reload}
         emptyState={
           <EmptyState
             icon="sparkles"
@@ -251,40 +337,101 @@ export function SkillsScreen({ onUse }: { onUse: (text: string) => void }) {
           />
         }
       />
-      {!!data?.length && !groups.length && <div className="dim pad">No skills match</div>}
+      {!!skills.length && !groups.length && <div className="dim pad">{t('skills.noMatch')}</div>}
       {groups.map(([cat, rows]) => (
-        <div key={cat} className="group">
-          <div className="group-title">
-            {cat} <span className="dim">({rows.length})</span>
+        <section key={cat} className="skills-group">
+          <div className="skills-group-head">
+            <h3 className="set-heading">{formatSkillCategory(cat)}</h3>
+            <span className="skills-group-count">{rows.length}</span>
           </div>
-          {rows.map(s => (
-            <div key={s.name} className="list-row">
-              <button className="list-main" onClick={() => void view(s)}>
-                <span className="list-title">{s.name}</span>
-                <span className="list-sub">{s.description}</span>
-              </button>
-              <button className={`switch${s.enabled ? ' on' : ''}`} aria-label="Enabled" onClick={() => void toggle(s)}>
-                <span />
-              </button>
-            </div>
-          ))}
-        </div>
+          <div className="set-card skills-card">
+            {rows.map(s => {
+              const showMixed = isGlobal && s.state === 'mixed'
+              const showOnlyIn = isGlobal && orderedProfiles.length > 1 && s.profiles.length === 1
+              const switchClass = s.state === 'on' ? 'switch on' : s.state === 'mixed' ? 'switch mixed' : 'switch'
+              return (
+                <div key={s.name} className="list-row skills-row">
+                  <button type="button" className="list-main" onClick={() => void view(s)}>
+                    <span className="skills-row-head">
+                      <span className="list-title">{s.name}</span>
+                      {showMixed && (
+                        <span className="skills-badge mixed">
+                          {t('skills.onInCount', { on: s.enabledIn.length, total: s.profiles.length })}
+                        </span>
+                      )}
+                      {showOnlyIn && (
+                        <span className="skills-badge">{t('skills.onlyIn', { name: labelFor(s.profiles[0]) })}</span>
+                      )}
+                    </span>
+                    {s.description && <span className="list-sub">{s.description}</span>}
+                  </button>
+                  <button
+                    type="button"
+                    className={switchClass}
+                    aria-label={t('skills.filterEnabled')}
+                    aria-pressed={s.state === 'mixed' ? 'mixed' : s.state === 'on'}
+                    onClick={() => toggleRow(s)}
+                  >
+                    <span />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </section>
       ))}
-      {open && (
-        <Sheet title={open.name} onClose={() => setOpen(null)}>
-          <div className="dim small">
-            {open.category} · {open.provenance || 'local'} · used {open.usage ?? 0}×
+      {openSkill && (
+        <Sheet title={openSkill.name} onClose={() => setOpenName(null)}>
+          <div className="dim small skills-sheet-meta">
+            {formatSkillCategory(openSkill.category)} · {openSkill.provenance || 'local'} · used {openSkill.usage ?? 0}×
           </div>
-          <div className="sheet-scroll">{content == null ? <div className="dim">Loading…</div> : <Markdown text={content} />}</div>
+          {orderedProfiles.length > 1 && (
+            <div className="skills-sheet-profiles">
+              <div className="skills-sheet-profiles-head">
+                <span className="skills-sheet-profiles-title">{t('skills.sheetProfilesTitle')}</span>
+                <button
+                  type="button"
+                  className="skills-sheet-all"
+                  onClick={() => {
+                    const next = nextGlobalToggle(openSkill)
+                    const targets = openSkill.profiles.filter(p => (next ? !openSkill.enabledIn.includes(p) : openSkill.enabledIn.includes(p)))
+                    void applyToggle(openSkill.name, targets.length ? targets : openSkill.profiles, next)
+                  }}
+                >
+                  {openSkill.state === 'on' ? t('skills.turnOffAll') : t('skills.turnOnAll')}
+                </button>
+              </div>
+              <div className="skills-sheet-chips">
+                {openSkill.profiles.map(p => {
+                  const onInP = openSkill.enabledIn.includes(p)
+                  const label = labelFor(p)
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      className={`skills-sheet-chip${onInP ? ' on' : ''}`}
+                      aria-pressed={onInP}
+                      onClick={() => void applyToggle(openSkill.name, [p], !onInP)}
+                    >
+                      <ProfileAvatarBadge profile={p} label={label} size="xs" />
+                      <span>{label}</span>
+                      {onInP && <Icon n="check" size={14} />}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+          <div className="sheet-scroll">{content == null ? <div className="dim">{t('common.loading')}</div> : <Markdown text={content} />}</div>
           <div className="sheet-actions">
-            <button className="btn" onClick={() => setOpen(null)}>
-              Close
+            <button className="btn" onClick={() => setOpenName(null)}>
+              {t('common.close')}
             </button>
             <button
               className="btn primary"
               onClick={() => {
-                onUse(`/${open.name.replace(/^\/+/, '')} `)
-                setOpen(null)
+                onUse(`/${openSkill.name.replace(/^\/+/, '')} `)
+                setOpenName(null)
                 setState({ screen: null })
               }}
             >

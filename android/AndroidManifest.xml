@@ -117,7 +117,7 @@
             android:excludeFromRecents="true"
             android:theme="@style/IslandTheme"
             android:windowSoftInputMode="adjustResize|stateHidden"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density" />
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density|fontScale" />
         <service
             android:name=".HermesService"
             android:exported="false"

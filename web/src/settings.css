@@ -154,3 +154,34 @@
 .screen-body-inner > * {
   flex-shrink: 0;
 }
+
+/* Settings → About & help → What's new dedicated page (solid, matches all Settings pages). */
+.whats-new-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+.whats-new-page-sub {
+  padding: 0 4px;
+  font-size: 0.85rem;
+  color: var(--glass-dim);
+}
+.whats-new-page-card {
+  padding: 16px;
+}
+.whats-new-page-card section:first-child .whats-new-version {
+  margin-top: 0;
+}
+.whats-new-page-card section + section {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.whats-new-page-actions {
+  padding-top: 4px;
+}
+.whats-new-page-actions .btn {
+  width: 100%;
+  min-height: 48px;
+}

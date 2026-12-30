@@ -1,19 +1,31 @@
 package com.omarqaterge.hermesmobile;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.SystemClock;
+import android.text.Editable;
+import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.TypefaceSpan;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
+import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -46,16 +58,25 @@ final class IslandProgress {
     boolean failedLine;
 
     IslandViews.Badge badge;
-    TextView headline, errLine, taskName, steps, appText;
+    TextView headline, errLine, taskName, steps, appText, pagerLabel, expandBtn, copiedLabel, replyErr;
     IslandViews.Clock clock, count;
     IslandViews.TaskBar bar;
     IslandViews.Sweep sweep;
-    LinearLayout body, others, appRow, scrolled;
+    LinearLayout body, others, appRow, scrolled, pagerRow, pagerDots, doneActions, replyRow;
     /** Progress's scrolled part: the body, the app row and the failure line. */
-    IslandViews.MaxScroll scroll;
+    IslandViews.MaxScroll scroll, doneScroll;
     /** One-shot listener that brings the stop failure line into view once it has been laid out. */
     View.OnLayoutChangeListener scrollErr;
     ImageView picture;
+    View pagerPrev, pagerNext, copyBtn, readBtn;
+    IslandViews.VectorIcon readIcon;
+    EditText replyField;
+    GradientDrawable replyFieldBg;
+    IslandViews.SendButton replySend;
+    boolean doneExpanded, replySent, replyDone;
+    long replySentAt;
+    String doneReply = "", replyText = "";
+    java.util.List<IslandState.Progress> workingList = java.util.Collections.emptyList();
     int pictureNow;
     IslandViews.ButtonRow row;
     IslandViews.Pill stop, open, watch;
@@ -73,6 +94,13 @@ final class IslandProgress {
         if (s != null) apply(s.islandState());
     };
     final Runnable stopTimeoutRun = this::onStopTimeout;
+    final Runnable replyTimeoutRun = () -> {
+        if (done && replySent && !replyDone) replyFailed();
+    };
+    final Runnable copiedResetRun = () -> {
+        if (copiedLabel != null) copiedLabel.setVisibility(View.GONE);
+    };
+    final Runnable readSyncRun = this::syncReadBtn;
 
     void onStopTimeout() {
         if (p.closing || !IslandState.SENDING.equals(phase)) return;
@@ -103,6 +131,7 @@ final class IslandProgress {
 
     /** The Progress content for the chat {@code a} at work (with the others from {@code st}). */
     IslandViews.Fit build(IslandState.Progress a, IslandState st) {
+        p.setAmbientColor(IslandViews.GOLD);
         shown = a;
         session = a.session;
         turnId = a.turnId;
@@ -157,6 +186,12 @@ final class IslandProgress {
         scrolled.addView(appRow, p.margins(14, 0));
         setApp(a, false);
         if (appRow.getVisibility() == View.VISIBLE) p.rows.add(appRow);
+
+        // Ambient Stage multi-chat pager: shown when more than one chat is actively working.
+        pagerRow = buildPager();
+        scrolled.addView(pagerRow, p.margins(12, 0));
+        setPager(st, a);
+        if (pagerRow.getVisibility() == View.VISIBLE) p.rows.add(pagerRow);
 
         // The failure line, last in the scrolled part (just above the buttons), shown only when the stop failed: in
         // the scroll, so a long line at a large font can't push Stop and Open chat off the panel.
@@ -370,49 +405,401 @@ final class IslandProgress {
         return b;
     }
 
+    /** Ambient Stage multi-chat pager bar: <, tappable dots, "1 of N · N active chats", >. */
+    LinearLayout buildPager() {
+        LinearLayout bar = new LinearLayout(p);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        int px = Math.round(dp(6)), py = Math.round(dp(4));
+        bar.setPadding(px, py, px, py);
+        GradientDrawable bg = IslandViews.round(IslandViews.QUEUE_BG, dp(12));
+        bg.setStroke(Math.max(1, Math.round(dp(1))), IslandViews.HAIRLINE);
+        bar.setBackground(bg);
+        bar.setVisibility(View.GONE);
+
+        int bs = Math.round(dp(34));
+        pagerPrev = IslandViews.iconBtn(p, new IslandViews.VectorIcon(IslandViews.VectorIcon.CHEV_LEFT, IslandViews.DIM), "Previous active chat");
+        pagerPrev.setOnClickListener(v -> switchWorking(-1));
+        bar.addView(pagerPrev, new LinearLayout.LayoutParams(bs, bs));
+
+        LinearLayout mid = new LinearLayout(p);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setGravity(Gravity.CENTER_HORIZONTAL);
+        pagerDots = new LinearLayout(p);
+        pagerDots.setOrientation(LinearLayout.HORIZONTAL);
+        pagerDots.setGravity(Gravity.CENTER);
+        mid.addView(pagerDots);
+        pagerLabel = IslandViews.text(p, 11.5f, 15, 500, IslandViews.DIM);
+        pagerLabel.setSingleLine(true);
+        pagerLabel.setFontFeatureSettings("tnum");
+        pagerLabel.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = Math.round(dp(3));
+        mid.addView(pagerLabel, llp);
+        bar.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        pagerNext = IslandViews.iconBtn(p, new IslandViews.VectorIcon(IslandViews.VectorIcon.CHEV_RIGHT, IslandViews.DIM), "Next active chat");
+        pagerNext.setOnClickListener(v -> switchWorking(1));
+        bar.addView(pagerNext, new LinearLayout.LayoutParams(bs, bs));
+        return bar;
+    }
+
+    /** Updates the working multi-chat pager live as active chats start or finish. */
+    void setPager(IslandState st, IslandState.Progress a) {
+        if (pagerRow == null) return;
+        if (st == null || st.working.size() <= 1 || !IslandState.WORKING.equals(phase)) {
+            workingList = st == null ? java.util.Collections.emptyList() : st.working;
+            pagerRow.setVisibility(View.GONE);
+            return;
+        }
+        workingList = st.working;
+        int n = workingList.size();
+        int idx = 0;
+        for (int i = 0; i < n; i++) {
+            if (workingList.get(i).session.equals(a.session)) { idx = i; break; }
+        }
+        int totalActive = Math.max(n, st.busy);
+        pagerLabel.setText((idx + 1) + " of " + n + " \u00b7 " + totalActive + " active chats");
+        pagerDots.removeAllViews();
+        int h = Math.round(dp(5)), wAct = Math.round(dp(14)), gap = Math.round(dp(5));
+        for (int i = 0; i < n; i++) {
+            final int targetIdx = i;
+            View dot = new View(p);
+            boolean cur = i == idx;
+            dot.setBackground(IslandViews.round(cur ? IslandViews.GOLD : IslandViews.QUEUE_EDGE, dp(3)));
+            dot.setClickable(true);
+            dot.setFilterTouchesWhenObscured(true);
+            dot.setContentDescription(workingList.get(i).chat);
+            dot.setOnClickListener(v -> switchWorkingTo(targetIdx));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(cur ? wAct : h, h);
+            if (i > 0) dlp.leftMargin = gap;
+            pagerDots.addView(dot, dlp);
+        }
+        pagerRow.setVisibility(View.VISIBLE);
+    }
+
+    void switchWorking(int delta) {
+        if (p.closing || !IslandState.WORKING.equals(phase) || (p.inner != null && p.inner.holding())) return;
+        HermesService s = HermesService.instance;
+        IslandState st = s == null ? null : s.islandState();
+        if (st == null || st.working.size() <= 1) return;
+        int n = st.working.size(), idx = 0;
+        for (int i = 0; i < n; i++) {
+            if (st.working.get(i).session.equals(session)) { idx = i; break; }
+        }
+        int next = (idx + delta + n) % n;
+        if (next != idx) p.swapToProgress(st.working.get(next), st);
+    }
+
+    void switchWorkingTo(int targetIdx) {
+        if (p.closing || !IslandState.WORKING.equals(phase) || (p.inner != null && p.inner.holding())) return;
+        HermesService s = HermesService.instance;
+        IslandState st = s == null ? null : s.islandState();
+        if (st == null || targetIdx < 0 || targetIdx >= st.working.size()) return;
+        IslandState.Progress target = st.working.get(targetIdx);
+        if (!target.session.equals(session)) p.swapToProgress(target, st);
+    }
+
     // ── the Done state (design 5.4) ──
 
-    /** The Done content: the green badge, "Done", the start of the reply (three lines at most), "9 steps · 1m 31s",
-     *  and a gold Open chat across the row that also clears the Done chip. It doesn't close by itself. */
+    /** The Done content: the green badge, "Done" with compact stats, the Markdown-formatted reply (expandable and
+     *  scrolling), Copy / Read aloud / Expand actions, inline Quick Reply, and a gold Open chat across the row that
+     *  also clears the Done chip. It doesn't close by itself. */
     IslandViews.Fit buildDone(IslandState.Done d) {
         done = true;
         phase = IslandState.DONE;
         session = d.session;
+        doneReply = d.reply == null ? "" : d.reply;
+        doneExpanded = false;
+        replySent = false;
+        replyDone = false;
+        replyText = "";
+        p.setAmbientColor(IslandViews.GREEN);
         IslandViews.Fit col = column();
+        col.setFocusableInTouchMode(true); // keep initial focus off the quick-reply field so the keyboard waits for a tap
+        col.setDefaultFocusHighlightEnabled(false);
         badge = IslandViews.Badge.done(p);
         LinearLayout hd = header(badge, d.chat, IslandState.DONE_TITLE);
+        String stats = IslandState.doneStats(d.steps, d.secs);
+        if (!stats.isEmpty()) {
+            TextView st = IslandViews.text(p, 12, 16, 400, IslandViews.DIM);
+            st.setSingleLine(true);
+            st.setFontFeatureSettings("tnum");
+            st.setText(stats);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.leftMargin = Math.round(dp(10));
+            hd.addView(st, slp);
+        }
         col.addView(hd);
         p.rows.add(hd);
-        LinearLayout bd = new LinearLayout(p);
-        bd.setOrientation(LinearLayout.VERTICAL);
-        TextView reply = IslandViews.text(p, 15, 21, 400, IslandViews.TEXT);
-        reply.setMaxLines(IslandMotion.REPLY_LINES);
-        reply.setEllipsize(TextUtils.TruncateAt.END);
-        reply.setText(d.reply);
-        reply.setVisibility(d.reply.isEmpty() ? View.GONE : View.VISIBLE);
-        bd.addView(reply);
-        String stats = IslandState.doneStats(d.steps, d.secs);
-        TextView st = IslandViews.text(p, 13, 18, 400, IslandViews.DIM);
-        st.setText(stats);
-        st.setVisibility(stats.isEmpty() ? View.GONE : View.VISIBLE);
-        bd.addView(st, p.margins(d.reply.isEmpty() ? 0 : 8, 0));
-        boolean hasBody = !d.reply.isEmpty() || !stats.isEmpty();
-        if (hasBody) { // it scrolls when the panel can't fit it, so the header and Open chat stay put
+
+        boolean privateReply = NotifyPrivacy.REPLY_READY.equals(doneReply);
+        doneScroll = null;
+        if (!doneReply.isEmpty()) { // it scrolls when the panel can't fit it, so the header and Open chat stay put
+            LinearLayout bd = new LinearLayout(p);
+            bd.setOrientation(LinearLayout.VERTICAL);
+            bd.addView(IslandMarkdown.buildView(p, d.reply));
             IslandViews.MaxScroll bodyScroll = new IslandViews.MaxScroll(p);
             bodyScroll.addView(bd);
+            bodyScroll.base = Math.round(dp(220));
             col.addView(bodyScroll, p.margins(14, 0));
             col.flex.add(bodyScroll);
             p.rows.add(bd);
+            doneScroll = bodyScroll;
         }
+
+        // Ambient Stage Done action bar: Expand / Show less on the left; Copy and Read aloud on the right.
+        expandBtn = null;
+        copiedLabel = null;
+        copyBtn = null;
+        readBtn = null;
+        readIcon = null;
+        if (!doneReply.isEmpty() && !privateReply) {
+            View div = new View(p);
+            div.setBackgroundColor(IslandViews.HAIRLINE);
+            col.addView(div, p.margins(10, 1));
+            doneActions = new LinearLayout(p);
+            doneActions.setOrientation(LinearLayout.HORIZONTAL);
+            doneActions.setGravity(Gravity.CENTER_VERTICAL);
+            expandBtn = IslandViews.text(p, 12.5f, 16, 500, IslandViews.GOLD);
+            expandBtn.setSingleLine(true);
+            expandBtn.setText(IslandState.EXPAND_REPLY);
+            int ep = Math.round(dp(6));
+            expandBtn.setPadding(0, ep, ep, ep);
+            expandBtn.setClickable(true);
+            expandBtn.setFocusable(true);
+            expandBtn.setFilterTouchesWhenObscured(true);
+            expandBtn.setOnClickListener(v -> toggleExpand());
+            boolean likelyLong = doneReply.length() > 220;
+            expandBtn.setVisibility(likelyLong ? View.VISIBLE : View.INVISIBLE);
+            doneActions.addView(expandBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            if (!likelyLong && doneScroll != null) {
+                doneScroll.post(() -> {
+                    if (doneScroll != null && expandBtn != null && doneScroll.scrolls()) expandBtn.setVisibility(View.VISIBLE);
+                });
+            }
+            View spacer = new View(p);
+            doneActions.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            copiedLabel = IslandViews.text(p, 12, 16, 500, IslandViews.GREEN_TEXT);
+            copiedLabel.setSingleLine(true);
+            copiedLabel.setText(IslandState.COPIED);
+            copiedLabel.setVisibility(View.GONE);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = Math.round(dp(8));
+            doneActions.addView(copiedLabel, clp);
+            int isz = Math.round(dp(34));
+            copyBtn = IslandViews.iconBtn(p, new IslandViews.VectorIcon(IslandViews.VectorIcon.COPY, IslandViews.DIM), IslandState.COPY);
+            copyBtn.setOnClickListener(v -> copyReply());
+            doneActions.addView(copyBtn, new LinearLayout.LayoutParams(isz, isz));
+            readIcon = new IslandViews.VectorIcon(IslandViews.VectorIcon.SPEAKER, IslandViews.DIM);
+            readBtn = IslandViews.iconBtn(p, readIcon, IslandState.READ_ALOUD);
+            readBtn.setOnClickListener(v -> toggleReadAloud());
+            LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(isz, isz);
+            rblp.leftMargin = Math.round(dp(8));
+            doneActions.addView(readBtn, rblp);
+            col.addView(doneActions, p.margins(8, 0));
+            p.rows.add(doneActions);
+            syncReadBtn();
+        }
+
+        // Ambient Stage inline Quick Reply bar (hidden for phone-data chats or missing session).
+        replyField = null;
+        replySend = null;
+        replyErr = null;
+        replyRow = null;
+        if (!session.isEmpty() && !privateReply) {
+            replyErr = IslandViews.text(p, 13.5f, 19, 400, IslandViews.RED_TEXT);
+            replyErr.setVisibility(View.GONE);
+            col.addView(replyErr, p.margins(8, 0));
+            col.addView(quickReplyField(), p.margins(10, 46));
+            p.rows.add(replyRow);
+        }
+
         row = new IslandViews.ButtonRow(p);
         open = pill(IslandState.OPEN_CHAT, IslandViews.GOLD, IslandViews.GOLD_INK, IslandViews.Pill.NO_ICON, IslandViews.ButtonRow.FULL);
-        open.setOnClickListener(v -> p.openChat(session, null, true, false)); // clears the Done chip, as its own tap does
+        open.setOnClickListener(v -> {
+            String draft = replyField != null ? replyField.getText().toString().trim() : "";
+            if (draft.isEmpty()) p.openChat(session, null, true, false); // clears the Done chip, as its own tap does
+            else p.openChat(session, draft, true, false);
+        });
         row.addView(open);
-        col.addView(row, p.margins(16, 50));
+        col.addView(row, p.margins(12, 50));
         p.rows.add(row);
         grab = grabLine(col);
         p.setTitle(IslandState.DONE_TITLE);
         return col;
+    }
+
+    View quickReplyField() {
+        replyRow = new LinearLayout(p);
+        replyRow.setOrientation(LinearLayout.HORIZONTAL);
+        replyRow.setGravity(Gravity.CENTER_VERTICAL);
+        replyRow.setPadding(Math.round(dp(15)), 0, Math.round(dp(5)), 0);
+        replyFieldBg = IslandViews.round(IslandViews.FILL, dp(23));
+        replyFieldBg.setStroke(Math.round(dp(1)), Color.TRANSPARENT);
+        replyRow.setBackground(replyFieldBg);
+        replyField = new EditText(p);
+        replyField.setBackground(null);
+        replyField.setPadding(0, 0, 0, 0);
+        replyField.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        replyField.setTextColor(IslandViews.TEXT);
+        replyField.setHintTextColor(IslandViews.FAINT);
+        replyField.setHint(IslandState.REPLY_HINT);
+        replyField.setSingleLine(true);
+        replyField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        replyField.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        replyField.setHighlightColor(0x66D9A441);
+        replyField.setFilterTouchesWhenObscured(true);
+        if (Build.VERSION.SDK_INT >= 29) {
+            GradientDrawable cur = IslandViews.round(IslandViews.GOLD, dp(1));
+            cur.setSize(Math.round(dp(2)), Math.round(IslandViews.sp(p, 19)));
+            replyField.setTextCursorDrawable(cur);
+        }
+        replyRow.addView(replyField, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        replySend = new IslandViews.SendButton(p);
+        replySend.setFilterTouchesWhenObscured(true);
+        replySend.setClickable(true);
+        replySend.setOnClickListener(v -> sendQuickReply());
+        IslandViews.press(replySend, p.ticker, p.reduced, true, IslandMotion.BUTTON_COLOUR_BACK_MS, v -> { });
+        int s = Math.round(dp(36));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(s, s);
+        slp.leftMargin = Math.round(dp(8));
+        replyRow.addView(replySend, slp);
+        replyRow.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob2) -> {
+            Rect hit = new Rect();
+            replySend.getHitRect(hit);
+            int grow = Math.round(dp(6));
+            hit.inset(-grow, -grow);
+            replyRow.setTouchDelegate(new TouchDelegate(hit, replySend));
+        });
+        replyField.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int n) {}
+            @Override public void onTextChanged(CharSequence c, int a, int b, int n) {}
+            @Override public void afterTextChanged(Editable e) {
+                replySend.setOn(e.toString().trim().length() > 0, p.ticker, p.reduced);
+            }
+        });
+        replyField.setOnEditorActionListener((v, id, e) -> {
+            boolean enter = e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER && e.getAction() == KeyEvent.ACTION_DOWN;
+            if (id == EditorInfo.IME_ACTION_SEND || enter) {
+                sendQuickReply();
+                return true;
+            }
+            return false;
+        });
+        final int[] border = {Color.TRANSPARENT};
+        replyField.setOnFocusChangeListener((v, has) -> {
+            int from = border[0], to = has ? IslandViews.FOCUS : Color.TRANSPARENT;
+            p.ticker.tween(0, p.reduced ? IslandMotion.reduced(160) : 160, IslandMotion.LINEAR, v2 -> {
+                border[0] = IslandViews.blend(from, to, v2);
+                replyFieldBg.setStroke(Math.round(dp(1)), border[0]);
+            }, null);
+        });
+        return replyRow;
+    }
+
+    void toggleExpand() {
+        if (doneScroll == null || expandBtn == null) return;
+        doneExpanded = !doneExpanded;
+        doneScroll.base = doneExpanded ? 0 : Math.round(dp(220));
+        expandBtn.setText(doneExpanded ? IslandState.SHOW_LESS : IslandState.EXPAND_REPLY);
+        doneScroll.requestLayout();
+    }
+
+    void copyReply() {
+        if (doneReply.isEmpty() || NotifyPrivacy.REPLY_READY.equals(doneReply)) return;
+        ClipboardManager cm = p.getSystemService(ClipboardManager.class);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Hermux reply", doneReply));
+        p.haptic(HapticFeedbackConstants.KEYBOARD_TAP);
+        if (copiedLabel != null) {
+            copiedLabel.setVisibility(View.VISIBLE);
+            p.MAIN.removeCallbacks(copiedResetRun);
+            p.MAIN.postDelayed(copiedResetRun, 1600);
+        }
+        p.card.announceForAccessibility(IslandState.COPIED);
+    }
+
+    void toggleReadAloud() {
+        if (doneReply.isEmpty() || NotifyPrivacy.REPLY_READY.equals(doneReply)) return;
+        HermesService s = HermesService.instance;
+        if (s == null) return;
+        p.haptic(HapticFeedbackConstants.KEYBOARD_TAP);
+        boolean speaking = s.toggleReadAloudFromPanel(session, doneReply);
+        updateReadBtnLook(speaking);
+        p.MAIN.removeCallbacks(readSyncRun);
+        if (speaking) p.MAIN.postDelayed(readSyncRun, 800);
+    }
+
+    void syncReadBtn() {
+        if (readBtn == null || p.closing) return;
+        HermesService s = HermesService.instance;
+        boolean speaking = s != null && s.isReadingAloud();
+        updateReadBtnLook(speaking);
+        p.MAIN.removeCallbacks(readSyncRun);
+        if (speaking) p.MAIN.postDelayed(readSyncRun, 800);
+    }
+
+    void updateReadBtnLook(boolean speaking) {
+        if (readBtn == null) return;
+        readIcon = new IslandViews.VectorIcon(speaking ? IslandViews.VectorIcon.STOP_AUDIO : IslandViews.VectorIcon.SPEAKER,
+                speaking ? IslandViews.GOLD : IslandViews.DIM);
+        if (readBtn instanceof ImageView) ((ImageView) readBtn).setImageDrawable(readIcon);
+        readBtn.setBackground(IslandViews.round(speaking ? IslandViews.GOLD_SOFT : IslandViews.FILL, dp(10)));
+        readBtn.setContentDescription(speaking ? IslandState.STOP_READING : IslandState.READ_ALOUD);
+    }
+
+    void sendQuickReply() {
+        if (p.closing || !done || replySent || session.isEmpty() || replyField == null
+                || (p.inner != null && p.inner.holding())) return;
+        String text = replyField.getText().toString().trim();
+        if (text.isEmpty()) return;
+        p.haptic(HapticFeedbackConstants.KEYBOARD_TAP);
+        p.hideKeyboard();
+        replyField.clearFocus();
+        replyField.setEnabled(false);
+        replySend.setEnabled(false);
+        if (replyErr != null) replyErr.setVisibility(View.GONE);
+        replySent = true;
+        replySentAt = System.currentTimeMillis();
+        replyText = text;
+        replySend.spin(p.ticker, p.reduced);
+        try {
+            p.startService(new Intent(p, HermesService.class).setAction(HermesService.ACTION_ANSWER)
+                    .putExtra("kind", "reply").putExtra("session", session).putExtra("text", text).putExtra("panel", true));
+        } catch (RuntimeException e) {
+            replyFailed();
+            return;
+        }
+        p.MAIN.postDelayed(replyTimeoutRun, IslandPanel.SEND_TIMEOUT_MS);
+    }
+
+    void replySucceeded() {
+        if (replyDone) return;
+        replyDone = true;
+        p.MAIN.removeCallbacks(replyTimeoutRun);
+        if (Build.VERSION.SDK_INT >= 30) p.haptic(HapticFeedbackConstants.CONFIRM);
+        if (replySend != null) replySend.check(p.ticker, p.reduced);
+        p.card.announceForAccessibility(IslandState.SENT_SPOKEN);
+        p.MAIN.postDelayed(p.closeRun, IslandMotion.ANSWER_HOLD_MS);
+    }
+
+    void replyFailed() {
+        if (!replySent || replyDone) return;
+        replySent = false;
+        p.MAIN.removeCallbacks(replyTimeoutRun);
+        p.haptic(Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS);
+        if (replySend != null) {
+            replySend.reset();
+            replySend.setEnabled(true);
+            replySend.setOn(replyField != null && !replyField.getText().toString().trim().isEmpty(), p.ticker, true);
+        }
+        if (replyField != null) replyField.setEnabled(true);
+        if (replyErr != null) {
+            replyErr.setText(IslandState.REPLY_FAILED);
+            replyErr.setVisibility(View.VISIBLE);
+            p.arrive(replyErr);
+        }
+        p.card.announceForAccessibility(IslandState.REPLY_FAILED);
     }
 
     // ── running ──
@@ -453,16 +840,19 @@ final class IslandProgress {
         p.MAIN.removeCallbacks(recheckRun);
         p.MAIN.removeCallbacks(stopTimeoutRun);
         p.MAIN.removeCallbacks(stoppedRun);
+        p.MAIN.removeCallbacks(replyTimeoutRun);
+        p.MAIN.removeCallbacks(copiedResetRun);
+        p.MAIN.removeCallbacks(readSyncRun);
         for (IslandViews.Ticker.Handle h : new IslandViews.Ticker.Handle[]{arcRun, shimRun, sweepRun, headOut}) if (h != null) h.cancel();
         arcRun = shimRun = sweepRun = headOut = null;
     }
 
     // ── the live state ──
 
-    /** Progress at rest or Done: a request or question arriving takes the panel's place (not while a stop is on its
-     *  way, nor once it is over). */
+    /** Progress at rest or Done: a request or question arriving takes the panel's place (not while a stop or quick
+     *  reply is on its way, nor once it is over). */
     boolean takesArrivals() {
-        return !p.closing && (done || IslandState.WORKING.equals(phase));
+        return !p.closing && ((done && !replySent) || IslandState.WORKING.equals(phase));
     }
 
     /** A new snapshot: a request or question arriving changes the panel; the turn ending turns it into Done (or
@@ -478,7 +868,13 @@ final class IslandProgress {
             p.swapTo(st.askToShow());
             return;
         }
-        if (done) return;
+        if (done) {
+            if (replySent && !replyDone && st.outcome != null && st.outcome.answers("reply", session, replySentAt)) {
+                if (IslandState.Outcome.SENT.equals(st.outcome.result)) replySucceeded();
+                else replyFailed();
+            }
+            return;
+        }
         if (IslandState.SENDING.equals(phase)) {
             String f = IslandState.stopFate(session, turnId, since, stopMinAttempt, st);
             if (IslandState.Outcome.FAILED.equals(f)) {
@@ -551,6 +947,7 @@ final class IslandProgress {
             setOthers(st, a);
         }
         setApp(a, true);
+        setPager(st, a);
     }
 
     void setHeadline(String s) {
@@ -620,6 +1017,7 @@ final class IslandProgress {
         boolean move = animate && !p.reduced;
         open.setEnabled(false);
         stop.setEnabled(false);
+        if (pagerRow != null) pagerRow.setVisibility(View.GONE);
         if (errLine.getVisibility() == View.VISIBLE) errLine.setVisibility(View.GONE);
         if (animate) fadeView(open, 0, IslandMotion.OTHERS_OUT_MS);
         else { // built that way: Open chat is gone from the start
@@ -649,6 +1047,7 @@ final class IslandProgress {
 
     void showStopped() {
         if (p.closing) return;
+        p.setAmbientColor(IslandViews.RED);
         stop.colours(IslandViews.RED_WASH, IslandViews.RED_TEXT, p.ticker, p.reduced, IslandMotion.BUTTON_COLOUR_MS);
         stop.setText(IslandState.STOPPED);
         stop.mark(false, p.ticker, p.reduced);
@@ -669,6 +1068,8 @@ final class IslandProgress {
         stop.setEnabled(true);
         open.setEnabled(true);
         fadeView(open, 1, IslandMotion.OTHERS_OUT_MS);
+        HermesService svc = HermesService.instance;
+        if (svc != null && shown != null) setPager(svc.islandState(), shown);
         errLine.setText(IslandState.STOP_FAILED);
         errLine.setVisibility(View.VISIBLE);
         if (scrollErr != null) scrolled.removeOnLayoutChangeListener(scrollErr);
@@ -715,7 +1116,8 @@ final class IslandProgress {
         IslandViews.Fit next = buildDone(d);
         p.swapInner(next);
         start();
-        p.card.announceForAccessibility(IslandState.DONE_TITLE + (d.reply.isEmpty() ? "" : ". " + d.reply));
+        String spoken = IslandMarkdown.plainPreview(d.reply);
+        p.card.announceForAccessibility(IslandState.DONE_TITLE + (spoken.isEmpty() ? "" : ". " + spoken));
     }
 
     /** Opened on a chat that is no longer at work: its reply, if one came, else nothing to show. */

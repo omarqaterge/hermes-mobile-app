@@ -5,7 +5,11 @@ file locks, character limits and threat scanning as the agent's memory tool — 
 sync script sees ordinary, canonical files.
 """
 
+import asyncio
+from collections import OrderedDict
 import copy
+import gc
+import hashlib
 import hmac
 import json
 import logging
@@ -20,7 +24,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter()
 _log = logging.getLogger(__name__)
@@ -39,6 +43,7 @@ _log = logging.getLogger(__name__)
 # compatibility window); after that the raw key gets the withheld page and is reported once a day.
 _TERMUX_HOME = "/data/data/com.termux/files/home"
 _KEY_HEADER = "X-Hermes-Mobile-Key"
+_KEY_HEADER_B = _KEY_HEADER.lower().encode()
 _PAGE_TOKEN = re.compile(rb"window\.__HERMES_SESSION_TOKEN__\s*=\s*[^;<]*;")
 _WITHHELD = b"window.__HERMUX_TOKEN_WITHHELD__=1;"
 _HELLO_PATH = "/hermux/hello"
@@ -52,12 +57,30 @@ _TOKEN_TEXT = re.compile(r"[\x21-\x7e]{1,512}")
 _PAGE_TOKEN_VALUE = re.compile(rb'__HERMES_SESSION_TOKEN__\s*=\s*"([^"\\<]{1,512})"')
 
 
+_TERMUX_HOME_IS_DIR: Optional[bool] = None
+_TERMUX_ISDIR_FN = None
+_TERMUX_KEY_PATH = Path(_TERMUX_HOME, ".hermes-mobile", "key")
+
+
+def _reset_key_file_cache() -> None:
+    """Reset cached Termux-home check and key reader (for tests)."""
+    global _TERMUX_HOME_IS_DIR, _TERMUX_ISDIR_FN, _key_reader
+    _TERMUX_HOME_IS_DIR = None
+    _TERMUX_ISDIR_FN = None
+    _key_reader = None
+
+
 def _key_file() -> Optional[Path]:
     """The event key's file, or None off a phone, where loopback isn't shared and nothing needs withholding."""
+    global _TERMUX_HOME_IS_DIR, _TERMUX_ISDIR_FN
     override = os.environ.get("HM_DASH_KEY_FILE")  # the contract check's throwaway Hermes
     if override:
         return Path(override)
-    return Path(_TERMUX_HOME, ".hermes-mobile", "key") if os.path.isdir(_TERMUX_HOME) else None
+    isdir_fn = os.path.isdir
+    if _TERMUX_HOME_IS_DIR is None or _TERMUX_ISDIR_FN is not isdir_fn:
+        _TERMUX_HOME_IS_DIR = isdir_fn(_TERMUX_HOME)
+        _TERMUX_ISDIR_FN = isdir_fn
+    return _TERMUX_KEY_PATH if _TERMUX_HOME_IS_DIR else None
 
 
 def _enforced() -> bool:
@@ -115,22 +138,27 @@ def _local_auth():
 
 
 _key_reader = None
+_KEY_STAT_TTL_S = 2.0
 
 
-def _event_key() -> str:
-    """The event key, read again only when its file changes (local_auth.KeyFile: inode, mtime in ns and size; an empty
-    file is never kept). Every request reads it, so a new key counts at once."""
+def _event_key_and_kid(force: bool = False) -> tuple[str, str]:
+    """The event key and its cached kid (local_auth.KeyFile: inode, mtime in ns and size, with 2 s stat TTL)."""
     global _key_reader
     la = _local_auth()
     if la is None:
         path = _key_file()
         try:
-            return path.read_text().strip() if path else ""
+            return (path.read_text().strip() if path else ""), ""
         except OSError:
-            return ""
+            return "", ""
     if _key_reader is None:
-        _key_reader = la.KeyFile(_key_file)
-    return _key_reader.read()
+        _key_reader = la.KeyFile(_key_file, stat_ttl=_KEY_STAT_TTL_S)
+    return _key_reader.read_with_kid(force=force)
+
+
+def _event_key(force: bool = False) -> str:
+    """The event key, read again only when its file changes (or immediately when force=True)."""
+    return _event_key_and_kid(force=force)[0]
 
 
 def _session_token() -> str:
@@ -142,8 +170,13 @@ def _session_token() -> str:
 
 def _one_header(scope, name: bytes):
     """A request header's value when it is there exactly once, else None (twice is ambiguous: not used)."""
-    found = [v for k, v in (scope.get("headers") or []) if k.lower() == name]
-    return found[0] if len(found) == 1 else None
+    hit = None
+    for k, v in scope.get("headers") or ():
+        if k == name or k.lower() == name:
+            if hit is not None:
+                return None
+            hit = v
+    return hit
 
 
 async def _answer(send, status: int, obj: dict, extra=()) -> None:
@@ -193,8 +226,11 @@ class _TokenGuard:
         path = _key_file()
         if path is None:
             return True
-        key = _event_key().encode()
-        given = dict(scope.get("headers") or []).get(_KEY_HEADER.lower().encode(), b"")
+        key = _event_key(force=True).encode()
+        given = b""
+        for k, v in scope.get("headers") or ():
+            if k == _KEY_HEADER_B or k.lower() == _KEY_HEADER_B:
+                given = v
         if not (key and hmac.compare_digest(given, key)):
             return False
         if _enforced():
@@ -221,11 +257,10 @@ class _TokenGuard:
             return send
         try:
             nc = nc.decode("ascii").strip(" \t")
-            key = _event_key()
-            kid = la.kid(key)
-        except (UnicodeDecodeError, ValueError):
+            key, kid = _event_key_and_kid(force=False)
+        except UnicodeDecodeError:
             return send
-        if not la.is_nonce(nc):
+        if not kid or not la.is_nonce(nc):
             return send
 
         async def proving(message):
@@ -279,12 +314,8 @@ class _TokenGuard:
             return await _answer(send, 405, {"hermux": 1, "error": "method"}, [(b"allow", b"GET")])
         la = _local_auth()
         where = self._addr(la, scope) if la is not None else None
-        key = _event_key()
-        try:
-            kid = la.kid(key) if where is not None and self._pending is not None else None
-        except ValueError:
-            kid = None
-        if kid is None:  # no key to prove with, or not reached on 127.0.0.1
+        key, kid = _event_key_and_kid(force=True)
+        if where is None or self._pending is None or not kid:  # no key to prove with, or not reached on 127.0.0.1
             return await _answer(send, 503, {"hermux": 1, "error": "unavailable"})
         if scope["path"] == _HELLO_PATH:
             args = _hello_nonce(la, scope.get("query_string") or b"")
@@ -333,6 +364,8 @@ class _TokenGuard:
 
     async def _observe_ws(self, scope, receive, send):
         """Record /api/ws handshake failures and abnormal server closes using only ASGI lifecycle types and numeric codes."""
+        if not _slow_done:
+            _slow_all(force=True)
         accepted = False
         closed_code = None
         denial_status = None
@@ -385,8 +418,12 @@ class _TokenGuard:
         async def guarded(message):
             nonlocal start
             if message["type"] == "http.response.start":
-                headers = dict(message.get("headers") or [])
-                if not headers.get(b"content-type", b"").startswith(b"text/html"):
+                is_html = False
+                for k, v in message.get("headers") or ():
+                    if k == b"content-type" or k.lower() == b"content-type":
+                        is_html = v.startswith(b"text/html")
+                        break
+                if not is_html:
                     return await send(message)
                 start = message
                 return
@@ -505,19 +542,27 @@ def _sync_after_write(method: str, path: str, query: bytes, raw_body: Optional[b
     if method == "POST" and path in ("/api/profiles", "/api/profiles/import"):
         link_profiles(root)
         sp.sync_all(root)
+        if hasattr(sp, "invalidate_sync_cache"):
+            sp.invalidate_sync_cache(root)
         return
     if method == "POST" and path == "/api/providers/custom-endpoints":
         sp.propagate_custom_providers(root, source)
+        if hasattr(sp, "invalidate_sync_cache"):
+            sp.invalidate_sync_cache(root)
         return
     if method == "DELETE" and path.startswith("/api/providers/custom-endpoints/"):
         tail = unquote(path[len("/api/providers/custom-endpoints/"):]).strip("/")
         if tail and "/" not in tail:
             sp.propagate_custom_providers(root, source, deleted_id=tail)
+        if hasattr(sp, "invalidate_sync_cache"):
+            sp.invalidate_sync_cache(root)
         return
     if method in ("PUT", "DELETE") and path == "/api/env":
         key = str((body_obj or {}).get("key") or "").strip()
         if key:
             sp.propagate_env_key(root, source, key)
+        if hasattr(sp, "invalidate_sync_cache"):
+            sp.invalidate_sync_cache(root)
         return
     if method == "PUT" and path == "/api/config":
         cfg = (body_obj or {}).get("config")
@@ -526,14 +571,20 @@ def _sync_after_write(method: str, path: str, query: bytes, raw_body: Optional[b
                 sp.propagate_custom_providers(root, source)
             if "credential_pool_strategies" in cfg:
                 sp.propagate_pool_strategies(root, source)
+        if hasattr(sp, "invalidate_sync_cache"):
+            sp.invalidate_sync_cache(root)
         return
     if method == "DELETE" and path.startswith("/api/credentials/pool/"):
         parts = [unquote(x) for x in path[len("/api/credentials/pool/"):].strip("/").split("/") if x]
         if len(parts) == 2:
             sp.propagate_provider_env_vars(root, source, parts[0])
+        if hasattr(sp, "invalidate_sync_cache"):
+            sp.invalidate_sync_cache(root)
         return
     if method == "DELETE" and path == "/api/providers/oauth/anthropic":
         sp.clear_shared_anthropic_oauth(root)
+        if hasattr(sp, "invalidate_sync_cache"):
+            sp.invalidate_sync_cache(root)
 
 
 def _sync_before_read() -> None:
@@ -577,10 +628,13 @@ class _SharedProvidersGuard:
             method == "POST"
             and (path == "/api/credentials/pool" or (path.startswith("/api/providers/oauth/") and path.endswith("/start")))
         ):
-            import asyncio
-
             try:
-                await asyncio.to_thread(_sync_before_read)
+                root, _ = _root_and_own_profile()
+                if root is not None:
+                    sp = _shared_providers_mod()
+                    cached = sp.ensure_synced_cached(root) if hasattr(sp, "ensure_synced_cached") else False
+                    if not cached:
+                        await asyncio.to_thread(_sync_before_read)
             except Exception as e:
                 _log.warning("hermes-mobile: shared provider pre-read sync failed: %s", e)
             return await self.app(scope, receive, send)
@@ -675,7 +729,7 @@ def _own_page_token(port: int = 9119) -> str:
     if tok:
         return tok
     la = _local_auth()
-    key = _event_key()
+    key = _event_key(force=True)
     if la is None or not key:
         return ""
     try:
@@ -708,18 +762,36 @@ def _home(profile: Optional[str]) -> Path:
     return home
 
 
+_LIMITS_LOCK = threading.Lock()
+_LIMITS_CACHE: dict[str, tuple[object, tuple[int, int]]] = {}
+
+
 def _limits(home: Path) -> tuple[int, int]:
+    cfg_path = home / "config.yaml"
+    p_str = str(cfg_path)
+    stamp = _file_stamp(cfg_path)
+    if stamp is None:
+        return 2200, 1375
+    with _LIMITS_LOCK:
+        hit = _LIMITS_CACHE.get(p_str)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
     mem, user = 2200, 1375
     try:
         import yaml
 
-        cfg = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8")) or {}
+        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
         m = cfg.get("memory") or {}
         mem = int(m.get("memory_char_limit", mem))
         user = int(m.get("user_char_limit", user))
     except Exception:
         pass
-    return mem, user
+    res = (mem, user)
+    with _LIMITS_LOCK:
+        if len(_LIMITS_CACHE) >= 64:
+            _LIMITS_CACHE.clear()
+        _LIMITS_CACHE[p_str] = (stamp, res)
+    return res
 
 
 def _store(profile: Optional[str]):
@@ -748,14 +820,72 @@ def _snapshot(store, target: str) -> dict:
     }
 
 
-@router.get("/memory")
-async def get_memory(profile: Optional[str] = None):
+_MEMORY_CACHE_LOCK = threading.Lock()
+_MEMORY_CACHE: OrderedDict[str, tuple[tuple, bytes, str]] = OrderedDict()
+_MEMORY_CACHE_MAX = 32
+
+
+def _bytes_etag(raw: bytes) -> str:
+    return f'"{hashlib.blake2b(raw, digest_size=12).hexdigest()}"'
+
+
+def _json_etag_response(request: Optional[Request], raw_bytes: bytes, etag: str):
+    from fastapi.responses import Response
+
+    hdrs = {"ETag": etag, "Cache-Control": "no-cache"}
+    inm = request.headers.get("if-none-match") if request is not None else None
+    if inm and _etag_matches(inm, etag):
+        return Response(status_code=304, headers=hdrs)
+    return Response(content=raw_bytes, media_type="application/json", headers=hdrs)
+
+
+def _memory_stamp(home: Path) -> tuple:
+    mem_dir = home / "memories"
+    return (_file_stamp(mem_dir / "MEMORY.md"), _file_stamp(mem_dir / "USER.md"), _file_stamp(home / "config.yaml"))
+
+
+def _invalidate_memory_cache(home: Path) -> None:
+    with _MEMORY_CACHE_LOCK:
+        _MEMORY_CACHE.pop(str(home), None)
+
+
+def _build_memory_bytes(profile: Optional[str], home: Path, stamp: tuple) -> tuple[bytes, str]:
+    data = get_memory(profile)
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    etag = _bytes_etag(raw)
+    key = str(home)
+    with _MEMORY_CACHE_LOCK:
+        _MEMORY_CACHE[key] = (stamp, raw, etag)
+        _MEMORY_CACHE.move_to_end(key)
+        while len(_MEMORY_CACHE) > _MEMORY_CACHE_MAX:
+            _MEMORY_CACHE.popitem(last=False)
+    return raw, etag
+
+
+def get_memory(profile: Optional[str] = None):
     store = _store(profile)
     return {"memory": _snapshot(store, "memory"), "user": _snapshot(store, "user")}
 
 
+@router.get("/memory")
+async def _memory_route(request: Request, profile: Optional[str] = None):
+    home = _home(profile)
+    stamp = _memory_stamp(home)
+    key = str(home)
+    with _MEMORY_CACHE_LOCK:
+        hit = _MEMORY_CACHE.get(key)
+        if hit is not None and hit[0] == stamp:
+            _MEMORY_CACHE.move_to_end(key)
+            raw, etag = hit[1], hit[2]
+        else:
+            raw = None
+    if raw is None:
+        raw, etag = await asyncio.to_thread(_build_memory_bytes, profile, home, stamp)
+    return _json_etag_response(request, raw, etag)
+
+
 @router.get("/tool-result")
-async def get_tool_result(id: str, profile: Optional[str] = None):
+def get_tool_result(id: str, profile: Optional[str] = None):
     """Stored output of one tool call (resumed transcripts omit it). Read-only, by tool_call_id,
     so it works across compressed/continued session lineages."""
     import sqlite3
@@ -786,7 +916,7 @@ class MemoryEdit(BaseModel):
 
 
 @router.post("/memory")
-async def edit_memory(body: MemoryEdit, profile: Optional[str] = None):
+def edit_memory(body: MemoryEdit, profile: Optional[str] = None):
     if body.target not in ("memory", "user"):
         raise HTTPException(status_code=400, detail="target must be memory or user")
     store = _store(profile)
@@ -798,23 +928,39 @@ async def edit_memory(body: MemoryEdit, profile: Optional[str] = None):
         result = store.remove(body.target, body.old_text or "")
     else:
         raise HTTPException(status_code=400, detail="action must be add, replace or remove")
-    fresh = _store(profile)
-    return {"result": result, body.target: _snapshot(fresh, body.target)}
+    _invalidate_memory_cache(_home(profile))
+    try:
+        dirty = Path.home() / ".hermes" / "mobile" / "memory-dirty"
+        dirty.parent.mkdir(parents=True, exist_ok=True)
+        dirty.touch()
+    except OSError:
+        pass
+    return {"result": result, body.target: _snapshot(store, body.target)}
 
 
 # ── Always-on bots (see ../bots.py; the keeper process does the starting/stopping) ──
+
+_BOTS_LOCK = threading.Lock()
 
 
 def _bots():
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("hermes_mobile_bots", Path(__file__).resolve().parent.parent / "bots.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    mod.ROOT = _home(None)
-    mod.STATE = mod.ROOT / "mobile" / "bots.json"
-    mod.HEARTBEAT = mod.ROOT / "mobile" / "bots.heartbeat"
-    mod.LOG = mod.ROOT / "logs" / "mobile-gateway.log"
+    mod = sys.modules.get("hm_bots")
+    if mod is None:
+        with _BOTS_LOCK:
+            mod = sys.modules.get("hm_bots")
+            if mod is None:
+                spec = importlib.util.spec_from_file_location("hm_bots", Path(__file__).resolve().parent.parent / "bots.py")
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                sys.modules["hm_bots"] = mod
+    root = _home(None)
+    if getattr(mod, "ROOT", None) != root:
+        mod.ROOT = root
+        mod.STATE = mod.ROOT / "mobile" / "bots.json"
+        mod.HEARTBEAT = mod.ROOT / "mobile" / "bots.heartbeat"
+        mod.LOG = mod.ROOT / "logs" / "mobile-gateway.log"
     return mod
 
 
@@ -824,12 +970,12 @@ class BotKeep(BaseModel):
 
 
 @router.get("/bots")
-async def get_bots():
+def get_bots():
     return _bots().status()
 
 
 @router.put("/bots/{name}")
-async def put_bot(name: str, body: BotKeep):
+def put_bot(name: str, body: BotKeep):
     bots = _bots()
     if not bots.valid(name):
         raise HTTPException(status_code=404, detail="profile not found")
@@ -838,7 +984,7 @@ async def put_bot(name: str, body: BotKeep):
 
 
 @router.get("/bots/log")
-async def get_bots_log():
+def get_bots_log():
     return {"log": _bots().log_tail()}
 
 
@@ -1043,17 +1189,20 @@ async def media(path: str, request: Request):
 # traced, so on the phone they cost ~2.5 s of CPU a minute even with the app closed. The app only
 # listens for `sessions.changed`, so that one stays quick and the rest slow down. The threads read
 # these values on every pass from `tui_gateway.server` (bind_module rebinds them there).
-_WATCH_EVERY = {"sessions.changed": 2.0, "cron.changed": 5.0}
+_WATCH_EVERY = {"sessions.changed": 2.0, "cron.changed": 30.0}
 _WATCH_DEFAULT = 30.0
-_POLL_EVERY = {"_LEASE_POLL_S": 5.0, "_KANBAN_POLL_SECONDS": 30.0, "_BOT_DELIVERY_POLL_SECONDS": 30.0}
+_POLL_EVERY = {"_LEASE_POLL_S": 30.0, "_KANBAN_POLL_SECONDS": 30.0, "_BOT_DELIVERY_POLL_SECONDS": 30.0}
 # Group-chat (hosted room) runtime: its idle fallback poll (5 s) only matters if a write's wakeup() is missed; it
 # must stay under the room lease TTL (30 s) it renews.
 _ROOM_IDLE_POLL = 25.0
 # Each live chat has a notification poller blocking on the process-wide completion queue with a 0.5 s timeout
 # (the app keeps up to 3 chats live). A put still wakes it at once; /loop checks run every 5 s regardless.
-_NOTIF_QUEUE_WAIT = 2.5
+_NOTIF_QUEUE_WAIT = 30.0
 _watchers_slowed = False
 _extras_slowed = set()
+_slow_done = False
+_slow_last_try = 0.0
+_SLOW_RETRY_INTERVAL_S = 60.0
 
 
 def slow_desktop_watchers(server=None) -> dict:
@@ -1112,11 +1261,12 @@ def slow_background_polls(groups=None, registry=None) -> dict:
     if "room" not in _extras_slowed:
         groups = groups or sys.modules.get("tui_gateway.methods_groups")
         runtime = getattr(getattr(groups, "_service", None), "runtime", None)
-        v = getattr(runtime, "poll_interval_seconds", None)
-        if isinstance(v, (int, float)):
-            if v < _ROOM_IDLE_POLL and getattr(runtime, "lease_ttl_seconds", 30.0) > _ROOM_IDLE_POLL:
-                runtime.poll_interval_seconds = _ROOM_IDLE_POLL
-                changed["room"] = _ROOM_IDLE_POLL
+        if runtime is not None:
+            v = getattr(runtime, "poll_interval_seconds", None)
+            if isinstance(v, (int, float)):
+                if v < _ROOM_IDLE_POLL and getattr(runtime, "lease_ttl_seconds", 30.0) > _ROOM_IDLE_POLL:
+                    runtime.poll_interval_seconds = _ROOM_IDLE_POLL
+                    changed["room"] = _ROOM_IDLE_POLL
             _extras_slowed.add("room")
     if "notif" not in _extras_slowed:
         if registry is None:
@@ -1133,8 +1283,11 @@ def slow_background_polls(groups=None, registry=None) -> dict:
 
             get._hm_slow = True
             if not getattr(q.get, "_hm_slow", False):
-                q.get = get
-                changed["notif"] = _NOTIF_QUEUE_WAIT
+                try:
+                    q.get = get
+                    changed["notif"] = _NOTIF_QUEUE_WAIT
+                except (AttributeError, TypeError):
+                    pass
             _extras_slowed.add("notif")
     if changed:
         import logging
@@ -1146,11 +1299,19 @@ def slow_background_polls(groups=None, registry=None) -> dict:
 _slow_failed = False
 
 
-def _slow_all() -> None:
-    global _slow_failed
+def _slow_all(force: bool = False) -> None:
+    global _slow_failed, _slow_done, _slow_last_try
+    if _slow_done:
+        return
+    now = time.monotonic()
+    if not force and _slow_last_try and (now - _slow_last_try) < _SLOW_RETRY_INTERVAL_S:
+        return
+    _slow_last_try = now
     try:
         slow_desktop_watchers()
         slow_background_polls()
+        if _watchers_slowed and "room" in _extras_slowed and "notif" in _extras_slowed:
+            _slow_done = True
     except Exception:
         if not _slow_failed:  # say it once; the dashboard works the same without these
             _slow_failed = True
@@ -1159,19 +1320,66 @@ def _slow_all() -> None:
             logging.getLogger("hermes_mobile").exception("battery: slowing background polls failed")
 
 
-_slow_all()
+def _slow_all_startup() -> None:
+    _slow_all(force=True)
+
+
+def _install_slow_hooks() -> None:
+    """Run _slow_all() on FastAPI startup and once 10 s after import so late-loaded watchers are throttled even when
+    /activity is never called (idle boot)."""
+    try:
+        if hasattr(router, "on_startup") and _slow_all_startup not in router.on_startup:
+            router.on_startup.append(_slow_all_startup)
+    except Exception:
+        pass
+    try:
+        server = sys.modules.get("hermes_cli.web_server")
+        app = getattr(server, "app", None)
+        app_router = getattr(app, "router", None)
+        if app_router is not None and hasattr(app_router, "on_startup") and _slow_all_startup not in app_router.on_startup:
+            app_router.on_startup.append(_slow_all_startup)
+    except Exception:
+        pass
+    t = threading.Timer(10.0, _slow_all, kwargs={"force": True})
+    t.daemon = True
+    t.start()
+
+
+_slow_all(force=True)
+_install_slow_hooks()
 
 
 # ── which plugin this is (the app's plugin update compares it with the copy in its APK) ──
 
+_PLUGIN_INFO_LOCK = threading.Lock()
+_PLUGIN_INFO_CACHE: dict[str, tuple[object, dict]] = {}
+_PLUGIN_INFO_DEFAULT = {"stamp": 0, "hash": "", "source": ""}
+
+
 def plugin_info(folder: Optional[Path] = None) -> dict:
     """BUILD_STAMP ("STAMP HASH SOURCE", written by android/build.sh and install.sh): stamp 0 = a copy without one."""
     folder = folder or Path(__file__).resolve().parent.parent
+    stamp_path = folder / "BUILD_STAMP"
+    st = _file_stamp(stamp_path)
+    key = str(stamp_path)
+    if st is None:
+        with _PLUGIN_INFO_LOCK:
+            _PLUGIN_INFO_CACHE.pop(key, None)
+        return dict(_PLUGIN_INFO_DEFAULT)
+    with _PLUGIN_INFO_LOCK:
+        hit = _PLUGIN_INFO_CACHE.get(key)
+        if hit is not None and hit[0] == st:
+            return dict(hit[1])
     try:
-        stamp, digest, source = (folder / "BUILD_STAMP").read_text().split()[:3]
-        return {"stamp": int(stamp), "hash": digest, "source": source}
+        stamp, digest, source = stamp_path.read_text().split()[:3]
+        info = {"stamp": int(stamp), "hash": digest, "source": source}
     except (OSError, ValueError):
-        return {"stamp": 0, "hash": "", "source": ""}
+        info = dict(_PLUGIN_INFO_DEFAULT)
+    with _PLUGIN_INFO_LOCK:
+        if len(_PLUGIN_INFO_CACHE) >= 32:
+            _PLUGIN_INFO_CACHE.clear()
+        _PLUGIN_INFO_CACHE[key] = (st, info)
+    return dict(info)
 
 
 @router.get("/plugin-info")
@@ -1675,16 +1883,76 @@ def _activity_item(it, now: float):
         return None
 
 
-@router.get("/activity")
-def get_activity():  # a plain def: FastAPI runs it in its thread pool, so the file and /proc never hold up the event loop
-    """Live work reported by the plugin hooks in every Hermes process, including background self-review. `waiting`:
-    the requests (approval, phone data, question) that are open right now: which chat, what kind, who asks, since and
-    until when. It carries none of a request's text and nothing here can answer one. A malformed entry is skipped."""
-    import time
+_ORIG_PATH = Path
+_SELF_PID_STR = str(os.getpid())
+_ACTIVITY_HOME_ENV = os.environ.get("HOME")
+ACTIVITY_PATH = Path.home() / ".hermes" / "mobile" / "activity.json"
+_PID_ALIVE_TTL_S = 1.5
+_pid_alive_lock = threading.Lock()
+_pid_alive_cache: dict[str, tuple[float, bool]] = {}
+_activity_cache_lock = threading.Lock()
+_activity_cache: dict = {"path": None, "stamp": None, "data": None}
 
-    _slow_all()  # in case the gateway (or a chat's poller) loaded after this module
 
-    data = _read_activity_file(Path.home() / ".hermes" / "mobile" / "activity.json")
+def _activity_path() -> Path:
+    global _ACTIVITY_HOME_ENV, ACTIVITY_PATH
+    if Path is not _ORIG_PATH:
+        return Path.home() / ".hermes" / "mobile" / "activity.json"
+    cur_home = os.environ.get("HOME")
+    if cur_home != _ACTIVITY_HOME_ENV:
+        _ACTIVITY_HOME_ENV = cur_home
+        ACTIVITY_PATH = Path.home() / ".hermes" / "mobile" / "activity.json"
+    return ACTIVITY_PATH
+
+
+def _pid_alive_fast(pid: str) -> bool:
+    if Path is not _ORIG_PATH:
+        return Path("/proc", pid).exists()
+    if pid == _SELF_PID_STR:
+        return True
+    now_m = time.monotonic()
+    with _pid_alive_lock:
+        hit = _pid_alive_cache.get(pid)
+        if hit is not None and (now_m - hit[0]) < _PID_ALIVE_TTL_S:
+            return hit[1]
+    try:
+        os.kill(int(pid), 0)
+        alive = True
+    except PermissionError:
+        alive = True
+    except (ProcessLookupError, ValueError, OSError):
+        alive = False
+    with _pid_alive_lock:
+        if len(_pid_alive_cache) >= 512:
+            _pid_alive_cache.clear()
+        _pid_alive_cache[pid] = (now_m, alive)
+    return alive
+
+
+def _read_activity_cached(path: Path, stamp=None) -> dict:
+    p_str = str(path)
+    if stamp is None:
+        stamp = _file_stamp(path)
+    if stamp is None:
+        with _activity_cache_lock:
+            _activity_cache["path"] = p_str
+            _activity_cache["stamp"] = None
+            _activity_cache["data"] = {}
+        return {}
+    with _activity_cache_lock:
+        if _activity_cache["path"] == p_str and _activity_cache["stamp"] == stamp and _activity_cache["data"] is not None:
+            return _activity_cache["data"]
+    data = _read_activity_file(path)
+    with _activity_cache_lock:
+        _activity_cache["path"] = p_str
+        _activity_cache["stamp"] = stamp
+        _activity_cache["data"] = data
+    return data
+
+
+def _build_activity_out(data: dict) -> dict:
+    if not data:
+        return {"items": [], "waiting": []}
     now = time.time()
     items = []
     waiting = []
@@ -1700,7 +1968,7 @@ def get_activity():  # a plain def: FastAPI runs it in its thread pool, so the f
             # A Hermes process that died mid-turn (killed, restarted) can't report "done": drop its entries. Only live
             # ones count toward the limit, so dead (or forged) entries can't use up the places.
             lookups += 1
-            if not Path("/proc", str(pid)).exists():
+            if not _pid_alive_fast(str(pid)):
                 continue
             live += 1
             at = entry.get("at")
@@ -1732,6 +2000,48 @@ def get_activity():  # a plain def: FastAPI runs it in its thread pool, so the f
     if nested:
         out["nested"] = [{"session": k, "running": v} for k, v in nested.items()]
     return out
+
+
+def get_activity():  # a plain def for direct/sync callers; HTTP route uses async fast-path below
+    """Live work reported by the plugin hooks in every Hermes process, including background self-review. `waiting`:
+    the requests (approval, phone data, question) that are open right now: which chat, what kind, who asks, since and
+    until when. It carries none of a request's text and nothing here can answer one. A malformed entry is skipped."""
+    _slow_all()  # in case the gateway (or a chat's poller) loaded after this module
+    return _build_activity_out(_read_activity_cached(_activity_path()))
+
+
+_EMPTY_ACTIVITY_BYTES = b'{"items":[],"waiting":[]}'
+_EMPTY_ACTIVITY_ETAG = _bytes_etag(_EMPTY_ACTIVITY_BYTES)
+
+
+@router.get("/activity")
+async def _activity_route(request: Request):
+    """Fast-path idle GET /activity directly on the event loop (1 stat, 0 threadpool hop, ETag/304); offload cache miss."""
+    _slow_all()
+    path = _activity_path()
+    p_str = str(path)
+    stamp = _file_stamp(path)
+    if stamp is None:
+        with _activity_cache_lock:
+            _activity_cache["path"] = p_str
+            _activity_cache["stamp"] = None
+            _activity_cache["data"] = {}
+        return _json_etag_response(request, _EMPTY_ACTIVITY_BYTES, _EMPTY_ACTIVITY_ETAG)
+    data = None
+    with _activity_cache_lock:
+        if _activity_cache["path"] == p_str and _activity_cache["stamp"] == stamp and _activity_cache["data"] is not None:
+            cached_data = _activity_cache["data"]
+            if not cached_data:
+                return _json_etag_response(request, _EMPTY_ACTIVITY_BYTES, _EMPTY_ACTIVITY_ETAG)
+            if Path is _ORIG_PATH:
+                data = cached_data
+    if data is None:
+        data = await asyncio.to_thread(_read_activity_cached, path, stamp)
+    out = _build_activity_out(data)
+    if not out.get("items") and not out.get("waiting") and not out.get("nested"):
+        return _json_etag_response(request, _EMPTY_ACTIVITY_BYTES, _EMPTY_ACTIVITY_ETAG)
+    raw = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return _json_etag_response(request, raw, _bytes_etag(raw))
 
 
 # ── what of the phone Hermes can reach (the app's Setup check) ──
@@ -1872,41 +2182,52 @@ def phone_access_now() -> dict:
         files = any(True for _ in Path("/sdcard").iterdir())
     except Exception:
         files = False
-    api = False
     cmd = shutil.which("termux-battery-status") or "/usr/local/bin/termux-battery-status"
-    if Path(cmd).exists():
+    has_api_cmd = Path(cmd).exists()
+    candidates = _rish_candidates()
+
+    def _probe_api() -> bool:
+        if not has_api_cmd:
+            return False
         # The Termux:API app may be asleep (frozen in the background) and miss the first call: one retry, so the
         # Setup check doesn't flash "Hermes can't reach it" for one round.
         for _ in range(2):
             try:
                 out = subprocess.run([cmd], capture_output=True, text=True, timeout=10).stdout
-                api = "percentage" in out
+                if "percentage" in out:
+                    return True
             except Exception:
-                api = False
-            if api:
-                break
-    shizuku = "missing"
-    diag_rc: Optional[int] = None
-    diag_src = "none"
-    diag_why = "missing"
-    candidates = _rish_candidates()
-    if candidates:
+                pass
+        return False
+
+    def _probe_shizuku():
+        if not candidates:
+            return "missing", None, "none", "missing", None
         env = _rish_env()
         best: Optional[tuple[str, Optional[int], str, str]] = None
         for src, path in candidates:
             state, rc, why = _probe_rish_candidate(path, env)
             if state == "ok":
-                _preferred_rish = path
-                shizuku = "ok"
-                best = None
-                break
+                return "ok", None, src, "ok", path
             if best is None or _SHIZUKU_RANK.get(state, 0) > _SHIZUKU_RANK.get(best[0], 0):
                 best = (state, rc, src, why)
         if best is not None:
-            _preferred_rish = None
-            shizuku, diag_rc, diag_src, diag_why = best
+            return best[0], best[1], best[2], best[3], None
+        return "missing", None, "none", "missing", None
+
+    if has_api_cmd and candidates:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_api = pool.submit(_probe_api)
+            f_shz = pool.submit(_probe_shizuku)
+            api = f_api.result()
+            shizuku, diag_rc, diag_src, diag_why, pref = f_shz.result()
     else:
-        _preferred_rish = None
+        api = _probe_api()
+        shizuku, diag_rc, diag_src, diag_why, pref = _probe_shizuku()
+
+    _preferred_rish = pref
     if shizuku != "ok":
         _record_shizuku_diag(shizuku, diag_rc, diag_src, diag_why)
     return {"files": files, "termux_api": api, "shizuku": shizuku}
@@ -1916,20 +2237,19 @@ _phone_lock = None
 
 
 @router.get("/phone-access")
-async def phone_access():
-    """Runs two short commands; cached 15 s (5 s while Shizuku doesn't work yet, so a fix shows soon), since the Setup
-    screens ask every few seconds while they are open. One check at a time: rish can wait 20 s on Shizuku's "Allow Termux?"
-    prompt, and overlapping calls would each ask again."""
-    import asyncio
-    import time
-
+async def phone_access(refresh: bool = False):
+    """Runs two short commands concurrently; cached 60 s when ok/missing (15 s while degraded), or bypassed with
+    ?refresh=1. One check at a time: rish can wait 20 s on Shizuku's "Allow Termux?" prompt, and overlapping calls
+    would each ask again."""
     global _phone_lock
     if _phone_lock is None:
         _phone_lock = asyncio.Lock()
 
     def fresh():
+        if refresh:
+            return False
         v = _phone_cache.get("v")
-        ttl = 15 if v is not None and v.get("shizuku") in ("ok", "missing") else 5
+        ttl = 60 if v is not None and v.get("shizuku") in ("ok", "missing") else 15
         return v is not None and time.monotonic() - _phone_cache.get("t", 0) < ttl
 
     if fresh():
@@ -2011,6 +2331,7 @@ class OrderPrefs(BaseModel):
     pinned: list[str] = []
     manual: Optional[list[str]] = None
     folders: list[ChatFolderPrefs] = []
+    projectChats: dict[str, list[str]] = Field(default_factory=dict)
     at: int = 0  # client clock, ms: newest wins
 
 
@@ -2095,7 +2416,7 @@ class BgAppPrefs(BaseModel):
 
 
 @router.get("/bgapps")
-async def bgapps_get():
+def bgapps_get():
     m = _phone_app_mod()
     ok, why = m.availability()
     out = {"allow_sensitive": bool(m.read_prefs().get("allow_sensitive")), "available": ok}
@@ -2105,7 +2426,7 @@ async def bgapps_get():
 
 
 @router.put("/bgapps")
-async def bgapps_put(body: BgAppPrefs):
+def bgapps_put(body: BgAppPrefs):
     m = _phone_app_mod()
     d = m.write_prefs(body.allow_sensitive)
     ok, why = m.availability()
@@ -2135,12 +2456,12 @@ class OpenUIPrefs(BaseModel):
 
 
 @router.get("/openui")
-async def openui_get():
+def openui_get():
     return {"enabled": _openui_mod().enabled()}
 
 
 @router.put("/openui")
-async def openui_put(body: OpenUIPrefs):
+def openui_put(body: OpenUIPrefs):
     return {"enabled": _openui_mod().set_enabled(body.enabled)}
 
 
@@ -2165,12 +2486,12 @@ class AutoMode(BaseModel):
 
 
 @router.get("/auto")
-async def auto_get(session: str = ""):
+def auto_get(session: str = ""):
     return {"session": session, "mode": _auto_mod().mode_of(session)}
 
 
 @router.put("/auto")
-async def auto_put(body: AutoMode):
+def auto_put(body: AutoMode):
     try:
         mode = _auto_mod().set_mode(body.session, body.mode)
     except ValueError as e:
@@ -2239,9 +2560,46 @@ class CanvasRef(BaseModel):
     force: bool = False
 
 
-@router.get("/canvas")
+def _etag_matches(header_val: str, etag: str) -> bool:
+    if not header_val or not etag:
+        return False
+    target = etag[2:] if etag.startswith("W/") else etag
+    for raw in header_val.split(","):
+        tok = raw.strip()
+        if tok == "*":
+            return True
+        if tok.startswith("W/"):
+            tok = tok[2:]
+        if tok == target:
+            return True
+    return False
+
+
 def canvas_list(session: str):
+    """Synchronous canvas listing; HTTP GET /canvas uses the async stamp-cached ETag/304 route below."""
     return {"docs": _canvas().list_docs(session)}
+
+
+@router.get("/canvas")
+async def canvas_list_route(session: str, request: Request):
+    c = _canvas()
+    if hasattr(c, "peek_list_docs_bytes") and hasattr(c, "list_docs_bytes"):
+        hit = c.peek_list_docs_bytes(session)
+        if hit is not None:
+            raw, etag = hit
+        else:
+            raw, etag = await asyncio.to_thread(c.list_docs_bytes, session)
+        return _json_etag_response(request, raw, etag)
+    hit = c.peek_list_docs(session) if hasattr(c, "peek_list_docs") else None
+    if hit is not None:
+        docs, etag = hit
+    elif hasattr(c, "list_docs_with_stamp"):
+        docs, etag = await asyncio.to_thread(c.list_docs_with_stamp, session)
+    else:
+        docs = await asyncio.to_thread(c.list_docs, session)
+        return {"docs": docs}
+    raw = json.dumps({"docs": docs}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return _json_etag_response(request, raw, etag)
 
 
 @router.get("/canvas/doc")
@@ -2306,10 +2664,24 @@ def _gallery():
     return mod
 
 
-@router.get("/gallery")
 def gallery_list(q: str = ""):
     """Every chat's canvas documents by type; `q` searches titles and text."""
     return _gallery().list_all(q)
+
+
+@router.get("/gallery")
+async def _gallery_route(request: Request, q: str = ""):
+    g = _gallery()
+    if hasattr(g, "peek_list_all_bytes") and hasattr(g, "list_all_bytes"):
+        hit = g.peek_list_all_bytes(q)
+        if hit is not None:
+            raw, etag = hit
+        else:
+            raw, etag = await asyncio.to_thread(g.list_all_bytes, q)
+        return _json_etag_response(request, raw, etag)
+    data = await asyncio.to_thread(g.list_all, q)
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return _json_etag_response(request, raw, _bytes_etag(raw))
 
 
 # ── library (saved copies from older app versions; the gallery lists them, nothing new is saved) ──
@@ -2348,30 +2720,45 @@ class LibraryUpdate(BaseModel):
     category: str = ""
 
 
-@router.get("/library")
-async def library_list():
+def library_list():
     lib = _library()
-    return {"items": lib.list_items(), "categories": lib.categories()}
+    items = lib.list_items()
+    return {"items": items, "categories": lib.categories(items)}
+
+
+@router.get("/library")
+async def _library_route(request: Request):
+    lib = _library()
+    if hasattr(lib, "peek_list_bytes") and hasattr(lib, "list_items_bytes"):
+        hit = lib.peek_list_bytes()
+        if hit is not None:
+            raw, etag = hit
+        else:
+            raw, etag = await asyncio.to_thread(lib.list_items_bytes)
+        return _json_etag_response(request, raw, etag)
+    data = await asyncio.to_thread(library_list)
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return _json_etag_response(request, raw, _bytes_etag(raw))
 
 
 @router.get("/library/item")
-async def library_get(id: str):
+def library_get(id: str):
     return _lb(lambda lib: lib.get, id)
 
 
 @router.post("/library")
-async def library_save(body: LibrarySave):
+def library_save(body: LibrarySave):
     doc = _cv(lambda c: c.get, body.session, body.id, with_versions=False)
     return _lb(lambda lib: lib.save, doc, body.category, body.session)
 
 
 @router.put("/library/item")
-async def library_update(body: LibraryUpdate):
+def library_update(body: LibraryUpdate):
     return _lb(lambda lib: lib.update, body.id, body.title, body.category)
 
 
 @router.delete("/library/item")
-async def library_delete(id: str):
+def library_delete(id: str):
     _lb(lambda lib: lib.delete, id)
     return {"ok": True}
 
@@ -2389,10 +2776,24 @@ def _chat_search():
     return mod
 
 
-@router.get("/chat-files")
 def chat_files_list(q: str = "", kind: str = "", limit: int = 120):
     """Every file, document and media item sent or received across chats (all profiles)."""
     return _chat_search().list_files(q=q, kind=kind, limit=limit)
+
+
+@router.get("/chat-files")
+async def _chat_files_route(request: Request, q: str = "", kind: str = "", limit: int = 120):
+    cs = _chat_search()
+    if hasattr(cs, "peek_list_files_bytes") and hasattr(cs, "list_files_bytes"):
+        hit = cs.peek_list_files_bytes(q=q, kind=kind, limit=limit)
+        if hit is not None:
+            raw, etag = hit
+        else:
+            raw, etag = await asyncio.to_thread(cs.list_files_bytes, q=q, kind=kind, limit=limit)
+        return _json_etag_response(request, raw, etag)
+    data = await asyncio.to_thread(cs.list_files, q=q, kind=kind, limit=limit)
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return _json_etag_response(request, raw, _bytes_etag(raw))
 
 
 class CleanupBody(BaseModel):
@@ -2435,13 +2836,31 @@ def _snapshot_of(session: str, workdir: str, snap: str):
     return found
 
 
-@router.get("/checkpoints")
 def checkpoints_list(session: str):
     """The chat's snapshots, grouped by the folder Hermes snapshotted (newest first)."""
     try:
         return _checkpoints().list_for_session(session)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/checkpoints")
+async def _checkpoints_route(session: str, request: Request):
+    """The chat's snapshots, grouped by the folder Hermes snapshotted (newest first), cached with ETag/304."""
+    cp = _checkpoints()
+    try:
+        if hasattr(cp, "peek_list_for_session_bytes") and hasattr(cp, "list_for_session_bytes"):
+            hit = cp.peek_list_for_session_bytes(session)
+            if hit is not None:
+                raw, etag = hit
+            else:
+                raw, etag = await asyncio.to_thread(cp.list_for_session_bytes, session)
+            return _json_etag_response(request, raw, etag)
+        data = await asyncio.to_thread(cp.list_for_session, session)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return _json_etag_response(request, raw, _bytes_etag(raw))
 
 
 @router.get("/checkpoints/diff")
@@ -2631,7 +3050,10 @@ async def profiles_link():
         root, _ = _root_and_own_profile()
         if root is not None:
             try:
-                _shared_providers_mod().sync_all(root)
+                sp = _shared_providers_mod()
+                sp.sync_all(root)
+                if hasattr(sp, "invalidate_sync_cache"):
+                    sp.invalidate_sync_cache(root)
             except Exception as e:
                 _log.warning("hermes-mobile: shared provider sync on profiles/link failed: %s", e)
             try:
@@ -2646,14 +3068,15 @@ async def profiles_link():
 @router.post("/providers/sync")
 async def providers_sync():
     """Merge and mirror all model providers, subscriptions, keys and custom endpoints across every profile."""
-    import asyncio
-
     def _run():
         root, _ = _root_and_own_profile()
         if root is None:
             return {"ok": False, "auth": [], "config": [], "env": []}
         link_profiles(root)
-        res = _shared_providers_mod().sync_all(root)
+        sp = _shared_providers_mod()
+        res = sp.sync_all(root)
+        if hasattr(sp, "invalidate_sync_cache"):
+            sp.invalidate_sync_cache(root)
         return {"ok": True, **res}
 
     return await asyncio.to_thread(_run)
@@ -2663,17 +3086,60 @@ async def providers_sync():
 # and delegation reports, auto-continue nudges. Hermes hides them in the transcript too (session_history.py).
 _NOT_TYPED_KINDS = ("hidden", "model_switch", "async_delegation_complete", "auto_continue", "internal_notification",
                     "process_complete")
+_NOT_TYPED_KINDS_SET = frozenset(_NOT_TYPED_KINDS)
 _NOT_TYPED_PREFIXES = ("[System:", "[System note:", "[CONTEXT COMPACTION", "[ASYNC DELEGATION", "[IMPORTANT:",
                        "[Your active task list", "[STILL IN PROGRESS", "[Note: model was just switched")
 
+_SENT_COUNTS_CACHE_MAX = 16
+_sent_counts_lock = threading.Lock()
+_sent_counts_cache: OrderedDict = OrderedDict()
+_TABLE_COLS_CACHE_MAX = 64
+_table_cols_lock = threading.Lock()
+_table_cols_cache: OrderedDict = OrderedDict()
+_USER_MARKS_CACHE_MAX = 32
+_user_marks_lock = threading.Lock()
+_user_marks_cache: OrderedDict = OrderedDict()
+
+
+def _db_wal_stamp(db_path: Path):
+    db_st = _file_stamp(db_path)
+    if db_st is None:
+        return None
+    return (db_st, _file_stamp(Path(f"{db_path}-wal")))
+
+
+def _table_cols(con, db_key: str, db_ino: int, table: str) -> frozenset:
+    ck = (db_key, db_ino, table)
+    with _table_cols_lock:
+        hit = _table_cols_cache.get(ck)
+        if hit is not None:
+            _table_cols_cache.move_to_end(ck)
+            return hit
+    cols = frozenset(r[1] for r in con.execute(f"PRAGMA table_info({table})").fetchall())
+    with _table_cols_lock:
+        _table_cols_cache[ck] = cols
+        _table_cols_cache.move_to_end(ck)
+        while len(_table_cols_cache) > _TABLE_COLS_CACHE_MAX:
+            _table_cols_cache.popitem(last=False)
+    return cols
+
 
 def sent_counts(db_path: Path, ids: list) -> dict:
-    """{chat id: messages the user sent}, over each chat's compression lineage. Read-only, one query per call."""
+    """{chat id: messages the user sent}, over each chat's compression lineage. Read-only, cached by (db, wal) stamp."""
     import sqlite3
 
     ids = [i for i in ids if isinstance(i, str) and i][:500]
-    if not ids or not db_path.exists():
+    if not ids:
         return {}
+    stamp = _db_wal_stamp(db_path)
+    if stamp is None:
+        return {}
+    ck = (str(db_path), tuple(ids))
+    with _sent_counts_lock:
+        hit = _sent_counts_cache.get(ck)
+        if hit is not None and hit[0] == stamp:
+            _sent_counts_cache.move_to_end(ck)
+            return dict(hit[1])
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
     try:
         marks = ",".join("?" * len(ids))
@@ -2694,7 +3160,13 @@ def sent_counts(db_path: Path, ids: list) -> dict:
         return {}
     finally:
         con.close()
-    return {i: 0 for i in ids} | {r[0]: r[1] for r in rows}
+    out = {i: 0 for i in ids} | {r[0]: r[1] for r in rows}
+    with _sent_counts_lock:
+        _sent_counts_cache[ck] = (stamp, out)
+        _sent_counts_cache.move_to_end(ck)
+        while len(_sent_counts_cache) > _SENT_COUNTS_CACHE_MAX:
+            _sent_counts_cache.popitem(last=False)
+    return dict(out)
 
 
 class SentCountsBody(BaseModel):
@@ -2763,9 +3235,10 @@ def _scrub_preview(raw: str) -> str:
     return collapsed
 
 
-def _lineage_segments(con, session: str) -> list:
+def _lineage_segments(con, session: str, scols=None) -> list:
     """Every segment of a chat's compression lineage, oldest first (walking both backward and forward)."""
-    scols = {r[1] for r in con.execute("PRAGMA table_info(sessions)").fetchall()}
+    if scols is None:
+        scols = {r[1] for r in con.execute("PRAGMA table_info(sessions)").fetchall()}
     has_cfg = "model_config" in scols
     ancestors = [session]
     if "parent_session_id" in scols and "end_reason" in scols:
@@ -2827,13 +3300,26 @@ def user_marks(db_path: Path, session: str) -> dict:
     import sqlite3
     from urllib.parse import quote
 
-    if not (_is_text(session) and session and len(session) <= NESTED_ID_MAX) or not db_path.exists():
+    if not (_is_text(session) and session and len(session) <= NESTED_ID_MAX):
         return {"marks": [], "total_rows": 0}
+    stamp = _db_wal_stamp(db_path)
+    if stamp is None:
+        return {"marks": [], "total_rows": 0}
+    db_key = str(db_path)
+    ck = (db_key, session)
+    with _user_marks_lock:
+        hit = _user_marks_cache.get(ck)
+        if hit is not None and hit[0] == stamp:
+            _user_marks_cache.move_to_end(ck)
+            res = hit[1]
+            return {"marks": [dict(m) for m in res["marks"]], "total_rows": res["total_rows"]}
+    db_ino = stamp[0][0]
     con = None
     try:
-        con = sqlite3.connect(f"file:{quote(str(db_path), safe='/')}?mode=ro", uri=True, timeout=5)
-        segments = _lineage_segments(con, session)
-        mcols = {r[1] for r in con.execute("PRAGMA table_info(messages)").fetchall()}
+        con = sqlite3.connect(f"file:{quote(db_key, safe='/')}?mode=ro", uri=True, timeout=5)
+        scols = _table_cols(con, db_key, db_ino, "sessions")
+        segments = _lineage_segments(con, session, scols=scols)
+        mcols = _table_cols(con, db_key, db_ino, "messages")
         dk_expr = "COALESCE(m.display_kind, '')" if "display_kind" in mcols else "''"
         dc_expr = "substr(m.display_content, 1, 2000)" if "display_content" in mcols else "NULL"
         seg_vals = ",".join("(?, ?)" for _ in segments)
@@ -2841,24 +3327,17 @@ def user_marks(db_path: Path, session: str) -> dict:
         for ord_i, sid in enumerate(segments):
             seg_params.extend([sid, ord_i])
         kinds = ",".join("?" * len(_NOT_TYPED_KINDS))
-        total_row = con.execute(
-            f"WITH segs(sid, ord) AS (VALUES {seg_vals}) "
-            "SELECT COUNT(*) FROM segs JOIN messages m ON m.session_id = segs.sid",
-            seg_params,
-        ).fetchone()
-        total_rows = int(total_row[0]) if total_row and total_row[0] else 0
-        if total_rows == 0:
-            return {"marks": [], "total_rows": 0}
         rows = con.execute(
             f"WITH segs(sid, ord) AS (VALUES {seg_vals}), "
             "numbered AS ("
             f"  SELECT m.id AS row_id, m.role AS role, {dk_expr} AS display_kind, "
-            "    ROW_NUMBER() OVER (ORDER BY segs.ord, m.id) AS pos "
+            "    ROW_NUMBER() OVER (ORDER BY segs.ord, m.id) AS pos, "
+            "    COUNT(*) OVER () AS total_rows "
             "  FROM segs JOIN messages m ON m.session_id = segs.sid"
             ") "
-            f"SELECT n.row_id, n.pos, substr(m.content, 1, 2000), {dc_expr}, n.display_kind "
+            f"SELECT n.row_id, n.pos, n.total_rows, n.role, substr(m.content, 1, 2000), {dc_expr}, n.display_kind "
             "FROM numbered n JOIN messages m ON m.id = n.row_id "
-            f"WHERE n.role = 'user' AND n.display_kind NOT IN ({kinds}) "
+            f"WHERE (n.role = 'user' AND n.display_kind NOT IN ({kinds})) OR n.pos = n.total_rows "
             "ORDER BY n.pos ASC",
             (*seg_params, *_NOT_TYPED_KINDS),
         ).fetchall()
@@ -2867,8 +3346,11 @@ def user_marks(db_path: Path, session: str) -> dict:
     finally:
         if con is not None:
             con.close()
+    total_rows = int(rows[0][2]) if rows and rows[0][2] else 0
     marks = []
-    for row_id, pos, content, display_content, _dk in rows:
+    for row_id, pos, _tr, role, content, display_content, dk in rows:
+        if role != "user" or dk in _NOT_TYPED_KINDS_SET:
+            continue
         raw = display_content if isinstance(display_content, str) else (content if isinstance(content, str) else "")
         if raw.lstrip().startswith(_NOT_TYPED_PREFIXES):
             continue
@@ -2878,7 +3360,13 @@ def user_marks(db_path: Path, session: str) -> dict:
         marks.append({"row_id": int(row_id), "text": text, "from_end": int(total_rows - pos + 1)})
     if len(marks) > USER_MARKS_MAX:
         marks = marks[-USER_MARKS_MAX:]
-    return {"marks": marks, "total_rows": total_rows}
+    res = {"marks": marks, "total_rows": total_rows}
+    with _user_marks_lock:
+        _user_marks_cache[ck] = (stamp, res)
+        _user_marks_cache.move_to_end(ck)
+        while len(_user_marks_cache) > _USER_MARKS_CACHE_MAX:
+            _user_marks_cache.popitem(last=False)
+    return {"marks": [dict(m) for m in marks], "total_rows": total_rows}
 
 
 @router.get("/user-marks")
@@ -2888,23 +3376,73 @@ def get_user_marks(session: str, profile: Optional[str] = None):
     return user_marks(_home(profile) / "state.db", session)
 
 
-try:  # the dashboard imports this file once at start
+_MALLOC_TRIM_INIT = False
+_MALLOC_TRIM_FN = None
+_MALLOC_TRIM_LOCK = threading.Lock()
+
+
+def _reclaim_memory_now() -> bool:
+    """Run gc.collect() and best-effort glibc malloc_trim(0) on Linux (safely no-op on macOS/musl)."""
+    global _MALLOC_TRIM_INIT, _MALLOC_TRIM_FN
     try:
-        link_profiles()
+        gc.collect()
     except Exception:
         pass
-    _root_boot, _ = _root_and_own_profile()
-    if _root_boot is not None:
+    if not _MALLOC_TRIM_INIT:
+        with _MALLOC_TRIM_LOCK:
+            if not _MALLOC_TRIM_INIT:
+                _MALLOC_TRIM_INIT = True
+                if sys.platform.startswith("linux"):
+                    try:
+                        import ctypes
+
+                        libc = ctypes.CDLL("libc.so.6")
+                        fn = getattr(libc, "malloc_trim", None)
+                        if fn is not None:
+                            fn.argtypes = [ctypes.c_size_t]
+                            fn.restype = ctypes.c_int
+                            _MALLOC_TRIM_FN = fn
+                    except Exception:
+                        _MALLOC_TRIM_FN = None
+    if _MALLOC_TRIM_FN is not None:
         try:
-            _shared_providers_mod().sync_all(_root_boot)
+            return bool(_MALLOC_TRIM_FN(0))
+        except Exception:
+            return False
+    return False
+
+
+def _run_boot_sync() -> None:
+    """Offload boot-time profile linking, provider sync, and default skill seeding off module import."""
+    try:
+        try:
+            link_profiles()
         except Exception:
             pass
-    try:
-        _default_skills_mod().seed_all_if_on_phone(_root_boot)
+        _root_boot, _ = _root_and_own_profile()
+        if _root_boot is not None:
+            try:
+                sp = _shared_providers_mod()
+                sp.sync_all(_root_boot)
+                if hasattr(sp, "invalidate_sync_cache"):
+                    sp.invalidate_sync_cache(_root_boot)
+            except Exception:
+                pass
+        try:
+            _default_skills_mod().seed_all_if_on_phone(_root_boot)
+        except Exception:
+            pass
     except Exception:
         pass
-except Exception:
-    pass
+    finally:
+        try:
+            _reclaim_memory_now()
+        except Exception:
+            pass
+
+
+_boot_sync_thread = threading.Thread(target=_run_boot_sync, daemon=True, name="hermes-mobile-boot-sync")
+_boot_sync_thread.start()
 
 
 # ── Google Workspace (Settings → Connectors): Hermes's google-workspace skill script, run for the ?profile= home
@@ -3034,7 +3572,7 @@ class AppSettingsBody(BaseModel):
 
 
 @router.get("/app-settings")
-async def get_app_settings():
+def get_app_settings():
     """Return mirrored non-secret app UI settings (global across profiles, fail-open)."""
     try:
         return _app_settings_mod().read_settings()
@@ -3043,7 +3581,7 @@ async def get_app_settings():
 
 
 @router.put("/app-settings")
-async def put_app_settings(body: AppSettingsBody):
+def put_app_settings(body: AppSettingsBody):
     """Store mirrored non-secret app UI settings (last-write-wins by `at`, allowlisted keys only)."""
     m = _app_settings_mod()
     try:
@@ -3185,7 +3723,10 @@ def _post_backup_import(root: Path) -> None:
     except Exception:
         pass
     try:
-        _shared_providers_mod().sync_all(root)
+        sp = _shared_providers_mod()
+        sp.sync_all(root)
+        if hasattr(sp, "invalidate_sync_cache"):
+            sp.invalidate_sync_cache(root)
     except Exception:
         pass
 

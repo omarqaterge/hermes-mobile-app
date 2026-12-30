@@ -39,7 +39,24 @@ case $cmd in
       fi
       if [ "$s" = pending ]; then git apply "$p"; done_now+=("$p"); echo "applied $(basename "$p")"
       else echo "already in $(basename "$p")"; fi
-    done ;;
+    done
+    # Precompile patched .py files so the next cold-start under proot skips bytecode compilation.
+    if [ "${#done_now[@]}" -gt 0 ]; then
+      py=""
+      for _p in "${HERMES_HOME:-$HOME/.hermes}"/installs/*/environments/*/venv/bin/python3; do
+        if [ -x "$_p" ] && { [ -z "$py" ] || [ "$_p" -nt "$py" ]; }; then py=$_p; fi
+      done
+      [ -n "$py" ] || py=$(command -v python3 2>/dev/null || true)
+      if [ -n "$py" ]; then
+        py_files=()
+        while IFS= read -r _f; do
+          case "$_f" in *.py) if [ -f "$_f" ]; then py_files+=("$_f"); fi ;; esac
+        done < <(git diff --name-only --)
+        if [ "${#py_files[@]}" -gt 0 ]; then
+          "$py" -m compileall -q "${py_files[@]}" 2>/dev/null || true
+        fi
+      fi
+    fi ;;
   revert)
     for ((i = ${#patches[@]} - 1; i >= 0; i--)); do
       p=${patches[$i]}

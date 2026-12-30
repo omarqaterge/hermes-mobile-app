@@ -16,7 +16,7 @@ import { getState, setState, toast } from './store'
 import { applyTheme, savedTheme } from './theme'
 import { reloadModelBarMode } from './tray'
 import { reloadAutoRead } from './voice'
-import { applyReasoningSlider, normalizeSliderPref, REASONING_SLIDER_KEY, savedReasoningSlider } from './reasoning-slider'
+import { applyReasoningSlider, normalizeSliderPref, REASONING_SLIDER_KEY, savedReasoningSlider } from './reasoning-slider-store'
 import { applyEmptyBg, EMPTY_BG_KEY, normalizeEmptyBgPref, savedEmptyBg } from './empty-bg'
 import {
   normalizeProfileAvatarsMap,

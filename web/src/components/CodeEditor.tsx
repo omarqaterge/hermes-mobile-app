@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { unsavedFor, type Doc } from '../canvas'
-import { highlightCodeHtml } from '../highlight'
+import { escapeHtml } from '../highlight'
+import { useRich } from '../rich'
 import { toast } from '../store'
 import { Icon } from './icons'
 
@@ -286,13 +287,14 @@ export function CodeEditor({
     }
   }
 
+  const rich = useRich(true)
   const lang = effectiveLang(doc)
   const lineCount = useMemo(() => Math.max(1, text.split('\n').length), [text])
   const highlighted = useMemo(() => {
     // Append a trailing newline so scrolling past the last blank line matches textarea height.
     const src = text.endsWith('\n') ? text + ' ' : text + '\n'
-    return highlightCodeHtml(src, lang)
-  }, [text, lang])
+    return rich ? rich.highlightCodeHtml(src, lang) : escapeHtml(src)
+  }, [text, lang, rich])
 
   const gutterDigits = Math.max(2, String(lineCount).length)
 

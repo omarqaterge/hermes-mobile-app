@@ -195,6 +195,7 @@ module.exports = async t => {
   await page.locator('.theme-card', { hasText: 'افتراضي' }).click()
   await page.locator('.set-row', { hasText: 'اللغة' }).first().click()
   await page.locator('.picker-opt', { hasText: 'Español' }).click()
+  await page.locator('.screen .topbar .title', { hasText: 'Apariencia' }).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
 
   const esState = await page.evaluate(() => ({
     dir: document.documentElement.dir,

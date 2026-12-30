@@ -62,11 +62,54 @@ final class LocalStt {
         void end();
     }
 
+    private static final long IDLE_UNLOAD_MS = 120_000L; // unload 80-400 MB native ONNX/VAD model after 2 min idle
     private final MainActivity a;
     private File root; // made on first use: the activity has no context yet when its fields are set
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService work = Executors.newSingleThreadExecutor();  // downloads, imports, checks
-    private final ExecutorService audio = Executors.newSingleThreadExecutor(); // load, listen, release: in order
+    private volatile Handler main;
+    private ExecutorService work;  // downloads, imports, checks (lazy: never created unless STT is used)
+    private ExecutorService audio; // load, listen, release: in order (lazy)
+    private boolean destroyed = false;
+    private final Runnable idleUnload = this::releaseIfIdle;
+
+    private Handler main() {
+        Handler h = main;
+        if (h != null) return h;
+        synchronized (this) {
+            if (main == null) main = new Handler(Looper.getMainLooper());
+            return main;
+        }
+    }
+
+    private synchronized ExecutorService work() {
+        if (work == null) work = singlePool("stt-work");
+        return work;
+    }
+
+    private synchronized ExecutorService audio() {
+        if (audio == null) audio = singlePool("stt-audio");
+        return audio;
+    }
+
+    private void cancelIdleUnload() {
+        Handler h = main;
+        if (h != null) h.removeCallbacks(idleUnload);
+    }
+
+    private void scheduleIdleUnload() {
+        if (destroyed) return;
+        Handler h = main();
+        h.removeCallbacks(idleUnload);
+        h.postDelayed(idleUnload, IDLE_UNLOAD_MS);
+    }
+
+    private static ExecutorService singlePool(final String name) {
+        java.util.concurrent.ThreadPoolExecutor p = new java.util.concurrent.ThreadPoolExecutor(
+                1, 1, 30, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>(),
+                r -> { Thread t = new Thread(r, name); t.setDaemon(true); return t; });
+        p.allowCoreThreadTimeOut(true);
+        return p;
+    }
     // per model: "downloading" | "checking" | "failed" while busy or after a failure, with bytes done and an error text
     private final Map<String, String> state = new HashMap<>();
     private final Map<String, long[]> progress = new HashMap<>();
@@ -75,8 +118,8 @@ final class LocalStt {
     private String importing = null, importError = null;
     private long lastEmit = 0;
 
-    private SttEngine engine;
-    private String engineId;
+    private volatile SttEngine engine;
+    private volatile String engineId;
     /** One dictation: its own stop flag, so a new one can start while the last one is still finishing its phrase. */
     private static final class Run {
         volatile boolean stop = false;
@@ -234,7 +277,7 @@ final class LocalStt {
 
     void delete(String id) {
         if (!validId(id)) return;
-        work.execute(() -> {
+        work().execute(() -> {
             if (id.equals(engineId)) release();
             cancelled.add(id);
             deleteTree(dir(id));
@@ -273,7 +316,7 @@ final class LocalStt {
         }
         cancelled.remove(id);
         emit(true);
-        work.execute(() -> {
+        work().execute(() -> {
             File d = dir(id);
             try {
                 //noinspection ResultOfMethodCallIgnored
@@ -410,7 +453,7 @@ final class LocalStt {
             return;
         }
         if (!startImport(repo)) return;
-        work.execute(() -> {
+        work().execute(() -> {
             String id = newCustomId();
             File d = dir(id);
             try {
@@ -484,7 +527,7 @@ final class LocalStt {
     /** Files picked on the phone (MainActivity's document picker): copied in (a .zip is unpacked), then checked. */
     void addFromFiles(List<Uri> uris) {
         if (uris == null || uris.isEmpty() || !startImport("files")) return;
-        work.execute(() -> {
+        work().execute(() -> {
             String id = newCustomId();
             File d = dir(id);
             try {
@@ -605,7 +648,7 @@ final class LocalStt {
             progress.remove(id);
         }
         emit(true);
-        probe(d, (ok, res) -> work.execute(() -> {
+        probe(d, (ok, res) -> work().execute(() -> {
             try {
                 JSONObject meta = SttEngine.meta(d);
                 String kind = meta.getString("kind");
@@ -652,7 +695,8 @@ final class LocalStt {
     }
 
     private void probe(File d, ProbeDone cb) {
-        main.post(() -> {
+        final Handler h = main();
+        h.post(() -> {
             final boolean[] answered = {false};
             final ServiceConnection[] conn = new ServiceConnection[1];
             final Runnable giveUp = () -> {
@@ -665,7 +709,7 @@ final class LocalStt {
                 @Override public void handleMessage(Message m) {
                     if (answered[0]) return;
                     answered[0] = true;
-                    main.removeCallbacks(giveUp);
+                    h.removeCallbacks(giveUp);
                     try { a.unbindService(conn[0]); } catch (Exception ignored) { }
                     try {
                         JSONObject r = new JSONObject(m.getData().getString("result", "{}"));
@@ -692,7 +736,7 @@ final class LocalStt {
                 @Override public void onServiceDisconnected(ComponentName n) {
                     if (answered[0]) return;
                     answered[0] = true; // the probe process died: the engine gave up on this model
-                    main.removeCallbacks(giveUp);
+                    h.removeCallbacks(giveUp);
                     try { a.unbindService(this); } catch (Exception ignored) { }
                     cb.done(false, err("The speech engine stopped while loading this model: it isn't a format it can run."));
                 }
@@ -702,7 +746,7 @@ final class LocalStt {
                 cb.done(false, err("Couldn't start the model check."));
                 return;
             }
-            main.postDelayed(giveUp, 180_000);
+            h.postDelayed(giveUp, 180_000);
         });
     }
 
@@ -744,13 +788,15 @@ final class LocalStt {
     /** `echo`: listen while the phone speaks (Live mode's barge-in), through the voice-call microphone source and the
      * phone's echo canceller where it has one, so less of Hermes's own voice is heard. */
     synchronized boolean start(Sink sink, boolean echo) {
+        if (destroyed) return false;
         final File d = chosenDir();
         if (d == null) return false;
         if (listening()) return true; // already on
+        cancelIdleUnload();
         final Run r = new Run();
         r.echo = echo;
         current = r;
-        audio.execute(() -> listen(d, gate(r, sink), r));
+        audio().execute(() -> listen(d, gate(r, sink), r));
         return true;
     }
 
@@ -832,7 +878,7 @@ final class LocalStt {
             // or decoding a phrase on a slow phone takes longer. Previews wait while decoding is behind.
             final AudioRecord r = rec;
             final int rr = rate;
-            final java.util.concurrent.LinkedBlockingQueue<float[]> q = new java.util.concurrent.LinkedBlockingQueue<>();
+            final java.util.concurrent.LinkedBlockingQueue<float[]> q = new java.util.concurrent.LinkedBlockingQueue<>(300);
             final float[] end = new float[0];
             reader = new Thread(() -> {
                 short[] buf = new short[rr / 10]; // 100 ms
@@ -842,11 +888,12 @@ final class LocalStt {
                         if (n <= 0) break;
                         float[] f = new float[n];
                         for (int i = 0; i < n; i++) f[i] = buf[i] / 32768f;
-                        q.add(rr == SttEngine.RATE ? f : SttEngine.resample(f, rr));
+                        float[] chunk = rr == SttEngine.RATE ? f : SttEngine.resample(f, rr);
+                        while (!q.offer(chunk)) q.poll();
                     }
                 } finally {
                     try { r.stop(); } catch (Exception ignored) { }
-                    q.add(end);
+                    while (!q.offer(end)) q.poll();
                 }
             }, "stt-mic");
             rec.startRecording();
@@ -902,6 +949,7 @@ final class LocalStt {
             synchronized (this) {
                 if (current == run) current = null;
             }
+            if (engine != null && !listening() && !destroyed) scheduleIdleUnload();
         }
     }
 
@@ -934,10 +982,36 @@ final class LocalStt {
         }
     }
 
+    /** Frees the model's memory if idle (120 s timer or memory trim) without interrupting an active dictation. */
+    void releaseIfIdle() {
+        cancelIdleUnload();
+        if (listening() || engine == null) return;
+        ExecutorService aExec;
+        synchronized (this) {
+            if (listening() || destroyed || audio == null) return;
+            aExec = audio;
+        }
+        try {
+            aExec.execute(() -> {
+                if (!listening()) freeEngine();
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        }
+    }
+
     /** Frees the model's memory (the app went to the background, or another model was chosen). */
     void release() {
+        cancelIdleUnload();
         stopNow();
-        audio.execute(this::freeEngine);
+        ExecutorService aExec;
+        synchronized (this) {
+            if (destroyed || audio == null) return;
+            aExec = audio;
+        }
+        try {
+            aExec.execute(this::freeEngine);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        }
     }
 
     private void freeEngine() {
@@ -947,10 +1021,22 @@ final class LocalStt {
     }
 
     void destroy() {
+        cancelIdleUnload();
         stopNow();
-        audio.execute(this::freeEngine);
-        audio.shutdown();
-        work.shutdownNow();
+        ExecutorService aExec, wExec;
+        synchronized (this) {
+            destroyed = true;
+            aExec = audio;
+            wExec = work;
+        }
+        if (aExec != null) {
+            try {
+                aExec.execute(this::freeEngine);
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            }
+            aExec.shutdown();
+        }
+        if (wExec != null) wExec.shutdownNow();
     }
 
     static byte[] sample(Context c) throws Exception {

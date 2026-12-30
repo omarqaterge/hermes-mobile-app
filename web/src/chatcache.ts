@@ -9,15 +9,28 @@ type Entry = { storedId: string; title: string; items: ChatItem[] }
 const MEM = 8
 const KEEP = 60 // items kept per chat: the Chat view draws the last 40
 const DISK_KEY = 'hm.chatcache.v1'
-const DISK_MAX = 1_500_000 // chars
+const DISK_MAX = 300_000 // chars
+const TOOL_FIELD_MAX = 1000 // cap bulky tool payloads; live session.resume replaces the preview
 
 const mem = new Map<string, Entry>()
 
 function trim(items: ChatItem[]): ChatItem[] {
   // Never keep a half-streamed reply or a spinning tool card: the preview is a still picture.
-  return items.slice(-KEEP).map(it =>
-    it.kind === 'assistant' && it.streaming ? { ...it, streaming: false } : it
-  )
+  return items.slice(-KEEP).map(it => {
+    if (it.kind === 'assistant' && it.streaming) return { ...it, streaming: false }
+    if (it.kind === 'tool') {
+      const bigResult = typeof it.resultText === 'string' && it.resultText.length > TOOL_FIELD_MAX
+      const bigDiff = typeof it.inlineDiff === 'string' && it.inlineDiff.length > TOOL_FIELD_MAX
+      if (bigResult || bigDiff) {
+        return {
+          ...it,
+          ...(bigResult ? { resultText: it.resultText!.slice(0, TOOL_FIELD_MAX) } : null),
+          ...(bigDiff ? { inlineDiff: it.inlineDiff!.slice(0, TOOL_FIELD_MAX) } : null)
+        }
+      }
+    }
+    return it
+  })
 }
 
 export function rememberChat(profile: string, storedId: string, title: string, items: ChatItem[]): void {

@@ -154,4 +154,60 @@ describe('access after a failed switch', () => {
     await expect(setAccess(a4, 'full')).rejects.toThrow('timed out')
     expect((notices()[0] as { text: string }).text).toContain('Hermux asks before risky commands')
   })
+
+  test('repeated settleAccess failures replace the existing access notice instead of stacking, and a confirmed switch clears it', async () => {
+    const a = open(false)
+    setState({
+      active: {
+        ...a,
+        items: [{ kind: 'notice', id: 'n-other-1', text: 'Keep this notice', level: 'info' }]
+      }
+    })
+    // First drop: both /yolo and PUT /auto fail -> Full access warning.
+    answers = ['fail', 'fail']
+    put.fail = true
+    await expect(setAccess(a, 'full')).rejects.toThrow('timed out')
+    expect(notices().map(n => (n as { text: string }).text)).toEqual([
+      'Keep this notice',
+      'Couldn’t confirm this chat’s access: it may be in Full access. Tap Auto to set it again.'
+    ])
+
+    // Second drop on the same chat (e.g. after a reconnect that kept items): does not stack a duplicate.
+    answers = ['fail', 'fail']
+    put.fail = true
+    await expect(setAccess(a, 'full')).rejects.toThrow('timed out')
+    expect(notices().length).toBe(2)
+
+    // Third drop settles to Auto instead of Full: replaces the old warning text in place.
+    answers = ['fail', 'fail']
+    put.fail = false
+    await expect(setAccess(a, 'auto')).rejects.toThrow('timed out')
+    expect(notices().map(n => (n as { text: string }).text)).toEqual([
+      'Keep this notice',
+      'Couldn’t confirm this chat’s access, so it is in Auto access: dangerous commands are blocked. Tap Auto to set it again.'
+    ])
+
+    // A later confirmed switch clears the stale access-unsure notice while keeping unrelated notices.
+    answers = ['ok']
+    expect(await setAccess(a, 'auto')).toBe('auto')
+    expect(notices().map(n => (n as { text: string }).text)).toEqual(['Keep this notice'])
+  })
+
+  test('a resumed chat whose access is confirmed clears any carried-over access-unsure notice', async () => {
+    const a = open(true)
+    localStorage.setItem('hm.yolo.v1', JSON.stringify({ [a.storedId]: 'auto' }))
+    setState({
+      active: {
+        ...a,
+        items: [
+          { kind: 'notice', id: 'n-other-1', text: 'Keep this notice', level: 'info' },
+          { kind: 'notice', id: 'n-access-old-1', text: 'Couldn’t confirm this chat’s access: it may be in Full access. Tap Auto to set it again.', level: 'error' }
+        ]
+      }
+    })
+    runChatOpen({ chat: a, kind: 'resume' })
+    await flush()
+    expect(shown()).toBe('auto')
+    expect(notices().map(n => (n as { text: string }).text)).toEqual(['Keep this notice'])
+  })
 })

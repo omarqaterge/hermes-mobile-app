@@ -2,6 +2,7 @@
 // round-trip ping, and the dashboard's own /api/status (dashboard/storage health, memory/disk pressure). Polled while connected so the dot turns amber when Hermes degrades.
 import { api } from './api'
 import { rpc } from './gateway'
+import { isAppAway, onAppAway } from './motion'
 import { getState, setState } from './store'
 
 export interface Health {
@@ -18,6 +19,7 @@ export interface Health {
 }
 
 let timer: ReturnType<typeof setInterval> | null = null
+let started = false
 // /api/status costs Hermes's dashboard ~0.26 s of CPU per call under proot (it reloads the gateway config and
 // probes every platform), the ping ~1 ms. The minute poll pings; the full status refreshes every 10 min, and
 // at once whenever the status sheet opens (checkHealth()).
@@ -54,12 +56,34 @@ export async function checkHealth(full = true): Promise<Health> {
 
 /** Every minute while the app is in front: a ping, plus the full status when it is 10 min old. True when it started
  * now (with a full check), false when it was already running. */
-export function startHealthPolling(): boolean {
-  if (timer) return false
-  void checkHealth()
+function syncHealthTimer(): void {
+  if (!started || document.hidden || isAppAway()) {
+    if (timer) {
+      clearInterval(timer)
+      timer = null
+    }
+    return
+  }
+  if (timer) return
   timer = setInterval(() => {
-    if (!document.hidden) void checkHealth(false)
+    if (document.hidden || isAppAway()) {
+      syncHealthTimer()
+      return
+    }
+    void checkHealth(false)
   }, 60_000)
+}
+
+export function startHealthPolling(): boolean {
+  if (started) {
+    syncHealthTimer()
+    return false
+  }
+  started = true
+  void checkHealth()
+  syncHealthTimer()
+  document.addEventListener('visibilitychange', syncHealthTimer)
+  onAppAway(() => syncHealthTimer())
   return true
 }
 

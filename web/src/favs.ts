@@ -17,12 +17,14 @@ function read(): FavModel[] {
   }
 }
 
-let favs = read()
+let favs: FavModel[] | null = null
+const getFavs = (): FavModel[] => (favs ??= read())
 
 export const isFav = (list: FavModel[], p: string, m: string) => list.some(f => f.p === p && f.m === m)
 
 export function toggleFav(p: string, m: string): void {
-  favs = isFav(favs, p, m) ? favs.filter(f => !(f.p === p && f.m === m)) : [...favs, { p, m }]
+  const cur = getFavs()
+  favs = isFav(cur, p, m) ? cur.filter(f => !(f.p === p && f.m === m)) : [...cur, { p, m }]
   try {
     localStorage.setItem(KEY, JSON.stringify(favs))
   } catch {
@@ -40,5 +42,5 @@ export function reloadFavs(): void {
 export const useFavs = (): FavModel[] =>
   useSyncExternalStore(
     cb => (subs.add(cb), () => subs.delete(cb)),
-    () => favs
+    getFavs
   )

@@ -82,8 +82,20 @@ def off_path() -> Path:
     return termux_home() / ".hermes-mobile" / "diag-off"
 
 
+_enabled_cache: tuple = (None, 0.0, True)  # (off_path_str, checked_mono, is_enabled)
+_ENABLED_TTL_S = 5.0
+
+
 def enabled() -> bool:
-    return not off_path().exists()
+    global _enabled_cache
+    p_str = str(off_path())
+    now = time.monotonic()
+    c_path, c_at, c_val = _enabled_cache
+    if c_path == p_str and now - c_at < _ENABLED_TTL_S:
+        return c_val
+    val = not os.path.exists(p_str)
+    _enabled_cache = (p_str, now, val)
+    return val
 
 
 def alias(session_id) -> str:
@@ -168,15 +180,23 @@ def event(area: str, name: str, **fields) -> None:
                 _pruned_at[0] = now
                 prune(now)
             path = log_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if path.exists() and path.stat().st_size + len(text) > MAX_BYTES:
-                os.replace(path, f"{path}.1")
+            encoded = text.encode()
             # O_APPEND: several Hermes processes write here, each line whole.
-            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
             try:
-                os.write(fd, text.encode())
+                fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            except FileNotFoundError:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                if os.fstat(fd).st_size + len(encoded) > MAX_BYTES:
+                    os.close(fd)
+                    fd = -1
+                    os.replace(path, f"{path}.1")
+                    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+                os.write(fd, encoded)
             finally:
-                os.close(fd)
+                if fd >= 0:
+                    os.close(fd)
     except Exception:
         pass
 
@@ -454,13 +474,16 @@ def clear() -> None:
 
 def set_enabled(on: bool) -> None:
     """Off also deletes what was kept."""
+    global _enabled_cache
     off = off_path()
     if on:
         try:
             off.unlink()
         except OSError:
             pass
+        _enabled_cache = (str(off), time.monotonic(), True)
         return
     off.parent.mkdir(parents=True, exist_ok=True)
     off.write_text("")
+    _enabled_cache = (str(off), time.monotonic(), False)
     clear()

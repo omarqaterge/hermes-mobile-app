@@ -4,8 +4,8 @@ const { MOCK, WEB, calls, rpcs, sleep, check, fail, mock, setMotion } = require(
 
 module.exports = async t => {
   const { browser, page } = t
-  // ── #25 Mermaid ships as inert text in the built page and runs on the first diagram ──
-  check(await page.evaluate(() => document.getElementById('hm-mermaid')?.type === 'text/hm-lazy' && !window.__hmMermaid), 'Mermaid not run at start')
+  // ── #25 Mermaid ships as an external lazy script and runs on the first diagram ──
+  check(await page.evaluate(() => !window.__hmMermaid && !document.querySelector('script[src*="hm-mermaid"]')), 'Mermaid not run at start')
   await page.getByPlaceholder('Message Hermux').fill('show diagram')
   await page.locator('.composer').getByRole('button', { name: 'Send' }).click()
   await page.locator('.msg.assistant svg', { hasText: 'Start' }).first().waitFor({ timeout: 15000 }).then(() => check(true, 'diagram renders from the lazy Mermaid'), () => check(false, 'diagram renders from the lazy Mermaid'))
@@ -50,7 +50,7 @@ module.exports = async t => {
   }
 
   // ── OpenUI: ```openui-lang blocks render as cards from the lazy bundle; buttons and forms answer ──
-  check(await page.evaluate(() => document.getElementById('hm-openui')?.type === 'text/hm-lazy' && !window.__hmOpenUI), 'OpenUI not run at start')
+  check(await page.evaluate(() => !window.__hmOpenUI && !document.querySelector('script[src*="hm-openui"]')), 'OpenUI not run at start')
   {
     const idle = () => page.locator('.composer').getByRole('button', { name: 'Send' }).waitFor({ timeout: 8000 }).catch(() => {})
     const lastSubmit = () => rpcs('prompt.submit').pop()?.params.text
@@ -358,7 +358,7 @@ module.exports = async t => {
     fp.on('pageerror', e => { console.log('PAGEERROR (math page)', e.message); fail() })
     await fp.goto(WEB + '/')
     await fp.getByPlaceholder('Message Hermux').waitFor({ timeout: 15000 })
-    check(await fp.evaluate(() => document.getElementById('hm-rich')?.type === 'text/hm-lazy' && !window.__hmRich && !document.getElementById('hm-rich-css')), 'math and code colours not run at start')
+    check(await fp.evaluate(() => !window.__hmRich && !document.getElementById('hm-rich-css') && !document.querySelector('script[src*="hm-rich"]')), 'math and code colours not run at start')
     await fp.getByPlaceholder('Message Hermux').fill('show math')
     await fp.locator('.composer').getByRole('button', { name: 'Send' }).click()
     const reply = fp.locator('.msg.assistant', { hasText: 'Math done.' }).last()

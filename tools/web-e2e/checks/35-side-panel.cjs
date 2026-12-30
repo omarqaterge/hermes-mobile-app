@@ -1,5 +1,5 @@
 // Side panel (3.13): the floating glass sheet that lies over the chat, 8 px in from the left, top and bottom edges and
-// min(80vw, 360px) wide; on a wide screen the docked column (and, undocked, the same sheet). Its box on 320, 360 and
+// min(88vw, 380px) wide; on a wide screen the docked column (and, undocked, the same sheet). Its box on 320, 360 and
 // 412 px windows, how it opens and closes, its three zones (pinned search, three rows that scroll with the list, pinned
 // bar), the bot sheet, the Library page and its remembered part, glass off, the chat behind it, the chat-row gestures
 // inside it, and the idle rule with the panel open and closed. Every page here sets Glass effects and Animations itself
@@ -74,13 +74,13 @@ module.exports = async t => {
       const headerBefore = await p.locator('header.topbar').boundingBox()
       await openPanel(p)
       const b = await panel(p).boundingBox()
-      const want = Math.min(0.8 * w, 360)
+      const want = Math.min(0.88 * w, 380)
       boxes[`${glass === '1' ? 'glass' : 'solid'} ${w}`] = { x: round(b.x), y: round(b.y), w: round(b.width), bottom: round(h - b.y - b.height) }
       check(Math.abs(b.x - 8) <= 1 && Math.abs(b.y - 8) <= 1 && Math.abs(h - (b.y + b.height) - 8) <= 1, `side panel, ${w} px wide, glass ${glass === '1' ? 'on' : 'off'}: 8 px from the left, top and bottom (x ${round(b.x)}, y ${round(b.y)}, bottom gap ${round(h - b.y - b.height)})`)
-      check(Math.abs(b.width - want) <= 1 && b.width <= 0.8 * w + 1, `side panel, ${w} px wide, glass ${glass === '1' ? 'on' : 'off'}: ${want} px wide, never over 80% of the window (${round(b.width)})`)
+      check(Math.abs(b.width - want) <= 1 && b.width <= 0.88 * w + 1, `side panel, ${w} px wide, glass ${glass === '1' ? 'on' : 'off'}: ${want} px wide, never over 88% of the window (${round(b.width)})`)
       const header = await p.locator('header.topbar').boundingBox()
       const strip = w - (b.x + b.width)
-      check(header && headerBefore && Math.abs(header.y - headerBefore.y) <= 1 && Math.abs(header.height - headerBefore.height) <= 1 && strip >= 0.2 * w - 9, `side panel, ${w} px wide, glass ${glass === '1' ? 'on' : 'off'}: the chat's header is still in the page and a strip of ${round(strip)} px shows on the right`)
+      check(header && headerBefore && Math.abs(header.y - headerBefore.y) <= 1 && Math.abs(header.height - headerBefore.height) <= 1 && strip >= 0.12 * w - 9, `side panel, ${w} px wide, glass ${glass === '1' ? 'on' : 'off'}: the chat's header is still in the page and a strip of ${round(strip)} px shows on the right`)
       const look = await p.evaluate(() => {
         const d = document.querySelector('.drawer')
         const c = getComputedStyle(d)
@@ -423,6 +423,7 @@ module.exports = async t => {
     await sessions(p).click()
     await p.getByRole('button', { name: 'Library', exact: true }).click()
     await p.locator('.screen .title', { hasText: 'Library' }).waitFor({ timeout: 4000 })
+    await p.locator('.lib-switch .seg button').first().waitFor({ timeout: 5000 }).catch(() => {})
     const pressed = async () => p.evaluate(() => [...document.querySelectorAll('.lib-switch .seg button')].map(b => `${b.textContent}:${b.getAttribute('aria-pressed')}`).join(' '))
     check((await pressed()) === 'Canvases:true Files:false Projects:false', `Library: three parts, Canvases first the first time (${await pressed()})`)
     check((await p.getByPlaceholder('Search titles and text…').count()) === 1, 'Library: Canvases shows the gallery')
@@ -472,7 +473,7 @@ module.exports = async t => {
     await p.waitForFunction(() => document.querySelector('.drawer.open'), null, { timeout: 3000 })
     await sleep(350)
     const f = await panel(p).boundingBox()
-    check(Math.abs(f.x - 8) <= 1 && Math.abs(f.y - 8) <= 1 && Math.abs(800 - f.y - f.height - 8) <= 1 && Math.abs(f.width - 360) <= 1, `wide screen: used undocked it is the same floating sheet (${JSON.stringify({ x: f.x, y: f.y, w: f.width, h: f.height })})`)
+    check(Math.abs(f.x - 8) <= 1 && Math.abs(f.y - 8) <= 1 && Math.abs(800 - f.y - f.height - 8) <= 1 && Math.abs(f.width - 380) <= 1, `wide screen: used undocked it is the same floating sheet (${JSON.stringify({ x: f.x, y: f.y, w: f.width, h: f.height })})`)
     check((await p.evaluate(() => getComputedStyle(document.querySelector('.drawer'), '::before').backdropFilter)).includes('blur'), 'wide screen: the undocked sheet is glass')
     await p.close()
   }

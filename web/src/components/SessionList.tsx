@@ -4,22 +4,27 @@ import type { SessionListRow } from '@hermes/shared/gateway-contract.generated'
 import { errText, loadArchived, loadMoreSessions, moreSessionsMayExist, resumeSession, searchMessages, type MessageHit } from '../gateway'
 import {
   addChatToFolder,
+  assignChatToProjectOrder,
+  collectFolderChatIds,
   createFolder,
   deleteFolder,
   descendantFolderIds,
   folderOfChat,
   moveFolder,
   moveFolderByStep,
+  moveFolderToProject,
   nextFolderName,
   removeChatFromFolder,
+  removeChatFromProjectOrder,
   renameFolder,
   reorderFolderChats,
   stripChatFromFolders,
   toggleFolderCollapsed,
   useOrder,
-  type ChatFolder
+  type ChatFolder,
+  type Order
 } from '../order'
-import { setState, toast, useStore, type AppState } from '../store'
+import { getState, setState, subscribe, toast, useStore, type AppState } from '../store'
 import { parseSnippet } from '../jump'
 import { haptic } from '../bridge'
 import { choiceDialog, confirmDialog, promptDialog } from '../dialog'
@@ -30,31 +35,40 @@ import { holdChatSnapshot, useChatSnapshot } from '../chatsnapshot'
 import { aimAtNeed, needParts, useListedNeeds, type Need } from '../needsyou'
 import { archiveChat, deleteChat, deleteChatsBulk, pinChat } from '../chatactions'
 import { cronJobId, runName, useJobName } from '../panelvalues'
-import { deleteProject, loadProjectSessions, resolveProjectIcon, shortProjectPath, startProjectChat, useProjects, type Project, type ProjectSession } from '../projects'
+import {
+  addProjectSessionLocal,
+  assignChatsToProject,
+  assignChatToProject,
+  deleteProject,
+  detachChatFromProject,
+  loadProjectSessions,
+  removeProjectSessionLocal,
+  resolveProjectIcon,
+  shortProjectPath,
+  startProjectChat,
+  useProjects,
+  type Project,
+  type ProjectSession
+} from '../projects'
 import { openLibrary } from '../library'
 import { MenuGroup, MenuHeader, MenuRow, MenuSheet } from './ui'
-import { ChatMenuHeader } from './ChatMenu'
-import { ProjectSheet } from './ProjectSheet'
+import { ChatMenuHeader } from './ChatMenuHeader'
+import { LazyProjectSheet as ProjectSheet } from './LazyScreens'
 import { Icon, type IconName } from './icons'
 import { NestedRows, NestedToggle } from './SubAgentsCore'
 import { forgetChat, nestedOf, noteStored, searchNested, useChatsWithAgents, useNested, useRunningChats, type NestedHit } from '../subagents'
 import { t, useLang } from '../i18n'
 import { motionLevel } from '../motion'
-import {
-  buildChatDragSnapshot,
-  buildDragTreeSnapshot,
-  CHAT_MERGE_ANCHOR_RADIUS_PX,
-  CHAT_SPRING_EXPAND_MS,
-  computeIntraListStep,
-  findChatMergeTarget,
-  resolveChatDropZone,
-  resolveFolderInsertDisplacement,
-  TreeDragDisplacer,
-  type ChatDragSnapshot,
-  type ChatDragSource,
-  type ChatDropZone,
-  type DisplacementPlan,
-  type DragTreeSnapshot
+import { createLazyDropFx, getDragTree, loadDragTree, type LazyDropFx } from '../dragtree-lazy'
+import type { DropLandingPlan } from '../dragdropfx'
+import type {
+  ChatDragSnapshot,
+  ChatDragSource,
+  ChatDropZone,
+  ChatMergeRect,
+  DisplacementPlan,
+  DragTreeSnapshot,
+  TreeDragDisplacer
 } from '../dragtree'
 
 /** A scheduled job's run (source "cron"): a clock and the job's name. */
@@ -437,10 +451,24 @@ function NeedLine({ need }: { need: Need }) {
 // The DOM order never changes during a drag (that would lose the touch); the new order is
 // committed on release. Near the top/bottom edge the drawer list auto-scrolls.
 type FolderListName = `folder:${string}`
-type ListName = 'pinned' | DayGroup | FolderListName
+type ProjectListName = `project:${string}`
+type ListName = 'pinned' | DayGroup | FolderListName | ProjectListName
 const isFolderList = (l: ListName | null): l is FolderListName => Boolean(l && l.startsWith('folder:'))
 const folderListId = (l: FolderListName): string => l.slice(7)
 const folderListKey = (id: string): FolderListName => `folder:${id}`
+const isProjectList = (l: ListName | null): l is ProjectListName => Boolean(l && l.startsWith('project:'))
+const projectListId = (l: ProjectListName): string => l.slice(8)
+const projectListKey = (id: string): ProjectListName => `project:${id}`
+
+function toProjectSession(s: SessionListRow): ProjectSession {
+  const activeMs = lastActive(s)
+  return {
+    id: s.id,
+    title: s.title,
+    label: s.title,
+    last_active: activeMs ? Math.round(activeMs / 1000) : s.started_at
+  }
+}
 
 interface FolderNode {
   folder: ChatFolder
@@ -488,22 +516,30 @@ function folderBreadcrumb(folder: ChatFolder, allFolders: ChatFolder[], projectN
   return parts.length > 0 ? parts.join(' / ') : undefined
 }
 
-interface MergeState {
+interface MergeTargetInfo {
   targetId: string
+  folderId?: string
+  projectId?: string
+}
+interface MergeState extends MergeTargetInfo {
   phase: 'charging' | 'ready'
 }
+type ChatDragHoverKind = '' | 'pin' | 'unpin' | 'unfolder' | 'unproject'
 interface DragOpts {
   immediate?: boolean
   initialY?: number
   pointerType?: string
+  sourceProjectId?: string
   onLift?: () => void
   onStill?: () => void
   onCancel?: () => void
   onEnd?: () => void
-  onHoverChange?: (hover: '' | 'pin' | 'unpin' | 'unfolder', folderId: string | null) => void
+  onHoverChange?: (hover: ChatDragHoverKind, folderId: string | null, projectId: string | null) => void
   onSpringExpand?: (folderId: string) => void
+  onSpringExpandProject?: (projectId: string) => void
+  onExpandProjectsSection?: () => void
   onMergeState?: (state: MergeState | null) => void
-  onMergeCreate?: (targetId: string) => void
+  onMergeCreate?: (target: MergeTargetInfo) => string | void
   onDrop: (zone: ChatDropZone) => void
 }
 interface DragView {
@@ -518,8 +554,17 @@ interface DragView {
 
 const MERGE_CHARGE_MS = 110
 const MERGE_READY_MS = 460
+const PROJECTS_HEAD_SPRING_EXPAND_MS = 500
 
-function useDrag() {
+function commitSync(fn: () => void): void {
+  try {
+    flushSync(fn)
+  } catch {
+    fn()
+  }
+}
+
+function useDrag(dropFx: LazyDropFx) {
   const [view, setView] = useState<DragView | null>(null)
   const ghostRef = useRef<HTMLDivElement | null>(null)
   const ghostYRef = useRef(0)
@@ -544,17 +589,26 @@ function useDrag() {
     rowTop: number,
     opts: DragOpts
   ) => {
+    const loaded = getDragTree()
+    if (!loaded) {
+      void loadDragTree().catch(() => {})
+      return
+    }
+    const dt = loaded
+    dropFx.cancelAll()
     active.current?.()
     const scroller = (container.closest('.drawer-list') as HTMLElement | null) || container
-    const displacer = (displacerRef.current ??= new TreeDragDisplacer())
+    const displacer = (displacerRef.current ??= new dt.TreeDragDisplacer())
     holdChatSnapshot(true) // the list's order is not read again until the row is dropped (chatsnapshot.ts)
 
     const source: ChatDragSource =
       list === 'pinned'
         ? { chatId: id, kind: 'pinned' }
         : isFolderList(list)
-          ? { chatId: id, kind: 'folder', folderId: folderListId(list) }
-          : { chatId: id, kind: 'section', sectionGroup: list }
+          ? { chatId: id, kind: 'folder', folderId: folderListId(list), projectId: opts.sourceProjectId }
+          : isProjectList(list)
+            ? { chatId: id, kind: 'project', projectId: projectListId(list) }
+            : { chatId: id, kind: 'section', sectionGroup: list }
 
     const isTouch = opts.pointerType === 'touch'
     let lastY = opts.initialY ?? pointerY
@@ -566,23 +620,28 @@ function useDrag() {
     let chatSnap: ChatDragSnapshot | null = null
     let prevZone: ChatDropZone | null = null
     let activeZone: ChatDropZone | null = null
-    let lastHoverKind: '' | 'pin' | 'unpin' | 'unfolder' = ''
+    let lastHoverKind: ChatDragHoverKind = ''
     let lastHoverFolderId: string | null = null
+    let lastHoverProjectId: string | null = null
     let raf = 0
     let done = false
     let lifted = false
     let suppressInitialPin = false
     let pinSuppressAnchorY = 0
     let sawPointerMove = false
-    let mergeId: string | null = null
+    let mergeTarget: ChatMergeRect | null = null
+    let mergeKey = ''
+    let mergeKeepVacate = false
     let mergePhase: '' | 'charging' | 'ready' = ''
     let mergeAnchorY = 0
     let chargeTimer: ReturnType<typeof setTimeout> | null = null
     let readyTimer: ReturnType<typeof setTimeout> | null = null
-    let springFolderId: string | null = null
+    let springTarget: { kind: 'folder' | 'project' | 'projects-section'; id: string } | null = null
     let springAnchorY = 0
     let springTimer: ReturnType<typeof setTimeout> | null = null
     const springExpandedIds = new Set<string>()
+    const springExpandedProjectIds = new Set<string>()
+    let springExpandedProjectsSection = false
     const prevCursor = document.body.style.cursor
     const prevSelect = document.body.style.userSelect
     document.body.style.cursor = 'grabbing'
@@ -603,11 +662,18 @@ function useDrag() {
       if (el) el.style.transform = `translate3d(${ghostLeft}px, ${y}px, 0)`
     }
 
-    const makeHoldPlan = (): DisplacementPlan => {
+    const mergeTargetKey = (target: { id: string; folderId?: string; projectId?: string }) =>
+      `${target.projectId ?? ''}\0${target.folderId ?? ''}\0${target.id}`
+
+    const makeHoldPlan = (keepVacate = false): DisplacementPlan => {
       const dn = chatSnap?.draggedNode ?? null
+      const vacate =
+        keepVacate && dn && chatSnap && chatSnap.step > 0
+          ? { leafStart: dn.leafStart, leafEnd: dn.leafEnd, delta: chatSnap.step }
+          : null
       return {
         draggedLeaves: dn ? { leafStart: dn.leafStart, leafEnd: dn.leafEnd } : null,
-        vacate: null,
+        vacate,
         insert: null,
         highlight: null
       }
@@ -626,30 +692,48 @@ function useDrag() {
 
     const clearMerge = () => {
       clearMergeTimers()
-      if (mergeId !== null || mergePhase !== '') {
+      if (mergeTarget !== null || mergeKey !== '' || mergePhase !== '') {
         const hadState = mergePhase !== ''
-        mergeId = null
+        mergeTarget = null
+        mergeKey = ''
+        mergeKeepVacate = false
         mergePhase = ''
         if (hadState) opts.onMergeState?.(null)
       }
     }
 
-    const scheduleMergeTimers = (hitId: string) => {
+    const scheduleMergeTimers = (hit: ChatMergeRect, key: string, keepVacate: boolean) => {
       clearMergeTimers()
       chargeTimer = setTimeout(() => {
         chargeTimer = null
-        if (done || mergeId !== hitId) return
+        if (done || mergeKey !== key) return
         mergePhase = 'charging'
-        opts.onMergeState?.({ targetId: hitId, phase: 'charging' })
-        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan())
+        if (lastHoverKind !== '' || lastHoverFolderId !== null || lastHoverProjectId !== null) {
+          lastHoverKind = ''
+          lastHoverFolderId = null
+          lastHoverProjectId = null
+          opts.onHoverChange?.('', null, null)
+        }
+        opts.onMergeState?.({
+          targetId: hit.id,
+          folderId: hit.folderId,
+          projectId: hit.projectId,
+          phase: 'charging'
+        })
+        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan(keepVacate))
       }, MERGE_CHARGE_MS)
       readyTimer = setTimeout(() => {
         readyTimer = null
-        if (done || mergeId !== hitId) return
+        if (done || mergeKey !== key) return
         mergePhase = 'ready'
         haptic()
-        opts.onMergeState?.({ targetId: hitId, phase: 'ready' })
-        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan())
+        opts.onMergeState?.({
+          targetId: hit.id,
+          folderId: hit.folderId,
+          projectId: hit.projectId,
+          phase: 'ready'
+        })
+        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan(keepVacate))
       }, MERGE_READY_MS)
     }
 
@@ -658,30 +742,46 @@ function useDrag() {
         clearTimeout(springTimer)
         springTimer = null
       }
-      springFolderId = null
+      springTarget = null
     }
 
-    const scheduleSpring = (folderId: string, py: number) => {
+    const scheduleSpring = (target: { kind: 'folder' | 'project' | 'projects-section'; id: string }, py: number) => {
       clearSpring()
-      springFolderId = folderId
+      springTarget = target
       springAnchorY = py
       springTimer = setTimeout(() => {
         springTimer = null
-        if (done || !lifted || springFolderId !== folderId) return
-        if (springExpandedIds.has(folderId)) return
-        springExpandedIds.add(folderId)
-        springFolderId = null
-        displacer.clearImmediate()
-        flushSync(() => {
-          opts.onSpringExpand?.(folderId)
-        })
-        treeSnap = buildDragTreeSnapshot(scroller)
-        chatSnap = buildChatDragSnapshot(treeSnap, source)
+        if (done || !lifted || !springTarget || springTarget.kind !== target.kind || springTarget.id !== target.id) return
+        springTarget = null
+        if (target.kind === 'folder') {
+          if (springExpandedIds.has(target.id)) return
+          springExpandedIds.add(target.id)
+          displacer.clearImmediate()
+          flushSync(() => {
+            opts.onSpringExpand?.(target.id)
+          })
+        } else if (target.kind === 'project') {
+          if (springExpandedProjectIds.has(target.id)) return
+          springExpandedProjectIds.add(target.id)
+          displacer.clearImmediate()
+          flushSync(() => {
+            opts.onSpringExpandProject?.(target.id)
+          })
+        } else {
+          if (springExpandedProjectsSection) return
+          springExpandedProjectsSection = true
+          displacer.clearImmediate()
+          flushSync(() => {
+            opts.onExpandProjectsSection?.()
+          })
+        }
+        treeSnap = dt.buildDragTreeSnapshot(scroller)
+        chatSnap = dt.buildChatDragSnapshot(treeSnap, source)
         prevZone = null
         activeZone = null
         haptic()
         update()
-      }, CHAT_SPRING_EXPAND_MS)
+      }, target.kind === 'projects-section' ? PROJECTS_HEAD_SPRING_EXPAND_MS : dt.CHAT_SPRING_EXPAND_MS)
     }
 
     const doLift = () => {
@@ -703,8 +803,8 @@ function useDrag() {
         opts.onLift?.()
         setView({ list, id, lifted: true, isTouch, ghostLeft, ghostWidth, ghostHeight })
       })
-      treeSnap = buildDragTreeSnapshot(scroller)
-      chatSnap = buildChatDragSnapshot(treeSnap, source)
+      treeSnap = dt.buildDragTreeSnapshot(scroller)
+      chatSnap = dt.buildChatDragSnapshot(treeSnap, source)
       if (!hadPinList && Boolean(treeSnap.pinList) && source.kind !== 'pinned' && lastY >= pointerY - 4) {
         suppressInitialPin = true
         pinSuppressAnchorY = lastY
@@ -721,7 +821,7 @@ function useDrag() {
       if (!treeSnap || !chatSnap) return
 
       const py = lastY - treeSnap.scrollerTop + scroller.scrollTop
-      const rawZone = resolveChatDropZone(py, chatSnap, prevZone)
+      const rawZone = dt.resolveChatDropZone(py, chatSnap, prevZone)
       let zone = rawZone
       if (suppressInitialPin) {
         if (rawZone.kind !== 'pin' || lastY < pinSuppressAnchorY - 12) {
@@ -737,61 +837,114 @@ function useDrag() {
         }
       }
 
-      // Monotonic spring-expand for collapsed folders
-      if (
+      // Monotonic spring-expand for collapsed folders, collapsed projects, and collapsed Projects section
+      const projectsHead = treeSnap.projectsHead
+      const overCollapsedProjectsHead =
+        Boolean(opts.onExpandProjectsSection) &&
+        !springExpandedProjectsSection &&
+        Boolean(projectsHead) &&
+        !scroller.querySelector('.projects-list') &&
+        py >= projectsHead!.top &&
+        py <= projectsHead!.bottom
+
+      if (overCollapsedProjectsHead) {
+        if (springTarget?.kind !== 'projects-section') {
+          scheduleSpring({ kind: 'projects-section', id: 'projects' }, py)
+        } else if (Math.abs(py - springAnchorY) > dt.CHAT_MERGE_ANCHOR_RADIUS_PX) {
+          scheduleSpring({ kind: 'projects-section', id: 'projects' }, py)
+        }
+      } else if (
         zone.kind === 'folder' &&
         zone.isCollapsedTarget &&
         !zone.isNoOp &&
         zone.folderId &&
         !springExpandedIds.has(zone.folderId)
       ) {
-        if (springFolderId !== zone.folderId) {
-          scheduleSpring(zone.folderId, py)
-        } else if (Math.abs(py - springAnchorY) > CHAT_MERGE_ANCHOR_RADIUS_PX) {
-          scheduleSpring(zone.folderId, py)
+        if (springTarget?.kind !== 'folder' || springTarget.id !== zone.folderId) {
+          scheduleSpring({ kind: 'folder', id: zone.folderId }, py)
+        } else if (Math.abs(py - springAnchorY) > dt.CHAT_MERGE_ANCHOR_RADIUS_PX) {
+          scheduleSpring({ kind: 'folder', id: zone.folderId }, py)
+        }
+      } else if (
+        zone.kind === 'project' &&
+        zone.isCollapsedTarget &&
+        !zone.isNoOp &&
+        zone.projectId &&
+        !springExpandedProjectIds.has(zone.projectId)
+      ) {
+        if (springTarget?.kind !== 'project' || springTarget.id !== zone.projectId) {
+          scheduleSpring({ kind: 'project', id: zone.projectId }, py)
+        } else if (Math.abs(py - springAnchorY) > dt.CHAT_MERGE_ANCHOR_RADIUS_PX) {
+          scheduleSpring({ kind: 'project', id: zone.projectId }, py)
         }
       } else {
         clearSpring()
       }
 
-      // Hold-to-create-folder merge for unpinned/unfoldered date chats
-      const canMerge = source.kind === 'section' && (zone.kind === 'section' || zone.kind === 'none') && Boolean(opts.onMergeCreate)
+      // Hold-to-create-folder merge for any chat held over another non-pinned chat (date section, folder, or project)
+      const canMerge =
+        Boolean(opts.onMergeCreate) &&
+        !overCollapsedProjectsHead &&
+        zone.kind !== 'pin' &&
+        !zone.isCollapsedTarget
       if (!canMerge) {
         clearMerge()
       } else {
-        const hitId = findChatMergeTarget(py, chatSnap)
-        if (!hitId) {
+        const vacateShift =
+          zone.kind === 'unfolder' || zone.kind === 'unpin' || zone.kind === 'unproject'
+            ? (zone.plan.vacate ?? null)
+            : null
+        const hit = dt.findChatMergeTarget(py, chatSnap, vacateShift)
+        if (!hit) {
           clearMerge()
-        } else if (hitId !== mergeId) {
-          clearMerge()
-          mergeId = hitId
-          mergeAnchorY = py
-          scheduleMergeTimers(hitId)
-        } else if (mergePhase === '' && Math.abs(py - mergeAnchorY) > CHAT_MERGE_ANCHOR_RADIUS_PX) {
-          mergeAnchorY = py
-          scheduleMergeTimers(hitId)
+        } else {
+          const hitKey = mergeTargetKey(hit)
+          const keepVacate = Boolean(vacateShift && hit.leafIndex >= vacateShift.leafEnd)
+          if (hitKey !== mergeKey) {
+            clearMerge()
+            mergeTarget = hit
+            mergeKey = hitKey
+            mergeKeepVacate = keepVacate
+            mergeAnchorY = py
+            scheduleMergeTimers(hit, hitKey, keepVacate)
+          } else if (mergePhase === '' && Math.abs(py - mergeAnchorY) > dt.CHAT_MERGE_ANCHOR_RADIUS_PX) {
+            mergeAnchorY = py
+            mergeKeepVacate = keepVacate
+            scheduleMergeTimers(hit, hitKey, keepVacate)
+          }
         }
       }
 
-      const plan = mergePhase === 'charging' || mergePhase === 'ready' ? makeHoldPlan() : zone.plan
+      const mergeActive = mergePhase === 'charging' || mergePhase === 'ready'
+      const plan = mergeActive ? makeHoldPlan(mergeKeepVacate) : zone.plan
       displacer.apply(treeSnap, plan)
 
-      const nextHover: '' | 'pin' | 'unpin' | 'unfolder' =
-        zone.kind === 'pin' && source.kind !== 'pinned'
+      const nextHover: ChatDragHoverKind = mergeActive
+        ? ''
+        : zone.kind === 'pin' && source.kind !== 'pinned'
           ? 'pin'
           : zone.kind === 'unpin'
             ? 'unpin'
             : zone.kind === 'unfolder'
               ? 'unfolder'
-              : ''
-      const nextFolderId =
-        zone.kind === 'folder' && zone.folderId && !(source.kind === 'folder' && source.folderId === zone.folderId)
+              : zone.kind === 'unproject'
+                ? 'unproject'
+                : ''
+      const nextFolderId = mergeActive
+        ? null
+        : zone.kind === 'folder' && zone.folderId && !(source.kind === 'folder' && source.folderId === zone.folderId)
           ? zone.folderId
+          : null
+      const nextProjectId = mergeActive
+        ? null
+        : zone.kind === 'project' && zone.projectId && !(source.kind === 'project' && source.projectId === zone.projectId)
+          ? zone.projectId
           : null
 
       if (prevZone && zone !== prevZone && !mergePhase) {
         if (
           nextFolderId !== lastHoverFolderId ||
+          nextProjectId !== lastHoverProjectId ||
           nextHover !== lastHoverKind ||
           (!zone.isNoOp && zone.index !== prevZone.index)
         ) {
@@ -802,10 +955,11 @@ function useDrag() {
       prevZone = suppressInitialPin ? null : zone
       activeZone = zone
 
-      if (nextHover !== lastHoverKind || nextFolderId !== lastHoverFolderId) {
+      if (nextHover !== lastHoverKind || nextFolderId !== lastHoverFolderId || nextProjectId !== lastHoverProjectId) {
         lastHoverKind = nextHover
         lastHoverFolderId = nextFolderId
-        opts.onHoverChange?.(nextHover, nextFolderId)
+        lastHoverProjectId = nextProjectId
+        opts.onHoverChange?.(nextHover, nextFolderId, nextProjectId)
       }
     }
 
@@ -874,36 +1028,75 @@ function useDrag() {
     function finish(doCommit: boolean) {
       if (done) return
       const wasLifted = lifted
-      const finalMergeId = mergeId
+      const finalMergeTarget = mergeTarget
       const finalMergePhase = mergePhase
       const finalZone = activeZone
       const finalSnap = chatSnap
       const finalTree = treeSnap
+      const ghostSnap = wasLifted ? dropFx.armGhost(ghostRef.current) : null
       cleanup()
-      setView(null)
-      opts.onEnd?.()
-      if (!doCommit) {
-        opts.onCancel?.()
-        return
-      }
-      if (!wasLifted) {
-        opts.onStill?.()
-        return
-      }
-      if (finalMergePhase === 'ready' && finalMergeId && opts.onMergeCreate) {
-        opts.onMergeCreate(finalMergeId)
-        return
-      }
+
       let dropZone = finalZone
-      if (!dropZone && finalTree && finalSnap) {
-        const py = lastY - finalTree.scrollerTop + scroller.scrollTop
-        dropZone = resolveChatDropZone(py, finalSnap, prevZone)
+      if (doCommit && wasLifted && !(finalMergePhase === 'ready' && finalMergeTarget && opts.onMergeCreate)) {
+        if (!dropZone && finalTree && finalSnap) {
+          const py = lastY - finalTree.scrollerTop + scroller.scrollTop
+          dropZone = dt.resolveChatDropZone(py, finalSnap, prevZone)
+        }
       }
-      if (!dropZone || dropZone.isNoOp || dropZone.kind === 'none') {
-        opts.onCancel?.()
-        return
+
+      let landingPlan: DropLandingPlan | null = null
+      const commitAll = () => {
+        setView(null)
+        opts.onEnd?.()
+        if (!doCommit) {
+          opts.onCancel?.()
+          if (wasLifted) landingPlan = { kind: 'row', chatId: id, projectId: source.projectId, isCancel: true }
+          return
+        }
+        if (!wasLifted) {
+          opts.onStill?.()
+          return
+        }
+        if (finalMergePhase === 'ready' && finalMergeTarget && opts.onMergeCreate) {
+          const createdId = opts.onMergeCreate({
+            targetId: finalMergeTarget.id,
+            folderId: finalMergeTarget.folderId,
+            projectId: finalMergeTarget.projectId
+          })
+          landingPlan = createdId
+            ? { kind: 'merge-folder', folderId: createdId, chatId: id }
+            : { kind: 'row', chatId: id, isCancel: false }
+          return
+        }
+        if (!dropZone || dropZone.isNoOp || dropZone.kind === 'none') {
+          opts.onCancel?.()
+          landingPlan = { kind: 'row', chatId: id, projectId: source.projectId, isCancel: true }
+          return
+        }
+        opts.onDrop(dropZone)
+        if (dropZone.kind === 'project' && dropZone.projectId && dropZone.isCollapsedTarget) {
+          landingPlan = { kind: 'collapsed-project', projectId: dropZone.projectId, itemKind: 'chat' }
+        } else if (dropZone.kind === 'project' && dropZone.projectId) {
+          landingPlan = { kind: 'row', chatId: id, projectId: dropZone.projectId, isCancel: false }
+        } else if (dropZone.kind === 'folder' && dropZone.folderId && dropZone.isCollapsedTarget) {
+          landingPlan = { kind: 'collapsed-folder', folderId: dropZone.folderId, itemKind: 'chat' }
+        } else if (dropZone.kind === 'folder' && dropZone.folderId) {
+          landingPlan = { kind: 'row', chatId: id, projectId: dropZone.projectId, isCancel: false }
+        } else {
+          landingPlan = { kind: 'row', chatId: id, isCancel: false }
+        }
       }
-      opts.onDrop(dropZone)
+
+      if (ghostSnap) {
+        commitSync(commitAll)
+        if (landingPlan) {
+          void dropFx.play(scroller, ghostSnap, landingPlan)
+        } else {
+          dropFx.cancelAll()
+        }
+      } else {
+        commitAll()
+      }
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onPointerUp)
@@ -932,11 +1125,13 @@ function useDrag() {
 // monotonic spring-load expand commits) in scroll-content coordinates into a contiguous, non-overlapping
 // slot partition across every visible depth, plus stationary dwell-to-nest targets.
 export type FolderDropIntent =
-  | { kind: 'insert'; parentId?: string; index: number; lineY: number; depth: number }
-  | { kind: 'nest'; targetFolderId: string; phase: 'charging' | 'ready'; depth: number }
+  | { kind: 'insert'; projectId?: string; parentId?: string; index: number; lineY: number; depth: number }
+  | { kind: 'nest'; targetFolderId: string; projectId?: string; phase: 'charging' | 'ready'; depth: number }
+  | { kind: 'project'; projectId: string; collapsed: boolean }
   | null
 
 export interface FolderInsertSlot {
+  projectId?: string
   parentId?: string
   index: number
   lineY: number
@@ -947,6 +1142,7 @@ export interface FolderInsertSlot {
 
 export interface FolderNestTarget {
   id: string
+  projectId?: string
   parentId?: string
   depth: number
   headerTop: number
@@ -957,6 +1153,30 @@ export interface FolderNestTarget {
   hasChildrenOrChats: boolean
 }
 
+export interface MeasuredProjectNode {
+  id: string
+  collapsed: boolean
+  hasFoldersOrChats: boolean
+  blockTop: number
+  blockBottom: number
+  headerTop: number
+  headerBottom: number
+  bodyTop?: number
+  bodyBottom?: number
+  folders: MeasuredFolderNode[]
+}
+
+export interface FolderProjectZone {
+  projectId: string
+  collapsed: boolean
+  hasFoldersOrChats: boolean
+  minY: number
+  maxY: number
+  headerTop: number
+  headerBottom: number
+  isNoOp: boolean
+}
+
 export interface FolderDragSnapshot {
   draggedId: string
   draggedProjectId?: string
@@ -964,6 +1184,7 @@ export interface FolderDragSnapshot {
   draggedOriginalSiblingIndex: number
   slots: FolderInsertSlot[]
   nestTargets: FolderNestTarget[]
+  projectZones: FolderProjectZone[]
 }
 
 export interface FolderIntentZone {
@@ -1029,8 +1250,12 @@ function sameFolderIntent(a: FolderDropIntent, b: FolderDropIntent): boolean {
   if (a.kind === 'nest' && b.kind === 'nest') {
     return a.targetFolderId === b.targetFolderId && a.phase === b.phase
   }
+  if (a.kind === 'project' && b.kind === 'project') {
+    return a.projectId === b.projectId && a.collapsed === b.collapsed
+  }
   if (a.kind === 'insert' && b.kind === 'insert') {
     return (
+      (a.projectId || undefined) === (b.projectId || undefined) &&
       (a.parentId || undefined) === (b.parentId || undefined) &&
       a.index === b.index &&
       a.depth === b.depth &&
@@ -1041,18 +1266,26 @@ function sameFolderIntent(a: FolderDropIntent, b: FolderDropIntent): boolean {
 }
 
 export function isNoOpFolderInsertSlot(
-  slot: Pick<FolderInsertSlot, 'parentId' | 'index'>,
+  slot: Pick<FolderInsertSlot, 'projectId' | 'parentId' | 'index'>,
   draggedParentId: string | undefined,
-  draggedOriginalSiblingIndex: number
+  draggedOriginalSiblingIndex: number,
+  draggedProjectId?: string
 ): boolean {
-  return (slot.parentId || undefined) === (draggedParentId || undefined) && slot.index === draggedOriginalSiblingIndex
+  return (
+    (slot.projectId || undefined) === (draggedProjectId || undefined) &&
+    (slot.parentId || undefined) === (draggedParentId || undefined) &&
+    slot.index === draggedOriginalSiblingIndex
+  )
 }
 
 export function hasValidFolderDestination(snapshot: FolderDragSnapshot): boolean {
   if (snapshot.draggedOriginalSiblingIndex < 0) return false
   return (
     snapshot.nestTargets.length > 0 ||
-    snapshot.slots.some(s => !isNoOpFolderInsertSlot(s, snapshot.draggedParentId, snapshot.draggedOriginalSiblingIndex))
+    snapshot.projectZones.some(pz => !pz.isNoOp) ||
+    snapshot.slots.some(s =>
+      !isNoOpFolderInsertSlot(s, snapshot.draggedParentId, snapshot.draggedOriginalSiblingIndex, snapshot.draggedProjectId)
+    )
   )
 }
 
@@ -1097,9 +1330,12 @@ export function buildFolderDragSnapshot(
   draggedId: string,
   draggedProjectId?: string,
   extraExcludedIds?: ReadonlySet<string>,
-  fallbackOrigin?: { parentId?: string; siblingIndex: number }
+  fallbackOrigin?: { parentId?: string; siblingIndex: number },
+  projects?: readonly MeasuredProjectNode[],
+  rootDropArea?: { minY: number; lineY: number }
 ): FolderDragSnapshot {
   const normProject = draggedProjectId || undefined
+  const hasProjectsArg = Array.isArray(projects) && projects.length > 0
   let draggedParentId: string | undefined
   let draggedOriginalSiblingIndex = -1
   const excludedIds = new Set<string>([draggedId])
@@ -1114,8 +1350,12 @@ export function buildFolderDragSnapshot(
     }
   }
 
-  const findDragged = (nodes: readonly MeasuredFolderNode[], parentId: string | undefined): boolean => {
-    const scoped = nodes.filter(n => (n.projectId || undefined) === normProject)
+  const findDragged = (
+    nodes: readonly MeasuredFolderNode[],
+    parentId: string | undefined,
+    scopeProject: string | undefined
+  ): boolean => {
+    const scoped = nodes.filter(n => (n.projectId || undefined) === scopeProject)
     const idx = scoped.findIndex(n => n.id === draggedId)
     if (idx >= 0) {
       draggedParentId = parentId
@@ -1124,16 +1364,26 @@ export function buildFolderDragSnapshot(
       return true
     }
     for (const n of scoped) {
-      if (findDragged(n.children, n.id)) return true
+      if (findDragged(n.children, n.id, scopeProject)) return true
     }
     return false
   }
-  if (!findDragged(tree, undefined) && fallbackOrigin) {
+
+  let foundDragged = false
+  if (hasProjectsArg && normProject) {
+    const p = projects.find(x => x.id === normProject)
+    if (p) foundDragged = findDragged(p.folders, undefined, normProject)
+  }
+  if (!foundDragged) {
+    foundDragged = findDragged(tree, undefined, hasProjectsArg ? undefined : normProject)
+  }
+  if (!foundDragged && fallbackOrigin) {
     draggedParentId = fallbackOrigin.parentId || undefined
     draggedOriginalSiblingIndex = fallbackOrigin.siblingIndex
   }
 
   interface RawSlotEntry {
+    projectId?: string
     parentId?: string
     index: number
     lineY: number
@@ -1141,127 +1391,197 @@ export function buildFolderDragSnapshot(
     boundaryFromPrev?: { y: number; isAnchor: boolean }
   }
 
-  const rawSlots: RawSlotEntry[] = []
   const nestTargets: FolderNestTarget[] = []
+  const projectZones: FolderProjectZone[] = []
+  const slots: FolderInsertSlot[] = []
 
-  const walkSiblings = (
+  const walkScope = (
     nodes: readonly MeasuredFolderNode[],
-    parentNode: MeasuredFolderNode | undefined,
-    depth: number,
-    pendingBoundary: { y: number; isAnchor: boolean } | undefined
-  ): { y: number; isAnchor: boolean } | undefined => {
-    const siblings = nodes.filter(n => (n.projectId || undefined) === normProject && !excludedIds.has(n.id))
-    if (siblings.length === 0) {
-      if (parentNode) {
+    scopeProject: string | undefined
+  ): RawSlotEntry[] => {
+    const rawSlots: RawSlotEntry[] = []
+
+    const walkSiblings = (
+      list: readonly MeasuredFolderNode[],
+      parentNode: MeasuredFolderNode | undefined,
+      depth: number,
+      pendingBoundary: { y: number; isAnchor: boolean } | undefined
+    ): { y: number; isAnchor: boolean } | undefined => {
+      const siblings = list.filter(n => (n.projectId || undefined) === scopeProject && !excludedIds.has(n.id))
+      if (siblings.length === 0) {
+        if (parentNode) {
+          rawSlots.push({
+            projectId: scopeProject,
+            parentId: parentNode.id,
+            index: 0,
+            lineY: parentNode.chatsTop ?? parentNode.headerBottom,
+            depth,
+            boundaryFromPrev: pendingBoundary
+          })
+          return { y: parentNode.blockBottom - FOLDER_EXIT_STRIP_PX, isAnchor: false }
+        }
+        return undefined
+      }
+
+      let curBoundary = pendingBoundary
+      for (let i = 0; i < siblings.length; i++) {
+        const node = siblings[i]
+        if (node.id !== draggedParentId) {
+          const headerH = Math.max(0, node.headerBottom - node.headerTop)
+          const pad = Math.min(8, headerH * 0.22)
+          nestTargets.push({
+            id: node.id,
+            projectId: scopeProject,
+            parentId: parentNode?.id,
+            depth,
+            headerTop: node.headerTop,
+            headerBottom: node.headerBottom,
+            dwellMinY: node.headerTop + pad,
+            dwellMaxY: node.headerBottom - pad,
+            collapsed: node.collapsed,
+            hasChildrenOrChats: node.hasChildrenOrChats
+          })
+        }
+        const lineY = i === 0 ? node.blockTop : (siblings[i - 1].blockBottom + node.blockTop) / 2
         rawSlots.push({
-          parentId: parentNode.id,
-          index: 0,
-          lineY: parentNode.chatsTop ?? parentNode.headerBottom,
+          projectId: scopeProject,
+          parentId: parentNode?.id,
+          index: i,
+          lineY,
           depth,
-          boundaryFromPrev: pendingBoundary
+          boundaryFromPrev: curBoundary
         })
-        return { y: parentNode.blockBottom - FOLDER_EXIT_STRIP_PX, isAnchor: false }
+        const headerMid = (node.headerTop + node.headerBottom) / 2
+        if (node.collapsed) {
+          curBoundary = { y: headerMid, isAnchor: true }
+        } else {
+          curBoundary = walkSiblings(node.children, node, depth + 1, { y: headerMid, isAnchor: true })
+        }
+      }
+
+      const lastSibling = siblings[siblings.length - 1]
+      const trailingLineY = parentNode
+        ? (parentNode.subfoldersBottom ?? lastSibling.blockBottom)
+        : lastSibling.blockBottom
+      rawSlots.push({
+        projectId: scopeProject,
+        parentId: parentNode?.id,
+        index: siblings.length,
+        lineY: trailingLineY,
+        depth,
+        boundaryFromPrev: curBoundary
+      })
+
+      if (parentNode) {
+        const hasBodyBelowSubfolders = parentNode.blockBottom - lastSibling.blockBottom > 18
+        const exitY = hasBodyBelowSubfolders ? parentNode.blockBottom - FOLDER_EXIT_STRIP_PX : parentNode.blockBottom
+        return { y: exitY, isAnchor: false }
       }
       return undefined
     }
 
-    let curBoundary = pendingBoundary
-    for (let i = 0; i < siblings.length; i++) {
-      const node = siblings[i]
-      if (node.id !== draggedParentId) {
-        const headerH = Math.max(0, node.headerBottom - node.headerTop)
-        const pad = Math.min(8, headerH * 0.22)
-        nestTargets.push({
-          id: node.id,
-          parentId: parentNode?.id,
-          depth,
-          headerTop: node.headerTop,
-          headerBottom: node.headerBottom,
-          dwellMinY: node.headerTop + pad,
-          dwellMaxY: node.headerBottom - pad,
-          collapsed: node.collapsed,
-          hasChildrenOrChats: node.hasChildrenOrChats
+    walkSiblings(nodes, undefined, 0, undefined)
+    return rawSlots
+  }
+
+  const resolveRawSlots = (rawSlots: RawSlotEntry[], minBound: number, maxBound: number): FolderInsertSlot[] => {
+    if (rawSlots.length === 0) return []
+    const rawBounds = rawSlots.slice(1).map(r => r.boundaryFromPrev ?? { y: r.lineY, isAnchor: false })
+    const resolved = new Array<number>(rawBounds.length)
+    for (let i = 0; i < rawBounds.length; i++) {
+      if (rawBounds[i].isAnchor) {
+        resolved[i] = rawBounds[i].y
+        continue
+      }
+      let j = i
+      while (j + 1 < rawBounds.length && !rawBounds[j + 1].isAnchor) j++
+      const lo = i > 0 ? resolved[i - 1] : minBound
+      const hi = j + 1 < rawBounds.length ? rawBounds[j + 1].y : maxBound
+      const spread = spreadExitBoundaries(
+        lo,
+        hi,
+        rawBounds.slice(i, j + 1).map(b => b.y)
+      )
+      for (let k = 0; k < spread.length; k++) {
+        resolved[i + k] = spread[k]
+      }
+      i = j
+    }
+    return rawSlots.map((r, idx) => ({
+      projectId: r.projectId,
+      parentId: r.parentId,
+      index: r.index,
+      lineY: r.lineY,
+      depth: r.depth,
+      minY: idx === 0 ? minBound : resolved[idx - 1],
+      maxY: idx === rawSlots.length - 1 ? maxBound : resolved[idx]
+    }))
+  }
+
+  if (hasProjectsArg) {
+    for (let pi = 0; pi < projects.length; pi++) {
+      const p = projects[pi]
+      const prevBound = pi === 0 ? p.blockTop : (projects[pi - 1].blockBottom + p.blockTop) / 2
+      const nextBound = pi === projects.length - 1 ? p.blockBottom : (p.blockBottom + projects[pi + 1].blockTop) / 2
+      if (p.collapsed) {
+        projectZones.push({
+          projectId: p.id,
+          collapsed: true,
+          hasFoldersOrChats: p.hasFoldersOrChats,
+          minY: prevBound,
+          maxY: nextBound,
+          headerTop: p.headerTop,
+          headerBottom: p.headerBottom,
+          isNoOp: false
         })
-      }
-      const lineY = i === 0 ? node.blockTop : (siblings[i - 1].blockBottom + node.blockTop) / 2
-      rawSlots.push({
-        parentId: parentNode?.id,
-        index: i,
-        lineY,
-        depth,
-        boundaryFromPrev: curBoundary
-      })
-      const headerMid = (node.headerTop + node.headerBottom) / 2
-      if (node.collapsed) {
-        curBoundary = { y: headerMid, isAnchor: true }
       } else {
-        curBoundary = walkSiblings(node.children, node, depth + 1, { y: headerMid, isAnchor: true })
+        const projRawSlots = walkScope(p.folders, p.id)
+        if (projRawSlots.length === 0) {
+          projectZones.push({
+            projectId: p.id,
+            collapsed: false,
+            hasFoldersOrChats: p.hasFoldersOrChats,
+            minY: prevBound,
+            maxY: nextBound,
+            headerTop: p.headerTop,
+            headerBottom: p.headerBottom,
+            isNoOp: normProject === p.id && !draggedParentId
+          })
+        } else {
+          projectZones.push({
+            projectId: p.id,
+            collapsed: false,
+            hasFoldersOrChats: p.hasFoldersOrChats,
+            minY: prevBound,
+            maxY: p.headerBottom,
+            headerTop: p.headerTop,
+            headerBottom: p.headerBottom,
+            isNoOp: normProject === p.id && !draggedParentId && draggedOriginalSiblingIndex === 0
+          })
+          slots.push(...resolveRawSlots(projRawSlots, p.headerBottom, nextBound))
+        }
       }
     }
 
-    const lastSibling = siblings[siblings.length - 1]
-    const trailingLineY = parentNode
-      ? (parentNode.subfoldersBottom ?? lastSibling.blockBottom)
-      : lastSibling.blockBottom
-    rawSlots.push({
-      parentId: parentNode?.id,
-      index: siblings.length,
-      lineY: trailingLineY,
-      depth,
-      boundaryFromPrev: curBoundary
-    })
-
-    if (parentNode) {
-      const hasBodyBelowSubfolders = parentNode.blockBottom - lastSibling.blockBottom > 18
-      const exitY = hasBodyBelowSubfolders ? parentNode.blockBottom - FOLDER_EXIT_STRIP_PX : parentNode.blockBottom
-      return { y: exitY, isAnchor: false }
+    const lastProjectBottom = projects[projects.length - 1].blockBottom
+    const rootRawSlots = walkScope(tree, undefined)
+    if (rootRawSlots.length > 0) {
+      slots.push(...resolveRawSlots(rootRawSlots, lastProjectBottom, Infinity))
+    } else if (rootDropArea) {
+      slots.push({
+        projectId: undefined,
+        parentId: undefined,
+        index: 0,
+        lineY: rootDropArea.lineY,
+        depth: 0,
+        minY: Math.max(lastProjectBottom, rootDropArea.minY),
+        maxY: Infinity
+      })
     }
-    return undefined
+  } else {
+    const rawSlots = walkScope(tree, normProject)
+    slots.push(...resolveRawSlots(rawSlots, -Infinity, Infinity))
   }
-
-  walkSiblings(tree, undefined, 0, undefined)
-
-  if (rawSlots.length === 0) {
-    return {
-      draggedId,
-      draggedProjectId: normProject,
-      draggedParentId,
-      draggedOriginalSiblingIndex,
-      slots: [],
-      nestTargets
-    }
-  }
-
-  const rawBounds = rawSlots.slice(1).map(r => r.boundaryFromPrev ?? { y: r.lineY, isAnchor: false })
-  const resolved = new Array<number>(rawBounds.length)
-  for (let i = 0; i < rawBounds.length; i++) {
-    if (rawBounds[i].isAnchor) {
-      resolved[i] = rawBounds[i].y
-      continue
-    }
-    let j = i
-    while (j + 1 < rawBounds.length && !rawBounds[j + 1].isAnchor) j++
-    const lo = i > 0 ? resolved[i - 1] : -Infinity
-    const hi = j + 1 < rawBounds.length ? rawBounds[j + 1].y : Infinity
-    const spread = spreadExitBoundaries(
-      lo,
-      hi,
-      rawBounds.slice(i, j + 1).map(b => b.y)
-    )
-    for (let k = 0; k < spread.length; k++) {
-      resolved[i + k] = spread[k]
-    }
-    i = j
-  }
-
-  const slots: FolderInsertSlot[] = rawSlots.map((r, idx) => ({
-    parentId: r.parentId,
-    index: r.index,
-    lineY: r.lineY,
-    depth: r.depth,
-    minY: idx === 0 ? -Infinity : resolved[idx - 1],
-    maxY: idx === rawSlots.length - 1 ? Infinity : resolved[idx]
-  }))
 
   return {
     draggedId,
@@ -1269,7 +1589,8 @@ export function buildFolderDragSnapshot(
     draggedParentId,
     draggedOriginalSiblingIndex,
     slots,
-    nestTargets
+    nestTargets,
+    projectZones
   }
 }
 
@@ -1402,14 +1723,14 @@ export function resolveFolderDropIntent(
         const maxY = target.headerBottom + FOLDER_NEST_EXIT_HYSTERESIS_PX
         if (py >= minY && py <= maxY) {
           return {
-            intent: { kind: 'nest', targetFolderId: target.id, phase: 'ready', depth: target.depth },
+            intent: { kind: 'nest', targetFolderId: target.id, projectId: target.projectId, phase: 'ready', depth: target.depth },
             minY,
             maxY
           }
         }
       } else if (py >= target.dwellMinY && py <= target.dwellMaxY) {
         return {
-          intent: { kind: 'nest', targetFolderId: target.id, phase: 'charging', depth: target.depth },
+          intent: { kind: 'nest', targetFolderId: target.id, projectId: target.projectId, phase: 'charging', depth: target.depth },
           minY: target.dwellMinY,
           maxY: target.dwellMaxY
         }
@@ -1417,24 +1738,71 @@ export function resolveFolderDropIntent(
     }
   }
 
-  if (snapshot.slots.length === 0) {
-    return { intent: null, minY: -Infinity, maxY: Infinity }
+  const applyHysteresis = (rawZone: FolderIntentZone): FolderIntentZone => {
+    if (!prevZone || prevZone.intent?.kind === 'nest') return rawZone
+    if (sameFolderIntent(rawZone.intent, prevZone.intent)) {
+      return { intent: prevZone.intent, minY: rawZone.minY, maxY: rawZone.maxY }
+    }
+    if (py >= prevZone.minY - FOLDER_DRAG_HYSTERESIS_PX && py <= prevZone.maxY + FOLDER_DRAG_HYSTERESIS_PX) {
+      return prevZone
+    }
+    return rawZone
   }
 
-  let slot = snapshot.slots[snapshot.slots.length - 1]
-  for (const s of snapshot.slots) {
-    if (py < s.maxY) {
-      slot = s
-      break
+  if (snapshot.projectZones.length > 0) {
+    for (const pz of snapshot.projectZones) {
+      if (py >= pz.minY && py < pz.maxY) {
+        return applyHysteresis({
+          intent: pz.isNoOp ? null : { kind: 'project', projectId: pz.projectId, collapsed: pz.collapsed },
+          minY: pz.minY,
+          maxY: pz.maxY
+        })
+      }
     }
   }
 
-  const isNoOp = isNoOpFolderInsertSlot(slot, snapshot.draggedParentId, snapshot.draggedOriginalSiblingIndex)
+  if (snapshot.slots.length === 0) {
+    return applyHysteresis({ intent: null, minY: -Infinity, maxY: Infinity })
+  }
+
+  let slot: FolderInsertSlot | null = null
+  if (snapshot.projectZones.length === 0) {
+    slot = snapshot.slots[snapshot.slots.length - 1]
+    for (const s of snapshot.slots) {
+      if (py < s.maxY) {
+        slot = s
+        break
+      }
+    }
+  } else {
+    for (const s of snapshot.slots) {
+      if (py >= s.minY && py < s.maxY) {
+        slot = s
+        break
+      }
+    }
+  }
+
+  if (!slot) {
+    const firstMinY = Math.min(
+      ...snapshot.projectZones.map(z => z.minY),
+      ...snapshot.slots.map(s => s.minY)
+    )
+    return applyHysteresis({ intent: null, minY: -Infinity, maxY: firstMinY })
+  }
+
+  const isNoOp = isNoOpFolderInsertSlot(
+    slot,
+    snapshot.draggedParentId,
+    snapshot.draggedOriginalSiblingIndex,
+    snapshot.draggedProjectId
+  )
   const rawZone: FolderIntentZone = {
     intent: isNoOp
       ? null
       : {
           kind: 'insert',
+          projectId: slot.projectId,
           parentId: slot.parentId,
           index: slot.index,
           lineY: slot.lineY,
@@ -1444,18 +1812,12 @@ export function resolveFolderDropIntent(
     maxY: slot.maxY
   }
 
-  if (!prevZone || prevZone.intent?.kind === 'nest') return rawZone
-  if (sameFolderIntent(rawZone.intent, prevZone.intent)) {
-    return { intent: prevZone.intent, minY: rawZone.minY, maxY: rawZone.maxY }
-  }
-  if (py >= prevZone.minY - FOLDER_DRAG_HYSTERESIS_PX && py <= prevZone.maxY + FOLDER_DRAG_HYSTERESIS_PX) {
-    return prevZone
-  }
-  return rawZone
+  return applyHysteresis(rawZone)
 }
 
 interface FolderTreeDragState {
   folderId: string
+  draggedProjectId?: string
   name: string
   count: number
   open: boolean
@@ -1469,9 +1831,17 @@ interface FolderTreeDragState {
   fallbackInsert: FolderInsertIntent | null
   visualLineY: number | null
   springExpandedIds: ReadonlySet<string>
+  springExpandedProjectIds: ReadonlySet<string>
 }
 
-function useFolderTreeDrag() {
+interface ProjectFolderTreeEntry {
+  project: Project
+  open: boolean
+  folderTree: FolderNode[]
+  hasChats: boolean
+}
+
+function useFolderTreeDrag(dropFx: LazyDropFx) {
   const [state, setState] = useState<FolderTreeDragState | null>(null)
   const ghostRef = useRef<HTMLDivElement | null>(null)
   const ghostYRef = useRef(0)
@@ -1491,21 +1861,50 @@ function useFolderTreeDrag() {
     allFolders: ChatFolder[]
     totalRows: number
     open: boolean
-    tree: FolderNode[]
+    getTrees: () => { rootTree: FolderNode[]; projects: ProjectFolderTreeEntry[] }
     blockRefs: Record<string, HTMLDivElement | null>
+    projectBlockRefs: Record<string, HTMLDivElement | null>
+    canExpandProjects?: boolean
+    onExpandProjectsSection?: () => void
+    onSpringExpandProject?: (projectId: string) => void
+    onEnd?: () => void
     pointerX: number
     pointerY: number
     pointerId: number
     pointerType: string
-    onCommit: (intent: NonNullable<FolderDropIntent>) => void
+    onCommit: (intent: NonNullable<FolderDropIntent>, opts?: { keepCollapsed?: boolean }) => boolean | void
   }): boolean => {
+    const loaded = getDragTree()
+    if (!loaded) {
+      void loadDragTree().catch(() => {})
+      return false
+    }
+    const dt = loaded
+    dropFx.cancelAll()
     active.current?.()
-    const { folder, allFolders, totalRows, open, tree, blockRefs, pointerX, pointerY, pointerId, pointerType, onCommit } = params
+    const {
+      folder,
+      allFolders,
+      totalRows,
+      open,
+      getTrees,
+      blockRefs,
+      projectBlockRefs,
+      canExpandProjects,
+      onExpandProjectsSection,
+      onSpringExpandProject,
+      onEnd,
+      pointerX,
+      pointerY,
+      pointerId,
+      pointerType,
+      onCommit
+    } = params
     const draggedBlock = blockRefs[folder.id]
     const scrollerEl = (draggedBlock?.closest('.drawer-list') as HTMLElement | null) ?? null
     if (!draggedBlock || !scrollerEl) return false
     const scroller: HTMLElement = scrollerEl
-    const displacer = (displacerRef.current ??= new TreeDragDisplacer())
+    const displacer = (displacerRef.current ??= new dt.TreeDragDisplacer())
 
     const scrollerRect = scroller.getBoundingClientRect()
     const draggedHeader = draggedBlock.querySelector<HTMLElement>(':scope > .folder-row') ?? draggedBlock
@@ -1520,6 +1919,8 @@ function useFolderTreeDrag() {
     const draggedProjectId = folder.projectId || undefined
     const excludedDescendants = descendantFolderIds(allFolders, folder.id)
     const springExpandedIds = new Set<string>()
+    const springExpandedProjectIds = new Set<string>()
+    let springExpandedProjectsSection = false
 
     const computeGhostY = (clientY: number) => {
       if (isTouch) {
@@ -1570,13 +1971,60 @@ function useFolderTreeDrag() {
         return out
       }
 
-      return buildFolderDragSnapshot(measureNodes(tree), folder.id, draggedProjectId, excludedDescendants)
+      const { rootTree, projects } = getTrees()
+      const measuredProjects: MeasuredProjectNode[] = []
+      for (const entry of projects) {
+        const pBlock = projectBlockRefs[entry.project.id]
+        if (!pBlock) continue
+        const bRect = pBlock.getBoundingClientRect()
+        if (bRect.height <= 0) continue
+        const header = pBlock.querySelector<HTMLElement>(':scope > .project-row') ?? pBlock
+        const hRect = header.getBoundingClientRect()
+        const bodyEl = pBlock.querySelector<HTMLElement>(':scope > .project-body')
+        const bodyRect = bodyEl ? bodyEl.getBoundingClientRect() : null
+        const isProjectOpen = Boolean(bodyEl && bodyRect && bodyRect.height > 0)
+        measuredProjects.push({
+          id: entry.project.id,
+          collapsed: !isProjectOpen,
+          hasFoldersOrChats: entry.folderTree.length > 0 || entry.hasChats,
+          blockTop: toY(bRect.top),
+          blockBottom: toY(bRect.bottom),
+          headerTop: toY(hRect.top),
+          headerBottom: toY(hRect.bottom),
+          bodyTop: bodyRect && bodyRect.height > 0 ? toY(bodyRect.top) : undefined,
+          bodyBottom: bodyRect && bodyRect.height > 0 ? toY(bodyRect.bottom) : undefined,
+          folders: isProjectOpen ? measureNodes(entry.folderTree) : []
+        })
+      }
+
+      let rootDropArea: { minY: number; lineY: number } | undefined
+      if (measuredProjects.length > 0) {
+        const lastProjBottom = measuredProjects[measuredProjects.length - 1].blockBottom
+        const pinEl = scroller.querySelector<HTMLElement>('.pin-list')
+        const viewBarEl = scroller.querySelector<HTMLElement>('.drawer-view-bar')
+        const projSecEl = scroller.querySelector<HTMLElement>('.projects-section')
+        const anchorEl = pinEl ?? viewBarEl ?? projSecEl
+        const anchorRect = anchorEl ? anchorEl.getBoundingClientRect() : null
+        const lineY = anchorRect && anchorRect.height > 0 ? toY(anchorRect.bottom) + 4 : lastProjBottom + 8
+        rootDropArea = { minY: lastProjBottom, lineY }
+      }
+
+      return buildFolderDragSnapshot(
+        measureNodes(rootTree),
+        folder.id,
+        draggedProjectId,
+        excludedDescendants,
+        undefined,
+        measuredProjects.length > 0 ? measuredProjects : undefined,
+        rootDropArea
+      )
     }
 
     ghostYRef.current = computeGhostY(pointerY)
     scroller.classList.add('is-dragging')
     const baseState: FolderTreeDragState = {
       folderId: folder.id,
+      draggedProjectId,
       name: folder.name,
       count: totalRows,
       open,
@@ -1589,7 +2037,8 @@ function useFolderTreeDrag() {
       intent: null,
       fallbackInsert: null,
       visualLineY: null,
-      springExpandedIds: new Set()
+      springExpandedIds: new Set(),
+      springExpandedProjectIds: new Set()
     }
     if (open) {
       flushSync(() => {
@@ -1597,17 +2046,17 @@ function useFolderTreeDrag() {
       })
     }
     let snapshot = measureSnapshot()
-    if (!hasValidFolderDestination(snapshot)) {
+    if (!hasValidFolderDestination(snapshot) && !canExpandProjects) {
       scroller.classList.remove('is-dragging')
       if (open) flushSync(() => setState(null))
       return false
     }
-    let treeSnap = buildDragTreeSnapshot(scroller)
+    let treeSnap = dt.buildDragTreeSnapshot(scroller)
     const scrollerTop = treeSnap.scrollerTop
     const scrollerLeft = treeSnap.scrollerLeft
     const initialDraggedNode = treeSnap.foldersById.get(folder.id) ?? null
     const draggedStep = initialDraggedNode
-      ? computeIntraListStep(initialDraggedNode, initialDraggedNode.parent)
+      ? dt.computeIntraListStep(initialDraggedNode, initialDraggedNode.parent)
       : initialGhostHeight
 
     holdChatSnapshot(true)
@@ -1625,11 +2074,32 @@ function useFolderTreeDrag() {
     let chargeTimer: ReturnType<typeof setTimeout> | null = null
     let readyTimer: ReturnType<typeof setTimeout> | null = null
     let springTimer: ReturnType<typeof setTimeout> | null = null
+    let projectSpringId: string | null = null
+    let projectSpringAnchorX = 0
+    let projectSpringAnchorY = 0
+    let projectSpringTimer: ReturnType<typeof setTimeout> | null = null
+    let projectsHeadAnchorY = 0
+    let projectsHeadTimer: ReturnType<typeof setTimeout> | null = null
     let dwell = createFolderNestDwellState()
     let prevInsertZone: FolderIntentZone | null = null
     let currentIntent: FolderDropIntent = null
     let currentFallbackInsert: FolderInsertIntent | null = null
     let currentVisualLineY: number | null = null
+
+    const clearProjectSpring = () => {
+      if (projectSpringTimer) {
+        clearTimeout(projectSpringTimer)
+        projectSpringTimer = null
+      }
+      projectSpringId = null
+    }
+
+    const clearProjectsHeadTimer = () => {
+      if (projectsHeadTimer) {
+        clearTimeout(projectsHeadTimer)
+        projectsHeadTimer = null
+      }
+    }
 
     const clearDwellTimers = () => {
       if (chargeTimer) {
@@ -1681,9 +2151,71 @@ function useFolderTreeDrag() {
       }
     }
 
+    const scheduleProjectSpring = (projectId: string, px: number, py: number) => {
+      clearProjectSpring()
+      projectSpringId = projectId
+      projectSpringAnchorX = px
+      projectSpringAnchorY = py
+      projectSpringTimer = setTimeout(() => {
+        projectSpringTimer = null
+        if (done || projectSpringId !== projectId) return
+        if (springExpandedProjectIds.has(projectId)) return
+        springExpandedProjectIds.add(projectId)
+        projectSpringId = null
+        const expandedCopy = new Set(springExpandedProjectIds)
+        displacer.clearImmediate()
+        flushSync(() => {
+          onSpringExpandProject?.(projectId)
+          setState(cur => (cur ? { ...cur, springExpandedProjectIds: expandedCopy } : cur))
+        })
+        snapshot = measureSnapshot()
+        treeSnap = dt.buildDragTreeSnapshot(scroller)
+        prevInsertZone = null
+        haptic()
+        updateIntent()
+      }, FOLDER_SPRING_EXPAND_MS)
+    }
+
+    const scheduleProjectsHeadExpand = (py: number) => {
+      clearProjectsHeadTimer()
+      projectsHeadAnchorY = py
+      projectsHeadTimer = setTimeout(() => {
+        projectsHeadTimer = null
+        if (done || springExpandedProjectsSection) return
+        springExpandedProjectsSection = true
+        displacer.clearImmediate()
+        flushSync(() => {
+          onExpandProjectsSection?.()
+        })
+        snapshot = measureSnapshot()
+        treeSnap = dt.buildDragTreeSnapshot(scroller)
+        prevInsertZone = null
+        haptic()
+        updateIntent()
+      }, PROJECTS_HEAD_SPRING_EXPAND_MS)
+    }
+
     const updateIntent = (now = performance.now(), emitState = true) => {
       const px = lastX - scrollerLeft + scroller.scrollLeft
       const py = lastY - scrollerTop + scroller.scrollTop
+
+      // Hover over collapsed Projects section header to spring-open Projects
+      const projectsHead = treeSnap.projectsHead
+      const overCollapsedProjectsHead =
+        Boolean(onExpandProjectsSection) &&
+        !springExpandedProjectsSection &&
+        Boolean(projectsHead) &&
+        !scroller.querySelector('.projects-list') &&
+        py >= projectsHead!.top &&
+        py <= projectsHead!.bottom
+      if (overCollapsedProjectsHead) {
+        if (!projectsHeadTimer || Math.abs(py - projectsHeadAnchorY) > FOLDER_NEST_ANCHOR_RADIUS_PX) {
+          scheduleProjectsHeadExpand(py)
+        }
+      } else {
+        clearProjectsHeadTimer()
+      }
+
       const res = evaluateFolderNestDwell(dwell, px, py, now, snapshot, springExpandedIds)
       dwell = res.dwell
       if (res.becameReady) haptic()
@@ -1695,7 +2227,7 @@ function useFolderTreeDrag() {
           setState(cur => (cur ? { ...cur, springExpandedIds: expandedCopy } : cur))
         })
         snapshot = measureSnapshot()
-        treeSnap = buildDragTreeSnapshot(scroller)
+        treeSnap = dt.buildDragTreeSnapshot(scroller)
         prevInsertZone = null
       }
       if (res.anchorChanged) scheduleDwellTimers()
@@ -1712,6 +2244,22 @@ function useFolderTreeDrag() {
         ? resolveFolderDropIntent(py, snapshot, prevInsertZone, activeNest)
         : insertZone
       const nextIntent = resolvedZone.intent
+
+      // Dwell-to-spring-expand on a collapsed project block
+      if (
+        nextIntent?.kind === 'project' &&
+        nextIntent.collapsed &&
+        !springExpandedProjectIds.has(nextIntent.projectId)
+      ) {
+        if (
+          projectSpringId !== nextIntent.projectId ||
+          Math.hypot(px - projectSpringAnchorX, py - projectSpringAnchorY) > FOLDER_NEST_ANCHOR_RADIUS_PX
+        ) {
+          scheduleProjectSpring(nextIntent.projectId, px, py)
+        }
+      } else {
+        clearProjectSpring()
+      }
 
       const draggedNode = treeSnap.foldersById.get(folder.id) ?? null
       const draggedLeaves = draggedNode
@@ -1738,13 +2286,22 @@ function useFolderTreeDrag() {
         if (nextIntent.phase === 'charging' && nextFallbackInsert) {
           nextVisualLineY = nextFallbackInsert.lineY
         }
-      } else if (nextIntent?.kind === 'insert') {
-        const candidatePlan = resolveFolderInsertDisplacement(
+      } else if (nextIntent?.kind === 'project') {
+        plan = dt.resolveFolderInsertDisplacement(
           treeSnap,
           folder.id,
           draggedStep,
           nextIntent,
-          draggedProjectId
+          nextIntent.projectId
+        )
+        nextVisualLineY = null
+      } else if (nextIntent?.kind === 'insert') {
+        const candidatePlan = dt.resolveFolderInsertDisplacement(
+          treeSnap,
+          folder.id,
+          draggedStep,
+          nextIntent,
+          nextIntent.projectId
         )
         let holdForDwell = false
         if (dwell.targetId && dwell.phase === '') {
@@ -1857,7 +2414,10 @@ function useFolderTreeDrag() {
       done = true
       cancelAnimationFrame(raf)
       clearDwellTimers()
+      clearProjectSpring()
+      clearProjectsHeadTimer()
       springExpandedIds.clear()
+      springExpandedProjectIds.clear()
       displacer.clearImmediate()
       scroller.classList.remove('is-dragging')
       document.body.style.cursor = prevCursor
@@ -1882,11 +2442,60 @@ function useFolderTreeDrag() {
         const fallbackZone = resolveFolderDropIntent(py, snapshot, prevInsertZone)
         finalIntent = fallbackZone.intent
       }
+      let nestTargetCollapsed = false
+      if (commit && finalIntent?.kind === 'nest' && finalIntent.phase === 'ready') {
+        const targetFolder = allFolders.find(f => f.id === finalIntent.targetFolderId)
+        nestTargetCollapsed = Boolean(targetFolder?.collapsed && !springExpandedIds.has(finalIntent.targetFolderId))
+      }
+      const projectTargetCollapsed = Boolean(
+        commit &&
+          finalIntent?.kind === 'project' &&
+          finalIntent.collapsed &&
+          !springExpandedProjectIds.has(finalIntent.projectId)
+      )
+      const ghostSnap = dropFx.armGhost(ghostRef.current)
       cleanup()
-      setState(null)
-      if (commit && finalIntent) {
-        haptic()
-        onCommit(finalIntent)
+
+      let landingPlan: DropLandingPlan | null = null
+      const commitAll = () => {
+        setState(null)
+        onEnd?.()
+        if (commit && finalIntent) {
+          haptic()
+          if (finalIntent.kind === 'project') {
+            const changed = onCommit(finalIntent, { keepCollapsed: projectTargetCollapsed })
+            landingPlan =
+              changed === false
+                ? { kind: 'folder', folderId: folder.id, isCancel: true }
+                : projectTargetCollapsed
+                  ? { kind: 'collapsed-project', projectId: finalIntent.projectId, itemKind: 'folder' }
+                  : { kind: 'folder', folderId: folder.id, isCancel: false }
+          } else if (finalIntent.kind === 'nest' && finalIntent.phase === 'ready') {
+            const changed = onCommit(finalIntent, { keepCollapsed: nestTargetCollapsed })
+            landingPlan =
+              changed === false
+                ? { kind: 'folder', folderId: folder.id, isCancel: true }
+                : nestTargetCollapsed
+                  ? { kind: 'collapsed-folder', folderId: finalIntent.targetFolderId, itemKind: 'folder' }
+                  : { kind: 'folder', folderId: folder.id, isCancel: false }
+          } else {
+            const changed = onCommit(finalIntent)
+            landingPlan = { kind: 'folder', folderId: folder.id, isCancel: changed === false }
+          }
+        } else {
+          landingPlan = { kind: 'folder', folderId: folder.id, isCancel: true }
+        }
+      }
+
+      if (ghostSnap) {
+        commitSync(commitAll)
+        if (landingPlan) {
+          void dropFx.play(scroller, ghostSnap, landingPlan)
+        } else {
+          dropFx.cancelAll()
+        }
+      } else {
+        commitAll()
       }
     }
 
@@ -2217,7 +2826,7 @@ const FolderToggleButton = memo(function FolderToggleButton({
   scopeTree: FolderNode[]
   dropHot: boolean
   draggingFromHere: boolean
-  hover: '' | 'pin' | 'unpin' | 'unfolder'
+  hover: ChatDragHoverKind
   nestPhase: '' | 'charging' | 'ready'
   canReorder: boolean
   onToggle: (folderId: string) => void
@@ -2417,45 +3026,66 @@ function MoreChatsButton() {
 function ProjectBody({
   project,
   pFolders,
+  projectChatIds,
   rawSessions,
   pLoading,
   byId,
   needle,
+  bodyRef,
   renderFolderBlock,
   renderRow
 }: {
   project: Project
   pFolders: { folder: ChatFolder; rows: SessionListRow[] }[]
+  projectChatIds: string[] | undefined
   rawSessions: ProjectSession[] | undefined
   pLoading: boolean
   byId: Map<string, SessionListRow>
   needle: string
+  bodyRef?: (el: HTMLDivElement | null) => void
   renderFolderBlock: (node: FolderNode, scopeTree: FolderNode[]) => ReactNode
   renderRow: (s: SessionListRow, list: ListName | null, idx: number) => ReactNode
 }) {
   const { t } = useLang()
   const pFolderTree = useMemo(() => buildFolderTree(pFolders, needle), [pFolders, needle])
   const pRows = useMemo<SessionListRow[]>(() => {
-    if (!rawSessions?.length) return EMPTY_ROWS
+    if (!projectChatIds?.length && !rawSessions?.length) return EMPTY_ROWS
     const pFolderChatIds = new Set<string>()
     for (const e of pFolders) for (const id of e.folder.chatIds) pFolderChatIds.add(id)
-    return rawSessions
-      .filter(ps => !pFolderChatIds.has(ps.id))
-      .map(
-        ps =>
-          byId.get(ps.id) ??
-          ({ id: ps.id, title: ps.title || ps.label || '', last_active: ps.last_active } as SessionListRow)
-      )
-  }, [rawSessions, pFolders, byId])
+    const rawById = new Map((rawSessions ?? []).map(ps => [ps.id, ps]))
+    const seen = new Set<string>()
+    const out: SessionListRow[] = []
+    const pushId = (id: string) => {
+      if (!id || seen.has(id) || pFolderChatIds.has(id)) return
+      seen.add(id)
+      const found = byId.get(id)
+      if (found) {
+        out.push(found)
+        return
+      }
+      const ps = rawById.get(id)
+      if (ps) {
+        out.push({ id: ps.id, title: ps.title || ps.label || '', last_active: ps.last_active } as SessionListRow)
+      }
+    }
+    if (projectChatIds?.length) {
+      for (const id of projectChatIds) pushId(id)
+    }
+    if (rawSessions?.length) {
+      for (const ps of rawSessions) pushId(ps.id)
+    }
+    return out.length > 0 ? out : EMPTY_ROWS
+  }, [projectChatIds, rawSessions, pFolders, byId])
+  const listKey = projectListKey(project.id)
   return (
-    <div className="project-body">
+    <div ref={bodyRef} className="project-body">
       {pFolderTree.length > 0 && (
         <div className="folders-group" role="group" aria-label={t('drawer.folders')}>
           {pFolderTree.map(node => renderFolderBlock(node, pFolderTree))}
         </div>
       )}
-      {pLoading && !rawSessions && <div className="project-empty">{t('common.loading')}</div>}
-      {pRows.map((s, i) => renderRow(s, null, i))}
+      {pLoading && !rawSessions && pRows.length === 0 && <div className="project-empty">{t('common.loading')}</div>}
+      {pRows.map((s, i) => renderRow(s, listKey, i))}
       {!pLoading && pFolders.length === 0 && pRows.length === 0 && (
         <>
           <div className="project-empty">{t('drawer.noProjectChats')}</div>
@@ -2515,26 +3145,50 @@ export function SessionList({ query = '' }: { query?: string }) {
   })
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({})
   const [pinZone, setPinZone] = useState(false) // a chat is being dragged: show the Pinned target even if empty
-  const [hover, setHover] = useState<'' | 'pin' | 'unpin' | 'unfolder'>('')
+  const [hover, setHover] = useState<ChatDragHoverKind>('')
   const [hoverFolderId, setHoverFolderId] = useState<string | null>(null)
+  const [hoverProjectId, setHoverProjectId] = useState<string | null>(null)
   const [chatSpringExpandedIds, setChatSpringExpandedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [chatSpringExpandedProjectIds, setChatSpringExpandedProjectIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [folderSpringExpandedProjectIds, setFolderSpringExpandedProjectIds] = useState<ReadonlySet<string>>(() => new Set())
   const [mergeHover, setMergeHover] = useState<MergeState | null>(null)
   const [justCreatedFolderId, setJustCreatedFolderId] = useState<string | null>(null)
   const pinnedRef = useRef<HTMLDivElement>(null)
   const sectionRefs = useRef<Partial<Record<DayGroup, HTMLDivElement | null>>>({})
   const folderRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const folderBlockRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const projectBodyRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const projectBlockRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const [dropFx] = useState(createLazyDropFx)
+  useEffect(() => {
+    void loadDragTree().catch(() => {})
+  }, [])
 
   useEffect(() => {
+    dropFx.cancelAll()
     setFilter('all')
     setFilterOpen(false)
     setArchivedRows(null)
     setExpandedProjects({})
     setProjectMenu(null)
-  }, [profile])
+  }, [profile, dropFx])
+
+  useEffect(() => {
+    let wasOpen = getState().drawer
+    const unsub = subscribe(() => {
+      const isOpen = getState().drawer
+      if (wasOpen && !isOpen) dropFx.cancelAll()
+      wasOpen = isOpen
+    })
+    return () => {
+      unsub()
+      dropFx.cancelAll()
+    }
+  }, [dropFx])
 
   useEffect(() => {
     if (!filterOpen) return
+    document.documentElement.setAttribute('data-drawer-popover', '')
     const onPointerDown = (e: PointerEvent) => {
       if (filterWrapRef.current && !filterWrapRef.current.contains(e.target as Node)) setFilterOpen(false)
     }
@@ -2544,6 +3198,7 @@ export function SessionList({ query = '' }: { query?: string }) {
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
     return () => {
+      document.documentElement.removeAttribute('data-drawer-popover')
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
@@ -2656,6 +3311,11 @@ export function SessionList({ query = '' }: { query?: string }) {
     () => new Set(order.folders.filter(f => !f.projectId).flatMap(f => f.chatIds)),
     [order.folders]
   )
+  const folderProjectById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const f of order.folders) if (f.projectId) map.set(f.id, f.projectId)
+    return map
+  }, [order.folders])
 
   const fallbackAsOf = useRef(Date.now())
   const asOf = snap.at || fallbackAsOf.current
@@ -2669,15 +3329,17 @@ export function SessionList({ query = '' }: { query?: string }) {
     [sections, needIds]
   )
 
-  const drag = useDrag()
-  const folderDrag = useFolderTreeDrag()
+  const drag = useDrag(dropFx)
+  const folderDrag = useFolderTreeDrag(dropFx)
 
   useEffect(() => {
     if (!drag.view) {
       setPinZone(false)
       setHover('')
       setHoverFolderId(null)
+      setHoverProjectId(null)
       setChatSpringExpandedIds(prev => (prev.size === 0 ? prev : new Set()))
+      setChatSpringExpandedProjectIds(prev => (prev.size === 0 ? prev : new Set()))
       setMergeHover(null)
     }
   }, [drag.view])
@@ -2871,9 +3533,9 @@ export function SessionList({ query = '' }: { query?: string }) {
     }
   }
 
-  const moveChatToFolder = (chatId: string, folderId: string, atIndex?: number) => {
+  const moveChatToFolder = (chatId: string, folderId: string, atIndex?: number, keepCollapsed = false) => {
     const target = order.folders.find(f => f.id === folderId)
-    setOrder(o => addChatToFolder(o, folderId, chatId, atIndex))
+    setOrder(o => addChatToFolder(o, folderId, chatId, atIndex, keepCollapsed ? { keepCollapsed: true } : undefined))
     if (target) toast(t('drawer.addedToFolder', { name: target.name }))
   }
 
@@ -2888,23 +3550,118 @@ export function SessionList({ query = '' }: { query?: string }) {
     toast(folderRemoved ? t('drawer.folderDeleted') : t('drawer.removedFromFolder'))
   }
 
+  const expandProjectsSection = () => {
+    setProjectsCollapsed(false)
+    try {
+      localStorage.setItem('hm.projects.collapsed', '0')
+    } catch {
+      /* private mode */
+    }
+  }
+
+  const resolveProjectSessionForChat = (chatId: string, fallbackProjectId?: string): ProjectSession => {
+    const found = byId.get(chatId)
+    if (found) return toProjectSession(found)
+    if (fallbackProjectId) {
+      const ps = projectsSnap.sessions[fallbackProjectId]?.find(x => x.id === chatId)
+      if (ps) return ps
+    }
+    for (const list of Object.values(projectsSnap.sessions)) {
+      const ps = list?.find(x => x.id === chatId)
+      if (ps) return ps
+    }
+    return { id: chatId }
+  }
+
+  const getProjectDirectChatIds = (projectId: string, o: Order): string[] => {
+    const pFolderChatIds = new Set<string>()
+    for (const f of o.folders) {
+      if (f.projectId === projectId) {
+        for (const id of f.chatIds) pFolderChatIds.add(id)
+      }
+    }
+    const out: string[] = []
+    const seen = new Set<string>()
+    const push = (id: string) => {
+      if (!id || seen.has(id) || pFolderChatIds.has(id)) return
+      seen.add(id)
+      out.push(id)
+    }
+    for (const id of o.projectChats?.[projectId] ?? []) push(id)
+    for (const ps of projectsSnap.sessions[projectId] ?? []) push(ps.id)
+    return out
+  }
+
+  const projectTreesList: ProjectFolderTreeEntry[] = projectsCollapsed || Boolean(query)
+    ? []
+    : projectsSnap.projects.map(project => {
+        const pFolders = projectFoldersByProject.get(project.id) ?? EMPTY_PROJECT_FOLDER_LIST
+        const open =
+          Boolean(expandedProjects[project.id]) ||
+          chatSpringExpandedProjectIds.has(project.id) ||
+          folderSpringExpandedProjectIds.has(project.id)
+        const hasChats =
+          (order.projectChats?.[project.id]?.length ?? 0) > 0 ||
+          (projectsSnap.sessions[project.id]?.length ?? 0) > 0
+        return {
+          project,
+          open,
+          folderTree: buildFolderTree(pFolders, needle),
+          hasChats
+        }
+      })
+  const folderTreesRef = useRef<{ rootTree: FolderNode[]; projects: ProjectFolderTreeEntry[] }>({
+    rootTree: rootFolderTree,
+    projects: projectTreesList
+  })
+  folderTreesRef.current = { rootTree: rootFolderTree, projects: projectTreesList }
+
   const startDrag = (list: ListName, id: string, y: number, pointerId: number, rowTop: number, opts: DragOpts) => {
     const container =
       list === 'pinned'
         ? pinnedRef.current
         : isFolderList(list)
           ? folderRefs.current[folderListId(list)]
-          : sectionRefs.current[list]
+          : isProjectList(list)
+            ? projectBodyRefs.current[projectListId(list)]
+            : sectionRefs.current[list]
     if (!container) return false
     drag.begin(list, container, id, y, pointerId, rowTop, opts)
     return true
+  }
+
+  const syncMovedFolderProjectChats = (
+    movedFolder: ChatFolder,
+    targetProjectId: string | undefined,
+    sourceFoldersSnapshot: ChatFolder[]
+  ) => {
+    const srcProjectId = movedFolder.projectId || undefined
+    if (targetProjectId === srcProjectId) return
+    const subtreeChatIds = collectFolderChatIds(sourceFoldersSnapshot, movedFolder.id)
+    if (targetProjectId) {
+      const targetProject = projectsSnap.projects.find(p => p.id === targetProjectId)
+      if (srcProjectId) {
+        for (const cid of subtreeChatIds) removeProjectSessionLocal(srcProjectId, cid, profile)
+      }
+      if (targetProject && subtreeChatIds.length > 0) {
+        const subtreeSessions = subtreeChatIds.map(cid => resolveProjectSessionForChat(cid, srcProjectId))
+        void assignChatsToProject(targetProject, subtreeSessions)
+      }
+      if (targetProject) toast(t('drawer.addedToFolder', { name: targetProject.name }))
+    } else if (srcProjectId) {
+      for (const cid of subtreeChatIds) {
+        removeProjectSessionLocal(srcProjectId, cid, profile)
+        void detachChatFromProject(srcProjectId, cid)
+      }
+      toast(t('drawer.folderMoved'))
+    }
   }
 
   const startFolderDrag = (
     folder: ChatFolder,
     totalRows: number,
     open: boolean,
-    tree: FolderNode[],
+    _tree: FolderNode[],
     pointerX: number,
     pointerY: number,
     pointerId: number,
@@ -2916,22 +3673,92 @@ export function SessionList({ query = '' }: { query?: string }) {
       allFolders: order.folders,
       totalRows,
       open,
-      tree,
+      getTrees: () => folderTreesRef.current,
       blockRefs: folderBlockRefs.current,
+      projectBlockRefs: projectBlockRefs.current,
+      canExpandProjects: projectsCollapsed && projectsSnap.projects.length > 0,
+      onExpandProjectsSection: expandProjectsSection,
+      onSpringExpandProject: projectId => {
+        loadProjectSessions(projectId)
+        setFolderSpringExpandedProjectIds(prev => {
+          if (prev.has(projectId)) return prev
+          const next = new Set(prev)
+          next.add(projectId)
+          return next
+        })
+      },
+      onEnd: () => {
+        setFolderSpringExpandedProjectIds(prev => (prev.size === 0 ? prev : new Set()))
+      },
       pointerX,
       pointerY,
       pointerId,
       pointerType,
-      onCommit: intent => {
-        if (intent.kind === 'nest') {
-          if (intent.phase !== 'ready') return
-          setOrder(o => moveFolder(o, folder.id, intent.targetFolderId))
-          toast(t('drawer.folderMoved'))
+      onCommit: (intent, commitOpts) => {
+        const sourceFoldersSnapshot = order.folders
+        const srcProjectId = folder.projectId || undefined
+        let changed = false
+        if (intent.kind === 'project') {
+          const targetProjectId = intent.projectId
+          if (!commitOpts?.keepCollapsed) {
+            setExpandedProjects(prev => (prev[targetProjectId] ? prev : { ...prev, [targetProjectId]: true }))
+            loadProjectSessions(targetProjectId)
+          }
+          setOrder(o => {
+            const next = moveFolderToProject(o, folder.id, targetProjectId, undefined, 0, commitOpts)
+            changed = next !== o
+            return next
+          })
+          if (changed) {
+            if (targetProjectId !== srcProjectId) {
+              syncMovedFolderProjectChats(folder, targetProjectId, sourceFoldersSnapshot)
+            } else if (folder.parentId) {
+              toast(t('drawer.folderMoved'))
+            }
+          }
+        } else if (intent.kind === 'nest') {
+          if (intent.phase !== 'ready') return false
+          const targetFolder = order.folders.find(f => f.id === intent.targetFolderId)
+          const targetProjectId = targetFolder?.projectId || undefined
+          if (targetProjectId) {
+            setExpandedProjects(prev => (prev[targetProjectId] ? prev : { ...prev, [targetProjectId]: true }))
+            loadProjectSessions(targetProjectId)
+          }
+          setOrder(o => {
+            const next = moveFolderToProject(o, folder.id, targetProjectId, intent.targetFolderId, undefined, commitOpts)
+            changed = next !== o
+            return next
+          })
+          if (changed) {
+            if (targetProjectId !== srcProjectId) {
+              syncMovedFolderProjectChats(folder, targetProjectId, sourceFoldersSnapshot)
+            } else {
+              toast(t('drawer.folderMoved'))
+            }
+          }
         } else {
-          const parentChanged = (intent.parentId || undefined) !== (folder.parentId || undefined)
-          setOrder(o => moveFolder(o, folder.id, intent.parentId, intent.index))
-          if (parentChanged) toast(t('drawer.folderMoved'))
+          const targetProjectId = intent.projectId || undefined
+          const targetParentId = intent.parentId || undefined
+          const parentChanged = targetParentId !== (folder.parentId || undefined)
+          const projectChanged = targetProjectId !== srcProjectId
+          if (targetProjectId) {
+            setExpandedProjects(prev => (prev[targetProjectId] ? prev : { ...prev, [targetProjectId]: true }))
+            loadProjectSessions(targetProjectId)
+          }
+          setOrder(o => {
+            const next = moveFolderToProject(o, folder.id, targetProjectId, targetParentId, intent.index, commitOpts)
+            changed = next !== o
+            return next
+          })
+          if (changed) {
+            if (projectChanged) {
+              syncMovedFolderProjectChats(folder, targetProjectId, sourceFoldersSnapshot)
+            } else if (parentChanged) {
+              toast(t('drawer.folderMoved'))
+            }
+          }
         }
+        return changed
       }
     })
   }
@@ -2959,14 +3786,20 @@ export function SessionList({ query = '' }: { query?: string }) {
     initialY?: number,
     pointerType?: string
   ): boolean => {
-    // Hold + move (or click-and-drag vertically with a mouse) to rearrange, pin/unpin, drop into a folder, or hold over another chat to create a folder.
+    // Hold + move (or click-and-drag vertically with a mouse) to rearrange, pin/unpin, drop into a folder/project, or hold over another chat to create a folder.
     if (!list || !canReorder) return false
-    const isDateRow = list !== 'pinned' && !isFolderList(list)
+    const isDateRow = list !== 'pinned' && !isFolderList(list) && !isProjectList(list)
     const ownFolderId = isFolderList(list) ? folderListId(list) : null
+    const ownProjectId = isProjectList(list)
+      ? projectListId(list)
+      : ownFolderId
+        ? order.folders.find(f => f.id === ownFolderId)?.projectId || null
+        : null
     return startDrag(list, s.id, y, pid, top, {
       immediate: initialY !== undefined,
       initialY,
       pointerType,
+      sourceProjectId: ownProjectId ?? undefined,
       onLift: () => {
         if (list !== 'pinned') setPinZone(true)
       },
@@ -2974,12 +3807,15 @@ export function SessionList({ query = '' }: { query?: string }) {
         setPinZone(false)
         setHover('')
         setHoverFolderId(null)
+        setHoverProjectId(null)
         setChatSpringExpandedIds(prev => (prev.size === 0 ? prev : new Set()))
+        setChatSpringExpandedProjectIds(prev => (prev.size === 0 ? prev : new Set()))
         setMergeHover(null)
       },
-      onHoverChange: (nextHover, nextFolderId) => {
+      onHoverChange: (nextHover, nextFolderId, nextProjectId) => {
         setHover(nextHover)
         setHoverFolderId(nextFolderId)
+        setHoverProjectId(nextProjectId)
       },
       onSpringExpand: folderId => {
         setChatSpringExpandedIds(prev => {
@@ -2989,21 +3825,76 @@ export function SessionList({ query = '' }: { query?: string }) {
           return next
         })
       },
-      onMergeState: isDateRow ? st => setMergeHover(st) : undefined,
-      onMergeCreate: isDateRow
-        ? targetId => {
-            let createdId = ''
-            setOrder(o => {
-              const res = createFolder(o, nextFolderName(o.folders), [targetId, s.id])
-              createdId = res.id
-              return res.order
-            })
-            if (createdId) setJustCreatedFolderId(createdId)
-            toast(t('drawer.folderCreated'))
-          }
-        : undefined,
+      onSpringExpandProject: projectId => {
+        loadProjectSessions(projectId)
+        setChatSpringExpandedProjectIds(prev => {
+          if (prev.has(projectId)) return prev
+          const next = new Set(prev)
+          next.add(projectId)
+          return next
+        })
+      },
+      onExpandProjectsSection: expandProjectsSection,
+      onMergeState: st => setMergeHover(st),
+      onMergeCreate: target => {
+        const targetParentId = target.folderId || undefined
+        const targetParentFolder = targetParentId ? order.folders.find(f => f.id === targetParentId) : undefined
+        const targetProjectId = targetParentFolder?.projectId || target.projectId || undefined
+        if (targetProjectId) {
+          setExpandedProjects(prev => (prev[targetProjectId] ? prev : { ...prev, [targetProjectId]: true }))
+          loadProjectSessions(targetProjectId)
+        }
+        let createdId = ''
+        setOrder(o => {
+          const liveParent = targetParentId ? o.folders.find(f => f.id === targetParentId) : undefined
+          const resolvedProjectId = liveParent ? liveParent.projectId : targetProjectId
+          const scopeFolders = o.folders.filter(f => (f.projectId || undefined) === (resolvedProjectId || undefined))
+          const res = createFolder(o, nextFolderName(scopeFolders), [target.targetId, s.id], resolvedProjectId, liveParent?.id)
+          createdId = res.id
+          return res.order
+        })
+        if (ownProjectId && ownProjectId !== targetProjectId) {
+          removeProjectSessionLocal(ownProjectId, s.id, profile)
+          if (!targetProjectId) void detachChatFromProject(ownProjectId, s.id)
+        }
+        if (targetProjectId && targetProjectId !== ownProjectId) {
+          const targetProject = projectsSnap.projects.find(p => p.id === targetProjectId)
+          if (targetProject) void assignChatToProject(targetProject, toProjectSession(s), { profile })
+        }
+        if (createdId) setJustCreatedFolderId(createdId)
+        toast(t('drawer.folderCreated'))
+        return createdId || undefined
+      },
       onDrop: zone => {
-        if (zone.kind === 'pin') {
+        if (zone.kind === 'project' && zone.projectId) {
+          const targetPid = zone.projectId
+          const targetProject = projectsSnap.projects.find(p => p.id === targetPid)
+          if (!zone.isCollapsedTarget) {
+            setExpandedProjects(prev => (prev[targetPid] ? prev : { ...prev, [targetPid]: true }))
+            loadProjectSessions(targetPid)
+          }
+          const dropAt = zone.isCollapsedTarget ? 0 : zone.index
+          setOrder(o => {
+            // Seed merged direct ids so reordering / inserting among server-loaded sessions keeps exact visual order.
+            const curDirect = getProjectDirectChatIds(targetPid, o).filter(x => x !== s.id)
+            const at = dropAt === undefined ? 0 : Math.max(0, Math.min(dropAt, curDirect.length))
+            const seededOrder: Order = curDirect.length > 0
+              ? { ...o, projectChats: { ...(o.projectChats ?? {}), [targetPid]: curDirect } }
+              : o
+            return assignChatToProjectOrder(seededOrder, targetPid, s.id, at)
+          })
+          if (ownProjectId && ownProjectId !== targetPid) {
+            removeProjectSessionLocal(ownProjectId, s.id, profile)
+          }
+          if (targetProject) {
+            if (ownProjectId !== targetPid) {
+              void assignChatToProject(targetProject, toProjectSession(s), { atIndex: dropAt ?? 0, profile })
+              toast(t('drawer.addedToFolder', { name: targetProject.name }))
+            } else {
+              addProjectSessionLocal(targetProject.id, toProjectSession(s), dropAt ?? 0, profile)
+            }
+          }
+        } else if (zone.kind === 'pin') {
           if (list === 'pinned') {
             const next = pinnedRows.map(r => r.id).filter(x => x !== s.id)
             const at = Math.max(0, Math.min(zone.index ?? next.length, next.length))
@@ -3015,26 +3906,61 @@ export function SessionList({ query = '' }: { query?: string }) {
           } else {
             const at = zone.index ?? 0
             setOrder(o => {
-              const rest = o.pinned.filter(x => x !== s.id && !needIds.has(x))
+              const cleaned = ownProjectId ? removeChatFromProjectOrder(o, s.id, ownProjectId) : o
+              const rest = cleaned.pinned.filter(x => x !== s.id && !needIds.has(x))
               rest.splice(Math.max(0, Math.min(at, rest.length)), 0, s.id)
               return {
-                ...o,
-                pinned: restoreAside(rest, o.pinned, needIds),
-                folders: stripChatFromFolders(o.folders, s.id),
-                manual: removeManualId(o.manual, s.id)
+                ...cleaned,
+                pinned: restoreAside(rest, cleaned.pinned, needIds),
+                folders: stripChatFromFolders(cleaned.folders, s.id),
+                manual: removeManualId(cleaned.manual, s.id)
               }
             })
+            if (ownProjectId) {
+              removeProjectSessionLocal(ownProjectId, s.id, profile)
+              void detachChatFromProject(ownProjectId, s.id)
+            }
             toast('Pinned')
           }
         } else if (zone.kind === 'folder' && zone.folderId) {
+          const targetFolder = order.folders.find(f => f.id === zone.folderId)
+          const targetProjectId = targetFolder?.projectId || undefined
+          if (targetProjectId) {
+            setExpandedProjects(prev => (prev[targetProjectId] ? prev : { ...prev, [targetProjectId]: true }))
+            loadProjectSessions(targetProjectId)
+          }
           if (ownFolderId && zone.folderId === ownFolderId) {
-            const curIds = (folderEntries.find(e => e.folder.id === ownFolderId)?.rows ?? []).map(r => r.id)
+            const pool = targetProjectId
+              ? (projectFoldersByProject.get(targetProjectId) ?? EMPTY_PROJECT_FOLDER_LIST)
+              : folderEntries
+            const curIds = (pool.find(e => e.folder.id === ownFolderId)?.rows ?? []).map(r => r.id)
             const next = curIds.filter(x => x !== s.id)
             const at = Math.max(0, Math.min(zone.index ?? next.length, next.length))
             next.splice(at, 0, s.id)
             setOrder(o => reorderFolderChats(o, ownFolderId, next))
           } else {
-            moveChatToFolder(s.id, zone.folderId, zone.isCollapsedTarget ? undefined : zone.index)
+            const target = order.folders.find(f => f.id === zone.folderId)
+            setOrder(o => {
+              const base = ownProjectId && ownProjectId !== targetProjectId
+                ? removeChatFromProjectOrder(o, s.id, ownProjectId)
+                : o
+              return addChatToFolder(
+                base,
+                zone.folderId!,
+                s.id,
+                zone.isCollapsedTarget ? undefined : zone.index,
+                zone.isCollapsedTarget ? { keepCollapsed: true } : undefined
+              )
+            })
+            if (ownProjectId && ownProjectId !== targetProjectId) {
+              removeProjectSessionLocal(ownProjectId, s.id, profile)
+              if (!targetProjectId) void detachChatFromProject(ownProjectId, s.id)
+            }
+            if (targetProjectId && targetProjectId !== ownProjectId) {
+              const targetProject = projectsSnap.projects.find(p => p.id === targetProjectId)
+              if (targetProject) void assignChatToProject(targetProject, toProjectSession(s), { profile })
+            }
+            if (target) toast(t('drawer.addedToFolder', { name: target.name }))
           }
         } else if (zone.kind === 'section' && isDateRow) {
           const curIds = (visibleSections.find(g => g.group === list)?.rows ?? []).map(r => r.id)
@@ -3048,6 +3974,16 @@ export function SessionList({ query = '' }: { query?: string }) {
           toast('Unpinned')
         } else if (zone.kind === 'unfolder') {
           takeChatOutOfFolder(s.id)
+          if (ownProjectId) {
+            setOrder(o => removeChatFromProjectOrder(o, s.id, ownProjectId))
+            removeProjectSessionLocal(ownProjectId, s.id, profile)
+            void detachChatFromProject(ownProjectId, s.id)
+          }
+        } else if (zone.kind === 'unproject' && ownProjectId) {
+          setOrder(o => removeChatFromProjectOrder(o, s.id, ownProjectId))
+          removeProjectSessionLocal(ownProjectId, s.id, profile)
+          void detachChatFromProject(ownProjectId, s.id)
+          toast(t('drawer.removedFromFolder'))
         }
       }
     })
@@ -3107,10 +4043,22 @@ export function SessionList({ query = '' }: { query?: string }) {
   )
 
   const row = (s: SessionListRow, list: ListName | null, _idx: number, need?: Need, archivedRow = false) => {
-    const isDateRow = Boolean(list && list !== 'pinned' && !isFolderList(list))
-    const isMergeTarget = mergeHover?.targetId === s.id
-    const mergePhase = isMergeTarget ? mergeHover.phase : ''
-    const isDraggingThis = drag.view?.id === s.id
+    const isDateRow = Boolean(list && list !== 'pinned' && !isFolderList(list) && !isProjectList(list))
+    const rowFolderId = list && isFolderList(list) ? folderListId(list) : undefined
+    const rowProjectId = list && isProjectList(list)
+      ? projectListId(list)
+      : rowFolderId
+        ? folderProjectById.get(rowFolderId)
+        : undefined
+    const isMergeTarget =
+      Boolean(mergeHover) &&
+      Boolean(list) &&
+      list !== 'pinned' &&
+      mergeHover!.targetId === s.id &&
+      (mergeHover!.folderId ?? '') === (rowFolderId ?? '') &&
+      (mergeHover!.projectId ?? '') === (rowProjectId ?? '')
+    const mergePhase = isMergeTarget && mergeHover ? mergeHover.phase : ''
+    const isDraggingThis = drag.view?.id === s.id && drag.view?.list === list
     const isGhosted = isDraggingThis && Boolean(drag.view?.lifted)
     const mergeArmedDrag = isDraggingThis && mergeHover?.phase === 'ready'
     const active = s.id === activeId
@@ -3121,6 +4069,8 @@ export function SessionList({ query = '' }: { query?: string }) {
       <div
         key={s.id}
         data-id={s.id}
+        data-chat-id={s.id}
+        data-project-id={isProjectList(list) ? projectListId(list) : undefined}
         data-date-row={isDateRow ? '1' : undefined}
         className={`drag-item${isDraggingThis ? ' dragging' : ''}${isGhosted ? ' dragging-ghosted' : ''}${mergeArmedDrag ? ' merge-armed' : ''}${mergePhase === 'charging' ? ' folder-merge-charging' : ''}${mergePhase === 'ready' ? ' folder-merge-ready' : ''}${need ? ' motion-in' : ''}`}
       >
@@ -3197,7 +4147,7 @@ export function SessionList({ query = '' }: { query?: string }) {
     const draggingFromHere = drag.view?.list === folderListKey(folder.id)
     const draggingThis = folderDrag.state?.folderId === folder.id
     const open = !draggingThis && (springExpanded || !folder.collapsed || Boolean(needle))
-    const chatListKey = folder.projectId ? null : folderListKey(folder.id)
+    const chatListKey = folderListKey(folder.id)
     return (
       <div
         key={folder.id}
@@ -3295,14 +4245,28 @@ export function SessionList({ query = '' }: { query?: string }) {
                 <div className="project-empty">{t('drawer.noProjects')}</div>
               ) : (
                 projectsSnap.projects.map(p => {
-                  const open = Boolean(expandedProjects[p.id])
+                  const open =
+                    Boolean(expandedProjects[p.id]) ||
+                    chatSpringExpandedProjectIds.has(p.id) ||
+                    folderSpringExpandedProjectIds.has(p.id)
                   const shortPath = shortProjectPath(p)
                   const isActive = projectsSnap.activeId === p.id
+                  const chatProjectHot = hoverProjectId === p.id
+                  const folderProjectHot =
+                    (folderDrag.state?.intent?.kind === 'project' && folderDrag.state.intent.projectId === p.id) ||
+                    (folderDrag.state?.intent?.kind === 'insert' &&
+                      folderDrag.state.intent.projectId === p.id &&
+                      !folderDrag.state.intent.parentId &&
+                      folderDrag.state.draggedProjectId !== p.id)
+                  const projectDropHot = chatProjectHot || folderProjectHot
                   return (
                     <div
                       key={p.id}
+                      ref={el => {
+                        projectBlockRefs.current[p.id] = el
+                      }}
                       data-project-id={p.id}
-                      className={`project-block${open ? ' open' : ''}${isActive ? ' active' : ''}`}
+                      className={`project-block${open ? ' open' : ''}${isActive ? ' active' : ''}${projectDropHot ? ' project-drop-hot' : ''}`}
                     >
                       <div className="project-row">
                         <button
@@ -3321,6 +4285,7 @@ export function SessionList({ query = '' }: { query?: string }) {
                             <span className="project-name" dir="auto">{p.name}</span>
                             {shortPath && <span className="project-path">{shortPath}</span>}
                           </span>
+                          {projectDropHot && <span className="project-drop-pill">{t('drawer.dropToAddFolder')}</span>}
                         </button>
                         <button
                           type="button"
@@ -3339,10 +4304,14 @@ export function SessionList({ query = '' }: { query?: string }) {
                         <ProjectBody
                           project={p}
                           pFolders={projectFoldersByProject.get(p.id) ?? EMPTY_PROJECT_FOLDER_LIST}
+                          projectChatIds={order.projectChats?.[p.id]}
                           rawSessions={projectsSnap.sessions[p.id]}
                           pLoading={Boolean(projectsSnap.loadingSessions[p.id])}
                           byId={byId}
                           needle={needle}
+                          bodyRef={el => {
+                            projectBodyRefs.current[p.id] = el
+                          }}
                           renderFolderBlock={renderFolderBlock}
                           renderRow={row}
                         />
@@ -3621,7 +4590,15 @@ export function SessionList({ query = '' }: { query?: string }) {
         )}
       {drag.view?.lifted &&
         (() => {
-          const ghostChat = byId.get(drag.view.id)
+          const ghostChat =
+            byId.get(drag.view.id) ??
+            (() => {
+              for (const pList of Object.values(projectsSnap.sessions)) {
+                const ps = pList?.find(x => x.id === drag.view!.id)
+                if (ps) return { id: ps.id, title: ps.title || ps.label || '', last_active: ps.last_active } as SessionListRow
+              }
+              return undefined
+            })()
           if (!ghostChat) return null
           const ghostPinned = pinnedSet.has(ghostChat.id)
           const ghostAgentCount = withAgents.has(ghostChat.id) ? nestedOf(ghostChat.id).total : 0
@@ -3683,7 +4660,7 @@ export function SessionList({ query = '' }: { query?: string }) {
             data-depth={String(dropLineIntent.depth)}
             style={{
               top: `${lineTop}px`,
-              insetInlineStart: `${Math.min(dragState.maxLineInset, dragState.lineBaseInset + dropLineIntent.depth * 20)}px`
+              insetInlineStart: `${Math.min(dragState.maxLineInset, (dropLineIntent.projectId ? 34 : 12) + dropLineIntent.depth * 20)}px`
             }}
           />,
           dragState.scroller

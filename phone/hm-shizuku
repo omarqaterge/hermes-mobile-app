@@ -100,8 +100,60 @@ try_port() {   # connect to 127.0.0.1:<port> and prove it is adbd (shell uid); s
   A disconnect "$s" >/dev/null; return 1
 }
 # Open loopback ports in the ephemeral range. Termux's adb has no mDNS and apps can't read /proc/net/tcp, so this is
-# the only way without the app's port. In-process connects (no fork per port); runs in its own subshell.
-scan() { local p=$SCAN_FROM; while [ "$p" -le "$SCAN_TO" ]; do { exec 3<>"/dev/tcp/127.0.0.1/$p"; } 2>/dev/null && { exec 3>&-; echo "$p"; }; p=$((p+1)); done; }
+# the only way without the app's port. Uses non-blocking Python socket batches (128 at a time, <0.3 s); falls back to
+# bash /dev/tcp only if python3 is unavailable.
+scan() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$SCAN_FROM" "$SCAN_TO" <<'PY' 2>/dev/null && return 0
+import errno, select, socket, sys, time
+
+lo, hi = int(sys.argv[1]), int(sys.argv[2])
+open_ports = []
+batch = 128
+for base in range(lo, hi + 1, batch):
+    pending = {}
+    for p in range(base, min(base + batch, hi + 1)):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setblocking(False)
+        try:
+            err = s.connect_ex(("127.0.0.1", p))
+        except OSError:
+            s.close()
+            continue
+        if err == 0:
+            open_ports.append(p)
+            s.close()
+        elif err in (errno.EINPROGRESS, errno.EALREADY, errno.EWOULDBLOCK):
+            pending[s] = p
+        else:
+            s.close()
+    deadline = time.monotonic() + 0.05
+    while pending:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            break
+        _, w, _ = select.select([], list(pending), [], rem)
+        if not w:
+            break
+        for s in w:
+            p = pending.pop(s)
+            try:
+                if s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
+                    open_ports.append(p)
+            finally:
+                s.close()
+    for s in pending:
+        s.close()
+for p in sorted(open_ports):
+    print(p)
+PY
+  fi
+  local p=$SCAN_FROM
+  while [ "$p" -le "$SCAN_TO" ]; do
+    { exec 3<>"/dev/tcp/127.0.0.1/$p"; } 2>/dev/null && { exec 3>&-; echo "$p"; }
+    p=$((p+1))
+  done
+}
 server_up() { TO=8 A -s "$SERIAL" shell ps -A -o NAME | tr -d '\r' | grep -q '^shizuku_server'; }
 
 cmd_start() {

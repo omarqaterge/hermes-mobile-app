@@ -27,8 +27,14 @@ def adb(cmd):
 
 def dash_pids():
     out = adb("ps -A -o PID,PPID,NAME,ARGS")
-    proot = next(l.split()[0] for l in out.splitlines() if " proot " in f" {l} " and "hermes dashboard" in l)
-    py = next(l.split()[0] for l in out.splitlines() if l.split()[1:2] == [proot])
+    lines = out.splitlines()
+    for l in lines:
+        if "dashboard --host" in l and " proot " not in f" {l} ":
+            parts = l.split()
+            if len(parts) >= 2:
+                return parts[1], parts[0]
+    proot = next(l.split()[0] for l in lines if " proot " in f" {l} " and "hermes dashboard" in l)
+    py = next(l.split()[0] for l in lines if l.split()[1:2] == [proot])
     return proot, py
 
 

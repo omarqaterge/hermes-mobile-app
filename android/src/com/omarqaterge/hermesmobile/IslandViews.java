@@ -3,9 +3,11 @@ package com.omarqaterge.hermesmobile;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PathMeasure;
+import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -16,10 +18,12 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Choreographer;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -51,6 +55,8 @@ final class IslandViews {
     static final int SPIN_TRACK = 0x2EFFFFFF, SPIN_TRACK_GOLD = 0x401A1307;
     /** The timer's track (white 10 %), the command block's text and border (white 5 %). */
     static final int RING_TRACK = 0x1AFFFFFF, CODE_TEXT = 0xFFD7D3CA, CODE_EDGE = 0x0DFFFFFF;
+    /** Header count chips and dashed queue preview cards. */
+    static final int RED_CHIP_EDGE = 0x42E5564B, GOLD_CHIP_EDGE = 0x38D9A441, QUEUE_BG = 0x09FFFFFF, QUEUE_EDGE = 0x24FFFFFF;
 
     /** Each channel of a and b mixed by p, alpha too. */
     static int blend(int a, int b, double p) {
@@ -180,6 +186,163 @@ final class IslandViews {
         return g;
     }
 
+    /** Tabular pill chip for header counts (e.g. "1 of 2", "1 of 2 pending"). */
+    static TextView chip(Context c, String text, int bg, int edge, int fg) {
+        TextView t = text(c, 11, 14, 600, fg);
+        t.setSingleLine(true);
+        t.setFontFeatureSettings("tnum");
+        int px = Math.round(dp(c, 7)), py = Math.round(dp(c, 2.5f));
+        t.setPadding(px, py, px, py);
+        GradientDrawable g = round(bg, dp(c, 7));
+        g.setStroke(Math.max(1, Math.round(dp(c, 1))), edge);
+        t.setBackground(g);
+        t.setText(text == null ? "" : text);
+        return t;
+    }
+
+    /** Dashed-border preview strip for the next queued permission or pending question. */
+    static LinearLayout queueCard(Context c, String label, String preview, boolean mono) {
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        int px = Math.round(dp(c, 12)), py = Math.round(dp(c, 9));
+        card.setPadding(px, py, px, py);
+        GradientDrawable g = round(QUEUE_BG, dp(c, 12));
+        g.setStroke(Math.max(1, Math.round(dp(c, 1))), QUEUE_EDGE, dp(c, 4), dp(c, 3));
+        card.setBackground(g);
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setFilterTouchesWhenObscured(true);
+        LinearLayout top = new LinearLayout(c);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView lbl = text(c, 11, 14, 600, DIM);
+        lbl.setSingleLine(true);
+        lbl.setLetterSpacing(0.02f);
+        lbl.setTag("queue_label");
+        lbl.setText(label == null ? "" : label);
+        top.addView(lbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView chev = text(c, 13, 14, 500, FAINT);
+        chev.setText("\u203a");
+        chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        top.addView(chev);
+        card.addView(top);
+        TextView pre = text(c, mono ? 12 : 13, mono ? 16 : 18, 400, mono ? CODE_TEXT : TEXT);
+        if (mono) pre.setTypeface(Typeface.MONOSPACE);
+        pre.setSingleLine(true);
+        pre.setEllipsize(TextUtils.TruncateAt.END);
+        pre.setTag("queue_preview");
+        pre.setText(preview == null ? "" : preview);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = Math.round(dp(c, 3));
+        card.addView(pre, plp);
+        return card;
+    }
+
+    /** Updates the label, preview text and monospace style of a {@link #queueCard}. */
+    static void setQueueCard(LinearLayout card, String label, String preview, boolean mono) {
+        if (card == null) return;
+        TextView lbl = card.findViewWithTag("queue_label");
+        if (lbl != null && label != null) lbl.setText(label);
+        TextView pre = card.findViewWithTag("queue_preview");
+        if (pre != null) {
+            Context c = card.getContext();
+            pre.setTextSize(TypedValue.COMPLEX_UNIT_SP, mono ? 12 : 13);
+            pre.setTypeface(mono ? Typeface.MONOSPACE : weight(400));
+            pre.setTextColor(mono ? CODE_TEXT : TEXT);
+            pre.setText(preview == null ? "" : preview);
+        }
+    }
+
+    /** Subtle 34 dp rounded-10 dp icon button with obscured-touch filtering. */
+    static View iconBtn(Context c, Drawable icon, String contentDesc) {
+        ImageView b = new ImageView(c);
+        int pad = Math.round(dp(c, 8));
+        b.setPadding(pad, pad, pad, pad);
+        b.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        b.setImageDrawable(icon);
+        b.setBackground(round(FILL, dp(c, 10)));
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setFilterTouchesWhenObscured(true);
+        b.setContentDescription(contentDesc);
+        return b;
+    }
+
+    /** Minimal Canvas-drawn vector icons (no emojis, no extra XML drawables) for Done and pager controls. */
+    static final class VectorIcon extends Drawable {
+        static final int COPY = 0, SPEAKER = 1, STOP_AUDIO = 2, CHEV_LEFT = 3, CHEV_RIGHT = 4;
+        final int kind;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        VectorIcon(int kind, int color) {
+            this.kind = kind;
+            p.setColor(color);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        void setColor(int color) {
+            if (p.getColor() == color) return;
+            p.setColor(color);
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            float w = b.width(), h = b.height(), s = Math.min(w, h);
+            if (s <= 0) return;
+            float ox = b.left + (w - s) / 2f, oy = b.top + (h - s) / 2f;
+            p.setStrokeWidth(Math.max(1.5f, s * 0.11f));
+            if (kind == COPY) {
+                p.setStyle(Paint.Style.STROKE);
+                float r = s * 0.12f;
+                c.drawRoundRect(ox + s * 0.34f, oy + s * 0.30f, ox + s * 0.86f, oy + s * 0.86f, r, r, p);
+                Path back = new Path();
+                back.moveTo(ox + s * 0.24f, oy + s * 0.68f);
+                back.lineTo(ox + s * 0.16f, oy + s * 0.68f);
+                back.quadTo(ox + s * 0.12f, oy + s * 0.68f, ox + s * 0.12f, oy + s * 0.62f);
+                back.lineTo(ox + s * 0.12f, oy + s * 0.18f);
+                back.quadTo(ox + s * 0.12f, oy + s * 0.12f, ox + s * 0.18f, oy + s * 0.12f);
+                back.lineTo(ox + s * 0.62f, oy + s * 0.12f);
+                back.quadTo(ox + s * 0.68f, oy + s * 0.12f, ox + s * 0.68f, oy + s * 0.18f);
+                back.lineTo(ox + s * 0.68f, oy + s * 0.22f);
+                c.drawPath(back, p);
+            } else if (kind == SPEAKER) {
+                p.setStyle(Paint.Style.STROKE);
+                Path cone = new Path();
+                cone.moveTo(ox + s * 0.14f, oy + s * 0.38f);
+                cone.lineTo(ox + s * 0.32f, oy + s * 0.38f);
+                cone.lineTo(ox + s * 0.54f, oy + s * 0.20f);
+                cone.lineTo(ox + s * 0.54f, oy + s * 0.80f);
+                cone.lineTo(ox + s * 0.32f, oy + s * 0.62f);
+                cone.lineTo(ox + s * 0.14f, oy + s * 0.62f);
+                cone.close();
+                c.drawPath(cone, p);
+                c.drawArc(ox + s * 0.56f, oy + s * 0.34f, ox + s * 0.78f, oy + s * 0.66f, -45, 90, false, p);
+                c.drawArc(ox + s * 0.62f, oy + s * 0.22f, ox + s * 0.92f, oy + s * 0.78f, -48, 96, false, p);
+            } else if (kind == STOP_AUDIO) {
+                p.setStyle(Paint.Style.FILL);
+                float r = s * 0.16f;
+                c.drawRoundRect(ox + s * 0.24f, oy + s * 0.24f, ox + s * 0.76f, oy + s * 0.76f, r, r, p);
+            } else if (kind == CHEV_LEFT || kind == CHEV_RIGHT) {
+                p.setStyle(Paint.Style.STROKE);
+                Path ch = new Path();
+                float x0 = kind == CHEV_LEFT ? ox + s * 0.62f : ox + s * 0.38f;
+                float x1 = kind == CHEV_LEFT ? ox + s * 0.36f : ox + s * 0.64f;
+                ch.moveTo(x0, oy + s * 0.24f);
+                ch.lineTo(x1, oy + s * 0.50f);
+                ch.lineTo(x0, oy + s * 0.76f);
+                c.drawPath(ch, p);
+            }
+        }
+
+        @Override public void setAlpha(int alpha) { p.setAlpha(alpha); invalidateSelf(); }
+        @Override public void setColorFilter(ColorFilter cf) { p.setColorFilter(cf); invalidateSelf(); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
     // ── the frame clock ──
 
     /**
@@ -196,13 +359,20 @@ final class IslandViews {
         /** A running step, to stop early. */
         static final class Handle {
             final Step step;
+            final double minStepMs;
             double start = -1;
+            double lastStepMs = -1e9;
             boolean dead;
             /** A tween or spring, which has an end to jump to ({@link #finishAll}); a step added by hand has none. */
             boolean ends;
 
             Handle(Step s) {
+                this(s, 0);
+            }
+
+            Handle(Step s, double minStepMs) {
                 step = s;
+                this.minStepMs = minStepMs;
             }
 
             void cancel() {
@@ -210,14 +380,34 @@ final class IslandViews {
             }
         }
 
+        /** Ambient Progress ornament pacing (~30 fps via postFrameCallbackDelayed; interactive springs stay native). */
+        static final double AMBIENT_STEP_MS = 31.0;
+
         private final ArrayList<Handle> live = new ArrayList<>();
+        private final ArrayList<Handle> snap = new ArrayList<>();
         private boolean posted;
+        private boolean postedDelayed;
 
         Handle add(Step s) {
-            Handle h = new Handle(s);
+            return add(s, 0);
+        }
+
+        /** Like {@link #add}, but paces Choreographer wakeups via postFrameCallbackDelayed to at most {@code minStepMs}. */
+        Handle addPaced(double minStepMs, Step s) {
+            return add(s, minStepMs);
+        }
+
+        private Handle add(Step s, double minStepMs) {
+            Handle h = new Handle(s, minStepMs);
             live.add(h);
-            if (!posted) {
+            if (minStepMs <= 0 && posted && postedDelayed) {
+                // An interactive spring/tween arrived while only a delayed ambient frame was scheduled: run on next vsync.
+                Choreographer.getInstance().removeFrameCallback(this);
+                postedDelayed = false;
+                Choreographer.getInstance().postFrameCallback(this);
+            } else if (!posted) {
                 posted = true;
+                postedDelayed = false;
                 Choreographer.getInstance().postFrameCallback(this);
             }
             return h;
@@ -281,22 +471,50 @@ final class IslandViews {
             live.clear();
             if (posted) Choreographer.getInstance().removeFrameCallback(this);
             posted = false;
+            postedDelayed = false;
         }
 
         @Override
         public void doFrame(long frameTimeNanos) {
             posted = false;
+            postedDelayed = false;
             double now = frameTimeNanos / 1e6;
-            // A step may add steps while it runs: walk a copy.
-            for (Handle h : new ArrayList<>(live)) {
+            // A step may add steps while it runs: walk a reusable scratch copy (zero per-frame allocations).
+            snap.clear();
+            snap.addAll(live);
+            for (int i = 0, n = snap.size(); i < n; i++) {
+                Handle h = snap.get(i);
                 if (h.dead) continue;
                 if (h.start < 0) h.start = now;
-                if (!h.step.frame(now - h.start)) h.dead = true;
+                double elapsed = now - h.start;
+                if (h.minStepMs > 0 && elapsed - h.lastStepMs < h.minStepMs) continue;
+                h.lastStepMs = elapsed;
+                if (!h.step.frame(elapsed)) h.dead = true;
             }
-            for (int i = live.size() - 1; i >= 0; i--) if (live.get(i).dead) live.remove(i);
+            snap.clear();
+            double minWait = Double.POSITIVE_INFINITY;
+            for (int i = live.size() - 1; i >= 0; i--) {
+                Handle h = live.get(i);
+                if (h.dead) {
+                    live.remove(i);
+                    continue;
+                }
+                if (h.minStepMs <= 0 || h.start < 0) {
+                    minWait = 0;
+                } else {
+                    double wait = h.minStepMs - ((now - h.start) - h.lastStepMs);
+                    if (wait < minWait) minWait = wait;
+                }
+            }
             if (!live.isEmpty() && !posted) {
                 posted = true;
-                Choreographer.getInstance().postFrameCallback(this);
+                if (minWait <= 4.0 || !Double.isFinite(minWait)) {
+                    postedDelayed = false;
+                    Choreographer.getInstance().postFrameCallback(this);
+                } else {
+                    postedDelayed = true;
+                    Choreographer.getInstance().postFrameCallbackDelayed(this, Math.max(1L, Math.round(minWait - 2.0)));
+                }
             }
         }
     }
@@ -317,11 +535,13 @@ final class IslandViews {
          *  (below 0: no check). */
         boolean arcOn;
         double arcTurn, check = -1;
+        final float density;
         float orbScale = 1;
         int checkColour = GREEN;
 
         Badge(Context c, Drawable icon) {
             super(c);
+            this.density = c.getResources().getDisplayMetrics().density;
             this.icon = icon;
             fill.setColor(GOLD_SOFT);
             ring.setStyle(Paint.Style.STROKE);
@@ -364,7 +584,7 @@ final class IslandViews {
             arcOn = true;
             invalidate();
             if (reduced) return null;
-            return t.add(ms -> {
+            return t.addPaced(Ticker.AMBIENT_STEP_MS, ms -> {
                 arcTurn = (ms % IslandMotion.ARC_TURN_MS) / (double) IslandMotion.ARC_TURN_MS;
                 invalidate();
                 return true;
@@ -402,26 +622,26 @@ final class IslandViews {
 
         @Override
         protected void onDraw(Canvas c) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = dp(getContext(), ORB_DP) / 2f;
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = ORB_DP * density / 2f;
             int save = c.save();
             c.scale(orbScale, orbScale, cx, cy);
             c.drawCircle(cx, cy, r, fill);
             if (icon != null) {
-                int half = Math.round(dp(getContext(), ICON_DP) / 2f);
+                int half = Math.round(ICON_DP * density / 2f);
                 icon.setBounds(Math.round(cx) - half, Math.round(cy) - half, Math.round(cx) + half, Math.round(cy) + half);
                 icon.draw(c);
             }
-            if (check >= 0) drawStroke(c, CHECK_PATH, cx, cy, dp(getContext(), CHECK_DP), 2.4f, checkColour, check);
+            if (check >= 0) drawStroke(c, CHECK_PATH, cx, cy, CHECK_DP * density, 2.4f, checkColour, check);
             c.restoreToCount(save);
             if (arcOn) {
-                float w = arc.getStrokeWidth(), ar = dp(getContext(), IslandMotion.ARC_OUTER_DP) - w / 2f;
+                float w = arc.getStrokeWidth(), ar = IslandMotion.ARC_OUTER_DP * density - w / 2f;
                 int s2 = c.save();
                 c.rotate((float) (-90 + 360 * arcTurn), cx, cy);
                 c.drawCircle(cx, cy, ar, arc);
                 c.restoreToCount(s2);
             }
             if (ringAlpha > 0) {
-                float w = dp(getContext(), 2);
+                float w = 2f * density;
                 ring.setStrokeWidth(w * ringScale);
                 ring.setAlpha(Math.round(255 * ringAlpha));
                 c.drawCircle(cx, cy, (r - w / 2f) * ringScale, ring);
@@ -431,14 +651,19 @@ final class IslandViews {
 
     // ── the spinner and the drawn check ──
 
-    /** Drawing is on the main thread only: one paint, rect and path for every spinner and stroke. */
+    /** Drawing is on the main thread only: one paint, rect, path and PathMeasure for every spinner and stroke. */
     private static final Paint LINE = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final RectF OVAL = new RectF();
     private static final Path PART = new Path();
+    private static final PathMeasure MEASURE = new PathMeasure();
 
     /** The spinner: a 16 dp ring, 2 dp, with its top quarter in the head colour, turned by {@code turn} (0..1). */
     static void drawSpinner(Canvas c, Context ctx, float cx, float cy, int track, int head, double turn) {
-        float s = dp(ctx, IslandMotion.SPINNER_DP), w = dp(ctx, 2), r = (s - w) / 2f;
+        drawSpinner(c, ctx.getResources().getDisplayMetrics().density, cx, cy, track, head, turn);
+    }
+
+    static void drawSpinner(Canvas c, float density, float cx, float cy, int track, int head, double turn) {
+        float s = IslandMotion.SPINNER_DP * density, w = 2f * density, r = (s - w) / 2f;
         LINE.setStyle(Paint.Style.STROKE);
         LINE.setStrokeCap(Paint.Cap.BUTT);
         LINE.setStrokeWidth(w);
@@ -504,6 +729,18 @@ final class IslandViews {
         return p;
     }
 
+    private static final float CHECK_LEN = pathLength(CHECK_PATH);
+    private static final float ARROW_LEN = pathLength(ARROW_PATH);
+    private static final float CROSS_LEN = pathLength(CROSS_PATH);
+    private static final float FINGER_LEN = pathLength(FINGER_PATH);
+
+    private static float pathLength(Path p) {
+        PathMeasure m = new PathMeasure(p, false);
+        float total = 0;
+        do total += m.getLength(); while (m.nextContour());
+        return total;
+    }
+
     /** Draws {@code path} (24-unit box) into a box of {@code boxPx} centred at cx, cy, drawn from its start as far as
      *  {@code drawn} (0..1) of its whole length, one contour after the other (1 draws the whole path). */
     static void drawStroke(Canvas c, Path path, float cx, float cy, float boxPx, float widthUnits, int colour, double drawn) {
@@ -511,17 +748,24 @@ final class IslandViews {
         Path part = path;
         if (drawn < 1) {
             PART.reset();
-            PathMeasure m = new PathMeasure(path, false);
-            float total = 0;
-            do total += m.getLength(); while (m.nextContour());
-            m = new PathMeasure(path, false);
+            float total;
+            if (path == CHECK_PATH) total = CHECK_LEN;
+            else if (path == ARROW_PATH) total = ARROW_LEN;
+            else if (path == CROSS_PATH) total = CROSS_LEN;
+            else if (path == FINGER_PATH) total = FINGER_LEN;
+            else {
+                MEASURE.setPath(path, false);
+                total = 0;
+                do total += MEASURE.getLength(); while (MEASURE.nextContour());
+            }
+            MEASURE.setPath(path, false);
             float want = (float) (total * drawn);
             do {
-                float len = m.getLength();
+                float len = MEASURE.getLength();
                 if (want <= 0) break;
-                m.getSegment(0, Math.min(len, want), PART, true);
+                MEASURE.getSegment(0, Math.min(len, want), PART, true);
                 want -= len;
-            } while (m.nextContour());
+            } while (MEASURE.nextContour());
             part = PART;
         }
         LINE.setStyle(Paint.Style.STROKE);
@@ -540,12 +784,14 @@ final class IslandViews {
     /** The mark at a choice's right end: nothing, the spinner, then the check drawn in (gold ink, on the gold choice). */
     static final class Mark extends View {
         static final int NONE = 0, SPIN = 1, CHECK = 2;
+        final float density;
         int mode = NONE;
         double turn, drawn;
         Ticker.Handle spin;
 
         Mark(Context c) {
             super(c);
+            density = c.getResources().getDisplayMetrics().density;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
@@ -570,7 +816,7 @@ final class IslandViews {
         @Override
         protected void onDraw(Canvas c) {
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
-            if (mode == SPIN) drawSpinner(c, getContext(), cx, cy, SPIN_TRACK_GOLD, GOLD_INK, turn);
+            if (mode == SPIN) drawSpinner(c, density, cx, cy, SPIN_TRACK_GOLD, GOLD_INK, turn);
             else if (mode == CHECK) drawStroke(c, CHECK_PATH, cx, cy, Math.min(getWidth(), getHeight()), 2.6f, GOLD_INK, drawn);
         }
     }
@@ -579,6 +825,7 @@ final class IslandViews {
      *  text; then the spinner, then the check. */
     static final class SendButton extends View {
         final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final float density;
         /** 0 = empty (quiet), 1 = text (gold). */
         double on;
         int mode = Mark.NONE;
@@ -587,6 +834,7 @@ final class IslandViews {
 
         SendButton(Context c) {
             super(c);
+            density = c.getResources().getDisplayMetrics().density;
             setContentDescription(IslandState.SEND);
         }
 
@@ -631,8 +879,8 @@ final class IslandViews {
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
             bg.setColor(blend(FILL_PRESSED, GOLD, on));
             c.drawCircle(cx, cy, Math.min(getWidth(), getHeight()) / 2f, bg);
-            float box = dp(getContext(), 20);
-            if (mode == Mark.SPIN) drawSpinner(c, getContext(), cx, cy, SPIN_TRACK_GOLD, GOLD_INK, turn);
+            float box = 20f * density;
+            if (mode == Mark.SPIN) drawSpinner(c, density, cx, cy, SPIN_TRACK_GOLD, GOLD_INK, turn);
             else if (mode == Mark.CHECK) drawStroke(c, CHECK_PATH, cx, cy, box, 2.4f, GOLD_INK, drawn);
             else drawStroke(c, ARROW_PATH, cx, cy, box, 2.4f, blend(FAINT, GOLD_INK, on), 1);
         }
@@ -697,7 +945,7 @@ final class IslandViews {
                 double vi = i < in.length ? in[i] : 1, vo = i < out.length ? out[i] : 1;
                 if (vo < 1 && i < ghost.length && ghost[i] != 0) {
                     p.setAlpha((int) Math.round(base * (1 - vo)));
-                    c.drawText(String.valueOf(ghost[i]), x, (float) (y - IslandMotion.ROLL_FROM * line * dir * vo), p);
+                    c.drawText(ghost, i, 1, x, (float) (y - IslandMotion.ROLL_FROM * line * dir * vo), p);
                 }
                 p.setAlpha((int) Math.round(base * vi));
                 c.drawText(text, i, i + 1, x, (float) (y + IslandMotion.ROLL_FROM * line * dir * (1 - vi)), p);
@@ -712,6 +960,7 @@ final class IslandViews {
         final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG), arc = new Paint(Paint.ANTI_ALIAS_FLAG);
         final TextPaint num = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         final RectF oval = new RectF();
+        final Paint.FontMetrics fm = new Paint.FontMetrics();
         final Roll roll = new Roll(this);
         /** The share of time left (1 = full) and the ring's colour. */
         double frac = 1;
@@ -752,7 +1001,7 @@ final class IslandViews {
             arc.setColor(colour);
             if (frac > 0) c.drawArc(oval, -90, (float) (360 * Math.max(0, Math.min(1, frac))), false, arc);
             num.setColor(redNumber ? colour : TEXT);
-            Paint.FontMetrics fm = num.getFontMetrics();
+            num.getFontMetrics(fm);
             roll.draw(c, num, cx, cy - (fm.ascent + fm.descent) / 2f);
         }
     }
@@ -768,6 +1017,12 @@ final class IslandViews {
         final TextPaint label = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF box = new RectF();
+        final Paint.FontMetrics fm = new Paint.FontMetrics();
+        final float density;
+        CharSequence shownText = "";
+        float shownWidth = 0;
+        float lastRoom = -1;
+        String lastRaw = null;
         String text = "";
         int bg, fg, icon;
         /** The check or cross drawn so far, the spinner's turn, the press (0 up, 1 down: brightens 12 %). */
@@ -789,6 +1044,7 @@ final class IslandViews {
 
         Pill(Context c, String text, int bg, int fg, int icon, int span) {
             super(c);
+            density = c.getResources().getDisplayMetrics().density;
             label.setTextSize(sp(c, 15));
             label.setTypeface(weight(600));
             this.bg = bg;
@@ -832,6 +1088,7 @@ final class IslandViews {
 
         void setText(String t) {
             text = t == null ? "" : t;
+            lastRaw = null;
             setContentDescription(text);
             invalidate();
         }
@@ -899,31 +1156,36 @@ final class IslandViews {
 
         @Override
         protected void onDraw(Canvas c) {
-            Context ctx = getContext();
-            float w = getWidth(), h = getHeight(), rad = dp(ctx, 17);
+            float w = getWidth(), h = getHeight(), rad = 17f * density;
             box.set(0, 0, w, h);
             fill.setColor(press > 0 ? blend(bg, brighten(bg, IslandMotion.PRESS_BRIGHTEN), press) : bg);
             c.drawRoundRect(box, rad, rad, fill);
-            float iconPx = icon == FINGER ? dp(ctx, 19) : icon == SPIN ? dp(ctx, IslandMotion.SPINNER_DP) : icon == SQUARE ? dp(ctx, 12)
-                    : icon == NO_ICON ? 0 : dp(ctx, 20);
-            float gap = iconPx > 0 ? dp(ctx, 8) : 0;
-            float room = Math.max(0, w - dp(ctx, 24) - iconPx - gap);
-            CharSequence shown = TextUtils.ellipsize(text, label, room, TextUtils.TruncateAt.END);
-            float tw = label.measureText(shown, 0, shown.length()), x = (w - (iconPx + gap + tw)) / 2f, cy = h / 2f;
+            float iconPx = icon == FINGER ? 19f * density : icon == SPIN ? IslandMotion.SPINNER_DP * density : icon == SQUARE ? 12f * density
+                    : icon == NO_ICON ? 0 : 20f * density;
+            float gap = iconPx > 0 ? 8f * density : 0;
+            float room = Math.max(0, w - 24f * density - iconPx - gap);
+            if (lastRaw != text || room != lastRoom) {
+                lastRaw = text;
+                lastRoom = room;
+                shownText = TextUtils.ellipsize(text, label, room, TextUtils.TruncateAt.END);
+                shownWidth = label.measureText(shownText, 0, shownText.length());
+            }
+            CharSequence shown = shownText;
+            float tw = shownWidth, x = (w - (iconPx + gap + tw)) / 2f, cy = h / 2f;
             float icx = x + iconPx / 2f;
             if (icon == FINGER) drawStroke(c, FINGER_PATH, icx, cy, iconPx, 1.9f, fg, 1);
-            else if (icon == SPIN) drawSpinner(c, ctx, icx, cy, SPIN_TRACK, fg, turn);
+            else if (icon == SPIN) drawSpinner(c, density, icx, cy, SPIN_TRACK, fg, turn);
             else if (icon == CHECK) drawStroke(c, CHECK_PATH, icx, cy, iconPx, 2.6f, fg, drawn);
             else if (icon == CROSS) drawStroke(c, CROSS_PATH, icx, cy, iconPx, 2.6f, fg, drawn);
             else if (icon == SQUARE) { // Stop's small square: 12 dp, corners 2.5 (the prototype's SQUARE)
-                float half = iconPx / 2f, rr = dp(ctx, 2.5f);
+                float half = iconPx / 2f, rr = 2.5f * density;
                 box.set(icx - half, cy - half, icx + half, cy + half);
                 fill.setColor(fg);
                 c.drawRoundRect(box, rr, rr, fill);
             }
             label.setColor(fg);
             label.setAlpha(Math.round(Color.alpha(fg) * labelAlpha));
-            Paint.FontMetrics fm = label.getFontMetrics();
+            label.getFontMetrics(fm);
             c.drawText(shown, 0, shown.length(), x + iconPx + gap + labelDx, cy - (fm.ascent + fm.descent) / 2f, label);
         }
     }
@@ -1030,10 +1292,13 @@ final class IslandViews {
         boolean shimOn;
         android.graphics.LinearGradient bandShader;
         final android.graphics.Matrix bandAt = new android.graphics.Matrix();
+        final float segGap, segH;
         float bandW;
 
         TaskBar(Context c) {
             super(c);
+            segGap = dp(c, IslandMotion.SEG_GAP_DP);
+            segH = dp(c, IslandMotion.SEG_H_DP);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
@@ -1089,9 +1354,12 @@ final class IslandViews {
         Ticker.Handle shimmer(Ticker t, boolean reduced) {
             if (reduced) return null;
             shimOn = true;
-            return t.add(ms -> {
+            final boolean[] wasVisible = {false};
+            return t.addPaced(Ticker.AMBIENT_STEP_MS, ms -> {
                 shim = IslandMotion.shimmerAt(ms);
-                if (states.indexOf('a') >= 0) invalidate();
+                boolean visible = shim > -1 && shim < 1;
+                if (states.indexOf('a') >= 0 && (visible || wasVisible[0])) invalidate();
+                wasVisible[0] = visible;
                 return true;
             });
         }
@@ -1100,8 +1368,7 @@ final class IslandViews {
         protected void onDraw(Canvas c) {
             int n = states.length();
             if (n == 0) return;
-            Context ctx = getContext();
-            float gap = dp(ctx, IslandMotion.SEG_GAP_DP), h = dp(ctx, IslandMotion.SEG_H_DP), cy = getHeight() / 2f;
+            float gap = segGap, h = segH, cy = getHeight() / 2f;
             float w = (getWidth() - gap * (n - 1)) / n;
             for (int i = 0; i < n; i++) {
                 char st = states.charAt(i);
@@ -1147,7 +1414,6 @@ final class IslandViews {
     static final class Sweep extends View {
         final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG), band = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF line = new RectF();
-        final Path clip = new Path();
         /** The band's left edge, as a share of the width. */
         double at = (1 - IslandMotion.SWEEP_BAND) / 2;
         android.graphics.LinearGradient shader;
@@ -1157,12 +1423,19 @@ final class IslandViews {
         Sweep(Context c) {
             super(c);
             track.setColor(SWEEP_TRACK);
+            setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, android.graphics.Outline o) {
+                    o.setRoundRect(0, 0, view.getWidth(), view.getHeight(), view.getHeight() / 2f);
+                }
+            });
+            setClipToOutline(true);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         Ticker.Handle run(Ticker t, boolean reduced) {
             if (reduced) return null;
-            return t.add(ms -> {
+            return t.addPaced(Ticker.AMBIENT_STEP_MS, ms -> {
                 at = IslandMotion.sweepAt(ms);
                 invalidate();
                 return true;
@@ -1174,10 +1447,6 @@ final class IslandViews {
             float w = getWidth(), h = getHeight(), r = h / 2f;
             line.set(0, 0, w, h);
             c.drawRoundRect(line, r, r, track);
-            int save = c.save();
-            clip.reset();
-            clip.addRoundRect(line, r, r, Path.Direction.CW);
-            c.clipPath(clip);
             float bw = w * IslandMotion.SWEEP_BAND, bx = (float) (at * w);
             if (shader == null || shaderW != bw) { // one shader per width, moved by a matrix: nothing new per frame
                 shaderW = bw;
@@ -1188,7 +1457,6 @@ final class IslandViews {
             moved.setTranslate(bx, 0);
             shader.setLocalMatrix(moved);
             c.drawRoundRect(bx, 0, bx + bw, h, r, r, band);
-            c.restoreToCount(save);
         }
     }
 
@@ -1197,6 +1465,7 @@ final class IslandViews {
      *  digits; changed digits roll upward when the number grows, downward when it shrinks. */
     static final class Clock extends View {
         final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        final Paint.FontMetrics fm = new Paint.FontMetrics();
         final Roll roll = new Roll(this);
         String suffix = "";
 
@@ -1227,7 +1496,7 @@ final class IslandViews {
 
         @Override
         protected void onDraw(Canvas c) {
-            Paint.FontMetrics fm = paint.getFontMetrics();
+            paint.getFontMetrics(fm);
             float sw = paint.measureText(suffix), tw = paint.measureText(roll.text), y = getHeight() / 2f - (fm.ascent + fm.descent) / 2f;
             roll.draw(c, paint, getWidth() - sw - tw / 2f, y);
             if (!suffix.isEmpty()) c.drawText(suffix, getWidth() - sw, y, paint);

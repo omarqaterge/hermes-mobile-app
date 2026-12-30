@@ -13,7 +13,9 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 # Debian runs under proot-distro (no root needed) or, on a rooted phone, chroot-distro. HM_DISTRO=chroot picks chroot-distro;
 # without it a chroot-distro Debian is used only when there is no proot-distro one. Remembered in ~/.hermes-mobile/distro.
 mkdir -p "$HOME/.hermes-mobile"
-HM_DISTRO=${HM_DISTRO:-$(cat "$HOME/.hermes-mobile/distro" 2>/dev/null || true)}  # "|| true": set -e
+if [ -z "${HM_DISTRO:-}" ] && [ -r "$HOME/.hermes-mobile/distro" ]; then
+  read -r HM_DISTRO < "$HOME/.hermes-mobile/distro" || true
+fi
 if [ -z "$HM_DISTRO" ] && [ ! -d "$PREFIX/var/lib/proot-distro/containers/debian/rootfs" ] && command -v chroot-distro >/dev/null; then
   HM_DISTRO=chroot
 fi
@@ -78,12 +80,14 @@ rm -f "$HOME/.hermes-mobile/scripts.sha"  # these copies are the installer's: th
 chmod +x "$HOME/bin/hermes-services" "$HOME/bin/hermes-debian" "$HOME/bin/hm-shizuku" "$HOME/bin/hm-local"
 DEB="$HOME/bin/hermes-debian"
 if [ "$HM_DISTRO" = chroot ]; then
-  "$DEB" true || die "Debian is not installed with chroot-distro yet (or Termux has no root). Run: chroot-distro install --name debian debian:trixie"
+  _hm_chk=$("$DEB" sh -c 'test -e /root/.hermes && echo ok || echo no-hermes' </dev/null 2>/dev/null) \
+    || die "Debian is not installed with chroot-distro yet (or Termux has no root). Run: chroot-distro install --name debian debian:trixie"
+  [ "$_hm_chk" = ok ] || die "Hermux is not set up in Debian yet. Install Hermes Agent and run 'hermes setup' first (see the README)."
 else
   [ -d "$PREFIX/var/lib/proot-distro/containers/debian/rootfs/root" ] \
     || die "Debian is not installed in Termux yet. Run: pkg install -y proot-distro && proot-distro install debian"
+  "$DEB" --exists /root/.hermes || die "Hermux is not set up in Debian yet. Install Hermes Agent and run 'hermes setup' first (see the README)."
 fi
-"$DEB" --exists /root/.hermes || die "Hermux is not set up in Debian yet. Install Hermes Agent and run 'hermes setup' first (see the README)."
 
 echo "3/5 Installing the Hermux plugin"
 find "$here/hermes-plugin/hermes-mobile" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
@@ -101,19 +105,28 @@ bash "$here/phone/plugin-update.sh" stamp "$stage" \
 put=0; "$DEB" --put "$stage" /root/.hermes/plugins/hermes-mobile && put=1
 rm -rf "$stage"
 [ "$put" = 1 ] || die "Could not copy the Hermux plugin into Debian."
-# Every Hermes profile has its own plugins folder. Link ours into each one, so a profile (also one made the active
-# profile with `hermes profile use`, which `hermes` and the dashboard then run in) loads the same, current plugin.
-# Replaces an old copy there: it would never be updated.
-"$DEB" sh -c 'for p in /root/.hermes/profiles/*/; do [ -d "$p" ] || continue; mkdir -p "${p}plugins"
-  rm -rf "${p}plugins/hermes-mobile" && ln -s /root/.hermes/plugins/hermes-mobile "${p}plugins/hermes-mobile"; done' \
-  || echo "    Could not add the plugin to every Hermux profile."
-
 # Our fixes to Hermes itself (hermes/README.md). One that no longer fits this Hermes is skipped, never half-applied.
 echo "    Applying the Hermux fixes to the agent (hermes/patches)"
 "$DEB" --put "$here/hermes/patches" /root/.hermes/hermes-mobile-patches
 "$DEB" --put "$here/phone/hermes-patches.sh" /root/.hermes/scripts/hermes-patches.sh
-"$DEB" bash -lc 'bash /root/.hermes/scripts/hermes-patches.sh apply /root/.hermes/hermes-mobile-patches' \
-  || echo "    Some fixes did not fit this agent version and were skipped; Hermux runs unchanged there."
+# Batch Debian-side step 3 work into one proot invocation: link plugin into every profile, precompile plugin .pyc,
+# and apply hermes/patches (which precompiles patched agent files).
+"$DEB" bash -lc '
+  link_ok=1
+  for p in /root/.hermes/profiles/*/; do
+    [ -d "$p" ] || continue
+    mkdir -p "${p}plugins" && rm -rf "${p}plugins/hermes-mobile" && ln -s /root/.hermes/plugins/hermes-mobile "${p}plugins/hermes-mobile" || link_ok=0
+  done
+  [ "$link_ok" = 1 ] || echo "    Could not add the plugin to every Hermux profile."
+  py=""
+  for _p in /root/.hermes/installs/*/environments/*/venv/bin/python3; do
+    [ -x "$_p" ] && { [ -z "$py" ] || [ "$_p" -nt "$py" ]; } && py=$_p
+  done
+  [ -n "$py" ] || py=$(command -v python3 2>/dev/null || true)
+  [ -n "$py" ] && "$py" -m compileall -q /root/.hermes/plugins/hermes-mobile 2>/dev/null || true
+  bash /root/.hermes/scripts/hermes-patches.sh apply /root/.hermes/hermes-mobile-patches \
+    || echo "    Some fixes did not fit this agent version and were skipped; Hermux runs unchanged there."
+'
 
 # Before the restart below: only a Hermes started after Termux got the files permission sees /sdcard.
 echo "    Giving Hermux access to the phone: files, Termux:API, Shizuku (no root needed)"
@@ -125,26 +138,29 @@ show_todo() {
 }
 
 echo "4/5 Enabling the plugin in Hermux"
-enable_in() {  # $1 = "" (the profile `hermes` runs in) or "-p default"
-  "$DEB" bash -lc "PATH=\"\$HOME/.local/bin:\$PATH\" hermes $1 plugins enable hermes-mobile" && return 0
-  echo "Could not enable it automatically. Run inside Debian:  hermes $1 plugins enable hermes-mobile" | tr -s ' '
-}
-enable_in ""
-# After `hermes profile use <name>` the command above went to that profile; the app starts in the main one.
-active=$("$DEB" sh -c 'cat /root/.hermes/active_profile 2>/dev/null' </dev/null || true)
-if [ -n "$active" ] && [ "$active" != default ]; then
-  echo "    Hermux's active profile is \"$active\": enabling the plugin for the main profile too"
-  enable_in "-p default"
-fi
+# Batch Debian-side step 4 work into one proot invocation: enable in active profile (and default if different),
+# plus optional Google client libraries for Hermes's google-workspace skill (guarded with dpkg -s).
+"$DEB" bash -lc '
+  PATH="$HOME/.local/bin:$PATH"
+  hermes plugins enable hermes-mobile \
+    || echo "Could not enable it automatically. Run inside Debian: hermes plugins enable hermes-mobile"
+  # After `hermes profile use <name>` the command above went to that profile; the app starts in the main one.
+  active=$(cat /root/.hermes/active_profile 2>/dev/null || true)
+  if [ -n "$active" ] && [ "$active" != default ]; then
+    echo "    Hermux'\''s active profile is \"$active\": enabling the plugin for the main profile too"
+    hermes -p default plugins enable hermes-mobile \
+      || echo "Could not enable it automatically. Run inside Debian: hermes -p default plugins enable hermes-mobile"
+  fi
+  echo "    Adding the Google client libraries for Hermux'\''s Google skill (optional)"
+  pkgs="python3-googleapi python3-google-auth-oauthlib python3-google-auth-httplib2"
+  _s=$(dpkg -s $pkgs 2>/dev/null) && ! printf "%s\n" "$_s" | grep "^Status:" | grep -qv "install ok installed" \
+    || apt-get install -y $pkgs >/dev/null 2>&1 \
+    || echo "    Skipped (not needed unless you use Hermux with Google Calendar/Gmail)."
+'
 # A running Hermes still has the old plugin and Hermes files loaded: restart its dashboard (exact PIDs; the
 # hermes-services loop starts it again). Nothing runs yet on a first install.
 echo "    Restarting Hermux (if it runs) so the changes load"
 "$DEB" --restart
-
-# Hermes' google-workspace skill (Gmail/Calendar/Drive) is often run with Debian's system python3, which lacks these.
-echo "    Adding the Google client libraries for Hermux's Google skill (optional)"
-"$DEB" bash -lc 'apt-get install -y python3-googleapi python3-google-auth-oauthlib python3-google-auth-httplib2' >/dev/null 2>&1 \
-  || echo "    Skipped (not needed unless you use Hermux with Google Calendar/Gmail)."
 
 if [ -n "${HM_NO_APK:-}" ]; then echo "Done (app download skipped: HM_NO_APK is set)."; exit 0; fi   # bootstrap.sh lists the to-dos itself
 show_todo

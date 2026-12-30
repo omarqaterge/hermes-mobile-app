@@ -12,20 +12,28 @@
 //   counted per reply;
 // - a link or footnote definition (`[1]: https://…`) changes text anywhere in the reply, so such a reply is one part.
 // The parts drawn one after another give the same elements as the whole text drawn at once.
-import { unified } from 'unified'
+import { unified, type Processor } from 'unified'
 import remarkParse from 'remark-parse'
-import remarkGfm from 'remark-gfm'
+import { gfm } from 'micromark-extension-gfm'
+import { gfmFromMarkdown } from 'mdast-util-gfm'
 import remarkMath from 'remark-math'
 import type { Nodes, RootContent } from 'mdast'
 import { embedOf } from './videoembed'
 
+/** Parse-only GFM remark plugin (omits gfmToMarkdown so mdast-util-to-markdown is tree-shaken from Main JS). */
+function remarkGfmParse(this: Processor) {
+  const data = this.data() as { micromarkExtensions?: unknown[]; fromMarkdownExtensions?: unknown[] }
+  ;(data.micromarkExtensions ||= []).push(gfm())
+  ;(data.fromMarkdownExtensions ||= []).push(gfmFromMarkdown())
+}
+
 /** The Markdown extensions of every reply; the splitter and the drawing must read the same language. */
-export const REMARK = [remarkGfm, [remarkMath, { singleDollarTextMath: true }]] as const
+export const REMARK = [remarkGfmParse, [remarkMath, { singleDollarTextMath: true }]] as const
 
 /** A finished part is at least this long: every part costs a parser of its own when the reply completes. */
 export const MIN_PART = 300
 /** Look for the next cut only after this many new characters of whole lines. */
-const LOOK_EVERY = 100
+const LOOK_EVERY = 240
 
 export type Split = {
   /** The text in parts, in order; all but the last are finished. */
@@ -39,11 +47,34 @@ export type Split = {
 }
 
 let parser: ReturnType<typeof makeParser> | null = null
-const makeParser = () => unified().use(remarkParse).use(remarkGfm).use(remarkMath, { singleDollarTextMath: true }).freeze()
+const makeParser = () => unified().use(remarkParse).use(remarkGfmParse).use(remarkMath, { singleDollarTextMath: true }).freeze()
 
 const read = (md: string): RootContent[] => (parser ??= makeParser()).parse(md).children
-// Blocks without their positions, to compare a part read alone with the same blocks read inside the text.
-const plain = (nodes: RootContent[]): string => JSON.stringify(nodes, (k, v) => (k === 'position' ? undefined : v))
+// Structural AST equality ignoring `position`, avoiding JSON.stringify allocations when verifying a split cut.
+function sameAst(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (!sameAst(a[i], b[i])) return false
+    return true
+  }
+  if (Array.isArray(b)) return false
+  const oa = a as Record<string, unknown>
+  const ob = b as Record<string, unknown>
+  let countA = 0
+  for (const k in oa) {
+    if (k === 'position' || oa[k] === undefined) continue
+    countA++
+    if (!sameAst(oa[k], ob[k])) return false
+  }
+  let countB = 0
+  for (const k in ob) {
+    if (k === 'position' || ob[k] === undefined) continue
+    countB++
+  }
+  return countA === countB
+}
 
 const kidsOf = (n: Nodes): Nodes[] => ('children' in n ? (n.children as Nodes[]) : [])
 const some = (n: Nodes, test: (n: Nodes) => boolean): boolean => test(n) || kidsOf(n).some(c => some(c, test))
@@ -58,6 +89,12 @@ const staysWithRest = (n: Nodes) =>
 const FENCE = /^ {0,3}(?:```|~~~)/
 // The start of the line a block begins on (its leading spaces belong to it: an indented code block needs them).
 const lineStart = (piece: string, n: RootContent): number => piece.lastIndexOf('\n', (n.position?.start.offset ?? 0) - 1) + 1
+// Top-level blocks that neither continue across a blank line nor depend on preceding block state.
+const isCleanBlock = (src: string, n: RootContent): boolean =>
+  n.type === 'paragraph' ||
+  n.type === 'heading' ||
+  n.type === 'thematicBreak' ||
+  (n.type === 'code' && FENCE.test(src.slice(lineStart(src, n))))
 
 /** The split for `text`, continuing `prev` (the split of an earlier, shorter version of the same reply) when it can.
  *  `minPart` and `lookEvery` are for tests, which cut at every place a cut may go. */
@@ -80,9 +117,14 @@ export function splitStream(prev: Split | null, text: string, minPart = MIN_PART
   // Worth a part: enough text before the cut, or a long block after it (which would otherwise hold the text before it back).
   if (cut > 0 && (stop >= 0 || cut >= minPart || piece.length - cut >= minPart)) {
     const part = piece.slice(0, cut)
-    // The parser has the last word: each side read alone must give the blocks it has in the text read as one. (It
-    // doesn't always: a lone `-` after an indented code block is a list on its own and plain text after the code.)
-    if (plain(read(part)) === plain(kids.slice(0, last)) && plain(read(piece.slice(cut))) === plain(kids.slice(last)))
+    // Fast-path: a blank-line boundary between two self-contained non-indented blocks (paragraph, heading,
+    // thematicBreak, fenced code) with no link/footnote definitions is guaranteed to parse identically on both sides.
+    const cleanCut =
+      part.endsWith('\n\n') &&
+      isCleanBlock(piece, kids[last - 1]) &&
+      isCleanBlock(piece, kids[last])
+    // Otherwise the parser has the last word: each side read alone must give the blocks it has in the text read as one.
+    if (cleanCut || (sameAst(read(part), kids.slice(0, last)) && sameAst(read(piece.slice(cut)), kids.slice(last))))
       return { parts: [...finished, part, rest.slice(cut)], head: s.head + part, seen: end, open: stop < 0 }
   }
   return keep(end, stop < 0)

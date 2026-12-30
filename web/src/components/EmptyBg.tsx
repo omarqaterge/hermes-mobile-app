@@ -1,11 +1,17 @@
 import { useEffect, useRef } from 'react'
 import { HermuxMark } from './BrandLogo'
-import { useMotionLevel, type MotionLevel } from '../motion'
+import { isAppAway, onAppAway, useMotionLevel, type MotionLevel } from '../motion'
 import { useEmptyBg, type EmptyBgPref, type EmptyBgStyleId } from '../empty-bg'
 
 type RGB = [number, number, number]
 
 const FRAME_MS = 1000 / 24
+const ALPHA_BUCKETS = 32
+const ALPHA_STR: string[] = Array.from({ length: ALPHA_BUCKETS + 1 }, (_, i) => (i / ALPHA_BUCKETS).toFixed(3))
+const DARK_BASE_COLORS: string[] = ALPHA_STR.map(a => `rgba(209,143,44,${a})`)
+const LIGHT_BASE_COLORS: string[] = ALPHA_STR.map(a => `rgba(181,122,16,${a})`)
+const DARK_DIM_COLORS: string[] = ALPHA_STR.map(a => `rgba(142,152,170,${a})`)
+const LIGHT_DIM_COLORS: string[] = ALPHA_STR.map(a => `rgba(110,106,98,${a})`)
 const u = (code: number): string => String.fromCharCode(code)
 const MID = u(0x00b7)
 const BS = u(92)
@@ -79,28 +85,27 @@ function monoFont(): string {
 
 function drawAsciiHalo(
   canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
   styleId: Exclude<EmptyBgStyleId, 'dots' | 'off'>,
   presence: EmptyBgPref['presence'],
-  tSec: number
+  tSec: number,
+  w: number,
+  h: number,
+  dpr: number,
+  fontFamily: string
 ): void {
-  const rect = canvas.getBoundingClientRect()
-  const w = Math.max(10, Math.round(rect.width))
-  const h = Math.max(10, Math.round(rect.height))
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
   const pw = Math.round(w * dpr)
   const ph = Math.round(h * dpr)
   if (canvas.width !== pw || canvas.height !== ph) {
     canvas.width = pw
     canvas.height = ph
   }
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
 
   const isLight = isLightTheme()
-  const baseRgb: RGB = isLight ? [181, 122, 16] : [209, 143, 44]
-  const dimRgb: RGB = isLight ? [110, 106, 98] : [142, 152, 170]
+  const baseColors = isLight ? LIGHT_BASE_COLORS : DARK_BASE_COLORS
+  const dimColors = isLight ? LIGHT_DIM_COLORS : DARK_DIM_COLORS
   const presMul = presence === 'subtle' ? 0.62 : presence === 'vivid' ? 1.38 : 1.0
 
   const cx = w * 0.5
@@ -115,7 +120,7 @@ function drawAsciiHalo(
   const ox = (w - cols * cellW) * 0.5 + cellW * 0.5
   const oy = (h - rows * cellH) * 0.5 + cellH * 0.5
 
-  ctx.font = `${styleId === 'braille' ? 12 : 11}px ${monoFont()}`
+  ctx.font = `${styleId === 'braille' ? 12 : 11}px ${fontFamily}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
 
@@ -133,7 +138,8 @@ function drawAsciiHalo(
 
       let ch = ''
       let alpha = 0
-      let rgb = baseRgb
+      let tone: 0 | 1 | 2 = 0 // 0 = base, 1 = dim, 2 = molten custom rgb
+      let moltenRgb: RGB | null = null
 
       if (styleId === 'contour') {
         const wave = 0.5 + 0.5 * Math.sin(d * 10.5 - tSec * 1.1 + Math.atan2(ny, nx) * 2)
@@ -146,7 +152,8 @@ function drawAsciiHalo(
         const energy = clamp01(0.5 + 0.34 * w1 + 0.24 * w2)
         const idx = Math.min(MOLTEN_RAMP.length - 1, Math.floor(energy * (MOLTEN_RAMP.length - 1)))
         ch = MOLTEN_RAMP[idx]
-        rgb = moltenColor(energy, isLight)
+        moltenRgb = moltenColor(energy, isLight)
+        tone = 2
         alpha = (0.2 + energy * 0.52) * mask * presMul
       } else if (styleId === 'blueprint') {
         const isMajor = (c % 3 === 0) && (r % 3 === 0)
@@ -158,11 +165,11 @@ function drawAsciiHalo(
           alpha = (0.34 + pulse * 0.3) * mask * presMul
         } else if (isH && (c % 3 === 1 || c % 3 === 2)) {
           ch = MID
-          rgb = dimRgb
+          tone = 1
           alpha = (0.22 + pulse * 0.14) * mask * presMul
         } else if (isV) {
           ch = ':'
-          rgb = dimRgb
+          tone = 1
           alpha = (0.2 + pulse * 0.14) * mask * presMul
         } else {
           continue
@@ -182,7 +189,7 @@ function drawAsciiHalo(
           alpha = 0.34 * mask * presMul
         } else if (v > -0.15) {
           ch = MID
-          rgb = dimRgb
+          tone = 1
           alpha = 0.26 * mask * presMul
         } else {
           continue
@@ -193,7 +200,7 @@ function drawAsciiHalo(
         const tw = 0.5 + 0.5 * Math.sin(tSec * (0.8 + seed * 1.4) + seed * 18.0)
         const gi = Math.min(BRAILLE_GLYPHS.length - 1, Math.floor((seed * 0.55 + tw * 0.45) * BRAILLE_GLYPHS.length))
         ch = BRAILLE_GLYPHS[gi]
-        rgb = seed > 0.68 ? baseRgb : dimRgb
+        tone = seed > 0.68 ? 0 : 1
         alpha = (0.16 + tw * 0.48) * mask * presMul
       } else if (styleId === 'horizon') {
         const band = Math.exp(-Math.pow(ny * 1.35, 2))
@@ -207,37 +214,59 @@ function drawAsciiHalo(
 
       alpha = Math.min(0.92, alpha)
       if (alpha <= 0.015) continue
-      ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`
+      const bucket = Math.min(ALPHA_BUCKETS, Math.max(1, Math.round(alpha * ALPHA_BUCKETS)))
+      if (tone === 0) ctx.fillStyle = baseColors[bucket]
+      else if (tone === 1) ctx.fillStyle = dimColors[bucket]
+      else ctx.fillStyle = `rgba(${moltenRgb![0]},${moltenRgb![1]},${moltenRgb![2]},${ALPHA_STR[bucket]})`
       ctx.fillText(ch, x, y)
     }
   }
 }
 
-export function EmptyBg({ pref: prefOverride, className }: { pref?: EmptyBgPref; className?: string }) {
+export function EmptyBg({ pref: prefOverride, className, paused = false }: { pref?: EmptyBgPref; className?: string; paused?: boolean }) {
   const storedPref = useEmptyBg()
   const pref = prefOverride ?? storedPref
   const appMotion: MotionLevel = useMotionLevel()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const syncRef = useRef<() => void>(() => {})
   const stateRef = useRef({
     pref,
     appMotion,
     visible: true,
+    paused,
     needsRedraw: true,
   })
 
   stateRef.current.pref = pref
   stateRef.current.appMotion = appMotion
+  stateRef.current.paused = paused
   stateRef.current.needsRedraw = true
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     if (pref.style === 'dots' || pref.style === 'off') return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
 
     let alive = true
     let rafId = 0
     let simTime = 0
     let lastDraw = 0
+    let cachedW = 10
+    let cachedH = 10
+    let cachedDpr = Math.min(window.devicePixelRatio || 1, 2)
+    let cachedFont = monoFont()
+
+    const measureSize = (rect?: { width: number; height: number }) => {
+      const r = rect && rect.width > 0 && rect.height > 0 ? rect : canvas.getBoundingClientRect()
+      cachedW = Math.max(10, Math.round(r.width))
+      cachedH = Math.max(10, Math.round(r.height))
+      cachedDpr = Math.min(window.devicePixelRatio || 1, 2)
+    }
+
+    const isDrawable = (): boolean =>
+      alive && stateRef.current.visible && !stateRef.current.paused && !document.hidden && !isAppAway()
 
     const shouldAnimate = (): boolean => {
       const st = stateRef.current
@@ -248,14 +277,17 @@ export function EmptyBg({ pref: prefOverride, className }: { pref?: EmptyBgPref;
         st.appMotion === 'full' &&
         !prefersReducedMotion() &&
         st.visible &&
-        !document.hidden
+        !st.paused &&
+        !document.hidden &&
+        !isAppAway()
       )
     }
 
     const paint = (t: number) => {
       const st = stateRef.current
       if (st.pref.style === 'dots' || st.pref.style === 'off') return
-      drawAsciiHalo(canvas, st.pref.style, st.pref.presence, t)
+      st.needsRedraw = false
+      drawAsciiHalo(canvas, ctx, st.pref.style, st.pref.presence, t, cachedW, cachedH, cachedDpr, cachedFont)
     }
 
     const stopLoop = () => {
@@ -289,15 +321,25 @@ export function EmptyBg({ pref: prefOverride, className }: { pref?: EmptyBgPref;
         }
       } else {
         stopLoop()
-        paint(0)
+        if (isDrawable()) paint(0)
+        else stateRef.current.needsRedraw = true
       }
     }
 
     const onVis = () => sync()
     document.addEventListener('visibilitychange', onVis)
+    const offAway = onAppAway(() => sync())
 
     const ro = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(() => { paint(shouldAnimate() ? simTime : 0) })
+      ? new ResizeObserver(entries => {
+          if (!alive) return
+          measureSize(entries[0]?.contentRect)
+          if (!isDrawable()) {
+            stateRef.current.needsRedraw = true
+            return
+          }
+          paint(shouldAnimate() ? simTime : 0)
+        })
       : null
     ro?.observe(canvas)
 
@@ -310,22 +352,41 @@ export function EmptyBg({ pref: prefOverride, className }: { pref?: EmptyBgPref;
     io?.observe(canvas)
 
     const mo = typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(() => { paint(shouldAnimate() ? simTime : 0) })
+      ? new MutationObserver(() => {
+          if (!alive) return
+          cachedFont = monoFont()
+          if (!isDrawable()) {
+            stopLoop()
+            stateRef.current.needsRedraw = true
+            return
+          }
+          sync()
+          if (!shouldAnimate()) paint(0)
+        })
       : null
-    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-oled', 'data-motion'] })
+    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-oled', 'data-motion', 'data-app-away'] })
 
-    paint(0)
+    syncRef.current = sync
+    measureSize()
+    if (isDrawable()) paint(0)
     sync()
 
     return () => {
       alive = false
+      syncRef.current = () => {}
       stopLoop()
+      offAway()
       ro?.disconnect()
       io?.disconnect()
       mo?.disconnect()
       document.removeEventListener('visibilitychange', onVis)
     }
   }, [pref.style, pref.motion, pref.presence, appMotion])
+
+  useEffect(() => {
+    stateRef.current.paused = paused
+    syncRef.current()
+  }, [paused])
 
   if (pref.style === 'off') return null
   if (pref.style === 'dots') {
@@ -347,10 +408,10 @@ export function EmptyBg({ pref: prefOverride, className }: { pref?: EmptyBgPref;
   )
 }
 
-export function EmptyBgPreview({ pref }: { pref: EmptyBgPref }) {
+export function EmptyBgPreview({ pref, paused = false }: { pref: EmptyBgPref; paused?: boolean }) {
   return (
     <div className="ebg-preview" data-style={pref.style}>
-      <EmptyBg pref={pref} className="ebg-preview-canvas" />
+      <EmptyBg pref={pref} className="ebg-preview-canvas" paused={paused} />
       <HermuxMark className="ebg-preview-logo" />
     </div>
   )

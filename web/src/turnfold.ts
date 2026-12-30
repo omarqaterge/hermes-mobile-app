@@ -196,5 +196,10 @@ export function trackThought(items: readonly ChatItem[], now: number = Date.now(
   }
 }
 
+/** Record the exact arrival time of the first reasoning delta (before any flush batching). */
+export function noteThoughtStart(id: string, now: number = Date.now()): void {
+  if (id && !thoughtStart.has(id) && !thought.has(id)) thoughtStart.set(id, now)
+}
+
 /** Seconds the reply thought, when it was watched streaming; undefined otherwise (a chat opened from history). */
 export const thoughtSecs = (id: string): number | undefined => thought.get(id)

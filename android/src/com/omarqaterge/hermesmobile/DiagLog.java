@@ -35,9 +35,42 @@ final class DiagLog {
     /** A filtered stack, built only by stackOf: Class.method:line,Class.method:line */
     private static final Pattern STACK = Pattern.compile("[A-Za-z0-9_.:$<>,-]{1," + MAX_STACK + "}");
 
+    private static final long IDLE_CLOSE_MS = 5_000L;
+    private static volatile java.util.concurrent.ScheduledThreadPoolExecutor sharedIo;
+
+    private static java.util.concurrent.ScheduledThreadPoolExecutor io() {
+        java.util.concurrent.ScheduledThreadPoolExecutor p = sharedIo;
+        if (p != null) return p;
+        synchronized (DiagLog.class) {
+            if (sharedIo == null) {
+                java.util.concurrent.ScheduledThreadPoolExecutor e = new java.util.concurrent.ScheduledThreadPoolExecutor(
+                        1, r -> { Thread t = new Thread(r, "hermes-diag-io"); t.setDaemon(true); return t; });
+                e.setKeepAliveTime(15, java.util.concurrent.TimeUnit.SECONDS);
+                e.allowCoreThreadTimeOut(true);
+                e.setRemoveOnCancelPolicy(true);
+                sharedIo = e;
+            }
+            return sharedIo;
+        }
+    }
+
+    /** Runs one-off diagnostic startup/maintenance work on DiagLog's shared single-thread executor. */
+    static void runIo(Runnable r) {
+        if (r == null) return;
+        try {
+            io().execute(r);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private final File current;
     private final File older;
-    private boolean enabled = true;
+    private final java.util.concurrent.ScheduledThreadPoolExecutor writer;
+    private FileOutputStream out;
+    private long currentBytes = -1;
+    private long writeGen = 0;
+    private java.util.concurrent.ScheduledFuture<?> idleClose;
+    private volatile boolean enabled = true;
     private long prunedAt = 0;
     private long rateMinute = 0;
     private int rateCount = 0;
@@ -45,16 +78,34 @@ final class DiagLog {
 
     /** folder: the app's no-backup folder on the phone. */
     DiagLog(File folder) {
+        this(folder, false);
+    }
+
+    DiagLog(File folder, boolean async) {
         current = new File(folder, "events.log");
         older = new File(folder, "events.log.1");
+        writer = async ? io() : null;
     }
 
-    synchronized void setEnabled(boolean on) {
+    private void flush(long timeoutMs) {
+        if (writer == null) return;
+        try {
+            java.util.concurrent.Future<?> f = writer.submit(() -> { });
+            if (timeoutMs > 0) f.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            else f.get();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    void setEnabled(boolean on) {
         enabled = on;
-        if (!on) clear();
+        flush(0);
+        synchronized (this) {
+            if (!on) clearLocked();
+        }
     }
 
-    synchronized boolean enabled() {
+    boolean enabled() {
         return enabled;
     }
 
@@ -63,7 +114,16 @@ final class DiagLog {
         event(System.currentTimeMillis() / 1000, area, name, fields);
     }
 
-    synchronized void event(long atSec, String area, String name, String... fields) {
+    void event(long atSec, String area, String name, String... fields) {
+        if (!enabled) return;
+        if (writer != null) {
+            final String[] copy = fields == null ? null : fields.clone();
+            try {
+                writer.execute(() -> writeEvent(atSec, false, area, name, copy));
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
         writeEvent(atSec, false, area, name, fields);
     }
 
@@ -85,7 +145,7 @@ final class DiagLog {
                 dropped = 0;
             }
             pruneDaily();
-            write(extra + stamp(atSec) + " " + line(area, name, fields) + "\n");
+            write(extra + stamp(atSec) + " " + line(area, name, fields) + "\n", !bypassLimit && writer != null);
         } catch (Throwable ignored) {
             // Logging must never take the app down.
         }
@@ -142,6 +202,7 @@ final class DiagLog {
         // Prefer the root cause's frames in our package; if the root cause is a framework/JDK error with none, keep the outer frames.
         String at = stackOf(root, ownPackage);
         if ("none".equals(at) && root != t) at = stackOf(t, ownPackage);
+        flush(200);
         long now = System.currentTimeMillis() / 1000;
         if (rootType.isEmpty()) writeEvent(now, true, "crash", "java", "type", type, "thread", thread, "at", at);
         else writeEvent(now, true, "crash", "java", "type", type, "cause", rootType, "thread", thread, "at", at);
@@ -178,30 +239,33 @@ final class DiagLog {
     }
 
     /** Every line younger than MAX_AGE_SEC, oldest first (sorted chronologically, stable within the same second). */
-    synchronized List<String> read(long nowSec) {
-        List<Entry> entries = new ArrayList<>();
-        long oldest = nowSec - MAX_AGE_SEC;
-        for (File f : new File[]{older, current}) {
-            if (!f.isFile()) continue;
-            try {
-                for (String l : readLinesLenient(f)) {
-                    int sp = l.indexOf(' ');
-                    if (sp <= 0) continue;
-                    try {
-                        long at = Long.parseLong(l.substring(0, sp));
-                        if (at >= oldest) entries.add(new Entry(at, pretty(at) + l.substring(sp)));
-                    } catch (NumberFormatException ignored) {
-                        // not one of ours
+    List<String> read(long nowSec) {
+        flush(0);
+        synchronized (this) {
+            List<Entry> entries = new ArrayList<>();
+            long oldest = nowSec - MAX_AGE_SEC;
+            for (File f : new File[]{older, current}) {
+                if (!f.isFile()) continue;
+                try {
+                    for (String l : readLinesLenient(f)) {
+                        int sp = l.indexOf(' ');
+                        if (sp <= 0) continue;
+                        try {
+                            long at = Long.parseLong(l.substring(0, sp));
+                            if (at >= oldest) entries.add(new Entry(at, pretty(at) + l.substring(sp)));
+                        } catch (NumberFormatException ignored) {
+                            // not one of ours
+                        }
                     }
+                } catch (Exception ignored) {
+                    // unreadable: as if empty
                 }
-            } catch (Exception ignored) {
-                // unreadable: as if empty
             }
+            entries.sort((a, b) -> Long.compare(a.at, b.at));
+            List<String> out = new ArrayList<>(entries.size());
+            for (Entry e : entries) out.add(e.line);
+            return out;
         }
-        entries.sort((a, b) -> Long.compare(a.at, b.at));
-        List<String> out = new ArrayList<>(entries.size());
-        for (Entry e : entries) out.add(e.line);
-        return out;
     }
 
     /** Once a day at most: a quiet phone must not keep old lines on disk until the file happens to fill up. */
@@ -209,11 +273,18 @@ final class DiagLog {
         long now = System.currentTimeMillis() / 1000;
         if (now - prunedAt < 86_400) return;
         prunedAt = now;
-        prune(now);
+        pruneLocked(now);
     }
 
     /** Takes lines older than MAX_AGE_SEC out of both files, replacing atomically so a crash mid-prune can't wipe them. */
-    synchronized void prune(long nowSec) {
+    void prune(long nowSec) {
+        flush(0);
+        synchronized (this) {
+            pruneLocked(nowSec);
+        }
+    }
+
+    private void pruneLocked(long nowSec) {
         long oldest = nowSec - MAX_AGE_SEC;
         for (File f : new File[]{older, current}) {
             if (!f.isFile()) continue;
@@ -229,6 +300,7 @@ final class DiagLog {
                     }
                 }
                 if (keep.size() == raw.length) continue;
+                if (f == current) closeStreamLocked();
                 if (keep.isEmpty()) f.delete();
                 else {
                     File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
@@ -244,24 +316,82 @@ final class DiagLog {
         }
     }
 
-    synchronized void clear() {
+    void clear() {
+        flush(0);
+        synchronized (this) {
+            clearLocked();
+        }
+    }
+
+    private void clearLocked() {
+        closeStreamLocked();
         current.delete();
         older.delete();
         dropped = 0;
         rateCount = 0;
     }
 
-    private void write(String text) throws Exception {
-        File dir = current.getParentFile();
-        if (dir != null) dir.mkdirs();
+    private void closeStreamLocked() {
+        writeGen++;
+        if (idleClose != null) {
+            idleClose.cancel(false);
+            idleClose = null;
+        }
+        if (out != null) {
+            try { out.close(); } catch (Exception ignored) { }
+            out = null;
+        }
+        currentBytes = -1;
+    }
+
+    private synchronized void closeStreamIfIdle(long gen) {
+        if (gen == writeGen) closeStreamLocked();
+    }
+
+    private void write(String text, boolean keepOpen) throws Exception {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        if (current.length() + bytes.length > MAX_BYTES) {
+        if (!keepOpen) {
+            closeStreamLocked();
+            File dir = current.getParentFile();
+            if (dir != null && !dir.isDirectory()) dir.mkdirs();
+            if (current.length() + bytes.length > MAX_BYTES) {
+                older.delete();
+                current.renameTo(older);
+            }
+            try (FileOutputStream o = new FileOutputStream(current, true)) {
+                o.write(bytes);
+                o.flush();
+            }
+            return;
+        }
+        if (out != null && currentBytes + bytes.length > MAX_BYTES) {
+            closeStreamLocked();
             older.delete();
             current.renameTo(older);
         }
-        try (FileOutputStream o = new FileOutputStream(current, true)) {
-            o.write(bytes);
+        if (out == null) {
+            File dir = current.getParentFile();
+            if (dir != null && !dir.isDirectory()) dir.mkdirs();
+            long len = current.length();
+            if (len + bytes.length > MAX_BYTES) {
+                older.delete();
+                current.renameTo(older);
+                len = 0;
+            }
+            out = new FileOutputStream(current, true);
+            currentBytes = len;
         }
+        try {
+            out.write(bytes);
+            out.flush();
+            currentBytes += bytes.length;
+        } catch (Exception e) {
+            closeStreamLocked();
+            throw e;
+        }
+        final long gen = ++writeGen;
+        if (idleClose != null) idleClose.cancel(false);
+        idleClose = writer.schedule(() -> closeStreamIfIdle(gen), IDLE_CLOSE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     private static String stamp(long atSec) {

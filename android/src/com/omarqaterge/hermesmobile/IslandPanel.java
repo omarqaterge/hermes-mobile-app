@@ -66,8 +66,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class IslandPanel extends Activity {
     /** Which chat was tapped (the panel still shows the live question). */
     static final String EXTRA_SESSION = "session";
-    /** Which state was tapped: IslandState.QUESTION ("ask"), IslandState.PERMISSION ("approval") or
-     *  IslandState.PROGRESS ("working"). */
+    /** Which state was tapped: IslandState.QUESTION ("ask"), IslandState.PERMISSION ("approval"),
+     *  IslandState.PROGRESS ("working") or IslandState.DONE ("done"). */
     static final String EXTRA_KIND = "kind";
     /** Which permission request was tapped (its request id): the panel still shows the live one. */
     static final String EXTRA_REQUEST = "request";
@@ -156,7 +156,9 @@ public class IslandPanel extends Activity {
     GradientDrawable fieldBg;
     EditText field;
     IslandViews.SendButton send;
-    TextView openText;
+    TextView openText, askCountChip;
+    LinearLayout askQueueCard;
+    IslandState.Ask nextAskTarget;
     View grab;
     IslandViews.Mark chosenMark;
     /** The room above and below a text button's 40 dp (dp): touchable, not drawn. */
@@ -189,17 +191,20 @@ public class IslandPanel extends Activity {
         HermesService s = HermesService.instance;
         IslandState st = s == null ? null : s.islandState();
         Intent in = getIntent();
-        // The working card opens Progress, but a request or question already waiting comes first (the chip's order;
-        // with "When Hermux needs me" off the chip shows the work while one waits).
-        String first = IslandState.PROGRESS.equals(in.getStringExtra(EXTRA_KIND)) && st != null ? st.arrived() : IslandState.NONE;
+        // The working or Done card opens Progress or Done, but a request or question already waiting comes first (the
+        // chip's order; with "When Hermux needs me" off the chip shows the work or Done while one waits).
+        String kind = in.getStringExtra(EXTRA_KIND);
+        boolean isProgress = IslandState.PROGRESS.equals(kind);
+        boolean isDone = IslandState.DONE.equals(kind);
+        String first = (isProgress || isDone) && st != null ? st.arrived() : IslandState.NONE;
         if (IslandState.PERMISSION.equals(first)) {
             IslandState.Approval a = st.approvalToShow(null, null);
             perm = new IslandPermission(this);
-            inner = perm.build(a, st.othersWaiting(a));
+            inner = perm.build(a, st);
         } else if (IslandState.QUESTION.equals(first)) {
             ask = st.askToShow();
-            inner = buildQuestion(ask);
-        } else if (IslandState.PROGRESS.equals(in.getStringExtra(EXTRA_KIND))) {
+            inner = buildQuestion(ask, st);
+        } else if (isProgress) {
             String ses = in.getStringExtra(EXTRA_SESSION);
             IslandState.Progress a = st == null ? null : st.progressFor(ses);
             IslandState.Done d = a == null ? IslandProgress.doneOnOpen(st, ses) : null;
@@ -210,16 +215,28 @@ public class IslandPanel extends Activity {
             }
             prog = new IslandProgress(this);
             inner = a != null ? prog.build(a, st) : prog.buildDone(d);
-        } else if (IslandState.PERMISSION.equals(in.getStringExtra(EXTRA_KIND))) {
+        } else if (isDone) {
+            String ses = in.getStringExtra(EXTRA_SESSION);
+            IslandState.Done d = st == null ? null : st.doneOf(ses);
+            if (d == null && st != null && (ses == null || ses.isEmpty()) && !st.dones.isEmpty()) d = st.dones.get(0);
+            if (d == null) {
+                setContentView(root);
+                openChat(ses, null, true, false);
+                return;
+            }
+            prog = new IslandProgress(this);
+            inner = prog.buildDone(d);
+        } else if (IslandState.PERMISSION.equals(kind)) {
             String ses = in.getStringExtra(EXTRA_SESSION), req = in.getStringExtra(EXTRA_REQUEST);
             IslandState.Approval a = st == null ? null : st.approvalToShow(ses, req);
             perm = new IslandPermission(this);
             // the card's choice asks once: a panel Android recreated from its saved intent does not ask again
             perm.autoChoice = state == null ? choiceFor(in, a) : null;
-            inner = perm.build(a, st == null ? 0 : st.othersWaiting(a));
+            inner = perm.build(a, st);
         } else {
-            ask = st == null ? null : st.askToShow();
-            inner = buildQuestion(ask);
+            String ses = in.getStringExtra(EXTRA_SESSION);
+            ask = st == null ? null : st.askToShow(ses);
+            inner = buildQuestion(ask, st);
         }
         card.addView(inner);
         setContentView(root);
@@ -251,11 +268,8 @@ public class IslandPanel extends Activity {
         card.setVisibility(View.INVISIBLE);
         scrim.setAlpha(0);
         setBlur(0);
-        ticker.add(ms -> {
-            if (ms < 30) return true; // two or three frames: the empty one is on screen
-            finishNow();
-            return false;
-        });
+        // Two animation frames so the empty frame is presented before tearing down the window.
+        root.postOnAnimation(() -> root.postOnAnimation(this::finishNow));
     }
 
     /** See-through, drawn behind the status bar and the cutout (so the pill starts inside the status bar), no dim of
@@ -284,8 +298,10 @@ public class IslandPanel extends Activity {
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         }
         if (Build.VERSION.SDK_INT >= 31) {
+            android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+            boolean powerSave = pm != null && pm.isPowerSaveMode();
             WindowManager wm = getSystemService(WindowManager.class);
-            if (wm != null && wm.isCrossWindowBlurEnabled()) {
+            if (!powerSave && wm != null && wm.isCrossWindowBlurEnabled()) {
                 w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
                 blurPx = dp(IslandMotion.BLUR_DP);
                 setBlur(0);
@@ -293,11 +309,14 @@ public class IslandPanel extends Activity {
         }
     }
 
-    /** The blur behind, as a share of its 20 dp (Android 12+, when the phone allows blur between windows). */
+    /** The blur behind, as a share of its 20 dp (Android 12+, when the phone allows blur between windows).
+     *  Quantised to 3 px steps (keeping exact 0 and max endpoints) to avoid per-frame WMS Binder IPC churn. */
     void setBlur(double v) {
         blurAt = Math.max(0, Math.min(1, v));
         if (blurPx <= 0) return;
-        int r = (int) Math.round(blurPx * Math.max(0, Math.min(1, v)));
+        int maxPx = Math.round(blurPx);
+        int raw = (int) Math.round(blurPx * blurAt);
+        int r = (raw <= 0) ? 0 : (raw >= maxPx ? maxPx : ((raw + 1) / 3) * 3);
         if (r == blurNow) return;
         blurNow = r;
         if (Build.VERSION.SDK_INT >= 31) {
@@ -367,16 +386,25 @@ public class IslandPanel extends Activity {
      * clips to its outline only, which is what grows, shrinks and moves. A tap outside the outline closes it; a drag
      * that starts on it (not on a button or the field) moves it.
      */
+    void setAmbientColor(int color) {
+        if (card != null) card.setAmbientColor(color);
+    }
+
     final class Card extends FrameLayout {
         final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint ambient = new Paint(Paint.ANTI_ALIAS_FLAG);
         final android.graphics.Matrix gradAt = new android.graphics.Matrix();
-        LinearGradient grad;
+        final float halfDp;
+        LinearGradient grad, ambientGrad;
+        int ambientColor = IslandViews.GOLD, ambientGradColor;
+        float ambientGradW = -1;
         boolean outsideDown, dragging;
         float downY;
         VelocityTracker vt;
 
         Card() {
             super(IslandPanel.this);
+            halfDp = dp(0.5f);
             setWillNotDraw(false);
             edge.setStyle(Paint.Style.STROKE);
             edge.setStrokeWidth(dp(1));
@@ -449,11 +477,33 @@ public class IslandPanel extends Activity {
             c.drawRoundRect(r, gR, gR, bg);
         }
 
+        void setAmbientColor(int color) {
+            if (ambientColor == color) return;
+            ambientColor = color;
+            ambientGrad = null;
+            invalidate();
+        }
+
         @Override
         protected void dispatchDraw(Canvas c) {
             super.dispatchDraw(c);
             RectF r = outlineRect();
-            float h = dp(0.5f);
+            float gw = r.width();
+            if (gw > 1f && ambientColor != 0) {
+                if (ambientGrad == null || Math.abs(gw - ambientGradW) > 0.5f || ambientGradColor != ambientColor) {
+                    int mid = (ambientColor & 0x00FFFFFF) | 0xD9000000;
+                    int trans = ambientColor & 0x00FFFFFF;
+                    ambientGrad = new LinearGradient(0, 0, gw, 0, new int[]{trans, mid, trans},
+                            new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+                    ambientGradW = gw;
+                    ambientGradColor = ambientColor;
+                    ambient.setShader(ambientGrad);
+                }
+                gradAt.setTranslate(r.left, r.top);
+                ambientGrad.setLocalMatrix(gradAt);
+                c.drawRect(r.left, r.top, r.right, r.top + dp(2), ambient);
+            }
+            float h = halfDp;
             r.inset(h, h);
             c.drawRoundRect(r, gR - h, gR - h, edge);
         }
@@ -744,6 +794,15 @@ public class IslandPanel extends Activity {
             }
             return;
         }
+        if (IslandState.DONE.equals(intent.getStringExtra(EXTRA_KIND))) {
+            if (perm != null || ask != null || sent) return;
+            if (prog != null && !prog.done && !IslandState.WORKING.equals(prog.phase)) return;
+            String ses = intent.getStringExtra(EXTRA_SESSION);
+            IslandState.Done d = st.doneOf(ses);
+            if (d == null && (ses == null || ses.isEmpty()) && !st.dones.isEmpty()) d = st.dones.get(0);
+            if (d != null) swapToDone(d);
+            return;
+        }
         if (IslandState.PERMISSION.equals(intent.getStringExtra(EXTRA_KIND))) {
             String ses = intent.getStringExtra(EXTRA_SESSION), req = intent.getStringExtra(EXTRA_REQUEST);
             if (perm != null) {
@@ -759,12 +818,12 @@ public class IslandPanel extends Activity {
         }
         if (perm != null) { // the question card tapped over a permission request on screen, while nothing is on its way
             if (perm.confirming || !IslandState.OPEN.equals(perm.phase) && perm.shown != null) return;
-            IslandState.Ask a = st.askToShow();
+            IslandState.Ask a = st.askToShow(intent.getStringExtra(EXTRA_SESSION));
             if (a != null) swapTo(a);
             return;
         }
         if (sent) return;
-        IslandState.Ask a = st.askToShow();
+        IslandState.Ask a = st.askToShow(intent.getStringExtra(EXTRA_SESSION));
         if (a != null && !a.same(ask)) swapTo(a); // tapped again on a newer question: it changes in place
     }
 
@@ -873,6 +932,10 @@ public class IslandPanel extends Activity {
         // Sent, failed and closed are final: a late word from the service changes nothing.
         if (!IslandState.OPEN.equals(phase) && !IslandState.SENDING.equals(phase)) return;
         String fate = IslandState.askFate(ask, sent, sentAt, st);
+        if (IslandState.OPEN.equals(fate)) {
+            updateAskQueue(st, true);
+            return;
+        }
         if (fate.equals(phase)) return;
         if (IslandState.Outcome.SENT.equals(fate)) succeeded();
         else if (IslandState.Outcome.FAILED.equals(fate)) failed();
@@ -897,7 +960,8 @@ public class IslandPanel extends Activity {
         withPrevious.clear();
         choiceRows.clear();
         chosenMark = null;
-        swapInner(buildQuestion(a));
+        HermesService s = HermesService.instance;
+        swapInner(buildQuestion(a, s == null ? null : s.islandState()));
         if (badge != null) badge.pulse(ticker, reduced);
         haptic(HapticFeedbackConstants.KEYBOARD_TAP);
         card.announceForAccessibility(IslandState.ASKS + ". " + a.question);
@@ -913,6 +977,9 @@ public class IslandPanel extends Activity {
         if (perm != null) perm.stop();
         leaveProgress();
         ask = null;
+        askCountChip = null;
+        askQueueCard = null;
+        nextAskTarget = null;
         badge = null;
         rows.clear();
         withPrevious.clear();
@@ -921,7 +988,7 @@ public class IslandPanel extends Activity {
         hideKeyboard();
         perm = new IslandPermission(this);
         perm.autoChoice = choice;
-        swapInner(perm.build(a, st.othersWaiting(a)));
+        swapInner(perm.build(a, st));
         haptic(HapticFeedbackConstants.KEYBOARD_TAP);
         card.announceForAccessibility(a.headline() + ". " + a.what);
         perm.start();
@@ -942,6 +1009,9 @@ public class IslandPanel extends Activity {
         perm = null;
         leaveProgress();
         ask = null;
+        askCountChip = null;
+        askQueueCard = null;
+        nextAskTarget = null;
         badge = null;
         rows.clear();
         withPrevious.clear();
@@ -955,6 +1025,31 @@ public class IslandPanel extends Activity {
         card.announceForAccessibility(a.chat + ". " + prog.headNow); // the change is spoken, as every other one
     }
 
+    /** The Done card tapped while the panel is open: show its Done state in place. */
+    void swapToDone(IslandState.Done d) {
+        MAIN.removeCallbacks(closeRun);
+        MAIN.removeCallbacks(nextRun);
+        MAIN.removeCallbacks(timeoutRun);
+        if (perm != null) perm.stop();
+        perm = null;
+        leaveProgress();
+        ask = null;
+        askCountChip = null;
+        askQueueCard = null;
+        nextAskTarget = null;
+        badge = null;
+        rows.clear();
+        withPrevious.clear();
+        choiceRows.clear();
+        chosenMark = null;
+        hideKeyboard();
+        prog = new IslandProgress(this);
+        swapInner(prog.buildDone(d));
+        prog.start();
+        String spoken = IslandMarkdown.plainPreview(d.reply);
+        card.announceForAccessibility(IslandState.DONE_TITLE + (spoken.isEmpty() ? "" : ". " + spoken));
+    }
+
     /**
      * After the request {@code overA} or the question {@code overQ} on screen was answered from the panel: it changes in place to the next request waiting, else to a single question waiting, else it
      * closes (design 4, "Changing state"; IslandState.nextAfter).
@@ -965,7 +1060,7 @@ public class IslandPanel extends Activity {
         IslandState st = s == null ? null : s.islandState();
         String n = st == null ? IslandState.NONE : st.nextAfter(overA, overQ);
         if (IslandState.PERMISSION.equals(n)) swapToPermission(st.next(overA), st, null);
-        else if (IslandState.QUESTION.equals(n)) swapTo(st.askToShow());
+        else if (IslandState.QUESTION.equals(n)) swapTo(st.nextAsk(overQ));
         else close();
     }
 
@@ -1027,6 +1122,14 @@ public class IslandPanel extends Activity {
     // ── the Question state (design 5.2) ──
 
     IslandViews.Fit buildQuestion(IslandState.Ask a) {
+        return buildQuestion(a, null);
+    }
+
+    IslandViews.Fit buildQuestion(IslandState.Ask a, IslandState st) {
+        setAmbientColor(IslandViews.GOLD);
+        askCountChip = null;
+        askQueueCard = null;
+        nextAskTarget = null;
         IslandViews.Fit col = new IslandViews.Fit(this);
         col.setPadding(Math.round(dp(IslandMotion.PAD)), Math.round(dp(IslandMotion.PAD)),
                 Math.round(dp(IslandMotion.PAD)), Math.round(dp(IslandMotion.PAD_BOTTOM)));
@@ -1035,7 +1138,7 @@ public class IslandPanel extends Activity {
         col.setFocusableInTouchMode(true); // takes the first focus, so the field (and its keyboard) waits for a tap
         col.setDefaultFocusHighlightEnabled(false); // it holds focus only to keep it off the field: no outline
 
-        // Header: the badge, the chat's title over the headline.
+        // Header: the badge, the chat's title over the headline, and the gold pending-question chip.
         LinearLayout hd = new LinearLayout(this);
         hd.setOrientation(LinearLayout.HORIZONTAL);
         hd.setGravity(Gravity.CENTER_VERTICAL);
@@ -1064,6 +1167,11 @@ public class IslandPanel extends Activity {
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tlp.leftMargin = Math.round(dp(12));
         hd.addView(ttl, tlp);
+        askCountChip = IslandViews.chip(this, "", IslandViews.GOLD_SOFT, IslandViews.GOLD_CHIP_EDGE, IslandViews.GOLD);
+        LinearLayout.LayoutParams aclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aclp.leftMargin = Math.round(dp(8));
+        askCountChip.setVisibility(View.GONE);
+        hd.addView(askCountChip, aclp);
         col.addView(hd);
         rows.add(hd);
         setTitle(headline.getText());
@@ -1115,6 +1223,23 @@ public class IslandPanel extends Activity {
                     p -> ob.setColor(IslandViews.blend(Color.TRANSPARENT, IslandViews.FILL, p)));
             col.addView(openText, margins(0, 40 + 2 * TEXT_BUTTON_ROOM));
             rows.add(openText);
+
+            // Dashed preview card for the next pending question when more than one question waits.
+            askQueueCard = IslandViews.queueCard(this, IslandState.NEXT_QUESTION, "", false);
+            askQueueCard.setVisibility(View.GONE);
+            askQueueCard.setOnClickListener(v -> {
+                if (!canAnswer() || (inner != null && inner.holding()) || nextAskTarget == null) return;
+                HermesService s = HermesService.instance;
+                IslandState liveSt = s == null ? null : s.islandState();
+                IslandState.Ask target = liveSt == null ? nextAskTarget : liveSt.liveAsk(nextAskTarget);
+                if (target == null && liveSt != null) target = liveSt.nextAskInQueue(ask);
+                if (target == null || target.same(ask)) return;
+                if (target.single) swapTo(target);
+                else openChat(target.session, null);
+            });
+            col.addView(askQueueCard, margins(6 - TEXT_BUTTON_ROOM, 0));
+            rows.add(askQueueCard);
+            withPrevious.add(askQueueCard);
         }
 
         grab = new View(this);
@@ -1125,7 +1250,49 @@ public class IslandPanel extends Activity {
         // 10 dp under the last thing drawn: the text button's 4 dp of room below counts.
         glp.topMargin = Math.round(dp(openText != null && a != null ? 10 - TEXT_BUTTON_ROOM : 10));
         col.addView(grab, glp);
+        updateAskQueue(st, false);
         return col;
+    }
+
+    /** Updates the gold pending-questions header chip and the "Next question" preview strip live. */
+    void updateAskQueue(IslandState st, boolean animate) {
+        if (askCountChip == null) return;
+        if (ask == null || !IslandState.OPEN.equals(phase)) {
+            if (ask == null) askCountChip.setVisibility(View.GONE);
+            if (askQueueCard != null) askQueueCard.setVisibility(View.GONE);
+            nextAskTarget = null;
+            fixQuestionGrabMargin();
+            return;
+        }
+        int total = st != null ? Math.max(1, st.askCount()) : 1;
+        int idx = st != null ? st.askIndex(ask) : 1;
+        String chipText = IslandState.pendingQuestions(idx, total);
+        askCountChip.setText(chipText);
+        askCountChip.setVisibility(chipText.isEmpty() ? View.GONE : View.VISIBLE);
+        if (askQueueCard != null) {
+            int others = st != null ? st.othersAsking(ask) : 0;
+            IslandState.Ask next = others > 0 ? st.nextAskInQueue(ask) : null;
+            nextAskTarget = next;
+            boolean was = askQueueCard.getVisibility() == View.VISIBLE;
+            if (next != null) {
+                String label = IslandState.NEXT_QUESTION + (next.chat.isEmpty() ? "" : " \u00b7 " + next.chat);
+                IslandViews.setQueueCard(askQueueCard, label, IslandState.askPreview(next), false);
+                askQueueCard.setVisibility(View.VISIBLE);
+                askQueueCard.setEnabled(true);
+                if (animate && !was) arrive(askQueueCard);
+            } else {
+                askQueueCard.setVisibility(View.GONE);
+            }
+        }
+        fixQuestionGrabMargin();
+    }
+
+    void fixQuestionGrabMargin() {
+        if (grab == null) return;
+        boolean hasQueue = askQueueCard != null && askQueueCard.getVisibility() == View.VISIBLE;
+        boolean hasOpen = openText != null && openText.getParent() != null;
+        ((LinearLayout.LayoutParams) grab.getLayoutParams()).topMargin = Math.round(dp(!hasQueue && hasOpen && ask != null ? 10 - TEXT_BUTTON_ROOM : 10));
+        grab.requestLayout();
     }
 
     LinearLayout.LayoutParams margins(float top, float height) {
@@ -1255,6 +1422,11 @@ public class IslandPanel extends Activity {
         field.setEnabled(false);
         send.setEnabled(false);
         openText.setEnabled(false);
+        if (askQueueCard != null) {
+            askQueueCard.setEnabled(false);
+            askQueueCard.setVisibility(View.GONE);
+            fixQuestionGrabMargin();
+        }
         chosenMark = mark;
         mark.spin(ticker, reduced);
         sendAnswer(choice);
@@ -1274,6 +1446,11 @@ public class IslandPanel extends Activity {
         field.setEnabled(false);
         send.setEnabled(false);
         openText.setEnabled(false);
+        if (askQueueCard != null) {
+            askQueueCard.setEnabled(false);
+            askQueueCard.setVisibility(View.GONE);
+            fixQuestionGrabMargin();
+        }
         send.spin(ticker, reduced);
         sendAnswer(text);
     }
@@ -1298,6 +1475,7 @@ public class IslandPanel extends Activity {
     void succeeded() {
         phase = IslandState.Outcome.SENT;
         MAIN.removeCallbacks(timeoutRun);
+        setAmbientColor(IslandViews.GREEN);
         if (Build.VERSION.SDK_INT >= 30) haptic(HapticFeedbackConstants.CONFIRM);
         if (chosenMark != null) chosenMark.check(ticker, reduced);
         else send.check(ticker, reduced);
@@ -1310,12 +1488,17 @@ public class IslandPanel extends Activity {
         if (IslandState.Outcome.FAILED.equals(phase)) return;
         phase = IslandState.Outcome.FAILED;
         MAIN.removeCallbacks(timeoutRun);
+        setAmbientColor(IslandViews.RED);
         haptic(Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS);
         if (chosenMark != null) {
             chosenMark.mode = IslandViews.Mark.NONE;
             chosenMark.invalidate();
         }
         send.reset();
+        if (askQueueCard != null) {
+            askQueueCard.setEnabled(false);
+            askQueueCard.setVisibility(View.GONE);
+        }
         errLine.setText(IslandState.ASK_FAILED);
         errLine.setVisibility(View.VISIBLE);
         arrive(errLine);
@@ -1344,9 +1527,15 @@ public class IslandPanel extends Activity {
      *  out of time ({@code expired}): the reject buzz too (design 4, Haptics); answered elsewhere: quiet. */
     void closedElsewhere(boolean expired) {
         phase = IslandState.CLOSED;
+        if (expired) setAmbientColor(IslandViews.RED);
         if (expired) haptic(Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS);
         hideKeyboard();
         swapText(headline, IslandState.ASK_CLOSED);
+        if (askQueueCard != null) {
+            askQueueCard.setEnabled(false);
+            askQueueCard.setVisibility(View.GONE);
+            fixQuestionGrabMargin();
+        }
         for (View o : choiceRows) {
             o.setEnabled(false);
             dim(o);

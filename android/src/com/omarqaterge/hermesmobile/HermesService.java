@@ -46,6 +46,35 @@ public class HermesService extends Service {
 
     static volatile boolean running = false;
     static volatile HermesService instance;
+    static volatile boolean approvalNotifPosted = false;
+    private static volatile boolean channelsReady = false;
+
+    /** Bounded daemon pool for short service jobs (events, approvals, stops, thumb fetches, ready watch, updates). */
+    static final java.util.concurrent.ThreadPoolExecutor SVC_POOL = servicePool();
+
+    private static java.util.concurrent.ThreadPoolExecutor servicePool() {
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.ThreadPoolExecutor p = new java.util.concurrent.ThreadPoolExecutor(
+                4, 8, 30, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>(),
+                r -> {
+                    Thread t = new Thread(r, "hermes-svc-" + seq.incrementAndGet());
+                    t.setDaemon(true);
+                    return t;
+                });
+        p.allowCoreThreadTimeOut(true);
+        return p;
+    }
+
+    /** True when Hermes is neither actively working nor waiting on a question that needs the WebView page. */
+    static boolean isRendererIdle() {
+        HermesService s = instance;
+        if (s == null) return true;
+        synchronized (s) {
+            return !s.lastWorking && s.pendingAsk == null;
+        }
+    }
+
     ServerSocket server;
     String lastStatus = "Ready";
     String lastShort = "";
@@ -111,6 +140,7 @@ public class HermesService extends Service {
     volatile android.graphics.Bitmap bgThumb = null;
     final Runnable bgThumbTask = this::fetchBgThumb;
     static final int THUMB_PX = 256;
+    private static final android.graphics.Paint THUMB_PAINT = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
 
     /** Hermes is using this app for the chat the working chip shows. */
     boolean bgForChip(BgApp b) {
@@ -120,14 +150,20 @@ public class HermesService extends Service {
     void fetchBgThumb() {
         final BgApp b = bgApp;
         if (b == null) return;
-        new Thread(() -> {
+        SVC_POOL.execute(() -> {
             android.graphics.Bitmap got = null;
             try {
                 int[] st = new int[1];
-                byte[] img = MainActivity.bgRequest(b, "GET", "/frame?w=" + THUMB_PX * 2, st);
+                byte[] img = MainActivity.bgRequest(b, "GET", "/frame?w=" + THUMB_PX, st);
                 if (st[0] == 200 && img.length > 0) {
                     android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeByteArray(img, 0, img.length);
-                    if (bm != null) got = squareThumb(bm, THUMB_PX);
+                    if (bm != null) {
+                        try {
+                            got = squareThumb(bm, THUMB_PX);
+                        } finally {
+                            bm.recycle();
+                        }
+                    }
                 }
             } catch (Exception ignored) {
                 // the host is gone or busy: keep the last picture, the next event tries again
@@ -135,13 +171,16 @@ public class HermesService extends Service {
             final android.graphics.Bitmap thumb = got;
             main.post(() -> {
                 BgApp cur = bgApp;
-                if (thumb == null || cur == null || !cur.session.equals(b.session) || !cur.pkg.equals(b.pkg)) return;
+                if (thumb == null || cur == null || !cur.session.equals(b.session) || !cur.pkg.equals(b.pkg)) {
+                    if (thumb != null) thumb.recycle();
+                    return;
+                }
                 bgThumb = thumb;
                 synchronized (HermesService.this) {
                     if (lastWorking) postStatus();
                 }
             });
-        }, "hermes-bgthumb").start();
+        });
     }
 
     /** The whole (tall) screen fitted into a square on black, so the notification's square icon shows all of it. */
@@ -152,7 +191,7 @@ public class HermesService extends Service {
         float s = Math.min(px / (float) src.getWidth(), px / (float) src.getHeight());
         float w = src.getWidth() * s, h = src.getHeight() * s;
         android.graphics.RectF dst = new android.graphics.RectF((px - w) / 2f, (px - h) / 2f, (px + w) / 2f, (px + h) / 2f);
-        c.drawBitmap(src, null, dst, new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+        c.drawBitmap(src, null, dst, THUMB_PAINT);
         return out;
     }
 
@@ -255,8 +294,6 @@ public class HermesService extends Service {
         super.onCreate();
         createChannels(this);
         HermuxApp.log(this).event("service", "app_service_start");
-        DevTools.recheck(this); // a restarted process has remote debugging off: drop a notification the old one left
-        loadUnseen();
         try {
             ensureKey();
         } catch (LocalKey.NotSaved e) {
@@ -268,15 +305,19 @@ public class HermesService extends Service {
         else startForeground(STATUS_ID, statusNotification("Ready", null, false));
         running = true;
         instance = this;
-        // Before the first share (onStartCommand): a rotation after an app update, then the switch (LocalKey.tick).
-        try {
-            report(this, keys(this).tick(facts(this), switchRunner(this)));
-        } catch (RuntimeException e) {
-            // nothing changed: the next trigger looks again
-        }
         listen();
         armLostCheck(); // a beating installer from before this start gets LOST_MS to be heard again
-        rearmWake();
+        // Before the first share: a rotation after an app update, then the switch (LocalKey.tick), serialized on KEY_QUEUE.
+        runKeyWork(() -> report(this, keys(this).tick(facts(this), switchRunner(this))));
+        // Offload non-blocking startup I/O (prefs, cron alarm rearm, DevTools recheck) off the main thread.
+        SVC_POOL.execute(() -> {
+            DevTools.recheck(this); // a restarted process has remote debugging off: drop a notification the old one left
+            loadUnseen();
+            synchronized (HermesService.this) {
+                if (!lastWorking && !unseen.isEmpty()) postStatus();
+            }
+            rearmWake();
+        });
         ShizukuKeeper.armCheck(this); // once, 90 s of real time: after a reboot Shizuku doesn't start by itself, so no binder arrives
         main.postDelayed(updateCheck, 120_000);
         // The plugin in Debian may be older than this APK's (after an app update): compare once Hermes had time to start.
@@ -376,7 +417,7 @@ public class HermesService extends Service {
         // Once per service run: each share spawns a Termux shell. Not before Termux has accepted a command once (a fresh
         // phone before the installer): Termux refuses it with an error notification, and the share is retried when the
         // probe first succeeds or the installer reports DONE (shareKeyAgain).
-        if (!keyShared && MainActivity.termuxOk(this)) shareKeyWithTermux();
+        if (!keyShared && MainActivity.termuxOk(this)) runKeyWork(() -> { if (!keyShared) shareKeyWithTermux(); });
         return START_STICKY;
     }
 
@@ -412,7 +453,7 @@ public class HermesService extends Service {
     /** Hermes's ticker sleeps on a clock that stops while the phone sleeps: wake it so the due job starts now. The
      *  ticker is verified first (LocalClient.poke: the hello line, then a signed POKE; the key never goes on the wire). */
     void pokeTicker() {
-        new Thread(() -> {
+        SVC_POOL.execute(() -> {
             try {
                 LocalClient.poke(TICKER_PORT, keys(this));
                 keys(this).tickerSeen(true); // a verified poke: the ticker on the port runs the new code
@@ -422,7 +463,7 @@ public class HermesService extends Service {
                 noteUnverified(this, "ticker", u.why);
             } catch (Exception ignored) {
             }
-        }, "hermes-poke").start();
+        });
     }
 
     // ── local authentication as a client: what the app does when a local server isn't verified ──
@@ -436,7 +477,7 @@ public class HermesService extends Service {
     private static final Object NOTICE_LOCK = new Object();
     private static final java.util.Map<String, Long> unverifiedNotedAt = new java.util.HashMap<>();
     /** At most one later try at the dashboard is waiting (Watch asks for it); it runs off the main thread. */
-    private final Runnable dashRecheck = () -> new Thread(() -> MainActivity.dashboardToken(this), "hermes-dash-check").start();
+    private final Runnable dashRecheck = () -> SVC_POOL.execute(() -> MainActivity.dashboardToken(this));
 
     /** The diagnostic event {@code local unverified port=<port> why=<why> side=app}, at most once a minute per port and reason. */
     static void noteUnverified(Context c, String port, String why) {
@@ -676,10 +717,14 @@ public class HermesService extends Service {
         running = false;
         instance = null;
         ShizukuKeeper.stop(); // also removes the 90 s check
+        AdbPairing.stop(this);
+        unregisterScreenOnReceiver();
+        main.removeCallbacks(approvalTickTask);
         main.removeCallbacks(updateCheck);
         main.removeCallbacks(retryBind);
         main.removeCallbacks(dashRecheck);
         main.removeCallbacks(stopTimeoutTask);
+        main.removeCallbacks(flushStatusTask);
         if (voice != null) voice.destroy();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         try {
@@ -710,14 +755,16 @@ public class HermesService extends Service {
     static void watchReady() {
         HermesService s = instance;
         if (s == null || !MainActivity.visible || !s.readyWatch.compareAndSet(false, true)) return;
-        new Thread(s::runReadyWatch, "hermes-ready").start();
+        SVC_POOL.execute(s::runReadyWatch);
     }
 
     private void runReadyWatch() {
         long end = android.os.SystemClock.elapsedRealtime() + READY_WATCH_MS;
+        long delay = READY_POLL_MS;
         try {
             while (instance == this && MainActivity.visible && android.os.SystemClock.elapsedRealtime() < end) {
-                Thread.sleep(READY_POLL_MS);
+                Thread.sleep(delay);
+                delay = Math.min(delay * 2, 4000L); // capped exponential backoff: 500ms -> 1s -> 2s -> 4s
                 if (!MainActivity.visible || !MainActivity.dashboardAnswers(this)) continue;
                 MainActivity a = MainActivity.current;
                 if (a != null) a.pushHermesReady();
@@ -772,7 +819,7 @@ public class HermesService extends Service {
         return keys(this).current();
     }
 
-    boolean keyShared = false;
+    volatile boolean keyShared = false;
 
     /** Termux accepts our commands now (first good probe, installer DONE): share the event key if it never got there. */
     static void shareKeyAgain() {
@@ -784,12 +831,36 @@ public class HermesService extends Service {
     }
 
     // ── the end of local authentication's compatibility window (LocalKey.tick: rotations and the switch) ──
-    /** One thread for every look at the switch, so two never run at once (a daemon thread that waits on its queue between looks). */
-    private static final java.util.concurrent.ExecutorService KEY_THREAD = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "hermes-local-key");
-        t.setDaemon(true);
-        return t;
-    });
+    /** Serialized single-flight queue on SVC_POOL for key rotations/shares (no dedicated idle OS thread). */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<Runnable> KEY_QUEUE = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean KEY_BUSY = new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static void runKeyWork(Runnable job) {
+        KEY_QUEUE.offer(job);
+        drainKeyWork();
+    }
+
+    private static void drainKeyWork() {
+        if (!KEY_BUSY.compareAndSet(false, true)) return;
+        try {
+            SVC_POOL.execute(() -> {
+                try {
+                    Runnable r;
+                    while ((r = KEY_QUEUE.poll()) != null) {
+                        try {
+                            r.run();
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                } finally {
+                    KEY_BUSY.set(false);
+                    if (!KEY_QUEUE.isEmpty()) drainKeyWork();
+                }
+            });
+        } catch (RuntimeException e) {
+            KEY_BUSY.set(false);
+        }
+    }
     private static final Handler KEY_LATER = new Handler(Looper.getMainLooper());
     private static final Object TICK_LOCK = new Object();
     private static long tickedAt = -1;
@@ -806,7 +877,7 @@ public class HermesService extends Service {
                 p.getString("plugin_installed", ""), apk == null ? null : apk[0], PluginSync.busyRunning() || setup(c).installing());
     }
 
-    /** A look at the switch on its own thread: at once when {@code force}, else at most once a minute. Any thread. */
+    /** A look at the switch serialized on SVC_POOL: at once when {@code force}, else at most once a minute. Any thread. */
     static void localTick(Context ctx, boolean force) {
         final Context c = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         long now = android.os.SystemClock.elapsedRealtime();
@@ -815,29 +886,13 @@ public class HermesService extends Service {
             tickedAt = now;
             tickContext = c;
         }
-        try {
-            KEY_THREAD.execute(() -> {
-                try {
-                    report(c, keys(c).tick(facts(c), switchRunner(c)));
-                } catch (RuntimeException ignored) {
-                }
-            });
-        } catch (RuntimeException ignored) {
-        }
+        runKeyWork(() -> report(c, keys(c).tick(facts(c), switchRunner(c))));
     }
 
     /** A raw key reached a server after the switch (the listener, or a Termux-side server's signed report): one more rotation, within its limits. */
     static void legacySeen(Context ctx) {
         final Context c = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-        try {
-            KEY_THREAD.execute(() -> {
-                try {
-                    report(c, keys(c).legacySeen(switchRunner(c)));
-                } catch (RuntimeException ignored) {
-                }
-            });
-        } catch (RuntimeException ignored) {
-        }
+        runKeyWork(() -> report(c, keys(c).legacySeen(switchRunner(c))));
     }
 
     /** The diagnostic events of a tick ({@code local key_rotated why=…}, {@code local enforced why=cap}), the share's state, the later look. */
@@ -893,10 +948,7 @@ public class HermesService extends Service {
     static void reshareIfDue() {
         HermesService s = instance;
         if (s == null || !keys(s).reshareWanted()) return; // a bare nudge with nothing seen runs no Termux command
-        try {
-            KEY_THREAD.execute(s::shareKeyWithTermux);
-        } catch (RuntimeException ignored) {
-        }
+        runKeyWork(s::shareKeyWithTermux);
     }
 
     /** termuxRunner, and nothing before Termux has accepted a command once (a fresh phone: Termux would show an error). */
@@ -1008,7 +1060,7 @@ public class HermesService extends Service {
     }
 
     /** POST /setup {token, line}: keep it, push it to the page, show the step in the notification. */
-    int setupPost(String body) {
+    synchronized int setupPost(String body) {
         String[] tl = SetupLines.parse(body);
         if (tl == null) return SetupLines.BAD_LINE;
         SetupLines sl = setup(this);
@@ -1160,22 +1212,22 @@ public class HermesService extends Service {
         main.post(this::bindOk);
         try {
             while (running) {
-                Socket s = ss.accept();
-                boolean handedOff = false;
-                // Each read waits at most 3 s, but a client that trickles a byte at a time (even a first line with no
-                // newline) would keep this one thread for ever: the whole request, read and answered, gets 10 s, then
-                // the socket is closed under it. Ordinary requests take milliseconds, so they are not affected.
-                final Socket sock = s;
-                final Runnable watchdog = () -> { try { sock.close(); } catch (Exception ignored) { } };
-                main.postDelayed(watchdog, REQUEST_DEADLINE_MS);
-                try {
-                    s.setSoTimeout(3000);
-                    handedOff = handle(s);
-                } catch (Exception ignored) {
-                } finally {
-                    main.removeCallbacks(watchdog);
-                    if (!handedOff) try { s.close(); } catch (Exception ignored) { }
-                }
+                final Socket sock = ss.accept();
+                // Dispatch each connection to the bounded daemon pool so one slow client never blocks /event.
+                // Each read waits at most 3 s, and the whole request gets REQUEST_DEADLINE_MS (10 s) before close.
+                SVC_POOL.execute(() -> {
+                    boolean handedOff = false;
+                    final Runnable watchdog = () -> { try { sock.close(); } catch (Exception ignored) { } };
+                    main.postDelayed(watchdog, REQUEST_DEADLINE_MS);
+                    try {
+                        sock.setSoTimeout(3000);
+                        handedOff = handle(sock);
+                    } catch (Exception ignored) {
+                    } finally {
+                        main.removeCallbacks(watchdog);
+                        if (!handedOff) try { sock.close(); } catch (Exception ignored) { }
+                    }
+                });
             }
         } catch (Exception e) {
             // closed by onDestroy or by a newer listener of ours, or the port was lost
@@ -1259,8 +1311,10 @@ public class HermesService extends Service {
     /** A request came in with the raw key: recorded at most once an hour. */
     private void noteLegacyKey() {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (!EventsListener.every(legacyNotedAt, now, 3_600_000L)) return;
-        legacyNotedAt = now;
+        synchronized (TICK_LOCK) {
+            if (!EventsListener.every(legacyNotedAt, now, 3_600_000L)) return;
+            legacyNotedAt = now;
+        }
         HermuxApp.log(this).event("local", "legacy_key", "port", "events");
     }
 
@@ -1282,8 +1336,10 @@ public class HermesService extends Service {
     /** A request after a hello had a missing or wrong MAC (answered 403): recorded at most once a minute. */
     private void noteRefused() {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (!EventsListener.every(refusedNotedAt, now, 60_000L)) return;
-        refusedNotedAt = now;
+        synchronized (TICK_LOCK) {
+            if (!EventsListener.every(refusedNotedAt, now, 60_000L)) return;
+            refusedNotedAt = now;
+        }
         HermuxApp.log(this).event("local", "refused", "port", "events", "side", "app");
     }
 
@@ -1433,6 +1489,35 @@ public class HermesService extends Service {
         }
     }
 
+    /** Whether read-aloud TTS is currently speaking (main thread). */
+    boolean isReadingAloud() {
+        return (voice != null && voice.isSpeaking()) || (Voice.active != null && Voice.active.isSpeaking());
+    }
+
+    /** Toggles read-aloud of a Done reply from the island panel; refuses phone-data chats and empty text. */
+    boolean toggleReadAloudFromPanel(String session, String text) {
+        if (isReadingAloud()) {
+            if (voice != null && voice.isSpeaking()) voice.stopSpeaking(true);
+            else if (Voice.active != null && Voice.active.isSpeaking()) Voice.active.stopSpeaking(true);
+            return false;
+        }
+        if (session == null || session.isEmpty() || text == null || text.trim().isEmpty()) return false;
+        if (hasReadPhoneData(session)) return false;
+        final String speech = Voice.speakable(text);
+        if (speech.isEmpty()) return false;
+        try {
+            String raw = getSharedPreferences("hm", MODE_PRIVATE).getString("readaloud", null);
+            JSONObject cfg = raw == null ? new JSONObject() : new JSONObject(raw);
+            JSONObject tc = cfg.optJSONObject("tts") == null ? new JSONObject() : new JSONObject(cfg.optJSONObject("tts").toString());
+            tc.put("notify", true).put("title", chatTitle(session)).put("session", session);
+            if (voice == null) voice = new Voice(this);
+            voice.speak(speech, tc.toString());
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     // ── events → notifications ──────────────────────────────
     synchronized void onEvent(JSONObject e) {
         String kind = e.optString("kind");
@@ -1491,7 +1576,9 @@ public class HermesService extends Service {
                 if (working) main.postDelayed(expireWorkingTask, WORKING_TTL_MS);
                 postStatus();
                 updateWake();
-                if (ended) main.postDelayed(() -> PluginSync.maybeApply(this), 15_000); // a quiet moment for a plugin update
+                if (ended) {
+                    main.postDelayed(() -> PluginSync.maybeApply(this), 15_000); // a quiet moment for a plugin update
+                }
                 return;
             }
             case "bgapp":
@@ -1521,7 +1608,9 @@ public class HermesService extends Service {
                     String turnId = e.optString("turn_id", "");
                     boolean stopEnded = stops.onDoneFlash(proc, session, turnId);
                     if (stopEnded) scheduleStopTimeout();
-                    String safeReply = NotifyPrivacy.safeReply(e.optString("reply", ""), phoneData);
+                    String rawReply = e.optString("reply_md", "");
+                    if (rawReply.isEmpty()) rawReply = e.optString("reply", "");
+                    String safeReply = NotifyPrivacy.safeReply(rawReply, phoneData);
                     // The island panel's Done state, whatever the Done chip's rules below decide for the chip.
                     lastDone.remove(session); // one per chat, the newest last
                     lastDone.put(session, new IslandState.Done(session, turnId, IslandState.chatLine(title, profile), safeReply,
@@ -1538,7 +1627,9 @@ public class HermesService extends Service {
                     JSONObject stored = e;
                     if (phoneData) {
                         try {
-                            stored = new JSONObject(e.toString()).put("reply", NotifyPrivacy.REPLY_READY)
+                            stored = new JSONObject(e.toString());
+                            stored.remove("reply_md");
+                            stored.put("reply", NotifyPrivacy.REPLY_READY)
                                     .put("body", NotifyPrivacy.REPLY_READY).put("phone_data", true);
                         } catch (Exception ignored) {
                             stored = new JSONObject();
@@ -1587,7 +1678,10 @@ public class HermesService extends Service {
                 syncPending();
                 postStatus();
                 updateWake();
-                if (!ticking) main.postDelayed(this::tickApproval, 1000);
+                if (!ticking) {
+                    main.removeCallbacks(approvalTickTask);
+                    main.postDelayed(approvalTickTask, 1000);
+                }
                 if (MainActivity.visible) return; // no popup: the app shows its own sheet
                 if (!NotifyChoice.needsMe(this)) return; // "When Hermux needs me" is off: it waits in the app, no pop-up and no chip
                 boolean phoneData = isPhoneData(ev, session);
@@ -1709,11 +1803,18 @@ public class HermesService extends Service {
     synchronized void loadUnseen() {
         try {
             org.json.JSONArray a = new org.json.JSONArray(getSharedPreferences("hm", MODE_PRIVATE).getString("unseen", "[]"));
-            unseen.clear();
+            java.util.LinkedHashMap<String, String[]> merged = new java.util.LinkedHashMap<>();
+            String open = openChat;
             for (int k = 0; k < a.length(); k++) {
                 JSONObject o = a.getJSONObject(k);
-                unseen.put(o.getString("id"), new String[]{o.optString("title", ""), o.optString("profile", "")});
+                String id = o.getString("id");
+                if (id.equals(open)) continue;
+                merged.put(id, new String[]{o.optString("title", ""), o.optString("profile", "")});
             }
+            // Preserve any events that arrived before background startup finished.
+            merged.putAll(unseen);
+            unseen.clear();
+            unseen.putAll(merged);
         } catch (Exception ignored) {
         }
     }
@@ -1902,9 +2003,91 @@ public class HermesService extends Service {
         return note;
     }
 
-    void postStatus() {
+    private static final long STATUS_COALESCE_MS = 250L;
+    private String lastStatusFp;
+    private boolean lastPostedWorking;
+    private long lastStatusNotifyAt;
+    private boolean statusFlushPending;
+    private final Runnable flushStatusTask = () -> {
+        synchronized (HermesService.this) {
+            statusFlushPending = false;
+            postStatusNotification(true);
+        }
+    };
+
+    /** Compact fingerprint of the notification state; returns null for dynamic states that must always post. */
+    private String statusFingerprint(long now) {
+        if (confirmUntil > now) return null;
+        boolean needs = NotifyChoice.needsMe(this);
+        boolean approval = needs && pendingApproval != null;
+        boolean ask = needs && pendingAsk != null;
+        if (approval) return null; // live 1 s countdown / lock-screen redaction / sending state
+        if (flashUntil > now && !ask) {
+            return "flash\0" + flashChip + "\0" + flashTitle + "\0" + flashBody + "\0" + flashColor + "\0" + flashUntil;
+        }
+        if (ask) {
+            String ses = pendingAsk.optString("session", "");
+            return "ask\0" + System.identityHashCode(pendingAsk) + "\0" + pending.count(PendingAsk.ASK) + "\0" + lastSub + "\0" + isPhoneData(pendingAsk, ses);
+        }
+        if (!lastWorking && !unseen.isEmpty()) {
+            StringBuilder sb = new StringBuilder("done\0").append(lastSub).append('\0').append(lastSession).append('\0').append(unseen.size());
+            for (java.util.Map.Entry<String, String[]> en : unseen.entrySet()) {
+                String[] v = en.getValue();
+                sb.append('\0').append(en.getKey()).append('=').append(v[0]).append('|').append(v[1]);
+            }
+            return sb.toString();
+        }
+        if (lastWorking) {
+            JSONObject todo = lastTodo != null && lastTodo.optInt("total", 0) > 0 ? lastTodo : null;
+            boolean stopping = stops.view(lastSession, lastTurnId, android.os.SystemClock.uptimeMillis()).stopping();
+            boolean pd = lastPhoneData || hasReadPhoneData(lastSession);
+            BgApp bg = bgApp;
+            boolean hasBg = bgForChip(bg);
+            int thumbId = !pd && hasBg && bgThumb != null ? System.identityHashCode(bgThumb) : 0;
+            StringBuilder sb = new StringBuilder("work\0")
+                    .append(lastStatus).append('\0').append(lastShort).append('\0').append(lastSub).append('\0')
+                    .append(lastTitle).append('\0').append(lastSession).append('\0').append(lastTurnId).append('\0')
+                    .append(workingSince).append('\0').append(lastSteps).append('\0').append(lastMore).append('\0')
+                    .append(stopping).append('\0').append(pd).append('\0').append(hasBg).append('\0').append(thumbId);
+            if (todo != null) {
+                sb.append('\0').append(todo.optString("states", "")).append('|').append(todo.optString("current", ""))
+                        .append('|').append(todo.optInt("done", 0)).append('/').append(todo.optInt("total", 0));
+            }
+            if (lastOthers != null && lastOthers.length() > 0) sb.append('\0').append(lastOthers.toString());
+            return sb.toString();
+        }
+        return "idle\0" + lastStatus + "\0" + lastSub + "\0" + lastSession;
+    }
+
+    private synchronized void postStatusNotification(boolean forceImmediate) {
+        long now = System.currentTimeMillis();
+        String fp = statusFingerprint(now);
+        if (fp != null && fp.equals(lastStatusFp)) return; // unchanged: skip redundant NotificationManager IPC
+        boolean coalesceable = !forceImmediate && fp != null && lastWorking && lastPostedWorking && fp.startsWith("work\0");
+        long mono = android.os.SystemClock.elapsedRealtime();
+        if (coalesceable) {
+            long elapsed = mono - lastStatusNotifyAt;
+            if (elapsed < STATUS_COALESCE_MS) {
+                if (!statusFlushPending) {
+                    statusFlushPending = true;
+                    main.postDelayed(flushStatusTask, STATUS_COALESCE_MS - elapsed);
+                }
+                return;
+            }
+        }
+        if (statusFlushPending) {
+            statusFlushPending = false;
+            main.removeCallbacks(flushStatusTask);
+        }
+        lastStatusFp = fp;
+        lastPostedWorking = lastWorking;
+        lastStatusNotifyAt = mono;
         getSystemService(NotificationManager.class).notify(STATUS_ID, statusNotification(lastStatus, lastSub, lastWorking));
-        IslandPanel.refresh(this); // the open island panel follows every change
+    }
+
+    void postStatus() {
+        postStatusNotification(false);
+        IslandPanel.refresh(this); // the open island panel follows every change immediately
     }
 
     /** The last answer sent (or tried) from here, for the island panel: it tells sent, failed and gone apart. */
@@ -1918,13 +2101,34 @@ public class HermesService extends Service {
         IslandPanel.refresh(this);
     }
 
+    /** Every question waiting across chats, oldest first (with phone-data redaction on each entry). */
+    synchronized java.util.List<IslandState.Ask> islandAsks() {
+        java.util.ArrayList<IslandState.Ask> out = new java.util.ArrayList<>();
+        for (PendingAsk.Entry<JSONObject> e : pending.all(PendingAsk.ASK)) {
+            if (out.size() >= IslandState.MAX_ASKS) break;
+            JSONObject q = e.payload;
+            String session = e.session;
+            boolean askPhoneData = isPhoneData(q, session);
+            java.util.ArrayList<String> choices = new java.util.ArrayList<>();
+            if (!askPhoneData) {
+                org.json.JSONArray ch = q.optJSONArray("choices");
+                if (ch != null) for (int k = 0; k < ch.length(); k++) choices.add(ch.optString(k, ""));
+            }
+            out.add(new IslandState.Ask(session, IslandState.chatLine(chatTitle(session), q.optString("profile", "")),
+                    askPhoneData ? NotifyPrivacy.ASK_OPEN_APP : q.optString("body", ""), choices,
+                    !askPhoneData && q.optBoolean("single", true)));
+        }
+        return out;
+    }
+
     /** What the island panel shows: a snapshot of the live state, from the fields the chip uses, in the chip's order. */
     synchronized IslandState islandState() {
         // Whatever "When Hermux needs me" says: that switch decides only whether notifications are posted; a panel the
         // user opened follows every question and request the service still holds.
+        java.util.List<IslandState.Ask> asks = islandAsks();
         JSONObject q = pendingAsk;
-        IslandState.Ask ask = null;
-        if (q != null) {
+        IslandState.Ask ask = asks.isEmpty() ? null : asks.get(0);
+        if (ask == null && q != null) {
             String session = q.optString("session", "");
             boolean askPhoneData = isPhoneData(q, session);
             java.util.ArrayList<String> choices = new java.util.ArrayList<>();
@@ -1945,7 +2149,7 @@ public class HermesService extends Service {
                     : d);
         }
         java.util.Collections.reverse(dones); // the newest first
-        return new IslandState(kind, ask, lastOutcome, lastExpired, islandApprovals(), working,
+        return new IslandState(kind, ask, asks, lastOutcome, lastExpired, islandApprovals(), working,
                 working.isEmpty() ? 0 : 1 + lastMore, dones);
     }
 
@@ -2016,6 +2220,7 @@ public class HermesService extends Service {
 
     /** One collapsed stack for every Hermes notification (replies, approvals, learning, jobs). */
     void postGrouped(NotificationManager nm, String tag, Notification n) {
+        if (tag != null && tag.startsWith("approval:")) approvalNotifPosted = true;
         nm.notify(tag, 2, n);
         Notification.Builder sum = new Notification.Builder(this, CH_LEARN)
                 .setSmallIcon(R.drawable.ic_stat_hermes)
@@ -2222,7 +2427,7 @@ public class HermesService extends Service {
             scheduleStopTimeout();
             postStatus();
         }
-        new Thread(() -> {
+        SVC_POOL.execute(() -> {
             String err = null;
             String respTurnId = "";
             try {
@@ -2268,7 +2473,7 @@ public class HermesService extends Service {
                 postGrouped(nm, tag("stop", ticket.session), alert(CH_ALERT, "Couldn't stop Hermux",
                         "Open the chat to stop it (" + failed + ")", ticket.session, true));
             });
-        }, "hermes-stop").start();
+        });
     }
 
     /** "2m 14s", "45s", "1h 3m". */
@@ -2339,14 +2544,17 @@ public class HermesService extends Service {
             t.append("\n\u25CB ").append(c.length() > 40 ? c.substring(0, 40) : c);
             t.setSpan(new android.text.style.ForegroundColorSpan(GOLD), st + 1, st + 2, 0);
         }
+        int count = pending.count(PendingAsk.ASK);
         if (single) t.append("\nTap to answer");
+        if (count > 1) t.append("\n").append(String.valueOf(count - 1)).append(" more pending");
+        String askSub = count > 1 ? (sub != null && !sub.isEmpty() ? sub + " \u00b7 " + count + " pending" : count + " pending") : sub;
         PendingIntent box = islandIntent(session, IslandState.QUESTION);
         Notification.Builder b = new Notification.Builder(this, CH_STATUS)
                 .setSmallIcon(R.drawable.ic_stat_hermes)
                 .setColor(GOLD)
                 .setContentTitle("Hermux asks")
                 .setContentText(t)
-                .setSubText(sub)
+                .setSubText(askSub)
                 .setStyle(new Notification.BigTextStyle().bigText(t))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -2358,7 +2566,7 @@ public class HermesService extends Service {
             b.addAction(new Notification.Action.Builder(null, colored("Answer", GOLD), box).build());
         }
         makePrivate(b, CH_STATUS, NotifyPrivacy.publicTitle("ask"), GOLD);
-        promote(b, "Answer?");
+        promote(b, count > 1 ? count + " asks" : "Answer?");
         return b.build();
     }
 
@@ -2392,6 +2600,7 @@ public class HermesService extends Service {
         if (a == null || a.payload != pendingApproval) lastReAlert = -1; // another request is shown: its re-alerts start over
         pendingApproval = a == null ? null : a.payload;
         if (a != null) approvalDeadline = a.deadline;
+        else unregisterScreenOnReceiver();
         PendingAsk.Entry<JSONObject> q = pending.shown(PendingAsk.ASK);
         pendingAsk = q == null ? null : q.payload;
     }
@@ -2450,13 +2659,14 @@ public class HermesService extends Service {
             t.setSpan(new android.text.style.ForegroundColorSpan(GOLD), st, st + 1, 0);
         }
 
+        int count = pending.count(PendingAsk.APPROVAL);
         Notification.Builder b = new Notification.Builder(this, CH_STATUS)
                 .setSmallIcon(R.drawable.ic_stat_shield)
                 .setColor(barColor)
                 .setContentTitle(lockedPrivate ? NotifyPrivacy.APPROVAL_LOCKED
                         : (a.optBoolean("phone_data_read", false) ? "Hermux wants to read your phone" : "Hermux wants to run a command"))
                 .setContentText(t)
-                .setSubText((sub != null ? sub + " · " : "") + (sending ? SENDING_ANSWER : "expires in " + secs + "s"))
+                .setSubText((sub != null ? sub + " \u00b7 " : "") + (count > 1 ? "1 of " + count + " \u00b7 " : "") + (sending ? SENDING_ANSWER : "expires in " + secs + "s"))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
@@ -2627,11 +2837,44 @@ public class HermesService extends Service {
         }
     }
 
-    /** Ticks the approval countdown once a second until answered or expired. */
+    private final Runnable approvalTickTask = this::tickApproval;
+    private android.content.BroadcastReceiver screenOnReceiver = null;
+
+    private synchronized void ensureScreenOnReceiver() {
+        if (screenOnReceiver != null) return;
+        android.content.BroadcastReceiver rx = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                main.removeCallbacks(approvalTickTask);
+                main.post(approvalTickTask);
+            }
+        };
+        try {
+            android.content.IntentFilter f = new android.content.IntentFilter(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) getApplicationContext().registerReceiver(rx, f, Context.RECEIVER_NOT_EXPORTED);
+            else getApplicationContext().registerReceiver(rx, f);
+            screenOnReceiver = rx;
+        } catch (Exception ignored) {
+        }
+    }
+
+    private synchronized void unregisterScreenOnReceiver() {
+        if (screenOnReceiver == null) return;
+        try {
+            getApplicationContext().unregisterReceiver(screenOnReceiver);
+        } catch (Exception ignored) {
+        }
+        screenOnReceiver = null;
+    }
+
+    /** Ticks the approval countdown once a second while interactive, or jumps to the next milestone (20 s / 40 s /
+     *  deadline + 3 s) while the screen is off (resuming 1 Hz immediately on ACTION_SCREEN_ON). */
     void tickApproval() {
+        long nextDelay = -1;
         synchronized (this) {
             if (pendingApproval == null) {
                 lastApprovalLocked = null;
+                unregisterScreenOnReceiver();
                 return;
             }
             long now = System.currentTimeMillis();
@@ -2646,10 +2889,16 @@ public class HermesService extends Service {
                     if (!after.contains(ses)) cancelCard(nm, tag("approval", ses));
                 }
                 syncPending();
-                if (pendingApproval == null) lastApprovalLocked = null;
+                if (pendingApproval == null) {
+                    lastApprovalLocked = null;
+                    unregisterScreenOnReceiver();
+                }
                 postStatus();
                 updateWake();
-                if (pendingApproval != null) main.postDelayed(this::tickApproval, 1000); // another request still waits
+                if (pendingApproval != null) {
+                    main.removeCallbacks(approvalTickTask);
+                    main.postDelayed(approvalTickTask, 1000); // another request still waits
+                }
                 return;
             }
             boolean lockedNow = MainActivity.keyguardLocked(this);
@@ -2660,16 +2909,41 @@ public class HermesService extends Service {
                 lastApprovalLocked = lockedNow;
             }
             // HyperOS drops the heads-up after ~5 s: pop it up again at 20 s and 40 s while unanswered.
-            long elapsed = Math.max(1, pendingApproval.optLong("timeout", 60)) * 1000L - (approvalDeadline - now);
+            long timeoutMs = Math.max(1, pendingApproval.optLong("timeout", 60)) * 1000L;
+            long startAt = approvalDeadline - timeoutMs;
+            long elapsed = now - startAt;
             long sec = elapsed / 1000;
             boolean needs = NotifyChoice.needsMe(this);
-            if ((sec == 20 || sec == 40) && sec != lastReAlert && !MainActivity.visible && needs) {
-                lastReAlert = sec;
-                reAlertApproval();
+            if (!MainActivity.visible && needs) {
+                if (sec >= 20 && sec < 40 && lastReAlert < 20) {
+                    lastReAlert = 20;
+                    reAlertApproval();
+                } else if (sec >= 40 && lastReAlert < 40) {
+                    lastReAlert = 40;
+                    reAlertApproval();
+                }
             }
-            if (needs) postStatus(); // the countdown on the chip; with "needs me" off the chip doesn't show it
+            PowerManager pm = getSystemService(PowerManager.class);
+            boolean interactive = pm == null || pm.isInteractive();
+            if (interactive) {
+                unregisterScreenOnReceiver();
+                if (needs) postStatus(); // the countdown on the chip; with "needs me" off the chip doesn't show it
+                nextDelay = 1000L;
+            } else {
+                // Screen off: skip 1 Hz notification churn; wake only for re-alert milestones, expiry, or SCREEN_ON.
+                ensureScreenOnReceiver();
+                long target = approvalDeadline + 3000L;
+                if (!MainActivity.visible && needs) {
+                    if (lastReAlert < 20 && startAt + 20_000L < target) target = startAt + 20_000L;
+                    else if (lastReAlert < 40 && startAt + 40_000L < target) target = startAt + 40_000L;
+                }
+                nextDelay = Math.max(250L, target - now);
+            }
         }
-        main.postDelayed(this::tickApproval, 1000);
+        if (nextDelay > 0) {
+            main.removeCallbacks(approvalTickTask);
+            main.postDelayed(approvalTickTask, nextDelay);
+        }
     }
 
     /** The sticky green chip: stays until the chats are opened (or Clear). */
@@ -2684,27 +2958,35 @@ public class HermesService extends Service {
         StringBuilder titles = new StringBuilder();
         for (String[] v : unseen.values()) titles.append(titles.length() > 0 ? "\n" : "").append(v[0].isEmpty() ? "Chat" : v[0]);
         String title = n == 1 ? (latest[0].isEmpty() ? "Hermux" : latest[0]) : n + " chats finished";
-        // One chat: the start of the reply (generic words if it read phone data), and how long the turn took / how many steps. Several: their titles.
+        // One chat: the reply formatted from Markdown (generic words if it read phone data), and how long the turn took / how many steps. Several: their titles.
         JSONObject info = n == 1 ? doneInfo.get(latestId) : null;
-        String reply = NotifyPrivacy.safeReply(info == null ? "" : info.optString("reply", ""), n == 1 && isPhoneData(info, latestId));
-        String text = n == 1 ? (reply.isEmpty() ? "Done" : reply) : titles.toString();
+        String rawReply = info == null ? "" : info.optString("reply_md", "");
+        if (rawReply.isEmpty() && info != null) rawReply = info.optString("reply", "");
+        String reply = NotifyPrivacy.safeReply(rawReply, n == 1 && isPhoneData(info, latestId));
+        String preview = n == 1 ? IslandMarkdown.plainPreview(reply) : "";
+        CharSequence formatted = n == 1 && !reply.isEmpty() ? IslandMarkdown.forNotification(reply) : "";
+        CharSequence contentText = n == 1 ? (preview.isEmpty() ? "Done" : preview) : titles.toString().replace("\n", " \u00B7 ");
+        CharSequence bigText = n == 1 ? (formatted.length() == 0 ? "Done" : formatted) : titles.toString();
         java.util.ArrayList<String> head = new java.util.ArrayList<>();
         if (sub != null) head.add(sub);
         head.add("Done");
         if (info != null && info.optInt("steps", 0) > 0) head.add(info.optInt("steps") == 1 ? "1 step" : info.optInt("steps") + " steps");
         if (info != null && info.optLong("secs", 0) > 0) head.add(took(info.optLong("secs")));
         Intent clear = new Intent(this, HermesService.class).setAction(ACTION_CLEAR_DONE);
+        PendingIntent tap = (n == 1 && latestId != null && lastDone.containsKey(latestId))
+                ? islandIntent(latestId, IslandState.DONE)
+                : openApp(latestId, true);
         Notification.Builder b = new Notification.Builder(this, CH_STATUS)
                 .setSmallIcon(R.drawable.ic_stat_hermes)
                 .setColor(GREEN)
                 .setContentTitle(title)
-                .setContentText(n == 1 ? text : titles.toString().replace("\n", " · "))
-                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setContentText(contentText)
+                .setStyle(new Notification.BigTextStyle().bigText(bigText))
                 .setSubText(String.join(" \u00B7 ", head))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
-                .setContentIntent(openApp(latestId, true))
+                .setContentIntent(tap)
                 .addAction(new Notification.Action.Builder(null, "Clear",
                         PendingIntent.getService(this, 7, clear, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         makePrivate(b, CH_STATUS, NotifyPrivacy.publicTitle("done"), GREEN);
@@ -2957,7 +3239,7 @@ public class HermesService extends Service {
             answering = session; // the chip says "Sending your answer…" until it is sent or fails
             postStatus();
         }
-        new Thread(() -> {
+        SVC_POOL.execute(() -> {
             String err = null;
             try {
                 JSONObject body = new JSONObject()
@@ -2996,7 +3278,7 @@ public class HermesService extends Service {
                             "Open Hermux to answer (" + failed + ")", session, true));
                 }
             });
-        }, "hermes-approve").start();
+        });
     }
 
     /** A text field on the notification (RemoteInput). Its PendingIntent must be FLAG_MUTABLE so Android can attach the
@@ -3138,6 +3420,17 @@ public class HermesService extends Service {
             if (ok) {
                 if (fromRemoteInput) dismissAnsweredCard(nm, t, ch, session);
                 else cancelCard(nm, t);
+                if ("reply".equals(kind) && fromPanel) {
+                    synchronized (HermesService.this) {
+                        if (session != null && !session.isEmpty() && unseen.remove(session) != null) {
+                            saveUnseen();
+                            updateBadge();
+                            postStatus();
+                        } else if (unseen.size() == 1) {
+                            clearUnseen();
+                        }
+                    }
+                }
                 if ("ask".equals(kind) && !fromPanel) confirmChip(CONFIRM_SENT, true); // a card's answer: the chip says Sent
                 return;
             }
@@ -3194,6 +3487,7 @@ public class HermesService extends Service {
 
     /** Also called by MainActivity: its own alerts (masked prompts) post on "needs_you" before the service may run. */
     static void createChannels(Context ctx) {
+        if (channelsReady) return;
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         NotificationChannel status = new NotificationChannel(CH_STATUS, "Status", NotificationManager.IMPORTANCE_LOW);
         status.setDescription("Pinned: what Hermux is doing right now");
@@ -3230,5 +3524,6 @@ public class HermesService extends Service {
         nm.deleteNotificationChannel("hermes"); // v0.1 channel, replaced by the ones above
         nm.deleteNotificationChannel("learning"); // replaced by learning2/jobs2, which don't badge the icon
         nm.deleteNotificationChannel("jobs");
+        channelsReady = true;
     }
 }

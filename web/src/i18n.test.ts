@@ -5,6 +5,7 @@ import {
   LANG_OPTIONS,
   LOCALES,
   applyLang,
+  ensureLocale,
   isRtl,
   isValidLang,
   langNativeName,
@@ -261,5 +262,19 @@ describe('i18n', () => {
     expect(t('settings.appearance.scrubVibration')).not.toMatch(/[a-zA-Z]/)
     expect(t('settings.appearance.scrubVibrationSub')).not.toMatch(/[a-zA-Z]/)
     expect(t('settings.appearance.scrubOff')).not.toMatch(/[a-zA-Z]/)
+  })
+
+  it('ensureLocale loads a missing locale lazily and restores translations', async () => {
+    const savedAr = LOCALES.ar
+    delete (LOCALES as Partial<typeof LOCALES>).ar
+    try {
+      await ensureLocale('en') // no-op
+      await ensureLocale('ar')
+      expect(LOCALES.ar).toBeDefined()
+      applyLang('ar')
+      expect(t('settings.title')).toBe('الإعدادات')
+    } finally {
+      LOCALES.ar = savedAr
+    }
   })
 })

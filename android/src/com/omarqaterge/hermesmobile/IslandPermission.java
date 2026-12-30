@@ -55,10 +55,12 @@ final class IslandPermission {
     long growEnd;
 
     IslandViews.Badge badge;
-    TextView headline, errLine, more;
+    TextView headline, errLine, more, countChip;
     IslandViews.GuardedText textBtn;
     IslandViews.TimerRing ring;
     View body, grab;
+    LinearLayout queueCard;
+    IslandState.Approval nextTarget;
     IslandViews.ButtonRow row;
     IslandViews.Pill deny, allow;
     IslandViews.Ticker.Handle timer;
@@ -89,9 +91,19 @@ final class IslandPermission {
 
     // ── building ──
 
-    /** The content for request {@code a} ({@code others} more waiting), or the header alone when none waits. */
+    /** The content for request {@code a} with queue context from {@code st}, or the header alone when none waits. */
+    IslandViews.Fit build(IslandState.Approval a, IslandState st) {
+        return build(a, st == null || a == null ? 0 : st.othersWaiting(a), st);
+    }
+
+    /** Compatibility overload: {@code others} more waiting without full queue preview. */
     IslandViews.Fit build(IslandState.Approval a, int others) {
+        return build(a, others, null);
+    }
+
+    IslandViews.Fit build(IslandState.Approval a, int others, IslandState st) {
         shown = a;
+        p.setAmbientColor(IslandViews.GOLD);
         IslandViews.Fit col = new IslandViews.Fit(p);
         col.setPadding(Math.round(dp(IslandMotion.PAD)), Math.round(dp(IslandMotion.PAD)),
                 Math.round(dp(IslandMotion.PAD)), Math.round(dp(IslandMotion.PAD_BOTTOM)));
@@ -112,16 +124,25 @@ final class IslandPermission {
         hd.addView(badge, blp);
         LinearLayout ttl = new LinearLayout(p);
         ttl.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout eyebrow = new LinearLayout(p);
+        eyebrow.setOrientation(LinearLayout.HORIZONTAL);
+        eyebrow.setGravity(Gravity.CENTER_VERTICAL);
         TextView chat = IslandViews.text(p, 12.5f, 16, 400, IslandViews.DIM);
         chat.setSingleLine(true);
         chat.setEllipsize(TextUtils.TruncateAt.END);
         chat.setText(a == null ? IslandState.HERMUX : a.chat);
+        eyebrow.addView(chat, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        countChip = IslandViews.chip(p, "", IslandViews.RED_WASH, IslandViews.RED_CHIP_EDGE, IslandViews.RED_TEXT);
+        LinearLayout.LayoutParams cclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cclp.leftMargin = Math.round(dp(6));
+        countChip.setVisibility(View.GONE);
+        eyebrow.addView(countChip, cclp);
         headline = IslandViews.text(p, 17, 23, 600, IslandViews.TEXT);
         headline.setSingleLine(true);
         headline.setEllipsize(TextUtils.TruncateAt.END);
         headline.setLetterSpacing(-0.006f);
         headline.setText(a == null ? IslandState.ANSWERED_ELSEWHERE : a.headline());
-        ttl.addView(chat);
+        ttl.addView(eyebrow);
         ttl.addView(headline);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tlp.leftMargin = Math.round(dp(12));
@@ -236,7 +257,7 @@ final class IslandPermission {
             p.withPrevious.add(textBtn); // it arrives with the buttons, as in the prototype
         }
 
-        // N more waiting.
+        // N more waiting + dashed Command Deck preview card for the next queued permission.
         more = IslandViews.text(p, 12.5f, 16, 400, IslandViews.FAINT);
         more.setGravity(Gravity.CENTER);
         more.setText(IslandState.moreWaiting(others));
@@ -244,9 +265,25 @@ final class IslandPermission {
         col.addView(more, p.margins(6, 0));
         p.rows.add(more); // last in the opening stagger
 
+        queueCard = IslandViews.queueCard(p, IslandState.NEXT_IN_QUEUE, "", true);
+        queueCard.setVisibility(View.GONE);
+        queueCard.setOnClickListener(v -> {
+            if (p.closing || confirming || !IslandState.OPEN.equals(phase) || nextTarget == null
+                    || (p.inner != null && p.inner.holding())) return;
+            HermesService s = HermesService.instance;
+            IslandState liveSt = s == null ? null : s.islandState();
+            if (liveSt == null) return;
+            IslandState.Approval target = liveSt.live(nextTarget);
+            if (target == null) target = liveSt.nextInQueue(shown);
+            if (target != null && !target.same(shown)) p.swapToPermission(target, liveSt, null);
+        });
+        col.addView(queueCard, p.margins(6, 0));
+        p.rows.add(queueCard);
+        p.withPrevious.add(queueCard);
+
         grab = grabLine();
         col.addView(grab, grabParams(10));
-        fixSpacing();
+        updateQueue(st, others, false);
         frame(System.currentTimeMillis(), false); // the ring and the number as they are now, before the first frame
         return col;
     }
@@ -276,13 +313,18 @@ final class IslandPermission {
     }
 
     /** The gaps that follow what is shown: "N more waiting" 6 dp under the last drawn thing (the text button's 4 dp of
-     *  room counts), the grab line 10 dp under it. */
+     *  room counts), the queue card 6 dp under it, the grab line 10 dp under the last visible item. */
     void fixSpacing() {
         if (more == null || grab == null) return;
         boolean tb = textBtn.getVisibility() == View.VISIBLE, mo = more.getVisibility() == View.VISIBLE;
+        boolean qc = queueCard != null && queueCard.getVisibility() == View.VISIBLE;
         float room = IslandPanel.TEXT_BUTTON_ROOM;
         ((LinearLayout.LayoutParams) more.getLayoutParams()).topMargin = Math.round(dp(tb ? 6 - room : 6));
-        ((LinearLayout.LayoutParams) grab.getLayoutParams()).topMargin = Math.round(dp(!mo && tb ? 10 - room : 10));
+        if (queueCard != null) {
+            ((LinearLayout.LayoutParams) queueCard.getLayoutParams()).topMargin = Math.round(dp(mo ? 6 : (tb ? 8 - room : 8)));
+            queueCard.requestLayout();
+        }
+        ((LinearLayout.LayoutParams) grab.getLayoutParams()).topMargin = Math.round(dp(!mo && !qc && tb ? 10 - room : 10));
         more.requestLayout();
         grab.requestLayout();
     }
@@ -311,6 +353,7 @@ final class IslandPermission {
         double frac = shown.left(now);
         int colour = IslandMotion.timerColour(frac);
         ring.set(frac, colour, frac <= IslandMotion.TIMER_RED);
+        p.setAmbientColor(colour);
         int secs = IslandState.seconds(leftMs);
         if (secs != lastSecs) {
             ring.roll.set(String.valueOf(secs), -1, p.ticker, p.reduced || !live);
@@ -450,6 +493,14 @@ final class IslandPermission {
                 fixSpacing();
             });
         }
+        if (queueCard != null && queueCard.getVisibility() == View.VISIBLE) {
+            queueCard.setEnabled(false);
+            fade(queueCard, 0, IslandMotion.OTHERS_OUT_MS, () -> {
+                if (!IslandState.SENDING.equals(phase) && !isResult(phase)) return;
+                queueCard.setVisibility(View.GONE);
+                fixSpacing();
+            });
+        }
         row.move(ch, IslandViews.ButtonRow.FULL, p.ticker, p.reduced, IslandMotion.GROW_MS, IslandMotion.BACK);
         growEnd = SystemClock.uptimeMillis() + (p.reduced ? 0 : IslandMotion.GROW_MS);
         ch.colours(IslandViews.FILL, IslandViews.DIM, p.ticker, p.reduced, IslandMotion.BUTTON_COLOUR_MS);
@@ -476,6 +527,7 @@ final class IslandPermission {
     void showResult(String fate) {
         if (p.closing) return;
         boolean good = IslandState.Outcome.ALLOWED.equals(fate);
+        p.setAmbientColor(good ? IslandViews.GREEN : IslandViews.RED);
         IslandViews.Pill ch = chosen();
         String label = good ? ("session".equals(choice) ? IslandState.ALLOWED_SESSION : IslandState.ALLOWED) : IslandState.DENIED;
         ch.colours(good ? IslandViews.GREEN_WASH : IslandViews.RED_WASH, good ? IslandViews.GREEN_TEXT : IslandViews.RED_TEXT,
@@ -548,6 +600,11 @@ final class IslandPermission {
         lastSecs = -1;
         runTimer();
         p.card.announceForAccessibility(IslandState.APPROVAL_FAILED);
+        if (queueCard != null) {
+            stopFade(queueCard);
+            queueCard.setAlpha(1);
+            queueCard.setEnabled(true);
+        }
         HermesService s = HermesService.instance;
         if (s != null) apply(s.islandState()); // it may have gone meanwhile
     }
@@ -562,12 +619,18 @@ final class IslandPermission {
             p.finishNow();
             return;
         }
+        p.setAmbientColor(IslandViews.RED);
         p.haptic(Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS);
         p.swapText(headline, IslandState.REQUEST_EXPIRED);
         fade(body, IslandMotion.DIMMED, IslandMotion.EXPIRED_ROW_MS, null);
         ringTo(IslandMotion.EXPIRED_RING_ALPHA, 1, IslandMotion.EXPIRED_ROW_MS, IslandMotion.OUT);
         errLine.setVisibility(View.GONE);
         textBtn.setVisibility(View.GONE);
+        if (queueCard != null) {
+            stopFade(queueCard);
+            queueCard.setEnabled(false);
+            queueCard.setVisibility(View.GONE);
+        }
         fixSpacing();
         deny.setEnabled(false);
         deny.setVisibility(View.GONE);
@@ -605,6 +668,12 @@ final class IslandPermission {
         }
         p.swapText(headline, IslandState.ANSWERED_ELSEWHERE);
         errLine.setVisibility(View.GONE);
+        if (queueCard != null) {
+            stopFade(queueCard);
+            queueCard.setEnabled(false);
+            queueCard.setVisibility(View.GONE);
+            fixSpacing();
+        }
         for (View v : new View[]{deny, allow, textBtn}) {
             v.setEnabled(false);
             fade(v, Math.min(v.getAlpha(), IslandMotion.DIMMED), IslandMotion.CHOSEN_MS, null);
@@ -642,7 +711,38 @@ final class IslandPermission {
         }
         if (IslandState.EXPIRED.equals(fate)) expire();
         else if (IslandState.GONE.equals(fate)) elsewhere();
-        else setMore(st.othersWaiting(shown));
+        else updateQueue(st, st.othersWaiting(shown), true);
+    }
+
+    /** Updates the header permission count chip (e.g. "1 of 2"), "N more waiting" and "Next in queue" card live. */
+    void updateQueue(IslandState st, int others, boolean animate) {
+        if (countChip != null) {
+            String pos = st != null && shown != null
+                    ? IslandState.approvalPosition(st.approvalIndex(shown), st.approvalCount())
+                    : (others > 0 ? IslandState.approvalPosition(1, others + 1) : "");
+            countChip.setText(pos);
+            countChip.setVisibility(pos.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        setMore(others);
+        if (queueCard != null) {
+            IslandState.Approval next = (st != null && shown != null && IslandState.OPEN.equals(phase))
+                    ? st.nextInQueue(shown) : null;
+            nextTarget = next;
+            boolean was = queueCard.getVisibility() == View.VISIBLE;
+            if (next != null) {
+                String lbl = IslandState.NEXT_IN_QUEUE
+                        + (!next.chat.isEmpty() && !next.chat.equals(shown.chat) ? " \u00b7 " + next.chat : "");
+                boolean mono = !next.phoneData && !next.unreadable && !next.command.isEmpty();
+                IslandViews.setQueueCard(queueCard, lbl, IslandState.approvalPreview(next), mono);
+                queueCard.setAlpha(1);
+                queueCard.setEnabled(true);
+                queueCard.setVisibility(View.VISIBLE);
+                if (animate && !was) p.arrive(queueCard);
+            } else {
+                queueCard.setVisibility(View.GONE);
+            }
+        }
+        fixSpacing();
     }
 
     void setMore(int n) {

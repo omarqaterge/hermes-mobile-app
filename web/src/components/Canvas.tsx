@@ -43,8 +43,9 @@ import { openChatCanvas } from '../swipe'
 import { openLibrary } from '../library'
 import { lessMotion, motionLevel } from '../motion'
 import { Icon, type IconName } from './icons'
+import { Sheetish, TYPE_ICON } from './Shell'
 
-export const TYPE_ICON: Record<DocType, IconName> = { markdown: 'note', html: 'globe', code: 'code', text: 'file', json: 'json', csv: 'table', svg: 'image', mermaid: 'branch' }
+export { Sheetish, TYPE_ICON }
 // Maps (never plain objects) so prototype property names like `constructor`, `__proto__` or `toString` can never match.
 const EXT = new Map<string, string>([
   ['markdown', 'md'],
@@ -298,19 +299,7 @@ const NEW_TYPES: Array<{ type: DocType; label: string; sub: string; lang?: strin
   { type: 'text', label: 'Plain text', sub: 'Just text' }
 ]
 
-export function Sheetish({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  const drag = useSheetDrag(onClose)
-  useBackHandler(onClose)
-  return (
-    <div className="sheet-backdrop picker-backdrop" onClick={onClose}>
-      <div className="sheet picker" role="dialog" ref={drag.ref} {...drag.bind} onClick={e => e.stopPropagation()}>
-        <div className="sheet-grip" />
-        <div className="sheet-title">{title}</div>
-        <div className="picker-list">{children}</div>
-      </div>
-    </div>
-  )
-}
+// Sheetish lives in ./Shell (re-exported above)
 
 function ext(doc: Pick<DocMeta, 'type' | 'lang'>): string {
   if (doc.type === 'code') {
@@ -472,8 +461,24 @@ const ACTIONS: Array<[string, string]> = [
 function useElapsed(since: number): number {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
+    let t: ReturnType<typeof setInterval> | undefined
+    const stop = () => {
+      if (t !== undefined) clearInterval(t)
+      t = undefined
+    }
+    const go = () => {
+      stop()
+      if (document.visibilityState === 'visible') {
+        setNow(Date.now())
+        t = setInterval(() => setNow(Date.now()), 1000)
+      }
+    }
+    go()
+    document.addEventListener('visibilitychange', go)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', go)
+    }
   }, [])
   return Math.max(0, Math.round((now - since) / 1000))
 }
@@ -581,13 +586,17 @@ function SplitHandle() {
  * edge (swipe.ts), to bring the canvas in. While it shows, the Android shell keeps its Back gesture off that strip. */
 export function CanvasPull() {
   const dock = useDock()
+  if (!dock) return null
+  return <CanvasPullDocked />
+}
+
+function CanvasPullDocked() {
   const open = useCanvas(s => s.open)
-  const show = useStore(s => dock && !open && Boolean(s.active || s.opening) && !s.drawer && !s.screen && !s.sheet)
+  const show = useStore(s => !open && Boolean(s.active || s.opening) && !s.drawer && !s.screen && !s.sheet)
   useEffect(() => {
     claimEdge(show)
     return () => claimEdge(false)
   }, [show])
-  if (!dock) return null
   // Hidden, not removed: a pull that started on the tab keeps sending its touch events to it, and a removed element's
   // events no longer reach the document listener in swipe.ts.
   return (
@@ -606,6 +615,15 @@ function tokenMs(name: string, fallback: number): number {
 }
 
 export function CanvasPanel() {
+  const open = useCanvas(s => s.open)
+  useEffect(() => {
+    if (!open) document.documentElement.dataset.canvas = ''
+  }, [open])
+  if (!open) return null
+  return <CanvasPanelInner />
+}
+
+export function CanvasPanelInner() {
   const open = useCanvas(s => s.open)
   const openSeq = useCanvas(s => s.openSeq)
   useAgoTick(open)

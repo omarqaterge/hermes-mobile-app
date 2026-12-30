@@ -28,19 +28,49 @@ export function onBarInsets(f: (now: Insets, before: Insets) => void): () => voi
   return () => subs.delete(f)
 }
 
+function entryHeight(entry: ResizeObserverEntry): number | null {
+  const box = entry.borderBoxSize
+  if (box && box.length > 0 && Number.isFinite(box[0].blockSize)) return box[0].blockSize
+  return null
+}
+
 /** Watches the two bars and writes their heights onto `stage`. Returns the cleanup. */
 export function watchBars(stage: HTMLElement, top: HTMLElement, bottom: HTMLElement): () => void {
-  const measure = () => {
-    const next = {
-      top: top.getBoundingClientRect().height,
-      bottom: bottom.getBoundingClientRect().height,
-    }
-    if (Math.abs(next.top - insets.top) < 0.5 && Math.abs(next.bottom - insets.bottom) < 0.5) return
+  let written = false
+  const apply = (nextTop: number, nextBottom: number) => {
+    const topChanged = !written || Math.abs(nextTop - insets.top) >= 0.5
+    const bottomChanged = !written || Math.abs(nextBottom - insets.bottom) >= 0.5
+    if (!topChanged && !bottomChanged) return
     const before = insets
+    const next = { top: nextTop, bottom: nextBottom }
     insets = next
-    stage.style.setProperty('--bar-top', `${next.top}px`)
-    stage.style.setProperty('--bar-bottom', `${next.bottom}px`)
+    written = true
+    if (topChanged) stage.style.setProperty('--bar-top', `${next.top}px`)
+    if (bottomChanged) stage.style.setProperty('--bar-bottom', `${next.bottom}px`)
     subs.forEach(f => f(next, before))
+  }
+  const measure = () => {
+    apply(top.getBoundingClientRect().height, bottom.getBoundingClientRect().height)
+  }
+  const onResize = (entries?: ResizeObserverEntry[]) => {
+    if (!entries || !entries.length) {
+      measure()
+      return
+    }
+    let nextTop = insets.top
+    let nextBottom = insets.bottom
+    let fallback = false
+    for (const e of entries) {
+      const h = entryHeight(e)
+      if (h === null) {
+        fallback = true
+        break
+      }
+      if (e.target === top) nextTop = h
+      else if (e.target === bottom) nextBottom = h
+    }
+    if (fallback) measure()
+    else apply(nextTop, nextBottom)
   }
   activeMeasure = measure
   measure() // before the first paint, so nothing starts under a bar
@@ -49,7 +79,7 @@ export function watchBars(stage: HTMLElement, top: HTMLElement, bottom: HTMLElem
       if (activeMeasure === measure) activeMeasure = null
     }
   }
-  const ro = new ResizeObserver(measure)
+  const ro = new ResizeObserver(onResize)
   ro.observe(top)
   ro.observe(bottom)
   return () => {

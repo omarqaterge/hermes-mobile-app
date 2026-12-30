@@ -146,6 +146,8 @@ export interface ActiveSession {
   earlierError?: string | null
   /** Full-chat user-message index from the plugin's `GET /user-marks` so the scrubber spans unloaded earlier pages. */
   scrubMarks?: ScrubMark[]
+  /** Monotonic revision bumped on structural item/session changes, NOT on pure streaming text/reasoning deltas. */
+  structureRev?: number
 }
 
 export interface Ctx {
@@ -277,6 +279,9 @@ export function getState(): AppState {
   return state
 }
 
+let structureRevSeq = 0
+let inDeltaActiveUpdate = false
+
 export function setState(patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)): void {
   const next = typeof patch === 'function' ? patch(state) : patch
   let changed = false
@@ -287,11 +292,28 @@ export function setState(patch: Partial<AppState> | ((s: AppState) => Partial<Ap
     }
   }
   if (!changed) return
-  state = { ...state, ...next }
+  let resolved = next
+  if ('active' in next && next.active && !inDeltaActiveUpdate) {
+    const prev = state.active
+    const na = next.active
+    const structural =
+      !prev ||
+      na.storedId !== prev.storedId ||
+      na.runtimeId !== prev.runtimeId ||
+      na.items !== prev.items ||
+      na.structureRev === undefined
+    if (structural) {
+      resolved = { ...next, active: { ...na, structureRev: ++structureRevSeq } }
+    }
+  }
+  state = { ...state, ...resolved }
   listeners.forEach(l => l())
 }
 
-export function updateActive(fn: (a: ActiveSession) => Partial<ActiveSession> | null | undefined): void {
+export function updateActive(
+  fn: (a: ActiveSession) => Partial<ActiveSession> | null | undefined,
+  opts?: { deltaOnly?: boolean }
+): void {
   const a = state.active
   if (!a) return
   const patch = fn(a)
@@ -304,6 +326,15 @@ export function updateActive(fn: (a: ActiveSession) => Partial<ActiveSession> | 
     }
   }
   if (!changed) return
+  if (opts?.deltaOnly) {
+    inDeltaActiveUpdate = true
+    try {
+      setState({ active: { ...a, ...patch } })
+    } finally {
+      inDeltaActiveUpdate = false
+    }
+    return
+  }
   setState({ active: { ...a, ...patch } })
 }
 

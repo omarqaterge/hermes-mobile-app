@@ -84,3 +84,6 @@ echo "java-check: config changes test $(tail -1 "$OUT/cfgchanges.txt")"
 # Native microphone release on pause, Live mode end, and leaving the chat screen.
 ../tools/test_voice_mic.sh > "$OUT/voicemic.txt" 2>&1 || { grep -v '^PASS' "$OUT/voicemic.txt"; echo "java-check: voice mic test FAILED"; exit 1; }
 echo "java-check: voice mic test $(tail -1 "$OUT/voicemic.txt")"
+# Markdown parsing/formatting for the island panel's Done state and the Done notification card.
+../tools/test_island_markdown.sh > "$OUT/islandmd.txt" 2>&1 || { grep -v '^PASS' "$OUT/islandmd.txt"; echo "java-check: island markdown test FAILED"; exit 1; }
+echo "java-check: island markdown test $(tail -1 "$OUT/islandmd.txt")"

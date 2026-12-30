@@ -62,8 +62,8 @@ public class MainActivity extends Activity {
     static final int REQ_CAMERA = 42;
     static final int REQ_DEVTOOLS = 43;
     static final int REQ_STT_FILES = 44; // Settings → Voice → Speech recognition → files on the phone
-    static final int REQ_BACKUP_SAVE = 47; // API 26-28 SAF picker for Settings → Backup & restore
-    static final int REQ_DOWNLOAD_SAVE = 48; // API 26-28 SAF picker for saving text/markdown downloads
+    static final int REQ_BACKUP_SAVE = 45; // API 26-28 SAF picker for Settings → Backup & restore
+    static final int REQ_DOWNLOAD_SAVE = 49; // API 26-28 SAF picker for saving text/markdown downloads
     static final long MAX_BACKUP_BYTES = 50L * 1024 * 1024;
     static final long MAX_DOWNLOAD_BYTES = 10L * 1024 * 1024;
     static final String BACKUP_EXPORT_PATH = "/api/plugins/hermes-mobile/backup/export";
@@ -127,6 +127,8 @@ public class MainActivity extends Activity {
     static final int RENDER_GONE_MAX = 3;
     static long renderGoneAt = 0;
     static int renderGoneCount = 0;
+    private long visualStateSeq = 0;
+    private boolean needsResumePaint = false;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -144,9 +146,17 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(bg);
         if (devtoolsBuild()) WebView.setWebContentsDebuggingEnabled(true); // test builds only (HM_DEVTOOLS=1)
-        else DevTools.recheck(this); // off after a process restart; drops a notification a dead process left
-        PicturesFolder.moveOld(this); // pictures saved before the rename: Pictures/Hermes → Pictures/Hermux, a few starts at most
-        web = new WebView(this);
+        web = new WebView(this) {
+            @Override
+            protected void onWindowVisibilityChanged(int visibility) {
+                super.onWindowVisibilityChanged(visibility);
+                if (visibility != View.VISIBLE) {
+                    needsResumePaint = true;
+                } else if (visible && needsResumePaint) {
+                    nudgeWebViewPaint(true);
+                }
+            }
+        };
         web.setBackgroundColor(bg);
         // Keep the renderer at the app's priority while hidden, so it is still alive when a notification
         // answer needs the page (see wakePage).
@@ -158,13 +168,19 @@ public class MainActivity extends Activity {
         // Edge-to-edge (enforced from targetSdk 35): pad for system bars and the keyboard.
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT < 30) { // WindowInsets.Type and Insets fields are API 29/30
-                v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                int l = insets.getSystemWindowInsetLeft(), t = insets.getSystemWindowInsetTop(),
+                        r = insets.getSystemWindowInsetRight(), b = insets.getSystemWindowInsetBottom();
+                if (v.getPaddingLeft() != l || v.getPaddingTop() != t || v.getPaddingRight() != r || v.getPaddingBottom() != b) {
+                    v.setPadding(l, t, r, b);
+                }
                 return insets.consumeSystemWindowInsets();
             }
             Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsets.Type.ime());
-            v.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+            int l = bars.left, t = bars.top, r = bars.right, b = Math.max(bars.bottom, ime.bottom);
+            if (v.getPaddingLeft() != l || v.getPaddingTop() != t || v.getPaddingRight() != r || v.getPaddingBottom() != b) {
+                v.setPadding(l, t, r, b);
+            }
             return WindowInsets.CONSUMED;
         });
 
@@ -184,6 +200,8 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 bootLog("page-started");
                 newBridgeKey();
+                lastPushedBgJson = null;
+                resetBgFrameCache();
                 PhoneDataGrants.fullAccess("", false); // no Full access pass outlives the page that set it; resume re-applies them
                 RemoteGuard.reset(); // fail closed: remote loads stay refused until this page reports the active chat
             }
@@ -205,6 +223,7 @@ public class MainActivity extends Activity {
             public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                 HermuxApp.log(MainActivity.this).event("webview", "render_gone",
                         "crashed", String.valueOf(detail.didCrash()), "priority", String.valueOf(detail.rendererPriorityAtExit()));
+                if (web == view) web = null;
                 root.removeView(view);
                 view.destroy();
                 long now = android.os.SystemClock.elapsedRealtime();
@@ -247,8 +266,10 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
-                if (EMBED_HOST.equals(u.getHost())) return embedPage(u);
-                if (!MEDIA_HOST.equals(u.getHost())) return RemoteGuard.blocks(u.toString()) ? remoteRefused() : null;
+                String host = u.getHost();
+                if (ASSET_HOST.equalsIgnoreCase(host) && "https".equals(u.getScheme())) return lazyAsset(u);
+                if (EMBED_HOST.equals(host)) return embedPage(u);
+                if (!MEDIA_HOST.equals(host)) return RemoteGuard.isBlocked() && RemoteGuard.blocks(u.toString()) ? remoteRefused() : null;
                 return media(u, req.getRequestHeaders());
             }
 
@@ -259,6 +280,8 @@ public class MainActivity extends Activity {
                 Uri u = req.getUrl();
                 // The app's own page only: any other file would load as a main frame of its own, with a new bridge key.
                 if ("file".equals(u.getScheme())) return !ownPage(u);
+                // Synthetic internal hosts never navigate the top-level frame or launch an external browser.
+                if (ASSET_HOST.equalsIgnoreCase(u.getHost()) || MEDIA_HOST.equalsIgnoreCase(u.getHost()) || EMBED_HOST.equalsIgnoreCase(u.getHost())) return true;
                 // A chat that has read phone data: a bare link the page didn't wrap must not leave the app (the address dialog's confirmed path is openExternal).
                 // The same for mailto:, tel:, sms:, geo:, market: and intent: (mailto:x?body=<rows> opens a filled-in email): only the address dialog's confirmed open may.
                 if (RemoteGuard.isBlocked() && RemoteGuard.refusesNavigation(u.toString())) return true;
@@ -305,8 +328,6 @@ public class MainActivity extends Activity {
             }
         });
 
-        HermesService.createChannels(this);
-        HermesService.start(this);
         current = this;
         startUpdateFromIntent(getIntent());
         if (getIntent().getBooleanExtra("clearDone", false)) { getIntent().removeExtra("clearDone"); HermesService.clearDoneChip(); }
@@ -316,10 +337,19 @@ public class MainActivity extends Activity {
         takeShare(getIntent());
         pendingShortcut = shortcutOf(getIntent());
         applyLockScreen(getIntent());
-        requestRuntimePermissions();
-        startHermes(); // no-op if already running; the supervisor script is idempotent
+        startTokenPrefetch(); // overlap dashboard hello/token handshake with WebView HTML parse
         bootLog("load-url");
         web.loadUrl(PAGE);
+        // Defer non-critical startup IPCs and housekeeping past the first frame / loadUrl dispatch.
+        handler.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (!HermesService.running) HermesService.start(MainActivity.this);
+            requestRuntimePermissions();
+            startHermes(); // no-op if already running; the supervisor script is idempotent
+            HermesService.createChannels(MainActivity.this);
+            if (!devtoolsBuild()) DevTools.recheck(MainActivity.this);
+            HTTP_POOL.execute(() -> PicturesFolder.moveOld(getApplicationContext()));
+        });
     }
 
     private static long bootT0 = 0;
@@ -602,38 +632,67 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final String MAKER = Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT);
+    private volatile String cachedAutostart, cachedAutostartName, cachedAutostartWhere;
+    private volatile long cachedTermuxUpdatedAt = -1;
+    private volatile String cachedTermuxSigner = "";
+    private volatile String cachedAppVersion;
+
+    private String cachedTermuxSigner(android.content.pm.PackageInfo termuxInfo) {
+        if (termuxInfo == null) {
+            cachedTermuxUpdatedAt = -1;
+            cachedTermuxSigner = "";
+            return "";
+        }
+        long upd = termuxInfo.lastUpdateTime;
+        if (upd != cachedTermuxUpdatedAt) {
+            cachedTermuxSigner = FDROID_SIGNER.equals(signer("com.termux")) ? "fdroid" : "other";
+            cachedTermuxUpdatedAt = upd;
+        }
+        return cachedTermuxSigner;
+    }
+
     /** What the setup check needs to know that only Android can tell. */
     String setupState() {
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
         org.json.JSONObject o = new org.json.JSONObject();
         try {
-            o.put("termux", installed("com.termux"));
+            android.content.pm.PackageInfo termuxInfo = null;
+            try { termuxInfo = getPackageManager().getPackageInfo("com.termux", 0); } catch (Exception ignored) { }
+            boolean termuxInstalled = termuxInfo != null;
+            boolean shizukuInstalled = installed(SHIZUKU);
+            o.put("termux", termuxInstalled);
             o.put("runCommand", checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED);
             o.put("notifications", Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED);
             o.put("batteryApp", pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()));
             o.put("batteryTermux", pm != null && pm.isIgnoringBatteryOptimizations("com.termux"));
             // Shizuku is exempt from battery limits (Android may otherwise stop its server in the background)
-            o.put("batteryShizuku", pm != null && installed(SHIZUKU) && pm.isIgnoringBatteryOptimizations(SHIZUKU));
+            o.put("batteryShizuku", pm != null && shizukuInstalled && pm.isIgnoringBatteryOptimizations(SHIZUKU));
             o.put("sdk", Build.VERSION.SDK_INT); // Wireless debugging (Shizuku start on the phone itself) needs 30
             o.put("termuxApi", installed("com.termux.api"));
-            o.put("shizuku", installed(SHIZUKU));
+            o.put("shizuku", shizukuInstalled);
             o.put("shizukuRunning", ShizukuProvider.running()); // the binder Shizuku's server sent to ShizukuProvider is alive
             // "Shizuku starts by itself": Android 11+, WRITE_SECURE_SETTINGS granted, Termux's adb paired, the keeper's last outcome
             o.put("shizukuAuto", ShizukuKeeper.state(this));
-            o.put("maker", Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT));
+            o.put("maker", MAKER);
             // The Autostart step: "" = this phone has no such switch (step hidden); list/app/settings = the kind of page
             // the button opens; "info" = a maker with the switch but none of its pages opens (App info fallback).
-            Autostart.Vendor av = Autostart.vendor(Build.MANUFACTURER, Build.BRAND);
-            Autostart.Page ap = av == null ? null : autostartPage(av);
-            o.put("autostart", av == null ? "" : ap == null ? "info" : ap.kind);
-            o.put("autostartName", av == null ? "" : av.name);
-            o.put("autostartWhere", av == null ? "" : av.where);
+            if (cachedAutostart == null) {
+                Autostart.Vendor av = Autostart.vendor(Build.MANUFACTURER, Build.BRAND);
+                Autostart.Page ap = av == null ? null : autostartPage(av);
+                cachedAutostartName = av == null ? "" : av.name;
+                cachedAutostartWhere = av == null ? "" : av.where;
+                cachedAutostart = av == null ? "" : ap == null ? "info" : ap.kind;
+            }
+            o.put("autostart", cachedAutostart);
+            o.put("autostartName", cachedAutostartName);
+            o.put("autostartWhere", cachedAutostartWhere);
             o.put("startError", startError);
             // App-first setup
             o.put("termuxBoot", installed(TERMUX_BOOT));
             o.put("termuxBootStopped", stopped(TERMUX_BOOT));
-            o.put("termuxSigner", installed("com.termux") ? (FDROID_SIGNER.equals(signer("com.termux")) ? "fdroid" : "other") : "");
-            o.put("termuxVersion", versionName("com.termux"));
+            o.put("termuxSigner", cachedTermuxSigner(termuxInfo));
+            o.put("termuxVersion", termuxInfo != null && termuxInfo.versionName != null ? termuxInfo.versionName : "");
             o.put("termuxRunCommand", termuxSupportsRunCommand());
             o.put("canInstall", getPackageManager().canRequestPackageInstalls());
             o.put("installing", helperInFlight()); // a helper app download/prompt in flight
@@ -1493,8 +1552,27 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        needsResumePaint = true;
+        // Keep RENDERER_PRIORITY_IMPORTANT (waivedWhenNotVisible=false) and skip web.onPause(): waiving drops the
+        // sandboxed renderer to adj=900 where OEM power managers freeze it, causing a black frame on resume until tap.
+        // Android's WindowVisibility(GONE) + window.hermesPause() already stop all hidden page timers and animations.
         PluginSync.maybeApply(this); // the app left the screen: a waiting plugin update may restart Hermes now
         if (overLock) showOverLock(false); // screen off or app left: never shown over the lock screen again by itself
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_MODERATE || level == TRIM_MEMORY_UI_HIDDEN) {
+            stt.releaseIfIdle();
+            synchronized (prefetchLock) {
+                if (tokenPrefetch != null && tokenPrefetchAt > 0
+                        && android.os.SystemClock.elapsedRealtime() - tokenPrefetchAt >= TOKEN_PREFETCH_TTL_MS) {
+                    tokenPrefetch = null;
+                }
+            }
+            resetBgFrameCache();
+        }
     }
 
     void deliverShortcut() {
@@ -1690,18 +1768,59 @@ public class MainActivity extends Activity {
      *  until it is shown again, so an answer typed into a notification would sit there. Tell the WebView its
      *  window is visible for a while (that unfreezes the page), then let it sleep again. */
     void wakePage(long ms) {
-        if (visible) return;
+        if (visible || web == null) return;
         web.dispatchWindowVisibilityChanged(View.VISIBLE);
         handler.removeCallbacks(sleepPage);
         handler.postDelayed(sleepPage, ms);
     }
 
     final Runnable sleepPage = () -> {
-        if (!visible) web.dispatchWindowVisibilityChanged(View.GONE);
+        if (!visible && web != null) web.dispatchWindowVisibilityChanged(View.GONE);
     };
 
     /** The session token from a verified hello, kept until refreshed or dropped (LocalDashboard.Tokens). */
     final LocalDashboard.Tokens tokens = new LocalDashboard.Tokens();
+
+    private final Object prefetchLock = new Object();
+    private java.util.concurrent.Future<String> tokenPrefetch;
+    private volatile long tokenPrefetchAt = 0;
+    private int tokenPrefetchGen = -1;
+    private static final long TOKEN_PREFETCH_TTL_MS = 3000L;
+
+    /** Kick off the dashboard hello/token handshake during onCreate so it overlaps WebView HTML parse. */
+    private void startTokenPrefetch() {
+        final int gen = LocalDashboard.Tokens.generation();
+        synchronized (prefetchLock) {
+            tokenPrefetchGen = gen;
+            tokenPrefetchAt = 0;
+            tokenPrefetch = HTTP_POOL.submit(() -> {
+                String t = token(true);
+                if (tokenPrefetchGen == gen) tokenPrefetchAt = android.os.SystemClock.elapsedRealtime();
+                return t;
+            });
+        }
+    }
+
+    /** Consumes the onCreate token prefetch if still in flight or fetched < 3 s ago and not dropped; null otherwise. */
+    private String takePrefetchedToken() {
+        java.util.concurrent.Future<String> f;
+        int gen;
+        synchronized (prefetchLock) {
+            f = tokenPrefetch;
+            gen = tokenPrefetchGen;
+            tokenPrefetch = null;
+        }
+        if (f == null || gen != LocalDashboard.Tokens.generation()) return null;
+        try {
+            String t = f.get();
+            long at = tokenPrefetchAt;
+            if (t == null || t.isEmpty() || gen != LocalDashboard.Tokens.generation()) return null;
+            if (at > 0 && android.os.SystemClock.elapsedRealtime() - at >= TOKEN_PREFETCH_TTL_MS) return null;
+            return t;
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     /** An answer from the dashboard had no valid proof: every cached token is dropped, so the next call fetches again. */
     static void dropTokens() {
@@ -1841,11 +1960,41 @@ public class MainActivity extends Activity {
     // the plugin's /media (with the session token and the player's Range header) and hand the socket's stream
     // straight to the WebView. The per-page key keeps canvas frames (which could also request the URL) out.
     static final String MEDIA_HOST = "hm-media.invalid";
+    /** Synthetic host serving externalized lazy JS chunks from assets/www/lazy/<name>.js. */
+    static final String ASSET_HOST = "hm-asset.invalid";
+    private static final Pattern LAZY_ASSET_NAME = Pattern.compile("^[a-z0-9._-]+\\.js$");
+
+    private static final byte[] EMPTY_BYTES = new byte[0];
+    private static final java.util.Map<String, String> EMPTY_HEADERS = java.util.Collections.emptyMap();
+    private static final java.util.Map<String, String> NO_STORE_HEADERS = java.util.Collections.singletonMap("Cache-Control", "no-store");
+    private static final java.util.Map<String, String> LAZY_ASSET_HEADERS;
+    static {
+        java.util.HashMap<String, String> h = new java.util.HashMap<>(2);
+        h.put("Cache-Control", "public, max-age=31536000, immutable");
+        h.put("Access-Control-Allow-Origin", "*");
+        LAZY_ASSET_HEADERS = java.util.Collections.unmodifiableMap(h);
+    }
+
+    WebResourceResponse lazyAsset(Uri u) {
+        String p = u == null ? null : u.getPath();
+        if (p == null || !p.startsWith("/lazy/")) return plain(404, "Not Found");
+        String name = p.substring(6);
+        if (name.contains("..") || name.indexOf('/') >= 0 || !LAZY_ASSET_NAME.matcher(name).matches()) {
+            return plain(404, "Not Found");
+        }
+        try {
+            InputStream in = getAssets().open("www/lazy/" + name);
+            return new WebResourceResponse("application/javascript", "utf-8", 200, "OK", LAZY_ASSET_HEADERS, in);
+        } catch (Exception e) {
+            return plain(404, "Not Found");
+        }
+    }
 
     /** Closed label for our own local WebView targets (never external URLs, hosts or paths). */
     static String localWebTarget(Uri u) {
         if (u == null) return null;
         if (ownPage(u)) return "page";
+        if (ASSET_HOST.equalsIgnoreCase(u.getHost())) return "asset";
         if (MEDIA_HOST.equals(u.getHost())) return "media";
         if (EMBED_HOST.equals(u.getHost())) return "embed";
         if ("127.0.0.1".equals(u.getHost())) return "local";
@@ -1902,14 +2051,14 @@ public class MainActivity extends Activity {
 
     /** An empty 403: a chat that has read phone data, and the request is for the internet (RemoteGuard). */
     static WebResourceResponse remoteRefused() {
-        return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", new java.util.HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
+        return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", EMPTY_HEADERS, new java.io.ByteArrayInputStream(EMPTY_BYTES));
     }
 
     static WebResourceResponse embedPage(Uri u) {
         String html = "/embed".equals(u.getPath()) ? embedHtml(u.getQueryParameter("u")) : null;
-        byte[] body = (html == null ? "" : html).getBytes(StandardCharsets.UTF_8);
+        byte[] body = html == null ? EMPTY_BYTES : html.getBytes(StandardCharsets.UTF_8);
         return new WebResourceResponse(html == null ? "text/plain" : "text/html", "utf-8", html == null ? 404 : 200, html == null ? "Not Found" : "OK",
-                java.util.Collections.singletonMap("Cache-Control", "no-store"), new java.io.ByteArrayInputStream(body));
+                NO_STORE_HEADERS, new java.io.ByteArrayInputStream(body));
     }
     /** Dashboard calls from the page: idle threads are reused (a new one only when all are busy, so a slow call never queues others). */
     /** The page's dashboard calls and background-app frames: at most HTTP_THREADS at once, the rest wait in turn. */
@@ -2096,7 +2245,7 @@ public class MainActivity extends Activity {
                 done = false;
             }
             final String js = "window.__hmImage && window.__hmImage(" + id + "," + done + ")";
-            runOnUiThread(() -> web.evaluateJavascript(js, null));
+            runOnUiThread(() -> { if (web != null) web.evaluateJavascript(js, null); });
         });
     }
 
@@ -2560,9 +2709,7 @@ public class MainActivity extends Activity {
     }
 
     static WebResourceResponse plain(int code, String reason) {
-        java.util.Map<String, String> h = new java.util.HashMap<>();
-        h.put("Cache-Control", "no-store");
-        return new WebResourceResponse("text/plain", "utf-8", code, reason, h, new java.io.ByteArrayInputStream(new byte[0]));
+        return new WebResourceResponse("text/plain", "utf-8", code, reason, NO_STORE_HEADERS, new java.io.ByteArrayInputStream(EMPTY_BYTES));
     }
 
     /** GET on the dashboard whose body stays a live stream (the socket closes with it). Like rawHttp: the hello on the
@@ -2587,10 +2734,8 @@ public class MainActivity extends Activity {
                 r.close();
                 return plain(code, code == 404 ? "Not Found" : "Error");
             }
-            if (!r.chunked()) return new WebResourceResponse(type, null, code, reason, LocalDashboard.mediaHeaders(r), r.body);
-            byte[] all = LocalDashboard.dechunk(LocalDashboard.readAll(r.body));
-            r.close();
-            return new WebResourceResponse(type, null, code, reason, LocalDashboard.mediaHeaders(r), new java.io.ByteArrayInputStream(all));
+            InputStream stream = r.chunked() ? new LocalDashboard.ChunkedInputStream(r.body) : r.body;
+            return new WebResourceResponse(type, null, code, reason, LocalDashboard.mediaHeaders(r), stream);
         } catch (Exception e) {
             r.close();
             throw e;
@@ -2638,6 +2783,7 @@ public class MainActivity extends Activity {
         super.onResume();
         foreground = true;
         visible = true;
+        needsResumePaint = true;
         handler.removeCallbacks(sleepPage);
         // Back in the app on the chat that was open: it is seen now (no chat switch tells the service that).
         String shown = HermesService.lastShownChat;
@@ -2649,18 +2795,89 @@ public class MainActivity extends Activity {
         HermesService.ensureListening(); // its port not open: try again now (rate-limited)
         pushLocalAlert(); // the current state, none included: a page that missed a push (or kept a stale one) catches up
         // Pinned approval popups: the in-app sheet takes over, so none can be left stuck.
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        for (android.service.notification.StatusBarNotification n : nm.getActiveNotifications())
-            if (n.getId() == 2 && n.getTag() != null && n.getTag().startsWith("approval:")) nm.cancel(n.getTag(), 2);
-        web.evaluateJavascript("window.hermesResume && window.hermesResume()", null);
+        if (HermesService.approvalNotifPosted) {
+            HermesService.approvalNotifPosted = false;
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            for (android.service.notification.StatusBarNotification n : nm.getActiveNotifications())
+                if (n.getId() == 2 && n.getTag() != null && n.getTag().startsWith("approval:")) nm.cancel(n.getTag(), 2);
+        }
+        HermesService.BgApp b = HermesService.bgApp;
+        String bgJson = b == null ? "null" : b.pageJson();
+        boolean bgChanged = !bgJson.equals(lastPushedBgJson);
+        if (bgChanged) {
+            lastPushedBgJson = bgJson;
+            resetBgFrameCache();
+        }
+        if (web != null) {
+            web.evaluateJavascript(
+                    "window.hermesResume && window.hermesResume();"
+                            + "window.hermesSetupChanged && window.hermesSetupChanged();"
+                            + (bgChanged ? "window.__hmBg && window.__hmBg(" + bgJson + ");" : ""),
+                    null);
+            nudgeWebViewPaint(false);
+        }
         deliverShortcut(); // the assist gesture's Live mode, held back while the phone was locked
         ensureInstallReceivers();
         resumeHelperInstall();
         resumeUpdateInstall();
         showUpdatePrompt();
-        setupChanged();
-        pushBg();
-        DevTools.recheck(this); // out of time, or Developer options turned off meanwhile: off
+        handler.post(() -> {
+            if (!isFinishing() && !isDestroyed()) DevTools.recheck(MainActivity.this);
+        }); // out of time, or Developer options turned off meanwhile: off
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) {
+            needsResumePaint = true;
+        } else if (visible && needsResumePaint) {
+            nudgeWebViewPaint(true);
+        }
+    }
+
+    /**
+     * Chromium WebView reclaims its DrawFunctor/SkiaOutputSurfaceImpl after 10 s hidden (FUNCTOR_RECLAIM_DELAY_MS),
+     * and OEM power managers may idle the renderer while the screen is off. The first Activity draw on return can
+     * paint only the base background color (#000000 in OLED dark) before tiles are re-rasterized, leaving a black
+     * screen until the next tap or DOM change. Requesting a layout pass plus a postVisualStateCallback barrier forces
+     * Blink to commit a fresh CompositorFrame and invalidates the WebView after that frame is ready to draw.
+     */
+    private void nudgeWebViewPaint(boolean triggerJs) {
+        final WebView w = web;
+        if (w == null || !visible || isFinishing() || isDestroyed()) return;
+        w.requestLayout();
+        w.postInvalidateOnAnimation();
+        if (triggerJs) {
+            w.evaluateJavascript("window.__hmRepaint && window.__hmRepaint()", null);
+        }
+        final long seq = ++visualStateSeq;
+        w.postVisualStateCallback(seq, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete(long requestId) {
+                if (requestId != visualStateSeq || !visible || web != w || isFinishing() || isDestroyed()) return;
+                if (hasWindowFocus()) needsResumePaint = false;
+                w.invalidate();
+                w.postInvalidateOnAnimation();
+                if (root != null) root.postInvalidateOnAnimation();
+            }
+        });
+    }
+
+    private String lastPushedBgJson;
+    private final Object bgFrameLock = new Object();
+    private byte[] lastBgFrameBytes;
+    private String lastBgFrameTs;
+    private int lastBgFramePort;
+    private int lastBgFrameW;
+    private String lastBgFrameSession;
+    private String lastBgFramePkg;
+
+    private void resetBgFrameCache() {
+        synchronized (bgFrameLock) {
+            lastBgFrameBytes = null;
+            lastBgFrameTs = null;
+        }
     }
 
     /** The setup flow re-checks (a permission dialog or a settings page may have changed something). */
@@ -2671,8 +2888,12 @@ public class MainActivity extends Activity {
     /** Tell the page which app Hermes drives in the background (state without port/token) or null. Any thread. */
     void pushBg() {
         HermesService.BgApp b = HermesService.bgApp;
-        final String js = "window.__hmBg && window.__hmBg(" + (b == null ? "null" : b.pageJson()) + ")";
-        runOnUiThread(() -> web.evaluateJavascript(js, null));
+        final String bgJson = b == null ? "null" : b.pageJson();
+        resetBgFrameCache();
+        runOnUiThread(() -> {
+            lastPushedBgJson = bgJson;
+            if (web != null) web.evaluateJavascript("window.__hmBg && window.__hmBg(" + bgJson + ")", null);
+        });
     }
 
     /** The largest answer taken from the background host (a frame of the hidden display). */
@@ -2685,11 +2906,16 @@ public class MainActivity extends Activity {
      * plugin's host (no local authentication) gets nothing at all. Never in the URL, never logged.
      */
     static byte[] bgRequest(HermesService.BgApp b, String method, String path, int[] status) throws Exception {
+        return bgRequest(b, method, path, status, null);
+    }
+
+    static byte[] bgRequest(HermesService.BgApp b, String method, String path, int[] status, String[] frameTsOut) throws Exception {
         if (b.mac) {
             byte[] body = "POST".equals(method) ? "{}".getBytes(StandardCharsets.US_ASCII) : null;
             try (LocalClient.Session s = LocalClient.open("bghost", b.port, LocalClient.single(b.token))) {
                 LocalClient.Answer a = s.request(method, path, body, BG_MAX_ANSWER);
                 status[0] = a.status;
+                if (frameTsOut != null && frameTsOut.length > 0) frameTsOut[0] = a.frameTs;
                 return a.body;
             } catch (LocalClient.Unverified u) {
                 HermesService svc = HermesService.instance;
@@ -2738,12 +2964,13 @@ public class MainActivity extends Activity {
     protected void onPause() {
         foreground = false;
         visible = false;
+        needsResumePaint = true;
         HermesService.openChat = null; // nothing is on screen any more: a chat finishing now counts as unseen
         PhoneDataRoute.flushChats(); // write the record of chats that read phone data now (its saves are batched)
         voice.cancelListening(); // never leave the microphone open in the background
         stt.release(); // nor an on-device speech model in memory
         // The open chat was seen until now: messages that arrive meanwhile get "New Messages" on return.
-        web.evaluateJavascript("window.hermesPause && window.hermesPause()", null);
+        if (web != null) web.evaluateJavascript("window.hermesPause && window.hermesPause()", null);
         super.onPause();
     }
 
@@ -2961,6 +3188,13 @@ public class MainActivity extends Activity {
                 pendingDownload.tempFile.delete();
                 pendingDownload = null;
             }
+        }
+        handler.removeCallbacksAndMessages(null);
+        if (web != null) {
+            web.stopLoading();
+            if (root != null) root.removeView(web);
+            web.destroy();
+            web = null;
         }
         super.onDestroy();
     }
@@ -3725,14 +3959,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void getTokenAsync(String key, final int id) {
             if (!ok(key)) return;
-            new Thread(() -> {
+            HTTP_POOL.execute(() -> {
                 long t0 = android.os.SystemClock.uptimeMillis();
                 bootLog("token-start");
-                String t = token(true);
+                String t = takePrefetchedToken();
+                if (t == null) t = token(true);
                 bootLog("token-end " + (android.os.SystemClock.uptimeMillis() - t0) + "ms" + (t == null || t.isEmpty() ? " (none)" : ""));
                 String js = "window.__hmToken && window.__hmToken(" + id + "," + JSONObject.quote(t) + ")";
-                runOnUiThread(() -> web.evaluateJavascript(js, null));
-            }, "hermes-token").start();
+                runOnUiThread(() -> { if (web != null) web.evaluateJavascript(js, null); });
+            });
         }
 
         @JavascriptInterface
@@ -3754,7 +3989,7 @@ public class MainActivity extends Activity {
                     res = new String[]{"0", String.valueOf(e.getMessage())};
                 }
                 final String js = "window.__hmHttp && window.__hmHttp(" + id + "," + res[0] + "," + JSONObject.quote(res[1]) + ")";
-                runOnUiThread(() -> web.evaluateJavascript(js, null));
+                runOnUiThread(() -> { if (web != null) web.evaluateJavascript(js, null); });
             });
         }
 
@@ -3766,23 +4001,57 @@ public class MainActivity extends Activity {
             return b == null ? "" : b.pageJson();
         }
 
-        /** The latest frame of the hidden display as window.__hmBgFrame(id, "data:image/jpeg;base64,…"), "" on none/error. */
+        /** The latest frame of the hidden display as window.__hmBgFrame(id, "data:image/jpeg;base64,…"), "" on unchanged/none/error. */
         @JavascriptInterface
         public void bgFrameAsync(String key, final int id, final int maxW) {
             if (!ok(key)) return;
             final HermesService.BgApp b = HermesService.bgApp;
+            final int cw = Math.max(120, Math.min(maxW, 1080));
             HTTP_POOL.execute(() -> {
                 String data = "";
                 try {
                     if (b != null) {
+                        String since = null;
+                        synchronized (bgFrameLock) {
+                            if (lastBgFrameTs != null && !lastBgFrameTs.isEmpty()
+                                    && lastBgFramePort == b.port && lastBgFrameW == cw
+                                    && b.session.equals(lastBgFrameSession) && b.pkg.equals(lastBgFramePkg)) {
+                                since = lastBgFrameTs;
+                            }
+                        }
                         int[] st = new int[1];
-                        byte[] img = bgRequest(b, "GET", "/frame?w=" + Math.max(120, Math.min(maxW, 1080)), st);
-                        if (st[0] == 200 && img.length > 0) data = "data:image/jpeg;base64," + android.util.Base64.encodeToString(img, android.util.Base64.NO_WRAP);
+                        String[] tsOut = new String[1];
+                        String path = "/frame?w=" + cw + (since != null ? "&since=" + since : "");
+                        byte[] img = bgRequest(b, "GET", path, st, tsOut);
+                        if (st[0] == 304) {
+                            data = "";
+                        } else if (st[0] == 200 && img.length > 0) {
+                            boolean same;
+                            synchronized (bgFrameLock) {
+                                same = lastBgFrameBytes != null
+                                        && lastBgFramePort == b.port
+                                        && lastBgFrameW == cw
+                                        && b.session.equals(lastBgFrameSession)
+                                        && b.pkg.equals(lastBgFramePkg)
+                                        && java.util.Arrays.equals(img, lastBgFrameBytes);
+                                if (!same) {
+                                    lastBgFrameBytes = img;
+                                    lastBgFramePort = b.port;
+                                    lastBgFrameW = cw;
+                                    lastBgFrameSession = b.session;
+                                    lastBgFramePkg = b.pkg;
+                                }
+                                lastBgFrameTs = tsOut[0];
+                            }
+                            if (!same) {
+                                data = "data:image/jpeg;base64," + android.util.Base64.encodeToString(img, android.util.Base64.NO_WRAP);
+                            }
+                        }
                     }
                 } catch (Exception ignored) {
                 }
                 final String js = "window.__hmBgFrame && window.__hmBgFrame(" + id + "," + JSONObject.quote(data) + ")";
-                runOnUiThread(() -> web.evaluateJavascript(js, null));
+                runOnUiThread(() -> { if (web != null) web.evaluateJavascript(js, null); });
             });
         }
 
@@ -4181,8 +4450,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String appVersion(String key) {
             if (!ok(key)) return "";
+            String v = cachedAppVersion;
+            if (v != null) return v;
             try {
-                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                if (v != null) cachedAppVersion = v;
+                return v != null ? v : "?";
             } catch (Exception e) {
                 return "?";
             }

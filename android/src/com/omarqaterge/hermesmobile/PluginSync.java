@@ -42,6 +42,17 @@ final class PluginSync {
     /** The one-time token for GET /plugin-bundle/<token>; null when no apply is running or it was used. */
     static volatile String token = null;
     static boolean receiverOn = false;
+    static BroadcastReceiver receiver = null;
+
+    static synchronized void unregisterReceiver(Context c) {
+        if (!receiverOn || receiver == null) return;
+        try {
+            c.getApplicationContext().unregisterReceiver(receiver);
+        } catch (Exception ignored) {
+        }
+        receiver = null;
+        receiverOn = false;
+    }
     /** The result's extra that must carry the current run's nonce ({@link #awaited}); never logged. */
     static final String NONCE_EXTRA = "com.omarqaterge.hermesmobile.RUN_NONCE";
     /** The nonce of the run whose result is awaited (16 random bytes as hex, new for every run); taken once. */
@@ -51,13 +62,23 @@ final class PluginSync {
         return c.getSharedPreferences("hermes", Context.MODE_PRIVATE);
     }
 
+    private static volatile String[] cachedApk;
+    private static volatile boolean apkLoaded;
+
     /** {stamp, hash, sha} of the APK's plugin, or null in a build without one. */
     static String[] apk(Context c) {
+        if (apkLoaded) return cachedApk;
         String s = asset(c, INFO);
-        if (s == null) return null;
-        String[] p = s.trim().split("\\s+");
-        if (p.length < 3 || !p[0].matches("\\d{1,12}") || !p[1].matches("[0-9a-f]{64}") || !p[2].matches("[0-9a-f]{64}")) return null;
-        return p;
+        String[] res = null;
+        if (s != null) {
+            String[] p = s.trim().split("\\s+");
+            if (p.length >= 3 && p[0].matches("\\d{1,12}") && p[1].matches("[0-9a-f]{64}") && p[2].matches("[0-9a-f]{64}")) {
+                res = p;
+            }
+        }
+        cachedApk = res;
+        apkLoaded = true;
+        return res;
     }
 
     static String asset(Context c, String name) {
@@ -205,6 +226,7 @@ final class PluginSync {
             IntentFilter f = new IntentFilter(ACTION);
             if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(rx, f, Context.RECEIVER_NOT_EXPORTED);
             else app.registerReceiver(rx, f);
+            receiver = rx;
             receiverOn = true;
         }
         try {
@@ -236,6 +258,7 @@ final class PluginSync {
             running = false;
             token = null;
             awaited.clear();
+            unregisterReceiver(app);
             HermuxApp.log(app).event("plugin", "update_failed", "error", e.getClass().getSimpleName());
             return "error: " + e.getMessage();
         }
@@ -251,6 +274,7 @@ final class PluginSync {
     /** What the script said, as the state the page shows: current, older, newer, modified, held, not-ready, busy,
      *  failed (detail = the step and why). */
     static void done(Context c, Bundle b) {
+        unregisterReceiver(c);
         String mode = runningMode;
         running = false;
         token = null;

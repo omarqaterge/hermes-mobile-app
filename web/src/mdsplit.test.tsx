@@ -8,6 +8,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import { MIN_PART, splitStream, type Split } from './mdsplit'
 import { Markdown } from './components/Markdown'
+import { loadRich } from './rich'
 
 beforeAll(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -182,6 +183,7 @@ test('scripts, event handlers and javascript: links stay out of a reply drawn in
     expect(host.innerHTML).not.toMatch(/javascript:/i)
   }
   await draw(bad, false, host, root)
+  await act(() => loadRich())
   const whole = await draw(bad, false)
   expect(html(host)).toBe(html(whole.host))
   expect(host.querySelector('script, iframe, [onclick], [onerror]')).toBeNull()

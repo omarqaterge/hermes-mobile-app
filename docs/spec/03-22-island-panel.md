@@ -1,13 +1,15 @@
 ### 3.22 The island panel
 
 **Opens from:** the status chip's question card (tap) and its Answer button, the permission card (tap) and its
-Allow once and Allow session while "Confirm approvals with fingerprint" needs the fingerprint, and the working card
-(tap; while Hermux uses an app for that chat the tap opens the chat with the live viewer instead, as before) (4.3),
-outside the app. It is the Android activity `IslandPanel` (4.1, 4.2), not a page of the web app. The design is
-`docs/design/island-panel.md`; its motion follows `docs/design/island-panel-prototype.html`. It has four states: Question,
-Permission (`IslandPermission`), Progress and Done (`IslandProgress`).
+Allow once and Allow session while "Confirm approvals with fingerprint" needs the fingerprint, the working card
+(tap; while Hermux uses an app for that chat the tap opens the chat with the live viewer instead, as before), and the
+single-chat Done card (tap, while the service still holds that chat's `lastDone`; multi-chat Done or after a restart
+opens the app instead) (4.3), outside the app. It is the Android activity `IslandPanel` (4.1, 4.2), not a page of the
+web app. The design is `docs/design/island-panel.md`; its motion follows `docs/design/island-panel-prototype.html`. It
+has four states: Question, Permission (`IslandPermission`), Progress and Done (`IslandProgress`, with Markdown rendered
+by `IslandMarkdown` and `IslandMarkdownParser`).
 
-**What it is:** a dark panel that grows out of the top centre of the screen, where the island or the camera is, over
+**What it is:** a dark panel (Ambient Stage) with a 2 dp centered top hairline glow that reflects state (gold for Question/Working, timer-blended gold→amber→red for Permission, green for Done/Allowed/Sent, red for Denied/Stopped/Failed/Expired). It grows out of the top centre of the screen, where the island or the camera is, over
 whatever app is open. Behind it the app dims (black at 40 %) and, on Android 12 and later when the phone allows blur
 between windows, blurs. It is as wide as the screen less 12 dp each side, 420 dp at most, starts 8 dp under the status
 bar and is never taller than the space above the keyboard (or the bottom of the screen) less 16 dp: the question and
@@ -18,9 +20,11 @@ Android asks for the unlock first.
 and after every change of the chip (`IslandPanel.refresh`, from `postStatus`), never what the card's intent carried.
 That state is whatever the service still holds, whatever "When Hermux needs me" says (the switch decides only whether
 notifications are posted): once the panel is open it follows every waiting question and permission request.
-The working card opens Progress, but a permission request or a question already waiting comes first (the chip's
-order; with "When Hermux needs me" off the chip can show the work while one waits). Opened when that chat's turn has
-already ended, it shows Done when its reply came in the last 10 minutes, and otherwise opens the chat in the app.
+The working card opens Progress and the single-chat Done card opens Done, but a permission request or a question
+already waiting comes first (the chip's order; with "When Hermux needs me" off the chip can show the work or Done while
+one waits). Opened from the working card when that chat's turn has already ended, it shows Done when its reply came in
+the last 10 minutes, and otherwise opens the chat in the app. Opened from the Done card when no in-memory `Done` record
+exists for that chat, it opens the chat in the app and clears the Done chip.
 Opened when the question is no longer waiting (answered or expired between the tap and the panel), it opens with the header only, the headline "This question is closed" (design 5.2, No longer open), and closes about 0.9 s later: a question that is gone can't be answered.
 
 #### The Question state
@@ -30,13 +34,15 @@ Opened when the question is no longer waiting (answered or expired between the t
 | Badge | The icon in gold on a dark round badge; a gold ring pulses outward three times when the panel opens. |
 | Chat line | The chat's title, or "Hermux"; "· bot" after it for a bot that isn't `default` (`IslandState.chatLine`). |
 | Headline | "Hermux asks". |
+| Pending chip | Gold tabular pill on the right of the header showing `IslandState.pendingQuestions`: "1 pending" for one waiting question, or "1 of N pending" when multiple questions wait across chats (updated live). |
 | Question | The question as Hermux wrote it, or "Hermux has a question" when it is empty; up to six lines, then it scrolls. |
 | Choices | One row per choice (five at most, each whole); none when Hermux gave none. A tapped row turns gold with a spinner, then a check; the others fade. |
 | Field | "Type your answer", with a round 40 dp Send button inside it (touchable over 48 dp): quiet while the field is empty, gold with an arrow once there is text. The keyboard's Send key sends too. With no choices the field takes the focus and the keyboard opens; with choices the keyboard stays down until the field is tapped. |
 | Open chat | A text button drawn 40 dp tall with 4 dp of room above and below, all of it touchable. Opens the chat in the app, with any typed text in the composer, and closes the panel. |
+| Next question | Dashed preview strip ("Next question · <chat>" + one-line question preview) when another pending question waits (`IslandState.othersAsking > 0`). Tapping swaps in place to a single question (`swapTo`) or opens the chat for a batch question. Hidden once answered or closed. |
 | Grab bar | A short bar at the bottom: the panel can be dragged. |
 
-A batch of questions (`single: false`) does not open the panel: the card opens the app, as before.
+A batch of questions (`single: false`) does not open the panel: the card opens the app, as before. Every waiting question across chats is tracked in `IslandState.asks` (capped at `MAX_ASKS`, with phone-data redaction on each entry), so answering question #1 transitions in place to question #2 (`nextAfter` / `nextAsk`), and viewing question #2 stays open while other questions wait (`askFate` checks `liveAsk`). The status notification also reflects multiple pending questions (`N pending` in subText, `N-1 more pending` in body, `N asks` on the chip).
 
 **Sending.** A choice or Send hands the answer to the service (`ACTION_ANSWER` with kind `ask`, the same path as the
 card's choice buttons). The service records how it went (`HermesService.noteOutcome`, an `IslandState.Outcome`):
@@ -60,13 +66,13 @@ Tapping the card again on a newer question while the panel is open changes the p
 | Part | What it shows |
 |---|---|
 | Badge | The shield in gold on the dark round badge (no pulse). |
-| Chat line | As in the Question state (`IslandState.chatLine`). |
+| Chat line | As in the Question state (`IslandState.chatLine`), paired with a red tabular count chip (`1 of N`, `IslandState.approvalPosition`) whenever more than one permission waits. The system permission card also includes `1 of N · ` in its subText. |
 | Headline | "Run a command?"; for a phone-data read "Let Hermux read your phone?"; for one whose text can't be read "Unreadable phone data request". |
-| Timer | A 44 dp ring on the right, 3 dp thick with round ends on a faint track, with the seconds left inside. It drains clockwise from the top every frame from the request's real deadline (not in one-second steps); gold above half the time, amber down to a fifth, red below, blended around each line (`IslandMotion.timerColour`). The number rolls each second; in the last 10 seconds the ring pulses with each second (to 109 % and back, 260 ms); below a fifth the number takes the ring's colour and the phone ticks once as it turns red. TalkBack says "30 seconds left", "10 seconds left" and "5 seconds left". |
+| Timer | A 44 dp ring on the right, 3 dp thick with round ends on a faint track, with the seconds left inside. It drains clockwise from the top every frame from the request's real deadline (not in one-second steps); gold above half the time, amber down to a fifth, red below, blended around each line (`IslandMotion.timerColour`, also driving the top ambient hairline). The number rolls each second; in the last 10 seconds the ring pulses with each second (to 109 % and back, 260 ms); below a fifth the number takes the ring's colour and the phone ticks once as it turns red. TalkBack says "30 seconds left", "10 seconds left" and "5 seconds left". |
 | Body | The plain-words line with its first letter capitalised (left out when Hermes sent none but a command), then the command in a dark block with a gold `$`: four lines, then the block scrolls. A phone-data read has no command block: its body is the app's own wording of the request. |
 | Buttons | "Deny" (red) on the left, "Allow once" (gold) on the right, split 36 % / 64 %. While the fingerprint is needed (`ApprovalLock.needed`), "Allow once" carries a small fingerprint before its label. A phone-data read: "Deny" and "Review in Hermux" (gold; opens the chat, whose own sheet asks for it). One that can't be read: "Deny" and "Open chat" (quiet). |
 | Text button | "Allow this session" under the buttons, when the request offers it (never for phone data); drawn 40 dp tall with 4 dp of room above and below, all of it touchable. |
-| More waiting | "1 more waiting" / "N more waiting" when other requests wait (`IslandState.moreWaiting`), kept current. |
+| More waiting & queue card | "1 more waiting" / "N more waiting" (`IslandState.moreWaiting`) plus a dashed "Next in queue" preview strip (`IslandState.approvalPreview`, which shows only the headline for phone-data or unreadable requests, never a command). Tapping swaps to that waiting request in place via `swapToPermission` (enforcing the full Allow touch hold). Both update live and hide once sending, expired or gone. |
 
 **Which request.** The panel shows the request tapped (`EXTRA_SESSION`, `EXTRA_REQUEST`) while it still waits,
 otherwise the oldest one waiting (`IslandState.approvalToShow`), from the service's live list
@@ -133,6 +139,7 @@ recreates from its saved intent does not ask for the card's choice again.
 | Body, without one | A 4 dp line with a soft gold band sweeping across it every 1.25 s, and "7 steps so far" ("1 step so far"; nothing before the first step). |
 | Other chats | One dim line per other busy chat ("Title: step", backticks dropped; "Another chat" with no title), two at most, then "+N more chats" ("+1 more chat") for the rest the plugin counts. |
 | App in use | While Hermux uses an app for this chat: its latest picture (72 dp, corners 12 dp, the one the working card shows), "Using <app>", and a quiet "Watch" button (92 dp wide, wider when a large font needs it) that opens the chat with the live viewer (`MainActivity.EXTRA_BG_VIEW`, 3.10). The panel never shows over the lock screen, so neither does the picture. |
+| Multi-chat pager | When more than one chat is actively working (`st.working.size() > 1`), a compact pager bar (`<` · dots · `>` + "1 of N · M active chats") lets the user switch between active chats in place via `swapToProgress`. |
 | Buttons | "Stop" with a small square (red) on the left and "Open chat" (quiet) on the right, split 36 % / 64 %. Both ignore a touch through another app's window. |
 
 When the panel can't fit everything (landscape, a large font), the body, the app row and the stop failure line scroll
@@ -187,13 +194,16 @@ without a touch (`PROGRESS_IDLE_MS`, started again by every touch on the window)
 | Part | What it shows |
 |---|---|
 | Badge | The green wash (17 %, `GREEN_WASH`) with a green check: it pops in from 60 % (380 ms on back), the check draws itself (300 ms), one green ring expands to 160 % and fades (520 ms). |
-| Headline | "Done". |
-| Body | The start of the reply (three lines at most), then "9 steps · 1m 31s" in dim (`IslandState.doneStats`; a part Hermes didn't send is left out). It scrolls when the panel can't fit it. |
-| Button | "Open chat", gold, across the row: opens the chat and clears the Done chip, as tapping the Done chip does (`clearDone`). |
+| Headline | "Done", with compact tabular stats (`9 steps · 1m 31s`, `IslandState.doneStats`) right-aligned in the header when present. |
+| Body | The reply rendered from Markdown by `IslandMarkdown.buildView` in the panel's dark palette (headings, paragraphs, horizontally scrolling dark code blocks with optional language label, unordered and ordered lists, blockquotes with a gold bar, horizontal rules, compact scrollable tables, bold/italic/strikethrough/inline code/styled link labels that never auto-fetch or bypass phone-data taint rules; phone-data chats still receive only "Reply ready"). Starts at a compact scrollable height (`220 dp` base in `MaxScroll`) so the header, actions and Open chat stay pinned. TalkBack announces `IslandMarkdown.plainPreview` instead of raw Markdown syntax. |
+| Action bar | Subtle divider + action row (hidden for redacted phone-data replies): "Expand full reply" / "Show less" toggle on the left when the reply overflows, and Copy (`ClipboardManager`, brief "Copied" label) and Read aloud (`HermesService.toggleReadAloudFromPanel`, refusing phone-data chats) icon buttons on the right. |
+| Quick reply | Compact inline reply field ("Reply to chat…" + Send button; hidden for redacted phone-data replies) that sends `ACTION_ANSWER` with `kind=reply` and `panel=true`, clears the chat from `unseen` on success, shows spinner → check and closes, or shows a red failure line and hands any typed draft to Open chat. |
+| Button | "Open chat", gold, across the row: opens the chat (carrying any quick-reply draft) and clears the Done chip (`clearDone`). |
 
 Done doesn't close by itself: the user is reading. Each chat keeps its own last reply (`IslandState.dones`, at most
-`MAX_DONE`, the newest first; `doneOf`), so two chats finishing one after the other each keep their Done. The working card of a new turn, tapped while Done is open, changes
-it to that turn's Progress.
+`MAX_DONE`, the newest first; `doneOf`), so two chats finishing one after the other each keep their Done. Tapping the
+single-chat Done card opens Done directly (or swaps to it in place via `swapToDone` when the panel is open at rest on
+Progress or another Done); the working card of a new turn, tapped while Done is open, changes it to that turn's Progress.
 
 #### Changing state
 

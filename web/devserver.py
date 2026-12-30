@@ -9,6 +9,7 @@ Loopback only."""
 import http.server
 import json
 import os
+import re
 import signal
 import sys
 import threading
@@ -244,6 +245,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path.startswith("/lazy/"):
+            name = path[len("/lazy/"):]
+            if not re.fullmatch(r"[a-z0-9._-]+\.js", name) or ".." in name or "/" in name:
+                self.send_error(404)
+                return
+            lazy_root = (DIST.parent / "lazy").resolve()
+            target = (lazy_root / name).resolve()
+            if target.parent != lazy_root or not target.is_file():
+                self.send_error(404)
+                return
+            body = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

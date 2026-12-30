@@ -1,5 +1,8 @@
 import { btwDone, openBtw } from './btw'
 import { bootMark } from './boot'
+import { isAppAway, onAppAway } from './motion'
+import { appendStreamTail, clearStreamTail, getStreamTail, setStreamTps, takeStreamTail } from './stream-tail'
+import { noteThoughtStart } from './turnfold'
 import { PANEL_VALUES_TTL_MS } from './panelvalues'
 import { fmtDuration } from './text'
 import { markSeen, noteSessions, touchSession } from './unread'
@@ -10,7 +13,7 @@ import { clearQueue, isPaused, queuedFor, restoreFirst, setPaused, takeFirst } f
 import { api } from './api'
 import { scheduleSettingsMirror } from './settings-sync'
 import { noteCloseReason, noteConn, noteConnFail, noteRpc, noteWsClose } from './diaglog'
-import { flushDiagToPlugin } from './diagnostics'
+import { flushDiagToPlugin } from './diagnostics-prefs'
 import { approvalNeedsConfirm, confirmAllow, forgetApprovalConfirm } from './approval-lock'
 import { lineageOf, noteLineage, noteListRow } from './lineage'
 import { detachedRefusal, detachedWork, hermesCommand, hermesSlash, lockSafeCommand, loosensApprovals, yoloOffArg } from './slashwords'
@@ -107,6 +110,10 @@ let openChatDone = (): void => {}
 export const afterChatOpens = (): Promise<void> => chatOpened
 setApprovalsStartupWait(afterChatOpens)
 
+let aliveAt = Date.now()
+let lastBeat = Date.now()
+let beatTimer: ReturnType<typeof setInterval> | null = null
+
 client.onState(conn => {
   setState({ conn })
   noteConn(conn)
@@ -118,6 +125,7 @@ client.onState(conn => {
     readySeen = false
     setState({ connDetail: '' })
   }
+  syncBeat()
   if ((conn === 'closed' || conn === 'error') && started) scheduleReconnect()
 })
 
@@ -149,31 +157,47 @@ window.__hmHermesReady = () => {
   void connect()
 }
 
+let connectInFlight: Promise<void> | null = null
+
 export async function connect(): Promise<void> {
-  if (!started && getState().sessions.length === 0) {
-    const cached = cachedSessions(getState().profile)
-    if (cached.length) setState({ sessions: cached })
+  if (getState().conn === 'open') return
+  if (connectInFlight) return connectInFlight
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
   }
-  started = true
-  chatOpened = new Promise(resolve => {
-    openChatDone = resolve
-    setTimeout(resolve, 3000)
-  })
-  const url = await wsUrl()
-  if (!url) {
-    noteConnFail(lastTokenTimedOut() ? 'token_timeout' : 'no_token')
-    setState({ conn: 'error', connDetail: 'Hermux is not running yet' })
-    scheduleReconnect()
-    return
-  }
-  for (const w of warm.splice(0)) chatClosed(w.runtimeId) // runtimes of the old socket: Hermes reaps those itself once it sees the socket gone
+  const run = (async () => {
+    if (!started && getState().sessions.length === 0) {
+      const cached = cachedSessions(getState().profile)
+      if (cached.length) setState({ sessions: cached })
+    }
+    started = true
+    chatOpened = new Promise(resolve => {
+      openChatDone = resolve
+      setTimeout(resolve, 3000)
+    })
+    const url = await wsUrl()
+    if (!url) {
+      noteConnFail(lastTokenTimedOut() ? 'token_timeout' : 'no_token')
+      setState({ conn: 'error', connDetail: 'Hermux is not running yet' })
+      scheduleReconnect()
+      return
+    }
+    for (const w of warm.splice(0)) chatClosed(w.runtimeId) // runtimes of the old socket: Hermes reaps those itself once it sees the socket gone
+    try {
+      await client.connect(url)
+      await afterConnect()
+    } catch (err) {
+      noteConnFail(err)
+      setState({ connDetail: err instanceof Error ? err.message : String(err) })
+      scheduleReconnect()
+    }
+  })()
+  connectInFlight = run
   try {
-    await client.connect(url)
-    await afterConnect()
-  } catch (err) {
-    noteConnFail(err)
-    setState({ connDetail: err instanceof Error ? err.message : String(err) })
-    scheduleReconnect()
+    await run
+  } finally {
+    if (connectInFlight === run) connectInFlight = null
   }
 }
 
@@ -204,29 +228,44 @@ export async function connectionAlive(): Promise<boolean> {
 // the app is hidden Chromium freezes the page (~1 min in), so on return the first late tick saw a minute of
 // "silence" and closed a healthy socket: "offline", a reconnect, and a reload of the chat mid-turn. This one gives
 // the socket a fresh window after a frozen gap, and pings as soon as the page is shown again.
-let aliveAt = Date.now()
-let lastBeat = Date.now()
-
 client.onAny(() => {
   aliveAt = Date.now()
 })
 
-setInterval(() => {
-  const now = Date.now()
-  const beat = beatDecision(now, lastBeat, aliveAt)
-  lastBeat = now
-  if (getState().conn !== 'open') return
-  if (beat === 'fresh-window') aliveAt = now
-  else if (beat === 'dead') {
-    noteCloseReason('heartbeat')
-    client.invalidate('WebSocket heartbeat timed out')
+function stopBeat(): void {
+  if (beatTimer) {
+    clearInterval(beatTimer)
+    beatTimer = null
+  }
+}
+
+function syncBeat(): void {
+  if (getState().conn !== 'open' || document.visibilityState !== 'visible' || isAppAway()) {
+    stopBeat()
     return
   }
-  rpc('gateway.ping', {}, DEADLINE_MS).then(
-    () => (aliveAt = Date.now()),
-    () => {}
-  )
-}, BEAT_MS)
+  if (beatTimer) return
+  lastBeat = Date.now()
+  beatTimer = setInterval(() => {
+    const now = Date.now()
+    const beat = beatDecision(now, lastBeat, aliveAt)
+    lastBeat = now
+    if (getState().conn !== 'open' || document.visibilityState !== 'visible' || isAppAway()) {
+      stopBeat()
+      return
+    }
+    if (beat === 'fresh-window') aliveAt = now
+    else if (beat === 'dead') {
+      noteCloseReason('heartbeat')
+      client.invalidate('WebSocket heartbeat timed out')
+      return
+    }
+    rpc('gateway.ping', {}, DEADLINE_MS).then(
+      () => (aliveAt = Date.now()),
+      () => {}
+    )
+  }, BEAT_MS)
+}
 
 /** Back in front: a socket that died while the page was frozen is replaced now, not after the deadline. */
 async function checkSocket(): Promise<void> {
@@ -767,7 +806,7 @@ async function resumeWithHistory(
   timeoutMs: number
 ): Promise<ResumeHistoryResult> {
   const knownCount = getState().sessions.find(s => s.id === storedId)?.message_count
-  const shouldPrefetchMarks = typeof knownCount !== 'number' || knownCount > HISTORY_PAGE_SIZE
+  const shouldPrefetchMarks = typeof knownCount === 'number' && knownCount > HISTORY_PAGE_SIZE
   let prefetchedMarks: ScrubMark[] | null | undefined
   const prefetchedPromise = shouldPrefetchMarks
     ? fetchUserMarksSafe(storedId, profile).then(m => {
@@ -868,6 +907,9 @@ subscribe(() => {
 
 export function startDraft(): void {
   if (liveBridge.active) liveBridge.stop() // live mode belongs to the chat it started in
+  commitDeltas()
+  clearStreamTail()
+  setStreamTps(null, true)
   setDraftRead(null)
   void loadDefaultModel()
   openSeq++
@@ -933,7 +975,7 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   }
   // Flush any buffered deltas and compare against the live state (not pre-await `prev`), so events
   // delivered by replay or live streaming while `resumeWithHistory` ran are never rolled back or duplicated.
-  flushDeltas()
+  commitDeltas()
   const cur = getState().active
   if (opts.keepItemsIfSame && cur && cur.storedId === next.storedId) {
     const merged = mergeReconnectTail(cur.items, next.items)
@@ -959,7 +1001,11 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
     }
     if (next.historyHasMore && !next.scrubMarks && cur.scrubMarks?.length) next.scrubMarks = cur.scrubMarks
   }
-  if (next.openAssistantId !== cur?.openAssistantId) pending = { id: '', text: '', reasoning: '' }
+  if (next.openAssistantId !== cur?.openAssistantId) {
+    pending = { id: '', text: '', reasoning: '' }
+    clearStreamTail()
+    setStreamTps(null, true)
+  }
   setState({ active: { ...next, title }, opening: null, preview: null, drawer: false, ...closeSubSheetIf(next.storedId) })
   if (next.historyHasMore && scrubMarksPromise) {
     const targetStored = next.storedId
@@ -1233,6 +1279,8 @@ export async function deleteSession(storedId: string, targetProfile?: string): P
     setState({ opening: null })
   }
   if (getState().active?.profile === profile && sameChat(getState().active?.storedId, storedId)) {
+    clearStreamTail()
+    setStreamTps(null, true)
     setState({ active: null, ...closeSubSheetIf() })
     if (sameProfile) rememberSession(null)
   } else if (sameProfile) {
@@ -1451,9 +1499,12 @@ onChatOpen('access', ({ chat, kind }) => {
   if (want !== 'off' && !chat.info.yolo) void setAccess(chat, want, yoloChats()[chat.storedId] !== undefined).catch(() => {})
   else if (want === 'auto')
     // Hermes still has /yolo on: without the plugin's entry the chat would be in Full access while the screen says Auto.
-    void setPluginAuto(chat.storedId, true).catch(() =>
-      setAccess(chat, 'off', false).then(() => accessNotice(chat, autoRestoreOffNotice(lockView() ? null : currentApprovalsMode(chat.profile))), () => {})
+    void setPluginAuto(chat.storedId, true).then(
+      () => clearAccessNotice(chat),
+      () =>
+        setAccess(chat, 'off', false).then(() => accessNotice(chat, autoRestoreOffNotice(lockView() ? null : currentApprovalsMode(chat.profile))), () => {})
     )
+  else if ((want === 'off' && !chat.info.yolo) || (want === 'full' && chat.info.yolo)) clearAccessNotice(chat)
 })
 
 const DEFAULT_ACCESS_KEY = 'hm.defaultAccess.v1'
@@ -1548,7 +1599,15 @@ async function setAccessNow(a: ActiveSession, mode: Access, remember: boolean, s
   if (got === 'full' && was !== 'full') beforeFull.set(a.storedId, was)
   else if (got !== 'full') beforeFull.delete(a.storedId)
   setPhoneDataFullAccess(a.runtimeId, mode === 'full' && on) // the phone-data pass: only what the user asked for (Full), confirmed by Hermes; keyed by the live session id the plugin reads from Hermes
-  updateActive(x => (x.runtimeId === a.runtimeId ? { info: { ...x.info, yolo: on }, autoAccess: got === 'auto' } : null))
+  updateActive(x => {
+    if (x.runtimeId !== a.runtimeId) return null
+    const hasAccessNotice = x.items.some(isAccessNotice)
+    return {
+      info: { ...x.info, yolo: on },
+      autoAccess: got === 'auto',
+      ...(hasAccessNotice ? { items: x.items.filter(it => !isAccessNotice(it)) } : {})
+    }
+  })
   if (remember) rememberYolo(a.storedId, got) // the default from Settings isn't the chat's own choice: it follows the default
   return got
 }
@@ -1580,9 +1639,26 @@ const ACCESS_UNSURE: Record<Exclude<Access, 'off'>, string> = {
   auto: 'Couldn’t confirm this chat’s access, so it is in Auto access: dangerous commands are blocked. Tap Auto to set it again.',
   full: 'Couldn’t confirm this chat’s access: it may be in Full access. Tap Auto to set it again.'
 }
-/** An error notice in the chat, if it is still the one on screen. */
+const ACCESS_NOTICE_PREFIX = 'n-access-'
+const isAccessNotice = (it: ChatItem): it is Extract<ChatItem, { kind: 'notice' }> =>
+  it.kind === 'notice' && it.id.startsWith(ACCESS_NOTICE_PREFIX)
+/** Remove any stale access-unsure notice from this chat once its access is confirmed again. */
+function clearAccessNotice(a: ActiveSession): void {
+  updateActive(x =>
+    x.runtimeId === a.runtimeId && x.items.some(isAccessNotice) ? { items: x.items.filter(it => !isAccessNotice(it)) } : null
+  )
+}
+/** An error notice in the chat, if it is still the one on screen. Replaces any earlier access-unsure notice
+ *  so repeated drops/reconnects never stack duplicate warnings. */
 function accessNotice(a: ActiveSession, text: string): void {
-  updateActive(x => (x.runtimeId === a.runtimeId ? { items: [...x.items, { kind: 'notice', id: newId('n'), text, level: 'error' }] } : null))
+  updateActive(x => {
+    if (x.runtimeId !== a.runtimeId) return null
+    const last = x.items[x.items.length - 1]
+    if (last && isAccessNotice(last) && last.text === text && x.items.filter(isAccessNotice).length === 1) return null
+    return {
+      items: [...x.items.filter(it => !isAccessNotice(it)), { kind: 'notice', id: newId('n-access'), text, level: 'error' }]
+    }
+  })
 }
 
 /** YOLO for one chat, Hermes Desktop's way (config.set, in-process, instant). Through slash.exec it ran in the
@@ -1768,6 +1844,8 @@ async function runSlash(a: ActiveSession, text: string, depth = 0): Promise<void
  *  changes nothing: that chat's turn is not this one's. */
 function endTurn(runtimeId: string, how: TurnEnd, extra: Partial<ActiveSession> = {}): void {
   if (getState().active?.runtimeId !== runtimeId) return
+  commitDeltas()
+  setStreamTps(null, true)
   if (how !== 'done') noteTurnEnd(how) // before the fields change: the queue's listener below runs inside updateActive
   updateActive(() => ({ ...turnOver(), ...extra }))
 }
@@ -2301,8 +2379,18 @@ function pushItem(item: ChatItem): void {
   updateActive(a => ({ items: [...a.items, item] }))
 }
 
+function patchItems(items: ChatItem[], id: string, fn: (item: ChatItem) => ChatItem): ChatItem[] {
+  const last = items.length - 1
+  if (last >= 0 && items[last].id === id) {
+    const next = items.slice()
+    next[last] = fn(items[last])
+    return next
+  }
+  return items.map(it => (it.id === id ? fn(it) : it))
+}
+
 function patchItem(id: string, fn: (item: ChatItem) => ChatItem): void {
-  updateActive(a => ({ items: a.items.map(it => (it.id === id ? fn(it) : it)) }))
+  updateActive(a => ({ items: patchItems(a.items, id, fn) }))
 }
 
 /** The assistant segment that deltas append to; opened lazily, closed by tools. */
@@ -2319,9 +2407,11 @@ function openAssistant(opts?: { away?: boolean; replayed?: boolean }): string {
 }
 
 function closeAssistant(): void {
+  commitDeltas()
   const a = getState().active
   if (!a?.openAssistantId) return
   const id = a.openAssistantId
+  clearStreamTail(id)
   updateActive(x => ({
     openAssistantId: null,
     items: x.items
@@ -2333,7 +2423,8 @@ function closeAssistant(): void {
 let lastEventAt = Date.now()
 
 // Streamed text is applied in small batches, not per token: each change re-renders the reply's markdown,
-// which gets slow on long answers. Any other event flushes first, so the order of things never changes.
+// which gets slow on long answers. Pure text/reasoning deltas stream through `stream-tail.ts` so only the
+// active streaming `AssistantMsg` re-renders; any structural event commits the tail back into `store.ts`.
 let pending = { id: '', text: '', reasoning: '' }
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -2343,26 +2434,77 @@ function flushDeltas(): void {
   const p = pending
   pending = { id: p.id, text: '', reasoning: '' }
   if (!p.id || (!p.text && !p.reasoning)) return
-  patchItem(p.id, it => (it.kind === 'assistant' ? { ...it, text: it.text + p.text, reasoning: it.reasoning + p.reasoning } : it))
-  if (stream.ms > 400) {
-    const tps = estTps()
-    if (tps !== getState().active?.tps) updateActive(() => ({ tps }))
+  const curActive = getState().active
+  if (!curActive) return
+  const last = curActive.items.length - 1
+  const target = last >= 0 && curActive.items[last].id === p.id ? curActive.items[last] : curActive.items.find(it => it.id === p.id)
+  // Transitioning from empty -> non-empty text or reasoning affects rail/actions/thought timing (structural);
+  // all subsequent streaming chunks go through `stream-tail` without cloning `active.items` or re-rendering `Chat`.
+  const tail = getStreamTail(p.id)
+  const hasText = target?.kind === 'assistant' && Boolean(target.text.trim() || tail?.text.trim())
+  const hasReasoning = target?.kind === 'assistant' && Boolean(target.reasoning.trim() || tail?.reasoning.trim())
+  const structural =
+    target?.kind !== 'assistant' ||
+    Boolean((p.text && !hasText) || (p.reasoning && !hasReasoning))
+  const nextTps = stream.ms > 400 ? estTps() : undefined
+  if (!structural) {
+    appendStreamTail(p.id, p.text, p.reasoning)
+    if (nextTps !== undefined) setStreamTps(nextTps)
+    return
   }
+  const prevTail = takeStreamTail(p.id)
+  const addText = (prevTail?.text ?? '') + p.text
+  const addReasoning = (prevTail?.reasoning ?? '') + p.reasoning
+  updateActive(a => ({
+    items: patchItems(a.items, p.id, it =>
+      it.kind === 'assistant' ? { ...it, text: it.text + addText, reasoning: it.reasoning + addReasoning } : it
+    )
+  }))
+  if (nextTps !== undefined) setStreamTps(nextTps)
+}
+
+/** Commits both `pending` and any external `stream-tail` back into `store.ts` before structural events, persistence, or turn end. */
+function commitDeltas(): void {
+  if (flushTimer) clearTimeout(flushTimer)
+  flushTimer = null
+  const p = pending
+  const curActive = getState().active
+  const id = p.id || curActive?.openAssistantId || ''
+  pending = { id: '', text: '', reasoning: '' }
+  if (!id) {
+    clearStreamTail()
+    return
+  }
+  const tail = takeStreamTail(id)
+  const addText = (tail?.text ?? '') + p.text
+  const addReasoning = (tail?.reasoning ?? '') + p.reasoning
+  if (!curActive || (!addText && !addReasoning)) return
+  updateActive(a => ({
+    items: patchItems(a.items, id, it =>
+      it.kind === 'assistant' ? { ...it, text: it.text + addText, reasoning: it.reasoning + addReasoning } : it
+    )
+  }))
 }
 
 function queueDelta(kind: 'text' | 'reasoning', t: string, opts?: { away?: boolean; replayed?: boolean }): void {
   const id = openAssistant(opts)
   if (pending.id !== id) {
-    flushDeltas()
+    commitDeltas()
     pending = { id, text: '', reasoning: '' }
   }
   if (kind === 'text') pending.text += t
-  else pending.reasoning += t
+  else {
+    if (!opts?.replayed && t.trim()) noteThoughtStart(id)
+    pending.reasoning += t
+  }
   countStream(t)
   if (!flushTimer) {
-    const cur = getState().active?.items.find(i => i.id === id)
-    const long = cur?.kind === 'assistant' && cur.text.length > 6000
-    flushTimer = setTimeout(flushDeltas, long ? 150 : 60)
+    const items = getState().active?.items
+    const last = items && items.length > 0 ? items[items.length - 1] : undefined
+    const cur = last?.id === id ? last : items?.find(i => i.id === id)
+    const curLen = (cur?.kind === 'assistant' ? cur.text.length : 0) + (getStreamTail(id)?.text.length ?? 0)
+    const long = curLen > 6000
+    flushTimer = setTimeout(flushDeltas, long ? 150 : 80)
   }
 }
 
@@ -2385,6 +2527,9 @@ async function syncRunning(): Promise<void> {
       next.historyOffset = cur.historyOffset
     }
     if (next.historyHasMore && !next.scrubMarks && cur.scrubMarks?.length) next.scrubMarks = cur.scrubMarks
+    commitDeltas()
+    clearStreamTail()
+    setStreamTps(null, true)
     setState({ active: { ...next, title: next.title || cur.title, goal: cur.goal } })
     if (watchingChat()) markVisit(next.storedId, Math.max(Date.now(), latestItemAt(next.items)))
     if (next.historyHasMore && scrubMarksPromise) {
@@ -2408,33 +2553,82 @@ async function syncRunning(): Promise<void> {
   }
 }
 
+let runningWatchTimer: ReturnType<typeof setTimeout> | null = null
+
+function stopRunningWatch(): void {
+  if (runningWatchTimer) {
+    clearTimeout(runningWatchTimer)
+    runningWatchTimer = null
+  }
+}
+
+function armRunningWatch(): void {
+  stopRunningWatch()
+  if (!getState().active?.running || document.visibilityState !== 'visible' || isAppAway()) return
+  const elapsed = Date.now() - lastEventAt
+  const wait = elapsed >= 45_000 ? 15_000 : Math.max(15_000, 45_000 - elapsed)
+  runningWatchTimer = setTimeout(() => {
+    runningWatchTimer = null
+    if (!getState().active?.running || document.visibilityState !== 'visible' || isAppAway()) return
+    if (Date.now() - lastEventAt > 45_000) void syncRunning()
+    armRunningWatch()
+  }, wait)
+}
+
+let watchWasRunning = Boolean(getState().active?.running)
+subscribe(() => {
+  const running = Boolean(getState().active?.running)
+  if (running === watchWasRunning) return
+  watchWasRunning = running
+  if (running) armRunningWatch()
+  else stopRunningWatch()
+})
+
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
+    syncBeat()
+    armRunningWatch()
     noteBack()
     void checkSocket()
     void syncRunning()
     void syncSubAgents()
   } else {
+    stopBeat()
+    stopRunningWatch()
+    commitDeltas()
+    flushStorageCache()
     // Kept for the next cold start, so the chat is on screen before Hermes answers.
     const a = getState().active
     if (a) saveChatToDisk(a.profile, a.storedId, a.title, a.items)
     noteAway(a?.storedId, a ? latestItemAt(a.items) : 0)
   }
 })
+onAppAway(away => {
+  if (away) {
+    stopBeat()
+    stopRunningWatch()
+    commitDeltas()
+    flushStorageCache()
+    const a = getState().active
+    if (a) saveChatToDisk(a.profile, a.storedId, a.title, a.items)
+  } else if (document.visibilityState === 'visible') {
+    syncBeat()
+    armRunningWatch()
+  }
+})
 window.addEventListener('pagehide', () => {
+  commitDeltas()
+  flushStorageCache()
   const a = getState().active
   if (a && watchingChat()) markVisit(a.storedId, Math.max(Date.now(), latestItemAt(a.items)))
 })
-setInterval(() => {
-  if (getState().active?.running && Date.now() - lastEventAt > 45_000) void syncRunning()
-}, 15_000)
 
 client.onEvent((ev: GatewayEvent) => {
   lastEventAt = Date.now()
   const a = getState().active
   const type = ev.type as string
   const payload = (ev.payload ?? {}) as Record<string, unknown>
-  if (type !== 'message.delta' && type !== 'reasoning.delta') flushDeltas()
+  if (type !== 'message.delta' && type !== 'reasoning.delta') commitDeltas()
 
   if (type === 'sessions.changed') {
     loadSessionsSoon()
@@ -2491,6 +2685,7 @@ client.onEvent((ev: GatewayEvent) => {
   switch (type) {
     case 'message.start':
       stream = { chars: 0, ms: 0, last: 0, total: 0, start: performance.now() }
+      setStreamTps(null, true)
       updateActive(a => turnStarted(a)) // more than one message.start per turn: the first start time is kept
       break
     case 'thinking.delta':
@@ -2987,13 +3182,49 @@ export async function refreshCtx(usage?: Usage | null): Promise<Ctx | null> {
 }
 
 const CTX_KEY = 'hm.ctx.v1'
+const STATS_KEY = 'hm.stats.v1'
+
+let ctxCache: Record<string, Ctx> | null = null
+let ctxCacheRaw: string | null = null
+let statsCache: Record<string, string> | null = null
+let statsCacheRaw: string | null = null
+let ctxDirty = false
+let statsDirty = false
+function flushStorageCache(): void {
+  if (ctxDirty && ctxCache) {
+    ctxDirty = false
+    try {
+      const raw = JSON.stringify(ctxCache)
+      localStorage.setItem(CTX_KEY, raw)
+      ctxCacheRaw = raw
+    } catch {
+      /* storage full / unavailable */
+    }
+  }
+  if (statsDirty && statsCache) {
+    statsDirty = false
+    try {
+      const raw = JSON.stringify(statsCache)
+      localStorage.setItem(STATS_KEY, raw)
+      statsCacheRaw = raw
+    } catch {
+      /* storage full / unavailable */
+    }
+  }
+}
 
 function loadCtxs(): Record<string, Ctx> {
+  if (ctxDirty && ctxCache) return ctxCache
   try {
-    return JSON.parse(localStorage.getItem(CTX_KEY) || '{}') as Record<string, Ctx>
+    const raw = localStorage.getItem(CTX_KEY) || ''
+    if (ctxCache && raw === ctxCacheRaw) return ctxCache
+    ctxCache = JSON.parse(raw || '{}') as Record<string, Ctx>
+    ctxCacheRaw = raw
   } catch {
-    return {}
+    ctxCache = {}
+    ctxCacheRaw = null
   }
+  return ctxCache
 }
 
 /** Remember the chat's last context fill, so its ring shows at once when the chat is reopened. */
@@ -3003,11 +3234,8 @@ function saveCtx(storedId: string, ctx: Ctx): void {
   all[storedId] = { used: ctx.used, max: ctx.max, percent: ctx.percent }
   const keys = Object.keys(all)
   for (const k of keys.slice(0, Math.max(0, keys.length - 500))) delete all[k]
-  try {
-    localStorage.setItem(CTX_KEY, JSON.stringify(all))
-  } catch {
-    /* storage full / unavailable */
-  }
+  ctxDirty = true
+  flushStorageCache()
 }
 
 /** The chat's last saved context fill; for chats from before it was saved, the one in its newest reply stats. */
@@ -3112,14 +3340,18 @@ async function finishTurnStats(itemId: string | null, usage?: Usage | null, secs
   }
 }
 
-const STATS_KEY = 'hm.stats.v1'
-
 function loadStats(): Record<string, string> {
+  if (statsDirty && statsCache) return statsCache
   try {
-    return JSON.parse(localStorage.getItem(STATS_KEY) || '{}') as Record<string, string>
+    const raw = localStorage.getItem(STATS_KEY) || ''
+    if (statsCache && raw === statsCacheRaw) return statsCache
+    statsCache = JSON.parse(raw || '{}') as Record<string, string>
+    statsCacheRaw = raw
   } catch {
-    return {}
+    statsCache = {}
+    statsCacheRaw = null
   }
+  return statsCache
 }
 
 function saveStat(storedId: string, rowId: number, meta: string): void {
@@ -3128,11 +3360,8 @@ function saveStat(storedId: string, rowId: number, meta: string): void {
   all[`${storedId}:${rowId}`] = meta
   const keys = Object.keys(all)
   for (const k of keys.slice(0, Math.max(0, keys.length - 2000))) delete all[k]
-  try {
-    localStorage.setItem(STATS_KEY, JSON.stringify(all))
-  } catch {
-    /* storage full / unavailable */
-  }
+  statsDirty = true
+  flushStorageCache()
 }
 
 /** Put saved turn stats back on the last reply of each turn. */

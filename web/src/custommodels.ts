@@ -20,7 +20,8 @@ function read(): CustomModel[] {
   }
 }
 
-let customs = read()
+let customs: CustomModel[] | null = null
+const getCustoms = (): CustomModel[] => (customs ??= read())
 
 function save(next: CustomModel[]): void {
   customs = next
@@ -69,16 +70,18 @@ export function withCustoms<T extends Row>(providers: T[], list: CustomModel[]):
 }
 
 export function addCustom(p: string, m: string): void {
+  const cur = getCustoms()
   const s = customSlug(m)
-  if (s && !isCustom(customs, p, s)) save([...customs, { p, m: s }])
+  if (s && !isCustom(cur, p, s)) save([...cur, { p, m: s }])
 }
 
 export function removeCustom(p: string, m: string): void {
-  if (isCustom(customs, p, m)) save(customs.filter(c => !(c.p === p && c.m === m)))
+  const cur = getCustoms()
+  if (isCustom(cur, p, m)) save(cur.filter(c => !(c.p === p && c.m === m)))
 }
 
 export const useCustoms = (): CustomModel[] =>
   useSyncExternalStore(
     cb => (subs.add(cb), () => subs.delete(cb)),
-    () => customs
+    getCustoms
   )

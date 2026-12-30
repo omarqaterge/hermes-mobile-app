@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { haptic } from '../bridge'
 import { setState } from '../store'
 import { shortPath, type FileChange, type TurnChanges } from '../changes'
@@ -18,7 +18,7 @@ function Stat({ added, removed }: { added: number; removed: number }) {
 }
 
 /** "✎ 3 files changed +42 −7" at the end of a turn that wrote files; tap for the files and their diffs. */
-export function TurnChangesCard({ changes }: { changes: TurnChanges }) {
+export const TurnChangesCard = memo(function TurnChangesCard({ changes }: { changes: TurnChanges }) {
   const [open, setOpen] = useState(false)
   const [file, setFile] = useState<FileChange | null>(null)
   const n = changes.files.length
@@ -61,4 +61,4 @@ export function TurnChangesCard({ changes }: { changes: TurnChanges }) {
       )}
     </div>
   )
-}
+})

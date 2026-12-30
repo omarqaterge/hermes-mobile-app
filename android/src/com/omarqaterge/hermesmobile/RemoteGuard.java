@@ -29,7 +29,7 @@ final class RemoteGuard {
     static Clock clock = System::currentTimeMillis;
 
     private static final Object LOCK = new Object();
-    private static boolean blocked = true;
+    private static volatile boolean blocked = true;
     private static final ArrayDeque<Object[]> allowed = new ArrayDeque<>(); // {url, expiry}
 
     /** A new page: blocked until it says otherwise, and no allowance outlives the page that asked. */
@@ -49,7 +49,7 @@ final class RemoteGuard {
     }
 
     static boolean isBlocked() {
-        synchronized (LOCK) { return blocked; }
+        return blocked;
     }
 
     /** The user tapped "Tap to load" for exactly this address: let that one request through, once. */
@@ -67,6 +67,7 @@ final class RemoteGuard {
 
     /** Should this request be answered with a 403? {@code url} is the full address, as the WebView gives it. */
     static boolean blocks(String url) {
+        if (!blocked) return false;
         synchronized (LOCK) {
             if (!blocked) return false;
             String k = key(url);

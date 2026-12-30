@@ -6,7 +6,7 @@
 import { HERMES_SETTINGS } from './hermes-settings'
 import { t } from './i18n'
 
-export type SettingsPageId = 'hub' | 'appearance' | 'voice' | 'stt' | 'models' | 'add' | 'keys' | 'connectors' | 'skills' | 'hermes' | 'memory' | 'config' | 'access' | 'about' | 'notifications'
+export type SettingsPageId = 'hub' | 'appearance' | 'voice' | 'stt' | 'models' | 'add' | 'keys' | 'connectors' | 'skills' | 'hermes' | 'memory' | 'config' | 'access' | 'about' | 'whatsNew' | 'notifications'
 
 export interface SettingsEntry {
   /** The page to open. */
@@ -29,7 +29,7 @@ export interface SettingsEntry {
 const PAGE_NAME: Record<SettingsPageId, string> = {
   hub: 'Settings', appearance: 'Appearance', voice: 'Voice', stt: 'Speech recognition', models: 'Models', add: 'Add a provider',
   keys: 'API keys', connectors: 'Connectors', skills: 'Skills', hermes: 'Behaviour', memory: 'Memory', config: 'Advanced settings',
-  access: 'Access & privacy', about: 'About & help', notifications: 'Notifications'
+  access: 'Access & privacy', about: 'About & help', whatsNew: "What's new", notifications: 'Notifications'
 }
 
 export function pageName(page: SettingsPageId): string {
@@ -48,6 +48,7 @@ export function pageName(page: SettingsPageId): string {
     case 'config': return t('settings.page.config')
     case 'access': return t('settings.page.access')
     case 'about': return t('settings.page.about')
+    case 'whatsNew': return t('settings.about.whatsNew')
     case 'notifications': return t('settings.page.notifications')
   }
 }

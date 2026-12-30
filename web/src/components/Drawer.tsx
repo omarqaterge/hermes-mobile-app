@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { startDraft, switchProfile } from '../gateway'
 import { getState, setState, useStore, type Screen } from '../store'
 import { SessionList } from './SessionList'
@@ -11,11 +11,11 @@ import { lessMotion } from '../motion'
 import { HermuxMark, ModelLogo } from './BrandLogo'
 import { Icon, type IconName } from './icons'
 import { ProfileAvatarBadge } from './ProfileAvatar'
-import { Sheet } from './Screens'
+import { Sheet } from './Shell'
 import { Row, Section } from './ui'
 import { openLibrary } from '../library'
 import { useLang } from '../i18n'
-import { drawerDragging } from '../drawerdrag'
+import { drawerDragging, onDrawerDragStart } from '../drawerdrag'
 import { installOverscrollBounce, type OverscrollOptions } from './useOverscrollBounce'
 
 // The side panel: a glass sheet that lies over the chat (8 px in from the left, top and bottom edges), or, on a wide
@@ -60,15 +60,23 @@ function refreshPanelValues(): void {
   void loadNestedCounts(getState().profile)
 }
 
-export function Drawer() {
+export const Drawer = memo(function Drawer() {
   const { t } = useLang()
   const open = useStore(s => s.drawer)
   const conn = useStore(s => s.conn)
-  const profiles = useStore(s => s.profiles)
   const profile = useStore(s => s.profile)
+  const name = useStore(s => botName(s.profiles.find(p => p.name === s.profile), s.profile))
   const [botSheet, setBotSheet] = useState(false)
   const [wide, hidden] = useSidePanel()
   const docked = wide && !hidden
+  // On narrow screens keep the closed drawer shell lightweight (0 session rows) until first open or swipe-in;
+  // once mounted, keep SessionList alive so repeat drawer opens stay instant.
+  const [listMounted, setListMounted] = useState(() => open || docked)
+  if (!listMounted && (open || docked)) setListMounted(true)
+  useEffect(() => {
+    if (listMounted) return
+    return onDrawerDragStart(() => setListMounted(true))
+  }, [listMounted])
 
   // The rows' values load when the panel opens (docked: once at start, and again when the app returns, App.tsx), at
   // most once a minute: no timer. On a phone they are read once the sheet is in place, so the answer lands after the
@@ -101,12 +109,10 @@ export function Drawer() {
     }
   }, [open, docked, profile, conn])
 
-  const current = profiles.find(p => p.name === profile)
-  const name = botName(current, profile)
-  const go = (screen: Exclude<Screen, null>) => {
+  const go = useCallback((screen: Exclude<Screen, null>) => {
     haptic()
     setState({ screen, screenProfile: null, drawer: false })
-  }
+  }, [])
 
   // The bot sheet opens over the chat once the panel has left, so a glass sheet never lies on the glass panel.
   const openBotSheet = () => {
@@ -142,7 +148,7 @@ export function Drawer() {
           </div>
           <div ref={listRef} className="drawer-list">
             <PanelRows go={go} />
-            <SessionList />
+            {listMounted && <SessionList />}
           </div>
           <div className="drawer-bar">
             <button className="icon-btn drawer-settings-btn" aria-label={t('drawer.navSettings')} onClick={() => go('settings')}>
@@ -165,11 +171,11 @@ export function Drawer() {
       {botSheet && <BotSheet onClose={() => setBotSheet(false)} />}
     </>
   )
-}
+})
 
 /** The two rows at the top of the scrolling area. The Scheduled value arrives after the panel has opened; read here so
  *  it re-renders these rows and not the chat list beside them. */
-function PanelRows({ go }: { go: (screen: Exclude<Screen, null>) => void }) {
+const PanelRows = memo(function PanelRows({ go }: { go: (screen: Exclude<Screen, null>) => void }) {
   const { t } = useLang()
   const values = usePanelValues()
   const rows: { icon: IconName; label: string; value?: string; onClick: () => void }[] = [
@@ -187,7 +193,7 @@ function PanelRows({ go }: { go: (screen: Exclude<Screen, null>) => void }) {
       ))}
     </div>
   )
-}
+})
 
 /** The bots, the current one marked (a tap switches), then what this bot remembers and Manage bots. */
 function BotSheet({ onClose }: { onClose: () => void }) {

@@ -1,13 +1,14 @@
 // Lightweight zero-dependency i18n with instant language & RTL switching (no page reload).
 // Stored in localStorage `hm.lang` and mirrored via settings-sync.ts so APK reinstalls keep it.
 import { useSyncExternalStore } from 'react'
+import { loadLazy } from './lazy'
 import { markSettingsDirty } from './settings-dirty'
 import { en, type MessageKey, type Messages } from './locales/en'
-import { ar } from './locales/ar'
-import { es } from './locales/es'
-import { fr } from './locales/fr'
-import { de } from './locales/de'
-import { zh } from './locales/zh'
+import { ar as testAr } from './locales/ar'
+import { es as testEs } from './locales/es'
+import { fr as testFr } from './locales/fr'
+import { de as testDe } from './locales/de'
+import { zh as testZh } from './locales/zh'
 
 export type { MessageKey, Messages }
 
@@ -16,7 +17,19 @@ export type LangChoice = 'system' | LocaleCode
 
 export const LANG_KEY = 'hm.lang'
 
-export const LOCALES: Record<LocaleCode, Messages> = { en, ar, es, fr, de, zh }
+const SUPPORTED_LOCALES = new Set<string>(['en', 'ar', 'es', 'fr', 'de', 'zh'])
+
+export const LOCALES: Record<LocaleCode, Messages> = { en } as Record<LocaleCode, Messages>
+
+// In Vitest (MODE === 'test'), populate every locale synchronously so unit tests stay sync;
+// in production builds Vite replaces import.meta.env.MODE with 'production' and tree-shakes these imports.
+if (import.meta.env.MODE === 'test') {
+  LOCALES.ar = testAr
+  LOCALES.es = testEs
+  LOCALES.fr = testFr
+  LOCALES.de = testDe
+  LOCALES.zh = testZh
+}
 
 const RTL_LOCALES = new Set<LocaleCode>(['ar'])
 
@@ -68,7 +81,7 @@ function detectSystemLocale(): LocaleCode {
   for (const tag of tags) {
     if (typeof tag !== 'string') continue
     const prefix = tag.trim().toLowerCase().split(/[-_]/)[0]
-    if (prefix in LOCALES) return prefix as LocaleCode
+    if (SUPPORTED_LOCALES.has(prefix)) return prefix as LocaleCode
   }
   return 'en'
 }
@@ -76,7 +89,7 @@ function detectSystemLocale(): LocaleCode {
 export function resolveLang(choice?: LangChoice): LocaleCode {
   const c = choice ?? currentChoice
   if (c === 'system') return detectSystemLocale()
-  if (c in LOCALES) return c as LocaleCode
+  if (SUPPORTED_LOCALES.has(c)) return c as LocaleCode
   return 'en'
 }
 
@@ -100,12 +113,14 @@ export interface LangState {
 
 let currentChoice: LangChoice = savedLang()
 let currentLocale: LocaleCode = resolveLang(currentChoice)
-let snapshot: LangState = {
-  choice: currentChoice,
-  locale: currentLocale,
-  rtl: isRtl(currentLocale),
-  t
+
+function makeSnapshot(choice: LangChoice, locale: LocaleCode): LangState {
+  // Fresh `t` wrapper per snapshot so `useMemo(..., [locale, t])` recomputes when an async locale finishes loading.
+  const translate: typeof t = (key, vars) => t(key, vars)
+  return { choice, locale, rtl: isRtl(locale), t: translate }
 }
+
+let snapshot: LangState = makeSnapshot(currentChoice, currentLocale)
 
 const listeners = new Set<() => void>()
 
@@ -113,8 +128,45 @@ function emit(): void {
   for (const fn of listeners) fn()
 }
 
+const pendingLocales = new Map<LocaleCode, Promise<void>>()
+
+/** Load a non-English locale dictionary on demand and notify subscribers once registered. */
+export async function ensureLocale(lang?: LangChoice): Promise<void> {
+  const code = resolveLang(lang)
+  if (code === 'en' || LOCALES[code]) return
+  let p = pendingLocales.get(code)
+  if (!p) {
+    p = (async () => {
+      let dict: Messages | undefined
+      if (import.meta.env.DEV) {
+        const loaders: Record<Exclude<LocaleCode, 'en'>, () => Promise<Messages>> = {
+          ar: () => import('./locales/ar').then(m => m.ar),
+          de: () => import('./locales/de').then(m => m.de),
+          es: () => import('./locales/es').then(m => m.es),
+          fr: () => import('./locales/fr').then(m => m.fr),
+          zh: () => import('./locales/zh').then(m => m.zh)
+        }
+        dict = await loaders[code]()
+      } else {
+        await loadLazy(`locale-${code}`)
+        dict = (window as unknown as { __hmLocales?: Partial<Record<LocaleCode, Messages>> }).__hmLocales?.[code]
+      }
+      if (dict) {
+        LOCALES[code] = dict
+        if (currentLocale === code) {
+          snapshot = makeSnapshot(currentChoice, currentLocale)
+          emit()
+        }
+      }
+    })()
+    pendingLocales.set(code, p)
+    p.finally(() => pendingLocales.delete(code))
+  }
+  return p
+}
+
 export function applyLang(choice?: LangChoice): void {
-  const nextChoice = choice !== undefined && isValidLang(choice) ? choice : savedLang()
+  const nextChoice = choice !== undefined && isValidLang(choice) ? choice : currentChoice
   const nextLocale = resolveLang(nextChoice)
   const rtl = isRtl(nextLocale)
   const changed = nextChoice !== currentChoice || nextLocale !== currentLocale
@@ -125,8 +177,11 @@ export function applyLang(choice?: LangChoice): void {
     document.documentElement.dir = rtl ? 'rtl' : 'ltr'
   }
   if (changed) {
-    snapshot = { choice: nextChoice, locale: nextLocale, rtl, t }
+    snapshot = makeSnapshot(nextChoice, nextLocale)
     emit()
+  }
+  if (nextLocale !== 'en' && !LOCALES[nextLocale]) {
+    void ensureLocale(nextLocale).catch(() => {})
   }
 }
 
@@ -138,6 +193,7 @@ export function setLang(choice: LangChoice): void {
     /* ignore */
   }
   applyLang(valid)
+  void ensureLocale(valid).catch(() => {})
   markSettingsDirty()
 }
 

@@ -231,7 +231,7 @@ describe('drawer and SessionList performance invariants', () => {
     expect(listCommits).toBe(1)
   })
 
-  it('Drawer stays mounted when closed and fires 0 projects.list RPCs before transitionend in full motion', async () => {
+  it('Drawer shell stays mounted with 0 rows when closed, lazy-mounts SessionList on open, and fires 0 projects.list RPCs before transitionend in full motion', async () => {
     const rpcSpy = vi.spyOn(gateway.client, 'request').mockResolvedValue({ projects: [], active_id: null })
     // Undocked (phone / hidden rail) + full motion
     setSideHidden(true)
@@ -248,13 +248,15 @@ describe('drawer and SessionList performance invariants', () => {
     const aside = host.querySelector('aside.drawer')
     expect(aside).not.toBeNull()
     expect(aside?.hasAttribute('inert')).toBe(false)
-    expect(host.querySelectorAll('.session-row').length).toBe(3)
+    // Closed undocked mobile drawer defers mounting SessionList rows until first open / swipe-in
+    expect(host.querySelectorAll('.session-row').length).toBe(0)
     expect(rpcSpy.mock.calls.filter(c => c[0] === 'projects.list')).toHaveLength(0)
 
-    // Open the drawer: still 0 projects.list RPCs before transitionend
+    // Open the drawer: SessionList mounts immediately; still 0 projects.list RPCs before transitionend
     act(() => {
       setState({ drawer: true })
     })
+    expect(host.querySelectorAll('.session-row').length).toBe(3)
     expect(rpcSpy.mock.calls.filter(c => c[0] === 'projects.list')).toHaveLength(0)
 
     // Fire transitionend on the aside: projects.list runs once
@@ -263,6 +265,12 @@ describe('drawer and SessionList performance invariants', () => {
       await flush()
     })
     expect(rpcSpy.mock.calls.filter(c => c[0] === 'projects.list')).toHaveLength(1)
+
+    // Closing keeps SessionList mounted so repeat drawer opens stay instant
+    act(() => {
+      setState({ drawer: false })
+    })
+    expect(host.querySelectorAll('.session-row').length).toBe(3)
     setSideHidden(false)
   })
 

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // The look's two settings and the motion helpers (motion.ts) and the bars' heights (barinsets.ts).
 import { afterEach, expect, test, vi } from 'vitest'
-import { applyLook, cascade, defaultGlass, defaultMotion, glassChoice, motionChoice, motionLevel, pauseWhenHidden, railCascadeClass, setAppAway, setGlass, setMotionLevel, stagger } from './motion'
+import { applyLook, cascade, defaultGlass, defaultMotion, glassChoice, isAppAway, motionChoice, motionLevel, onAppAway, pauseWhenHidden, railCascadeClass, setAppAway, setGlass, setMotionLevel, stagger } from './motion'
 import { barInsets, onBarInsets, refreshBarInsets, watchBars } from './barinsets'
+import { spinnersTicking, trackSpinner } from './components/Spinner'
 
 afterEach(() => {
   localStorage.clear()
@@ -234,4 +235,76 @@ test('Crisp Cascade progressive rail reveal tokens, choreography, and budget obe
   // Line draw stays solid (no opacity fade inside cascade-rail) so consecutive segments read as one continuous stroke.
   const railKf = css.match(/@keyframes cascade-rail\s*\{([\s\S]*?)\n\}/)![1]
   expect(railKf).not.toContain('opacity')
+  // No universal `*` key selectors or dead `html[data-paused]` selectors in motion.css.
+  expect(css).not.toContain('html[data-app-away] *')
+  expect(css).not.toContain('[data-motion-paused] *')
+  expect(css).not.toContain('html[data-paused]')
+})
+
+test('onAppAway & Spinner: 8 Hz spinner timer stops while app is away and resumes when back', () => {
+  vi.useFakeTimers()
+  try {
+    const seen: boolean[] = []
+    const offAway = onAppAway(a => seen.push(a))
+    const el = document.createElement('span')
+    const stop = trackSpinner(el)
+    expect(isAppAway()).toBe(false)
+    expect(spinnersTicking()).toBe(true)
+
+    setAppAway(true)
+    expect(isAppAway()).toBe(true)
+    expect(seen).toEqual([true])
+    expect(spinnersTicking()).toBe(false)
+    const frozen = el.style.transform
+    vi.advanceTimersByTime(500)
+    expect(el.style.transform).toBe(frozen)
+
+    setAppAway(false)
+    expect(isAppAway()).toBe(false)
+    expect(seen).toEqual([true, false])
+    expect(spinnersTicking()).toBe(true)
+    vi.advanceTimersByTime(125)
+    expect(el.style.transform).not.toBe(frozen)
+
+    stop()
+    offAway()
+    expect(spinnersTicking()).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('watchBars: prefers ResizeObserverEntry.borderBoxSize and skips unchanged CSS variable writes', () => {
+  const stage = document.createElement('div')
+  const top = document.createElement('div')
+  const bottom = document.createElement('div')
+  const topRect = vi.fn(() => ({ height: 60 }) as DOMRect)
+  const bottomRect = vi.fn(() => ({ height: 100 }) as DOMRect)
+  top.getBoundingClientRect = topRect
+  bottom.getBoundingClientRect = bottomRect
+  let roCb: ((entries: Array<{ target: Element; borderBoxSize: Array<{ blockSize: number }> }>) => void) | null = null
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(cb: typeof roCb) { roCb = cb }
+    observe() {}
+    disconnect() {}
+  })
+  const setProp = vi.spyOn(stage.style, 'setProperty')
+  const stop = watchBars(stage, top, bottom)
+  expect(setProp).toHaveBeenCalledTimes(2)
+  setProp.mockClear()
+  topRect.mockClear()
+  bottomRect.mockClear()
+
+  // Sub-0.5px jitter does not write style properties or call getBoundingClientRect.
+  roCb!([{ target: bottom, borderBoxSize: [{ blockSize: 100.2 }] }])
+  expect(setProp).not.toHaveBeenCalled()
+  expect(topRect).not.toHaveBeenCalled()
+  expect(bottomRect).not.toHaveBeenCalled()
+
+  // Only the changed bar's property is updated.
+  roCb!([{ target: bottom, borderBoxSize: [{ blockSize: 124 }] }])
+  expect(setProp).toHaveBeenCalledTimes(1)
+  expect(setProp).toHaveBeenCalledWith('--bar-bottom', '124px')
+  expect(bottomRect).not.toHaveBeenCalled()
+  stop()
 })

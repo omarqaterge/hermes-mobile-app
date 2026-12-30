@@ -13,7 +13,7 @@ import { confirmDialog } from '../dialog'
 import { errText } from '../gateway'
 import { useLang } from '../i18n'
 import { toast } from '../store'
-import { Sheet } from './Screens'
+import { Sheet } from './Shell'
 import { Row, Section, ToggleRow } from './ui'
 
 export function BackupSection() {

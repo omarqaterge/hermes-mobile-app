@@ -17,6 +17,7 @@ vi.mock('./dialog', () => ({
 }))
 
 import { Composer } from './components/Composer'
+import { resetDraftsForTest } from './drafts'
 import { pushStash, stashes } from './stash'
 import { getState, setState, type ActiveSession } from './store'
 
@@ -53,6 +54,7 @@ describe('Stashed prompts UI', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    resetDraftsForTest()
     mocks.confirmDialog.mockReset()
     setState({
       active: makeChat('chat-1'),
@@ -73,6 +75,7 @@ describe('Stashed prompts UI', () => {
     host.remove()
     setState({ active: null, sessions: [], opening: null, toasts: [] })
     localStorage.clear()
+    resetDraftsForTest()
   })
 
   const renderComposer = async () => {

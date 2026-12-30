@@ -22,9 +22,26 @@ import { Icon, type IconName } from './icons'
 import { cascade, lessMotion, pauseWhenHidden, railCascadeClass } from '../motion'
 import { justSent, toolLive, type RailPos } from '../agentmotion'
 import { DrawnMark, ThinkOrb, useStepEnd } from './AgentMotion'
+import { useStreamTail } from '../stream-tail'
 
 // Stored outputs fetched for cards restored from history (resumed transcripts omit them).
+const MAX_OUTPUT_CACHE = 50
 const outputCache = new Map<string, string>()
+function getCachedOutput(id: string): string | null {
+  const v = outputCache.get(id)
+  if (v === undefined) return null
+  outputCache.delete(id)
+  outputCache.set(id, v)
+  return v
+}
+function setCachedOutput(id: string, value: string): void {
+  outputCache.delete(id)
+  outputCache.set(id, value)
+  if (outputCache.size > MAX_OUTPUT_CACHE) {
+    const first = outputCache.keys().next().value
+    if (first !== undefined) outputCache.delete(first)
+  }
+}
 // Ids we made up (`newId`) for tool rows without a tool_call_id. Real ids vary by provider: `call_…`, `toolu_…`.
 const LOCAL_ID = /^[a-z]-[0-9a-z]+-\d+$/
 
@@ -90,7 +107,7 @@ export const ToolCard = memo(function ToolCard({
   const ended = useStepEnd(toolLive(item.status), item.status === 'error')
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => (live && root.current ? pauseWhenHidden(root.current) : undefined), [live])
-  const [stored, setStored] = useState<string | null>(() => outputCache.get(item.id) ?? null)
+  const [stored, setStored] = useState<string | null>(() => getCachedOutput(item.id))
   const [loadingOut, setLoadingOut] = useState(false)
   useEffect(() => {
     if (!open || item.resultText || stored != null || item.status !== 'done' || LOCAL_ID.test(item.id)) return
@@ -98,7 +115,7 @@ export const ToolCard = memo(function ToolCard({
     api<{ content: string; truncated?: boolean }>('GET', `/api/plugins/hermes-mobile/tool-result?id=${encodeURIComponent(item.id)}`)
       .then(r => {
         const v = (r.content || '') + (r.truncated ? '\n… (truncated)' : '')
-        outputCache.set(item.id, v)
+        setCachedOutput(item.id, v)
         setStored(v)
       })
       .catch(() => setStored(''))
@@ -266,7 +283,27 @@ export const ToolRunHead = memo(function ToolRunHead({
       <span className="chev" aria-hidden="true"><Chevron open={open} /></span>
     </button>
   )
-})
+}, (a, b) =>
+  a.id === b.id &&
+  a.open === b.open &&
+  a.onToggle === b.onToggle &&
+  a.live === b.live &&
+  a.rail === b.rail &&
+  a.railActive === b.railActive &&
+  a.railDown === b.railDown &&
+  a.railWait === b.railWait &&
+  a.railCascade === b.railCascade &&
+  a.railHeadReveal === b.railHeadReveal &&
+  a.run.start === b.run.start &&
+  a.run.end === b.run.end &&
+  a.run.running === b.run.running &&
+  a.run.errors === b.run.errors &&
+  a.run.tools === b.run.tools &&
+  a.run.secs === b.run.secs &&
+  a.run.summary === b.run.summary &&
+  runLabel(a.run) === runLabel(b.run) &&
+  a.run.names.join() === b.run.names.join()
+)
 
 /** The line a finished turn's work folds into (turnfold.ts): the tools' icons, "Worked 1m 20s · 14 steps", " · 1 failed"
  *  in the error colour, a chevron. A tap opens the turn to exactly what it showed before; another closes it. */
@@ -690,6 +727,9 @@ function AssistantMsg({
   joinTop: boolean
   padBottom: boolean
 }) {
+  const tail = useStreamTail(item.id, item.streaming)
+  const text = tail?.text ? item.text + tail.text : item.text
+  const reasoning = tail?.reasoning ? item.reasoning + tail.reasoning : item.reasoning
   const time = useTimeTap(item.streaming ? undefined : item.at)
   const tainted = useTainted() // the chat has read phone data: remote media waits for a tap, addresses are checked first
   const locked = useLocked() // over the lock screen there is no Retry (it starts a turn)
@@ -700,8 +740,8 @@ function AssistantMsg({
         <div className={`msg assistant${item.streaming ? ' streaming' : settled ? ' settled' : ''}${joinTop ? ' rail-join' : ''}${padBottom ? ' rail-pad' : ''}`} onClick={time.toggle}>
           {!quiet && (
             <Reasoning
-              text={item.reasoning}
-              live={item.streaming && !item.text}
+              text={reasoning}
+              live={item.streaming && !text}
               still={!live}
               guard={tainted}
               secs={thoughtSecs(item.id)}
@@ -711,20 +751,20 @@ function AssistantMsg({
               railWait={railWait}
               railCascade={reasoningReveal ?? railCascade}
               reveal={reasoningReveal !== undefined}
-              withReply={Boolean(item.text)}
+              withReply={Boolean(text)}
             />
           )}
-          {item.text && (rail && railCascade !== undefined && reasoningReveal === undefined ? (
-            <div className="turn-reveal" style={cascade(railCascade)}><Markdown text={item.text} streaming={item.streaming} interactive guard={tainted} /></div>
+          {text && (rail && railCascade !== undefined && reasoningReveal === undefined ? (
+            <div className="turn-reveal" style={cascade(railCascade)}><Markdown text={text} streaming={item.streaming} interactive guard={tainted} /></div>
           ) : (
-            <Markdown text={item.text} streaming={item.streaming} interactive guard={tainted} />
+            <Markdown text={text} streaming={item.streaming} interactive guard={tainted} />
           ))}
-          {item.streaming && item.text && <span className={`caret${live ? '' : ' still'}`} />}
+          {item.streaming && text && <span className={`caret${live ? '' : ' still'}`} />}
           {item.warning && <div className="warn-line"><Icon n="warning" /> {item.warning}</div>}
-          {!item.streaming && item.text && actions && (
+          {!item.streaming && text && actions && (
             <div className="msg-actions">
-              <CopyBtn text={item.text} choose />
-              <SpeakBtn id={item.id} text={item.text} />
+              <CopyBtn text={text} choose />
+              <SpeakBtn id={item.id} text={text} />
               {!locked && (
                 <>
                   <IconBtn label="Retry" icon="refresh" disabled={busy} onClick={() => run(() => retryTurn(item.id))} />
@@ -749,13 +789,15 @@ function useTimeTap(at?: number): { toggle: (e: React.MouseEvent) => void; node:
     if (String(window.getSelection?.() || '')) return
     setShow(v => !v)
   }
-  const d = at ? new Date(at) : null
-  const today = d && d.toDateString() === new Date().toDateString()
-  const node =
-    show && d ? (
+  let node: React.ReactNode = null
+  if (show && at) {
+    const d = new Date(at)
+    const today = d.toDateString() === new Date().toDateString()
+    node = (
       <div className="msg-time">
         {today ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
       </div>
-    ) : null
+    )
+  }
   return { toggle, node }
 }

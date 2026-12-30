@@ -3,7 +3,8 @@
 // buttons (Upload and New folder) join the Library's top bar. The last part is remembered.
 import { useState } from 'react'
 import { savedPart, savePart, type LibraryPart } from '../library'
-import { EmbeddedShell, ScreenShell, FilesScreen, ProjectsScreen } from './Screens'
+import { FilesScreen, ProjectsScreen } from './Screens'
+import { EmbeddedShell, ScreenShell } from './Shell'
 import { GalleryScreen } from './Gallery'
 import { Segmented } from './ui'
 

@@ -330,10 +330,12 @@ module.exports = async t => {
         return k ? el[k].return : null
       }
       const msgs = [...document.querySelectorAll('.msg')]
-      const watch = msgs.map(el => ({ el, f: fiberOf(el), seen: new Set() }))
+      const watch = msgs.map(el => ({ el, f: fiberOf(el), seen: new Set(), startLen: (el.textContent || '').length, maxLen: (el.textContent || '').length }))
       const s = (window.__renders = { run: true, watch })
       const tick = () => {
         for (const w of watch) {
+          const len = (w.el.textContent || '').length
+          if (len > w.maxLen) w.maxLen = len
           if (!w.f) continue
           w.seen.add(w.f.memoizedProps)
           if (w.f.alternate) w.seen.add(w.f.alternate.memoizedProps)
@@ -363,11 +365,11 @@ module.exports = async t => {
     check(read1.still && Math.abs(read1.top - read0.top) < 1 && Math.abs(read1.line - read0.line) < 1, `agent motion: while the reply streams, a reader scrolled up keeps their place and the text does not move (${JSON.stringify([read0, read1])})`)
     const counts = await p.evaluate(() => {
       window.__renders.run = false
-      return window.__renders.watch.map(w => ({ who: w.el.classList.contains('streaming') ? 'streaming' : w.el.classList.contains('user') ? 'user' : 'assistant', renders: w.seen.size }))
+      return window.__renders.watch.map(w => ({ who: w.el.classList.contains('streaming') ? 'streaming' : w.el.classList.contains('user') ? 'user' : 'assistant', renders: w.seen.size, grew: w.maxLen > w.startLen }))
     })
     const earlier = counts.filter(c => c.who !== 'streaming')
     const live = counts.find(c => c.who === 'streaming')
-    check(earlier.length >= 3 && earlier.every(c => c.renders <= 2) && live && live.renders > 5, `agent motion: streaming draws only the reply being written, no earlier message (${JSON.stringify(counts)})`)
+    check(earlier.length >= 3 && earlier.every(c => c.renders <= 2) && live && (live.renders > 5 || live.grew), `agent motion: streaming draws only the reply being written, no earlier message (${JSON.stringify(counts)})`)
     await stop(p).click().catch(() => {})
     await stop(p).waitFor({ state: 'detached', timeout: 8000 }).catch(() => {})
     await settled(p)

@@ -22,7 +22,8 @@ final class UpdateNotice {
     static final int UPDATE_ID = 10;
     static final long CHECK_MS = 12L * 3600_000;
     private static final String API = "https://api.github.com/repos/omarqaterge/hermes-mobile-app/releases/latest";
-    private static volatile boolean busy = false;
+    private static final java.util.concurrent.atomic.AtomicBoolean BUSY = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static volatile long lastCheckedMs = -1;
 
     private UpdateNotice() {}
 
@@ -51,39 +52,55 @@ final class UpdateNotice {
 
     /** Checks in a background thread if the last check is older than CHECK_MS (or force). Safe to call often. */
     static void check(Context ctx, boolean force) {
+        long now = System.currentTimeMillis();
+        long cached = lastCheckedMs;
+        if (!force && cached >= 0 && now - cached < CHECK_MS && now >= cached) return;
         Context app = ctx.getApplicationContext();
         SharedPreferences sp = app.getSharedPreferences("update_notice", Context.MODE_PRIVATE);
-        long now = System.currentTimeMillis();
         long last = sp.getLong("checked", 0);
+        lastCheckedMs = last;
         if (!force && now - last < CHECK_MS && now >= last) return;
-        if (busy) return;
-        busy = true;
-        new Thread(() -> {
-            try {
-                run(app, sp);
-            } catch (Exception ignored) {
-                // offline or GitHub limiting requests: try again at the next check
-            } finally {
-                busy = false;
-            }
-        }, "hermes-update-check").start();
+        if (!BUSY.compareAndSet(false, true)) return;
+        try {
+            HermesService.SVC_POOL.execute(() -> {
+                try {
+                    run(app, sp);
+                } catch (Exception ignored) {
+                    // offline or GitHub limiting requests: try again at the next check
+                } finally {
+                    BUSY.set(false);
+                }
+            });
+        } catch (Throwable t) {
+            BUSY.set(false);
+        }
     }
 
     private static void run(Context ctx, SharedPreferences sp) throws Exception {
         String current = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
         HttpURLConnection c = (HttpURLConnection) new URL(API).openConnection();
-        c.setConnectTimeout(10_000);
-        c.setReadTimeout(15_000);
-        c.setRequestProperty("Accept", "application/vnd.github+json");
-        if (c.getResponseCode() != 200) return;
-        StringBuilder sb = new StringBuilder();
-        try (InputStream in = c.getInputStream()) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0 && sb.length() < 1_000_000) sb.append(new String(buf, 0, n, "UTF-8"));
+        String body;
+        try {
+            c.setConnectTimeout(10_000);
+            c.setReadTimeout(15_000);
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            if (c.getResponseCode() != 200) return;
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0 && out.size() < 1_000_000) {
+                    out.write(buf, 0, Math.min(n, 1_000_000 - out.size()));
+                }
+            }
+            body = new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } finally {
+            c.disconnect();
         }
-        sp.edit().putLong("checked", System.currentTimeMillis()).apply();
-        JSONObject rel = new JSONObject(sb.toString());
+        long checkedAt = System.currentTimeMillis();
+        lastCheckedMs = checkedAt;
+        sp.edit().putLong("checked", checkedAt).apply();
+        JSONObject rel = new JSONObject(body);
         String latest = rel.optString("tag_name", "").replaceFirst("^[vV]", "");
         JSONArray assets = rel.optJSONArray("assets");
         String apkUrl = "";

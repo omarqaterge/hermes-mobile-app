@@ -1,22 +1,16 @@
 // "Report a problem": a sheet that turns what the user writes into a public GitHub issue (report.ts). Opened from
 // Settings → About and from error states (openReport). What goes with the words is on screen before Submit.
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { openExternal } from '../bridge'
 import { collectDiagnostics } from '../diagnostics'
 import { fallbackUrl, MAX_TEXT, MAX_TITLE, prepareScreenshot, relayUrl, reportDetails, REPORT_REPO, sendReport, type Report, type Screenshot } from '../report'
+import { closeReport, openReport, useReportOpen } from '../report-open'
 import { toast, useStore } from '../store'
 import { useLang } from '../i18n'
-import { Sheet } from './Screens'
+import { Sheet } from './Shell'
 import { Row, ToggleRow } from './ui'
 
-let shown = false
-const subs = new Set<() => void>()
-const setShown = (v: boolean) => {
-  shown = v
-  subs.forEach(f => f())
-}
-/** Opens the sheet from anywhere (error states, Settings). */
-export const openReport = (): void => setShown(true)
+export { openReport }
 
 // The draft outlives a closed sheet (a tap outside it, Back), until it is sent.
 const draft = { title: '', text: '', withLog: false }
@@ -29,7 +23,7 @@ type Phase =
 
 const SHOT_NOTE = '_Screenshot: add it to this box before creating the issue._'
 
-function ReportSheet({ onClose }: { onClose: () => void }) {
+export function ReportSheet({ onClose }: { onClose: () => void }) {
   const hermes = useStore(s => String(s.active?.info?.version || s.health?.version || ''))
   const [title, setTitle] = useState(draft.title)
   const [text, setText] = useState(draft.text)
@@ -194,14 +188,8 @@ function ReportSheet({ onClose }: { onClose: () => void }) {
 
 /** Mounted once in App.tsx. */
 export function ReportHost() {
-  const open = useSyncExternalStore(
-    cb => {
-      subs.add(cb)
-      return () => subs.delete(cb)
-    },
-    () => shown
-  )
-  return open ? <ReportSheet onClose={() => setShown(false)} /> : null
+  const open = useReportOpen()
+  return open ? <ReportSheet onClose={closeReport} /> : null
 }
 
 /** Settings → About. */

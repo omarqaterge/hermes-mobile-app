@@ -7,12 +7,14 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * The server half of local authentication over HTTP ({@link LocalAuth}; {@link LocalClient} is the client half). A
@@ -44,6 +46,31 @@ public final class LocalServer {
     public static final int MAX_TARGET = 2000;
     public static final String HELLO_PATH = "/hermux/hello";
     public static final String AUTH_HEADER = "x-hermux-auth";
+
+    private static final int BUF_SIZE = 16384;
+    private static final int MAX_POOLED_BUFS = 8;
+    private static final ArrayDeque<byte[]> BUF_POOL = new ArrayDeque<>(MAX_POOLED_BUFS);
+
+    private static byte[] borrowBuf() {
+        synchronized (BUF_POOL) {
+            byte[] b = BUF_POOL.pollFirst();
+            return b != null ? b : new byte[BUF_SIZE];
+        }
+    }
+
+    private static void returnBuf(byte[] b) {
+        if (b == null || b.length != BUF_SIZE) return;
+        synchronized (BUF_POOL) {
+            if (BUF_POOL.size() < MAX_POOLED_BUFS) BUF_POOL.offerFirst(b);
+        }
+    }
+
+    /** Drops cached scratch read buffers (called on memory pressure). */
+    public static void clearBuffers() {
+        synchronized (BUF_POOL) {
+            BUF_POOL.clear();
+        }
+    }
 
     /** How a request got in: a MAC after a hello, the raw key in the caller's header, or neither (the caller refuses it). */
     public enum Auth { MAC, RAW, NONE }
@@ -152,57 +179,74 @@ public final class LocalServer {
      */
     public static Request accept(Socket s, String role, Keys keys, String rawHeader, Policy policy) throws IOException {
         if (!LocalAuth.ROLES.contains(role) || keys == null || policy == null) throw new IllegalArgumentException("accept");
+        try { s.setTcpNoDelay(true); } catch (IOException ignored) { }
         In in = new In(s, System.nanoTime() + DEADLINE_MS * 1_000_000L);
-        Head h = readHead(in, s, policy, true);
-        if (h == null) return null;
-        if (!h.path.equals(HELLO_PATH)) {
-            String raw = rawHeader == null ? null : h.one(rawHeader);
-            boolean ok = raw != null && keys.rawOk(raw);
-            if (!ok && h.limits.early != null) throw refuse(s, h.limits.early, "no_key"); // before the body is read
-            byte[] body = readBody(in, s, h);
-            return new Request(h.method, h.target, h.headers, body, ok ? Auth.RAW : Auth.NONE, null);
-        }
-        String[] args = "GET".equals(h.method) ? LocalAuth.helloArgs(h.query) : null;
-        if (args == null || h.contentLength != 0 || h.chunked) throw refuse(s, 400, "bad_request");
-        String nc = args[0];
-        if (!isLoopback(s.getLocalAddress())) throw refuse(s, 403, "refused"); // a proof names 127.0.0.1 only
-        String key;
         try {
-            key = helloKey(keys, args[1]);
-        } catch (IllegalArgumentException e) {
-            throw refuse(s, 403, "refused");
+            Head h = readHead(in, s, policy, true);
+            if (h == null) return null;
+            if (!h.path.equals(HELLO_PATH)) {
+                String raw = rawHeader == null ? null : h.one(rawHeader);
+                boolean ok = raw != null && keys.rawOk(raw);
+                if (!ok && h.limits.early != null) throw refuse(s, h.limits.early, "no_key"); // before the body is read
+                byte[] body = readBody(in, s, h);
+                return new Request(h.method, h.target, h.headers, body, ok ? Auth.RAW : Auth.NONE, null);
+            }
+            String[] args = "GET".equals(h.method) ? LocalAuth.helloArgs(h.query) : null;
+            if (args == null || h.contentLength != 0 || h.chunked) throw refuse(s, 400, "bad_request");
+            String nc = args[0];
+            if (!isLoopback(s.getLocalAddress())) throw refuse(s, 403, "refused"); // a proof names 127.0.0.1 only
+            String key;
+            try {
+                key = helloKey(keys, args[1]);
+            } catch (IllegalArgumentException e) {
+                throw refuse(s, 403, "refused");
+            }
+            String addr = LocalAuth.addr(s.getLocalPort());
+            String ns = LocalAuth.nonce(), kid, proof;
+            SecretKeySpec keySpec;
+            try {
+                kid = LocalAuth.kid(key);
+                keySpec = LocalAuth.keySpec(key);
+                proof = LocalAuth.mac(keySpec, "server", role, addr, nc, ns, "hello", LocalAuth.EMPTY_HASH);
+            } catch (IllegalArgumentException e) {
+                throw refuse(s, 403, "refused"); // no usable key: no proof
+            }
+            byte[] json = ("{\"hermux\":1,\"role\":\"" + role + "\",\"kid\":\"" + kid + "\",\"ns\":\"" + ns + "\",\"addr\":\"" + addr
+                    + "\",\"proof\":\"" + proof + "\"}").getBytes(StandardCharsets.US_ASCII);
+            write(s.getOutputStream(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + json.length
+                    + "\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n", json);
+            Head r = readHead(in, s, policy, false);
+            if (r == null) return null;
+            if (r.path.equals(HELLO_PATH)) throw refuse(s, 400, "bad_request"); // one hello per connection
+            byte[] body = readBody(in, s, r);
+            if (!macOk(r.one(AUTH_HEADER), keySpec, role, addr, nc, ns, kid, r.method + " " + r.target, body)) {
+                if (r.limits.early != null) throw refuse(s, r.limits.early, "refused");
+                throw refuse(s, 403, "refused");
+            }
+            return new Request(r.method, r.target, r.headers, body, Auth.MAC, kid);
+        } finally {
+            in.release();
         }
-        String addr = LocalAuth.addr(s.getLocalPort());
-        String ns = LocalAuth.nonce(), kid, proof;
-        try {
-            kid = LocalAuth.kid(key);
-            proof = LocalAuth.mac(key, "server", role, addr, nc, ns, "hello", LocalAuth.EMPTY_HASH);
-        } catch (IllegalArgumentException e) {
-            throw refuse(s, 403, "refused"); // no usable key: no proof
-        }
-        byte[] json = ("{\"hermux\":1,\"role\":\"" + role + "\",\"kid\":\"" + kid + "\",\"ns\":\"" + ns + "\",\"addr\":\"" + addr
-                + "\",\"proof\":\"" + proof + "\"}").getBytes(StandardCharsets.US_ASCII);
-        write(s.getOutputStream(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + json.length
-                + "\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n", json);
-        Head r = readHead(in, s, policy, false);
-        if (r == null) return null;
-        if (r.path.equals(HELLO_PATH)) throw refuse(s, 400, "bad_request"); // one hello per connection
-        byte[] body = readBody(in, s, r);
-        if (!macOk(r.one(AUTH_HEADER), key, role, addr, nc, ns, kid, r.method + " " + r.target, body)) {
-            if (r.limits.early != null) throw refuse(s, r.limits.early, "refused");
-            throw refuse(s, 403, "refused");
-        }
-        return new Request(r.method, r.target, r.headers, body, Auth.MAC, kid);
     }
 
     /** {@code 1 <kid> <ns> <mac>}: this connection's kid and server nonce, and the client MAC over what and the body. */
     static boolean macOk(String header, String key, String role, String addr, String nc, String ns, String kid, String what, byte[] body) {
+        SecretKeySpec spec;
+        try {
+            spec = LocalAuth.keySpec(key);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        return macOk(header, spec, role, addr, nc, ns, kid, what, body);
+    }
+
+    private static boolean macOk(String header, SecretKeySpec keySpec, String role, String addr, String nc, String ns, String kid, String what, byte[] body) {
         if (header == null || header.length() > 256) return false;
         String[] p = header.split(" ", -1);
         if (p.length != 4 || !"1".equals(p[0]) || !LocalAuth.isKid(p[1]) || !LocalAuth.isNonce(p[2]) || !LocalAuth.isHash(p[3])) return false;
         String want;
         try {
-            want = LocalAuth.mac(key, "client", role, addr, nc, ns, what, LocalAuth.sha256hex(body));
+            want = LocalAuth.mac(keySpec, "client", role, addr, nc, ns, what, LocalAuth.sha256hex(body));
         } catch (IllegalArgumentException e) {
             return false; // a target outside the MAC's alphabet: it can never have been signed
         }
@@ -230,19 +274,27 @@ public final class LocalServer {
         return b != null && b.length == 4 && b[0] == 127 && b[1] == 0 && b[2] == 0 && b[3] == 1;
     }
 
-    /** Writes an answer and asks the client to close: HTTP/1.1, the type, the length (none for 204), the body. */
+    /** Writes an answer and asks the client to close: HTTP/1.1, the type, the length (none for 204/304), the body. */
     public static void answer(OutputStream out, int code, String type, byte[] body) throws IOException {
+        answer(out, code, type, body, null);
+    }
+
+    /** As {@link #answer(OutputStream, int, String, byte[])} with optional pre-formatted extra headers ending in CRLF. */
+    public static void answer(OutputStream out, int code, String type, byte[] body, String extraHeaders) throws IOException {
         byte[] b = body == null ? new byte[0] : body;
+        boolean noBody = (code == 204 || code == 304);
         StringBuilder h = new StringBuilder("HTTP/1.1 ").append(code).append(' ').append(reason(code)).append("\r\n");
-        if (code != 204) h.append("Content-Type: ").append(type).append("\r\nContent-Length: ").append(b.length).append("\r\n");
+        if (!noBody) h.append("Content-Type: ").append(type).append("\r\nContent-Length: ").append(b.length).append("\r\n");
+        if (extraHeaders != null && !extraHeaders.isEmpty()) h.append(extraHeaders);
         h.append("Cache-Control: no-store\r\nConnection: close\r\n\r\n");
-        write(out, h.toString(), code == 204 ? new byte[0] : b);
+        write(out, h.toString(), noBody ? new byte[0] : b);
     }
 
     private static String reason(int code) {
         switch (code) {
             case 200: return "OK";
             case 204: return "No Content";
+            case 304: return "Not Modified";
             case 400: return "Bad Request";
             case 403: return "Forbidden";
             case 404: return "Not Found";
@@ -252,8 +304,18 @@ public final class LocalServer {
     }
 
     private static void write(OutputStream out, String head, byte[] body) throws IOException {
-        out.write(head.getBytes(StandardCharsets.US_ASCII));
-        if (body.length > 0) out.write(body);
+        byte[] hb = head.getBytes(StandardCharsets.US_ASCII);
+        if (body.length == 0) {
+            out.write(hb);
+        } else if (body.length <= 8192) {
+            byte[] combined = new byte[hb.length + body.length];
+            System.arraycopy(hb, 0, combined, 0, hb.length);
+            System.arraycopy(body, 0, combined, hb.length, body.length);
+            out.write(combined);
+        } else {
+            out.write(hb);
+            out.write(body);
+        }
         out.flush();
     }
 
@@ -276,10 +338,19 @@ public final class LocalServer {
         private final InputStream in;
         private long deadline;
         private int readMs = READ_MS;
-        private final byte[] buf = new byte[2048];
+        private byte[] buf;
         private int pos, lim, left;
 
-        In(Socket s, long deadline) throws IOException { sock = s; in = s.getInputStream(); this.deadline = deadline; }
+        In(Socket s, long deadline) throws IOException {
+            sock = s; in = s.getInputStream(); this.deadline = deadline;
+            this.buf = borrowBuf();
+        }
+
+        void release() {
+            byte[] b = buf;
+            buf = null;
+            if (b != null) returnBuf(b);
+        }
 
         void budget(int n) { left = n; }
 
@@ -289,20 +360,39 @@ public final class LocalServer {
             deadline = Math.min(deadline, System.nanoTime() + l.deadlineMs * 1_000_000L);
         }
 
+        private boolean fill() throws IOException {
+            long ms = (deadline - System.nanoTime()) / 1_000_000L;
+            if (ms <= 0) throw new SocketTimeoutException();
+            sock.setSoTimeout((int) Math.min(readMs, ms));
+            int n = in.read(buf, 0, buf.length);
+            if (n <= 0) return false;
+            pos = 0;
+            lim = n;
+            return true;
+        }
+
         /** The next byte; -1 at the end of the stream; -2 past the byte budget; a timeout past the deadline. */
         int next() throws IOException {
             if (left <= 0) return -2;
-            if (pos == lim) {
-                long ms = (deadline - System.nanoTime()) / 1_000_000L;
-                if (ms <= 0) throw new SocketTimeoutException();
-                sock.setSoTimeout((int) Math.min(readMs, ms));
-                int n = in.read(buf, 0, buf.length);
-                if (n <= 0) return -1;
-                pos = 0;
-                lim = n;
-            }
+            if (pos == lim && !fill()) return -1;
             left--;
             return buf[pos++] & 0xff;
+        }
+
+        /** Reads exactly {@code len} bytes into {@code dst[off..off+len)}, or returns false on EOF/budget exhaustion. */
+        boolean readFully(byte[] dst, int off, int len) throws IOException {
+            if (len < 0 || len > left) return false;
+            int rem = len;
+            while (rem > 0) {
+                if (pos == lim && !fill()) return false;
+                int take = Math.min(rem, lim - pos);
+                System.arraycopy(buf, pos, dst, off, take);
+                pos += take;
+                off += take;
+                rem -= take;
+                left -= take;
+            }
+            return true;
         }
     }
 
@@ -378,11 +468,7 @@ public final class LocalServer {
             throw h.limits.tooLarge != null ? refuse(s, h.limits.tooLarge, "too_large") : refuse(s, 413, "too_large");
         byte[] body = new byte[h.contentLength];
         in.budget(h.contentLength);
-        for (int i = 0; i < body.length; i++) {
-            int c = in.next();
-            if (c < 0) throw refuse(s, 400, "bad_request"); // ended early
-            body[i] = (byte) c;
-        }
+        if (!in.readFully(body, 0, body.length)) throw refuse(s, 400, "bad_request"); // ended early
         return body;
     }
 

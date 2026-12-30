@@ -15,9 +15,14 @@ import { useStore } from '../store'
 /** /btw: small side chats about the open chat, as a bottom sheet over it, one tab each. */
 export function BtwSheet() {
   const { open, session, msgs, tabs, at } = useBtw()
+  if (!open || !session) return null
+  return <BtwActive session={session} msgs={msgs} tabs={tabs} at={at} />
+}
+
+export function BtwActive({ session, msgs, tabs, at }: { session: string; msgs: ReturnType<typeof useBtw>['msgs']; tabs: BtwTab[]; at: number }) {
   const activeId = useStore(s => s.active?.runtimeId || '')
   const opening = useStore(s => s.opening)
-  if (!open || opening || !session || activeId !== session) return null
+  if (opening || activeId !== session) return null
   return <Inner msgs={msgs} tabs={tabs} at={at} />
 }
 
@@ -41,9 +46,14 @@ function Inner({ msgs, tabs, at }: { msgs: ReturnType<typeof useBtw>['msgs']; ta
     return () => window.clearTimeout(id)
   }, [])
   // Where this tab answers from: noted at its first question; before that, the main chat's last message now.
-  const items = useStore(s => s.active?.items)
   const tab = tabs[at]
-  const from = tab?.from ?? lastMainMessage(items)
+  const liveFrom = useStore(s => {
+    if (tab?.from) return ''
+    const f = lastMainMessage(s.active?.items)
+    return f ? `${f.who}\0${f.text}` : ''
+  })
+  const sep = liveFrom.indexOf('\0')
+  const from = tab?.from ?? (sep > 0 ? { who: liveFrom.slice(0, sep) as 'you' | 'hermes', text: liveFrom.slice(sep + 1) } : null)
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
   }, [msgs])

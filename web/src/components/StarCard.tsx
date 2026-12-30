@@ -12,13 +12,18 @@ import { useSheetDrag } from './useSheetDrag'
  *  running reply is on screen, so it never interrupts. */
 export function StarCard() {
   const due = useStarAsk()
+  if (!due) return null
+  return <StarCardReady />
+}
+
+export function StarCardReady() {
   const screen = useStore(s => s.screen)
   const sheet = useStore(s => s.sheet)
   const request = useStore(s => s.requests.length > 0)
   const running = useStore(s => !!s.active?.running)
   const whatsNew = useWhatsNewAfterUpdate().length > 0
   const dialog = useDialogOpen()
-  if (!due || screen || sheet || request || running || whatsNew || dialog) return null
+  if (screen || sheet || request || running || whatsNew || dialog) return null
   return <StarSheet />
 }
 

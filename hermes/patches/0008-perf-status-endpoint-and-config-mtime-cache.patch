@@ -1,0 +1,836 @@
+From 19906d8e8afb6b4dca1444022d673a35d6578b06 Mon Sep 17 00:00:00 2001
+From: omarqaterge <omarqaterge@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:51:47 +0100
+Subject: [PATCH] perf(status): coalesce SQLite probes, cache status snapshots
+ and raw config reads
+
+Reuse the file-signature raw config cache in check_config_version() and gateway/config_loader.py, memoize get_install_id() per Hermes root, raise the profile-topology cache TTL to 60s with profiles/ directory mtime invalidation, coalesce /api/status read-only state.db queries into a single connection with idle fts_rebuild caching, and add a 5s stamp-keyed response snapshot cache on GET /api/status.
+---
+ gateway/config_loader.py                      |   9 +-
+ hermes_cli/config.py                          |  45 ++--
+ hermes_cli/install_identity.py                |  20 +-
+ hermes_cli/web_routers/status.py              | 232 ++++++++++++++++--
+ hermes_cli/web_server_gateway.py              |  30 ++-
+ .../test_status_and_config_cache.py           | 195 +++++++++++++++
+ 6 files changed, 473 insertions(+), 58 deletions(-)
+ create mode 100644 tests/hermes_cli/test_status_and_config_cache.py
+
+diff --git a/gateway/config_loader.py b/gateway/config_loader.py
+index e367209fa5..bc9e54a217 100644
+--- a/gateway/config_loader.py
++++ b/gateway/config_loader.py
+@@ -388,12 +388,11 @@ def read_yaml_layers(home: Path) -> dict:
+     config_yaml_path = home / "config.yaml"
+     yaml_cfg: dict = {}
+     if config_yaml_path.exists():
+-        # The installer seeds config.yaml by copying cli-config.yaml.example (~120 KB, almost all
+-        # comments), and nothing caches this loader — so the pure-Python parser dominates the load.
+-        from utils import fast_safe_load
++        # Reuse hermes_cli.config's file-signature cache so repeated status/config reads
++        # avoid re-parsing the commented ~120 KB config.yaml on every call.
++        from hermes_cli.config import read_raw_config_at_path_cached
+ 
+-        with open(config_yaml_path, encoding="utf-8-sig") as f:
+-            yaml_cfg = fast_safe_load(f) or {}
++        yaml_cfg = read_raw_config_at_path_cached(config_yaml_path, want_deepcopy=True, raise_on_error=True)
+ 
+     from hermes_cli.config import _expand_env_vars
+ 
+diff --git a/hermes_cli/config.py b/hermes_cli/config.py
+index 26e4ec7117..3ae3185a8d 100644
+--- a/hermes_cli/config.py
++++ b/hermes_cli/config.py
+@@ -954,16 +954,22 @@ def _read_config_version_stamp(*, raise_on_parse_error: bool = False) -> Tuple[O
+     if not config_path.exists():
+         return latest, latest
+ 
++    if not raise_on_parse_error:
++        cached_cfg = read_raw_config_at_path_cached(config_path, want_deepcopy=False, raise_on_error=False)
++        if isinstance(cached_cfg, FailedConfigRead):
++            return latest, latest
++        if "_config_version" not in cached_cfg:
++            return None, latest
++        return _coerce_config_version(cached_cfg.get("_config_version")), latest
++
+     try:
+         with open(config_path, encoding="utf-8-sig") as f:
+             config = fast_safe_load(f)
+     except Exception as e:
+         _warn_config_parse_failure(config_path, e)
+-        if raise_on_parse_error:
+-            raise InvalidUserConfigError(
+-                f"Cannot inspect {config_path}: config.yaml is not valid YAML ({e})"
+-            ) from e
+-        return latest, latest
++        raise InvalidUserConfigError(
++            f"Cannot inspect {config_path}: config.yaml is not valid YAML ({e})"
++        ) from e
+ 
+     if config is None:
+         config = {}  # empty file / bare document: valid first-run state
+@@ -1942,31 +1948,29 @@ def _raw_config_cache_hit(path_key: str, cache_key: Tuple[Any, ...]) -> Optional
+     return None
+ 
+ 
+-def _read_raw_config_impl(*, want_deepcopy: bool) -> Dict[str, Any]:
+-    # Lock-free fast path for cache hits — same shape as `_load_config_impl`. `_RAW_CONFIG_CACHE`
+-    # publishes each entry as ONE `(*sig, data)` tuple replaced wholesale, so a reader sees either
+-    # the complete old entry or the complete new one; `_CONFIG_LOCK` only serializes the re-parse
+-    # and the writers (`save_config()` holds it across an atomic YAML write, which used to stall
+-    # every cached read for the duration). A lost race just falls through to the locked re-check.
++def read_raw_config_at_path_cached(
++    config_path: Path, *, want_deepcopy: bool = True, raise_on_error: bool = False
++) -> Dict[str, Any]:
++    """Signature-cached raw YAML read for ``config_path`` backed by ``_RAW_CONFIG_CACHE``."""
++    path_key = str(config_path)
+     try:
+-        config_path = get_config_path()
+         cache_key = file_signature(config_path.stat())
+-        hit = _raw_config_cache_hit(str(config_path), cache_key)
++        hit = _raw_config_cache_hit(path_key, cache_key)
+         if hit is not None:
+             return copy.deepcopy(hit) if want_deepcopy else hit
+     except Exception:
+         pass
+ 
+     with _CONFIG_LOCK:
+-        config_path = get_config_path()
+         try:
+             cache_key = file_signature(config_path.stat())
+         except FileNotFoundError:
+             return {}
+         except OSError as e:
++            if raise_on_error:
++                raise
+             return FailedConfigRead(error=e)
+ 
+-        path_key = str(config_path)
+         hit = _raw_config_cache_hit(path_key, cache_key)
+         if hit is not None:
+             return copy.deepcopy(hit) if want_deepcopy else hit
+@@ -1975,11 +1979,16 @@ def _read_raw_config_impl(*, want_deepcopy: bool) -> Dict[str, Any]:
+             with open(config_path, encoding="utf-8-sig") as f:
+                 data = fast_safe_load(f) or {}
+         except Exception as e:
++            if raise_on_error:
++                raise
+             _warn_config_parse_failure(config_path, e)
+             return FailedConfigRead(error=e)
+ 
+         if not isinstance(data, dict):
+-            return FailedConfigRead(error=TypeError(f"top-level YAML must be a mapping, got {type(data).__name__}"))
++            err = TypeError(f"top-level YAML must be a mapping, got {type(data).__name__}")
++            if raise_on_error:
++                raise err
++            return FailedConfigRead(error=err)
+         _CONFIG_PARSE_FAILURES.pop(path_key, None)  # the file reads now (a transient error left the record)
+         # The cache stores its own deepcopy. The readonly path returns THAT object (identity
+         # invariant: later cache hits return the same dict); the mutable path returns the parse.
+@@ -1988,6 +1997,10 @@ def _read_raw_config_impl(*, want_deepcopy: bool) -> Dict[str, Any]:
+         return data if want_deepcopy else cached_copy
+ 
+ 
++def _read_raw_config_impl(*, want_deepcopy: bool) -> Dict[str, Any]:
++    return read_raw_config_at_path_cached(get_config_path(), want_deepcopy=want_deepcopy, raise_on_error=False)
++
++
+ def read_raw_config() -> Dict[str, Any]:
+     """Read config.yaml as-is (no defaults merged, no migration); ``{}`` if missing/unparseable.
+     Cached on the file signature (mtime_ns, size, ino, ctime_ns); returns a deepcopy since callers mutate before ``save_config()``."""
+diff --git a/hermes_cli/install_identity.py b/hermes_cli/install_identity.py
+index 1517b255f4..30d21f064d 100644
+--- a/hermes_cli/install_identity.py
++++ b/hermes_cli/install_identity.py
+@@ -7,7 +7,7 @@ import os
+ from pathlib import Path
+ import re
+ import threading
+-from typing import Optional
++from typing import Any, Optional
+ import uuid
+ 
+ from hermes_constants import get_default_hermes_root
+@@ -85,15 +85,22 @@ def read_or_create_install_id(root: Path | None = None) -> Optional[str]:
+             return None
+ 
+ 
+-def get_install_id(*, cache: dict[str, Optional[str]] | None = None) -> Optional[str]:
+-    """Return the process-cached stable id for the active Hermes root."""
++def get_install_id(*, cache: dict[str, Any] | None = None) -> Optional[str]:
++    """Return the process-cached stable id for the active Hermes root (memoized per root)."""
+     root = get_default_hermes_root()
+     root_key = str(root)
+     target_cache = _INSTALL_ID_CACHE if cache is None else cache
+ 
+     def _cached() -> Optional[str]:
+         cached = target_cache.get("value")
+-        return cached if cached and target_cache.get("root") in (None, root_key) else None
++        if cached and target_cache.get("root") in (None, root_key):
++            return cached
++        by_root = target_cache.get("_by_root")
++        if isinstance(by_root, dict):
++            hit = by_root.get(root_key)
++            if hit:
++                return hit
++        return None
+ 
+     if value := _cached():
+         return value
+@@ -104,6 +111,11 @@ def get_install_id(*, cache: dict[str, Optional[str]] | None = None) -> Optional
+         if value:
+             target_cache["root"] = root_key
+             target_cache["value"] = value
++            by_root = target_cache.get("_by_root")
++            if not isinstance(by_root, dict):
++                by_root = {}
++                target_cache["_by_root"] = by_root
++            by_root[root_key] = value
+         return value
+ 
+ 
+diff --git a/hermes_cli/web_routers/status.py b/hermes_cli/web_routers/status.py
+index a6d037ea5c..d679069022 100644
+--- a/hermes_cli/web_routers/status.py
++++ b/hermes_cli/web_routers/status.py
+@@ -6,16 +6,18 @@ Extracted from ``hermes_cli.web_server``; app state and helpers are late-bound t
+ """
+ 
+ import concurrent.futures
++import copy
+ import importlib
+ import logging
+ import re
+ import asyncio
+ import os
+ import sys
++import threading
+ import time
+ from fastapi import APIRouter
+ from hermes_cli.web_deps import LateState, late
+-from hermes_cli.web_server_gateway import _display_system_platform
++from hermes_cli.web_server_gateway import _display_system_platform, _profiles_dir_signature
+ from starlette.concurrency import run_in_threadpool
+ from fastapi import HTTPException, Request
+ from gateway.status import (
+@@ -29,7 +31,7 @@ from hermes_constants import get_process_hermes_home, profile_name_for_home
+ from hermes_cli.web_models import CuratorPause, LearningNodeRef, LearningNodeEdit, DebugShareRequest
+ from hermes_cli.web_routers._common import config_scoped_to_thread, destructive_profile, scoped_to_thread
+ from pathlib import Path
+-from typing import Any, Dict, Optional
++from typing import Any, Dict, Optional, Tuple
+ 
+ _log = logging.getLogger("hermes_cli.web_server")
+ router = APIRouter()
+@@ -62,6 +64,74 @@ _open_session_db_for_profile = late("_open_session_db_for_profile", "hermes_cli.
+ _STATUS_ACTIVE_SESSIONS_TIMEOUT = 0.75
+ _GATEWAY_HEALTH_ROUTE_TIMEOUT = 1.0
+ _HEALTHY_PLATFORM_STATES = {"connected", "running", "ok"}
++_STATUS_SNAPSHOT_TTL = 5.0
++_STATUS_SNAPSHOT_MAX_ENTRIES = 16
++_STATUS_SNAPSHOT_LOCK = threading.Lock()
++_STATUS_SNAPSHOT_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
++_FTS_REBUILD_IDLE_LOCK = threading.Lock()
++_FTS_REBUILD_IDLE_CACHE: Dict[str, Tuple[Optional[Tuple[int, int]], Optional[Tuple[int, int]]]] = {}
++_UNSET = object()
++
++# Capture the real probe callables so tests monkeypatching gateway.status or
++# gateway.readiness bypass caches cleanly without needing explicit reset hooks.
++try:
++    import gateway.status as _gw_status_mod
++    _REAL_READ_RUNTIME_STATUS = _gw_status_mod.read_runtime_status
++    _REAL_GET_RUNNING_PID_CACHED = _gw_status_mod.get_running_pid_cached
++    _REAL_GET_RUNTIME_STATUS_PID = _gw_status_mod.get_runtime_status_running_pid
++except Exception:
++    _REAL_READ_RUNTIME_STATUS = None
++    _REAL_GET_RUNNING_PID_CACHED = None
++    _REAL_GET_RUNTIME_STATUS_PID = None
++
++try:
++    import gateway.readiness as _gw_readiness_mod
++    _REAL_PROBE_STATE_DB = _gw_readiness_mod._probe_state_db
++except Exception:
++    _REAL_PROBE_STATE_DB = None
++
++
++def _file_stamp(path: Path) -> Optional[Tuple[int, int]]:
++    try:
++        st = path.stat()
++        return (st.st_mtime_ns, st.st_size)
++    except OSError:
++        return None
++
++
++def _state_db_stamp(db_path: Path) -> Tuple[Optional[Tuple[int, int]], Optional[Tuple[int, int]]]:
++    wal_stamp = _file_stamp(Path(f"{db_path}-wal"))
++    # A 0-byte -wal file contains no committed frames and may be created lazily by SQLite on open.
++    if wal_stamp is not None and wal_stamp[1] == 0:
++        wal_stamp = None
++    return (_file_stamp(db_path), wal_stamp)
++
++
++def _status_snapshot_ttl() -> float:
++    raw = os.environ.get("HERMES_STATUS_CACHE_TTL_S")
++    if raw is None or not raw.strip():
++        return _STATUS_SNAPSHOT_TTL
++    try:
++        return max(0.0, float(raw))
++    except ValueError:
++        return _STATUS_SNAPSHOT_TTL
++
++
++def _status_probes_unpatched() -> bool:
++    try:
++        import gateway.status as _gs
++        if _REAL_READ_RUNTIME_STATUS is not None and _gs.read_runtime_status is not _REAL_READ_RUNTIME_STATUS:
++            return False
++        if _REAL_GET_RUNNING_PID_CACHED is not None and _gs.get_running_pid_cached is not _REAL_GET_RUNNING_PID_CACHED:
++            return False
++        if _REAL_GET_RUNTIME_STATUS_PID is not None and _gs.get_runtime_status_running_pid is not _REAL_GET_RUNTIME_STATUS_PID:
++            return False
++        import gateway.readiness as _gr
++        if _REAL_PROBE_STATE_DB is not None and _gr._probe_state_db is not _REAL_PROBE_STATE_DB:
++            return False
++    except Exception:
++        return False
++    return True
+ 
+ 
+ def _safe_call(mod, fn_name: str, default):
+@@ -72,35 +142,75 @@ def _safe_call(mod, fn_name: str, default):
+         return default
+ 
+ 
+-def _count_status_active_sessions() -> int:
+-    """Best-effort status garnish. Opens read-only (via the shared stale-schema heal) so
+-    /api/status never routinely writes to state.db while another Hermes process uses it."""
++def _read_status_state_db_snapshot() -> Tuple[int, Optional[Dict[str, Any]], Any]:
++    """Coalesce the /api/status read-only state.db queries (active sessions, storage
++    readability, and FTS rebuild progress) into a single SQLite open."""
+     from hermes_state import _default_db_path
+-    # The heal helper bootstraps a missing store; this garnish must not — on a fresh install
+-    # /api/status polls would otherwise create state.db before the user's first session.
+-    if not Path(_default_db_path()).exists():
+-        return 0
++    db_path = Path(_default_db_path())
++    if not db_path.exists():
++        return 0, None, None
++    stamp = _state_db_stamp(db_path)
++    path_key = str(db_path)
++    with _FTS_REBUILD_IDLE_LOCK:
++        fts_idle_hit = _FTS_REBUILD_IDLE_CACHE.get(path_key) == stamp
+     db = _open_session_db_for_profile(None, read_only=True)
+     try:
+         sessions = db.list_sessions_rich(limit=50, compact_rows=True)
+         now = time.time()
+-        return sum(1 for s in sessions if s.get("ended_at") is None
+-                   and (now - s.get("last_active", s.get("started_at", 0))) < 300)
++        active = sum(1 for s in sessions if s.get("ended_at") is None
++                     and (now - s.get("last_active", s.get("started_at", 0))) < 300)
++        fts_rebuild: Any = None
++        if not fts_idle_hit:
++            fts_fn = getattr(db, "fts_rebuild_status", None)
++            if callable(fts_fn):
++                try:
++                    fts_rebuild = fts_fn()
++                    if fts_rebuild is None:
++                        with _FTS_REBUILD_IDLE_LOCK:
++                            _FTS_REBUILD_IDLE_CACHE[path_key] = stamp
++                except Exception:
++                    fts_rebuild = None
++            else:
++                fts_rebuild = _UNSET
++        storage_check: Optional[Dict[str, Any]] = None
++        try:
++            import gateway.readiness as _gr
++            if _REAL_PROBE_STATE_DB is not None and _gr._probe_state_db is _REAL_PROBE_STATE_DB:
++                from hermes_state_health import STORAGE_CORRUPT, storage_state
++                if storage_state(db_path) == STORAGE_CORRUPT:
++                    storage_check = {"status": "degraded", "detail": STORAGE_CORRUPT}
++                else:
++                    storage_check = {"status": "ok"}
++        except Exception:
++            storage_check = None
++        return active, storage_check, fts_rebuild
+     finally:
+         db.close()
+ 
+ 
+-async def _status_active_sessions() -> int:
++def _count_status_active_sessions() -> int:
++    """Best-effort status garnish. Opens read-only (via the shared stale-schema heal) so
++    /api/status never routinely writes to state.db while another Hermes process uses it."""
++    active, _, _ = _read_status_state_db_snapshot()
++    return active
++
++
++async def _status_db_snapshot() -> Tuple[int, Optional[Dict[str, Any]], Any]:
+     try:
+         return await asyncio.wait_for(
+-            run_in_threadpool(_count_status_active_sessions),
++            run_in_threadpool(_read_status_state_db_snapshot),
+             timeout=_STATUS_ACTIVE_SESSIONS_TIMEOUT)
+     except asyncio.TimeoutError:
+         _log.debug("/api/status active session count exceeded %.2fs; returning 0",
+                    _STATUS_ACTIVE_SESSIONS_TIMEOUT)
+     except Exception as exc:
+         _log.debug("/api/status active session count unavailable: %s", exc)
+-    return 0
++    return 0, None, _UNSET
++
++
++async def _status_active_sessions() -> int:
++    active, _, _ = await _status_db_snapshot()
++    return active
+ 
+ 
+ @router.get("/api/ssh/ownership")
+@@ -395,7 +505,11 @@ def _nous_session_validity() -> str:
+         return "unknown"
+ 
+ 
+-async def _component_health(gateway: Dict[str, Any]) -> Dict[str, Any]:
++async def _component_health(
++    gateway: Dict[str, Any],
++    *,
++    storage_check: Optional[Dict[str, Any]] = None,
++) -> Dict[str, Any]:
+     """Component-level health rollup: counts and status enums only (public payload — no
+     messages, paths or other detail that could carry secrets). The storage probe reuses the
+     gateway readiness state_db check (read-only, 1s-bounded) off-loop."""
+@@ -408,8 +522,9 @@ async def _component_health(gateway: Dict[str, Any]) -> Dict[str, Any]:
+             "state": gateway_state or ("running" if gateway_running else "stopped")},
+         "dashboard": DASHBOARD_HEALTH.snapshot()}
+     try:
+-        from gateway.readiness import _probe_state_db
+-        storage_check = await run_in_threadpool(_probe_state_db, get_hermes_home())
++        if storage_check is None:
++            from gateway.readiness import _probe_state_db
++            storage_check = await run_in_threadpool(_probe_state_db, get_hermes_home())
+         components["storage"] = {"status": storage_check.get("status", "degraded")}
+         # The one reason enum consumers key off; same latch as readiness and the session lists.
+         if storage_check.get("detail") == "corrupt":
+@@ -427,7 +542,12 @@ async def _component_health(gateway: Dict[str, Any]) -> Dict[str, Any]:
+     return components
+ 
+ 
+-async def _advisory_pressure(status: Dict[str, Any], home: Path) -> None:
++async def _advisory_pressure(
++    status: Dict[str, Any],
++    home: Path,
++    *,
++    fts_rebuild: Any = _UNSET,
++) -> None:
+     """Memory / disk pressure rollups + deferred FTS rebuild progress (coarse numbers/enums
+     only; public payload). Deliberately NOT folded into components/overall: pressure is
+     advisory, not a liveness verdict, and flipping ``overall`` on it would page NAS's
+@@ -441,11 +561,21 @@ async def _advisory_pressure(status: Dict[str, Any], home: Path) -> None:
+         except Exception:
+             status[key] = {"pressure": "unknown"}
+ 
++    if fts_rebuild is not _UNSET:
++        if fts_rebuild is not None:
++            status["fts_rebuild"] = fts_rebuild
++        return
++
+     try:
+         from hermes_state import SessionDB as _SDB
+         from hermes_constants import get_hermes_home as _ghh
+         _db_path = _ghh() / "state.db"
+         if _db_path.exists():
++            stamp = _state_db_stamp(_db_path)
++            path_key = str(_db_path)
++            with _FTS_REBUILD_IDLE_LOCK:
++                if _FTS_REBUILD_IDLE_CACHE.get(path_key) == stamp:
++                    return
+             _sdb = _SDB(db_path=_db_path, read_only=True)
+             try:
+                 _rebuild = _sdb.fts_rebuild_status()
+@@ -453,6 +583,9 @@ async def _advisory_pressure(status: Dict[str, Any], home: Path) -> None:
+                 _sdb.close()
+             if _rebuild is not None:
+                 status["fts_rebuild"] = _rebuild
++            else:
++                with _FTS_REBUILD_IDLE_LOCK:
++                    _FTS_REBUILD_IDLE_CACHE[path_key] = stamp
+     except Exception:
+         pass
+ 
+@@ -466,7 +599,7 @@ async def get_status(profile: Optional[str] = None):
+     _profile_scope: this handler awaits the remote health probe, and _profile_scope swaps
+     process-global skills-module attributes a concurrent request would cross-restore.
+     """
+-    from hermes_cli.web_server import _GATEWAY_HEALTH_URL
++    from hermes_cli.web_server import DASHBOARD_HEALTH, _GATEWAY_HEALTH_URL
+     status_scope = None
+     requested_profile = (profile or "").strip()
+     profile_dir: Optional[Path] = None
+@@ -476,11 +609,53 @@ async def get_status(profile: Optional[str] = None):
+         status_scope.__enter__()
+ 
+     try:
++        auth = _auth_gate_status()
++        nous_valid = _nous_session_validity()
++        active_home = get_hermes_home()
++        gw_dir = profile_dir if profile_dir else active_home
++        ttl = _status_snapshot_ttl()
++        snapshot_key: Optional[Tuple[Any, ...]] = None
++        if ttl > 0.0 and not _GATEWAY_HEALTH_URL and _status_probes_unpatched():
++            dh = DASHBOARD_HEALTH.snapshot()
++            try:
++                from hermes_state_health import storage_state
++                latch_state = storage_state(active_home / "state.db")
++            except Exception:
++                latch_state = None
++            try:
++                from hermes_cli.process_identity import _ledger_path
++                ledger_stamp = _file_stamp(_ledger_path())
++            except Exception:
++                ledger_stamp = None
++            snapshot_key = (
++                requested_profile,
++                str(active_home),
++                auth["auth_required"],
++                tuple(auth["auth_providers"]),
++                tuple(auth["auth_flows"]),
++                nous_valid,
++                _file_stamp(get_config_path()),
++                _file_stamp(gw_dir / "gateway_state.json"),
++                _file_stamp(gw_dir / "gateway.pid"),
++                _file_stamp(gw_dir / "gateway.lock"),
++                _state_db_stamp(active_home / "state.db"),
++                _profiles_dir_signature(),
++                ledger_stamp,
++                dh.get("status"),
++                dh.get("consecutive_failures"),
++                latch_state,
++            )
++            now_mono = time.monotonic()
++            with _STATUS_SNAPSHOT_LOCK:
++                cached_entry = _STATUS_SNAPSHOT_CACHE.get(snapshot_key)
++                if cached_entry is not None and (now_mono - cached_entry[0]) < ttl:
++                    return copy.deepcopy(cached_entry[1])
++
+         current_ver, latest_ver = check_config_version()
+         gateway = await _resolve_gateway_status(profile_dir, _GATEWAY_HEALTH_URL)
+         gateway_running, gateway_state = gateway["gateway_running"], gateway["gateway_state"]
+ 
+-        # Topology (cached, TTL 10s) is fetched before the platform rollup so per-profile
++        # Topology (cached, TTL 60s, profiles-dir mtime invalidated) is fetched before the platform rollup so per-profile
+         # gateway failures fold into the machine-level view (see
+         # _merge_profile_gateway_platforms); a ``?profile=`` request is left unmerged.
+         topology = await run_in_threadpool(_collect_profile_gateway_topology_cached)
+@@ -488,7 +663,7 @@ async def get_status(profile: Optional[str] = None):
+             gateway["gateway_platforms"] = _merge_profile_gateway_platforms(
+                 gateway["gateway_platforms"], topology.get("profile_platforms") or {})
+ 
+-        active_sessions = await _status_active_sessions()
++        active_sessions, storage_check, fts_rebuild = await _status_db_snapshot()
+ 
+         # Busy/drainable (NAS lifecycle-safety gate) derive from the persisted in-flight turn
+         # count + liveness via gateway.status. Liveness keys off gateway_running, NEVER
+@@ -497,7 +672,6 @@ async def get_status(profile: Optional[str] = None):
+         # Off-loop: on a cold Windows install the first import of hermes_cli.gateway blocks
+         # 15-30s (.pyc compilation + Defender), exceeding the desktop handshake's 15s timeout.
+         restart_drain_timeout = await run_in_threadpool(_resolve_restart_drain_timeout)
+-        auth = _auth_gate_status()
+ 
+         status = {
+             "version": get_version_info().base_version, "release_date": __release_date__,
+@@ -519,7 +693,7 @@ async def get_status(profile: Optional[str] = None):
+             "gateway_drainable": derive_gateway_drainable(
+                 gateway_running=gateway_running, gateway_state=gateway_state),
+             "restart_drain_timeout": restart_drain_timeout, "active_sessions": active_sessions,
+-            **auth, "nous_session_valid": _nous_session_validity()}
++            **auth, "nous_session_valid": nous_valid}
+ 
+         # Stable per-install identity (first call may touch disk). Omitted (not null) when
+         # unpersistable so older-client behavior and the no-identity fallback stay identical.
+@@ -531,11 +705,11 @@ async def get_status(profile: Optional[str] = None):
+         from hermes_cli.shared_profile_warning import shared_profile_warning
+         status["shared_profile_warning"] = bool(await run_in_threadpool(shared_profile_warning))
+ 
+-        components = await _component_health(gateway)
++        components = await _component_health(gateway, storage_check=storage_check)
+         status["components"] = components
+         status["overall"] = ("ok" if all(item.get("status") == "ok" for item in components.values())
+                              else "degraded")
+-        await _advisory_pressure(status, profile_dir if profile_dir else get_hermes_home())
++        await _advisory_pressure(status, profile_dir if profile_dir else active_home, fts_rebuild=fts_rebuild)
+ 
+         # Profile NAMES and ``gateway_mode`` are low-sensitivity product surface (Hermes Cloud
+         # renders the profile list over a gated bind) so they survive the auth gate; the
+@@ -550,10 +724,16 @@ async def get_status(profile: Optional[str] = None):
+         # reaches this endpoint — surface them only on a loopback / ``--insecure`` bind.
+         if not auth["auth_required"]:
+             status.update({
+-                "hermes_home": str(get_hermes_home()), "config_path": str(get_config_path()),
++                "hermes_home": str(active_home), "config_path": str(get_config_path()),
+                 "env_path": str(get_env_path()), "gateway_pid": gateway["gateway_pid"],
+                 "gateway_health_url": _GATEWAY_HEALTH_URL, "gateways": topology["gateways"]})
+ 
++        if snapshot_key is not None and not status.get("shared_profile_warning"):
++            with _STATUS_SNAPSHOT_LOCK:
++                if len(_STATUS_SNAPSHOT_CACHE) >= _STATUS_SNAPSHOT_MAX_ENTRIES:
++                    _STATUS_SNAPSHOT_CACHE.clear()
++                _STATUS_SNAPSHOT_CACHE[snapshot_key] = (time.monotonic(), copy.deepcopy(status))
++
+         return status
+     finally:
+         if status_scope is not None:
+diff --git a/hermes_cli/web_server_gateway.py b/hermes_cli/web_server_gateway.py
+index 232d045246..6290f67760 100644
+--- a/hermes_cli/web_server_gateway.py
++++ b/hermes_cli/web_server_gateway.py
+@@ -211,28 +211,44 @@ def _collect_profile_gateway_topology() -> Dict[str, Any]:
+ # gets gateway.ready. A short TTL cache with a collapse lock keeps the scan to one per window.
+ # The cache remembers which collector produced the entry: tests monkeypatch
+ # _collect_profile_gateway_topology per case, and a swapped collector is a miss (no reset hook).
+-_TOPOLOGY_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None, "fn": None}
++_TOPOLOGY_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None, "fn": None, "profiles_sig": None}
+ _TOPOLOGY_CACHE_LOCK = threading.Lock()
+-_TOPOLOGY_CACHE_TTL = 10.0
++_TOPOLOGY_CACHE_TTL = 60.0
+ 
+ 
+-def _topology_cache_get(fn: Any) -> Optional[Dict[str, Any]]:
++def _profiles_dir_signature() -> Optional[Tuple[int, int]]:
++    """Stat signature of ``<root>/profiles`` so profile creation/deletion invalidates topology immediately."""
++    try:
++        from hermes_constants import get_default_hermes_root
++        st = (get_default_hermes_root() / "profiles").stat()
++        return (st.st_mtime_ns, st.st_ctime_ns)
++    except OSError:
++        return None
++
++
++def _topology_cache_get(fn: Any, profiles_sig: Optional[Tuple[int, int]]) -> Optional[Dict[str, Any]]:
+     c = _TOPOLOGY_CACHE
+-    fresh = c["fn"] is fn and time.monotonic() - c["ts"] < _TOPOLOGY_CACHE_TTL
++    fresh = (
++        c["fn"] is fn
++        and c.get("profiles_sig") == profiles_sig
++        and time.monotonic() - c["ts"] < _TOPOLOGY_CACHE_TTL
++    )
+     return c["data"] if fresh and c["data"] is not None else None
+ 
+ 
+ def _collect_profile_gateway_topology_cached() -> Dict[str, Any]:
+     fn = _collect_profile_gateway_topology
+-    cached = _topology_cache_get(fn)
++    profiles_sig = _profiles_dir_signature()
++    cached = _topology_cache_get(fn, profiles_sig)
+     if cached is not None:
+         return cached
+     with _TOPOLOGY_CACHE_LOCK:
+-        cached = _topology_cache_get(fn)
++        profiles_sig = _profiles_dir_signature()
++        cached = _topology_cache_get(fn, profiles_sig)
+         if cached is not None:
+             return cached
+         data = fn()
+-        _TOPOLOGY_CACHE.update(data=data, fn=fn, ts=time.monotonic())
++        _TOPOLOGY_CACHE.update(data=data, fn=fn, ts=time.monotonic(), profiles_sig=profiles_sig)
+         return data
+ 
+ 
+diff --git a/tests/hermes_cli/test_status_and_config_cache.py b/tests/hermes_cli/test_status_and_config_cache.py
+new file mode 100644
+index 0000000000..92ab24d730
+--- /dev/null
++++ b/tests/hermes_cli/test_status_and_config_cache.py
+@@ -0,0 +1,195 @@
++"""Tests for /api/status caching, SQLite coalescing, and config mtime caching."""
++
++from __future__ import annotations
++
++import json
++import os
++import time
++
++import pytest
++
++from hermes_cli import config as hermes_config
++from hermes_cli import install_identity
++from hermes_cli import web_server_gateway
++from hermes_cli.web_routers import status as status_router
++
++
++def test_config_raw_cache_hit_invalidation_and_copy_isolation(tmp_path, monkeypatch):
++    cfg_path = tmp_path / "config.yaml"
++    cfg_path.write_text("_config_version: 2\nmodel:\n  default: alpha\n", encoding="utf-8")
++    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++    hermes_config._RAW_CONFIG_CACHE.pop(str(cfg_path), None)
++    hermes_config._LOAD_CONFIG_CACHE.pop(str(cfg_path), None)
++
++    parses = []
++    real_load = hermes_config.fast_safe_load
++
++    def counting_load(stream):
++        parses.append(1)
++        return real_load(stream)
++
++    monkeypatch.setattr(hermes_config, "fast_safe_load", counting_load)
++
++    # First read parses once; subsequent check_config_version + raw cache hit avoid re-parsing.
++    first = hermes_config.read_raw_config_at_path_cached(cfg_path, want_deepcopy=True)
++    assert len(parses) == 1
++    assert first["model"]["default"] == "alpha"
++
++    # Mutating the returned dict must NEVER corrupt the cached copy.
++    first["model"]["default"] = "MUTATED"
++    second = hermes_config.read_raw_config_at_path_cached(cfg_path, want_deepcopy=True)
++    assert len(parses) == 1
++    assert second["model"]["default"] == "alpha"
++
++    # check_config_version reuses _RAW_CONFIG_CACHE without an extra YAML parse.
++    cur, _latest = hermes_config.check_config_version()
++    assert cur == 2
++    assert len(parses) == 1
++
++    # Modifying the file (different size/mtime) invalidates the cache.
++    cfg_path.write_text("_config_version: 3\nmodel:\n  default: beta-updated\n", encoding="utf-8")
++    third = hermes_config.read_raw_config_at_path_cached(cfg_path, want_deepcopy=True)
++    assert len(parses) == 2
++    assert third["model"]["default"] == "beta-updated"
++    cur2, _ = hermes_config.check_config_version()
++    assert cur2 == 3
++    assert len(parses) == 2
++
++
++def test_install_id_memoized_per_root(tmp_path, monkeypatch):
++    root_a = tmp_path / "root_a"
++    root_b = tmp_path / "root_b"
++    root_a.mkdir()
++    root_b.mkdir()
++    (root_a / "install_id").write_text("a" * 32, encoding="utf-8")
++    (root_b / "install_id").write_text("b" * 32, encoding="utf-8")
++
++    cache = {"root": None, "value": None}
++    reads = []
++    real_read = install_identity.read_or_create_install_id
++
++    def counting_read(root):
++        reads.append(str(root))
++        return real_read(root)
++
++    monkeypatch.setattr(install_identity, "read_or_create_install_id", counting_read)
++
++    current = [root_a]
++    monkeypatch.setattr(install_identity, "get_default_hermes_root", lambda: current[0])
++
++    assert install_identity.get_install_id(cache=cache) == "a" * 32
++    current[0] = root_b
++    assert install_identity.get_install_id(cache=cache) == "b" * 32
++    # Switching back to root_a must hit the per-root cache without hitting disk again.
++    current[0] = root_a
++    assert install_identity.get_install_id(cache=cache) == "a" * 32
++    assert len(reads) == 2
++
++
++def test_topology_cache_ttl_is_60s_and_invalidates_on_profiles_dir_change(tmp_path, monkeypatch):
++    assert web_server_gateway._TOPOLOGY_CACHE_TTL == 60.0
++    profiles_dir = tmp_path / "profiles"
++    profiles_dir.mkdir()
++    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++    monkeypatch.setattr("hermes_constants.get_default_hermes_root", lambda: tmp_path)
++
++    calls = []
++
++    def fake_collect():
++        calls.append(1)
++        return {"profiles": sorted(p.name for p in profiles_dir.iterdir()), "gateway_mode": "single", "gateways": []}
++
++    monkeypatch.setattr(web_server_gateway, "_collect_profile_gateway_topology", fake_collect)
++    web_server_gateway._TOPOLOGY_CACHE.update(ts=0.0, data=None, fn=None, profiles_sig=None)
++    try:
++        r1 = web_server_gateway._collect_profile_gateway_topology_cached()
++        r2 = web_server_gateway._collect_profile_gateway_topology_cached()
++        assert len(calls) == 1
++        assert r1 is r2
++
++        # Adding a profile dir changes profiles/ mtime and invalidates immediately.
++        (profiles_dir / "work").mkdir()
++        # Ensure mtime_ns visibly advances even on coarse filesystems.
++        st = profiles_dir.stat()
++        os.utime(profiles_dir, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
++        r3 = web_server_gateway._collect_profile_gateway_topology_cached()
++        assert len(calls) == 2
++        assert r3["profiles"] == ["work"]
++    finally:
++        web_server_gateway._TOPOLOGY_CACHE.update(ts=0.0, data=None, fn=None, profiles_sig=None)
++
++
++def test_status_snapshot_cache_invalidation_and_profile_isolation(tmp_path, monkeypatch):
++    from fastapi.testclient import TestClient
++    from hermes_cli import web_server
++    from hermes_state import SessionDB
++
++    home = tmp_path / "home"
++    work = home / "profiles" / "work"
++    home.mkdir(parents=True)
++    work.mkdir(parents=True)
++    (home / "config.yaml").write_text("_config_version: 2\n", encoding="utf-8")
++    (work / "config.yaml").write_text("_config_version: 3\n", encoding="utf-8")
++
++    # Create a real state.db in default home so SQLite coalescing is exercised.
++    db = SessionDB(db_path=home / "state.db")
++    db.close()
++
++    monkeypatch.setenv("HERMES_HOME", str(home))
++    monkeypatch.delenv("HERMES_STATUS_CACHE_TTL_S", raising=False)
++    monkeypatch.setattr(web_server.app.state, "auth_required", False, raising=False)
++
++    status_router._STATUS_SNAPSHOT_CACHE.clear()
++    status_router._FTS_REBUILD_IDLE_CACHE.clear()
++
++    import sqlite3
++
++    db_opens = []
++    real_connect = sqlite3.connect
++
++    def counting_connect(database, *args, **kwargs):
++        if "state.db" in str(database):
++            db_opens.append(str(database))
++        return real_connect(database, *args, **kwargs)
++
++    monkeypatch.setattr(sqlite3, "connect", counting_connect)
++
++    client = TestClient(web_server.app)
++
++    # Cold /api/status opens state.db at most ONCE (coalesced active sessions + storage + fts_rebuild).
++    r1 = client.get("/api/status")
++    assert r1.status_code == 200
++    body1 = r1.json()
++    assert body1["config_version"] == 2
++    assert body1["hermes_home"] == str(home)
++    assert body1["components"]["storage"]["status"] == "ok"
++    assert len(db_opens) == 1
++
++    # Warm /api/status within 5s hits snapshot cache (0 new SQLite opens).
++    r2 = client.get("/api/status")
++    assert r2.status_code == 200
++    assert r2.json()["config_version"] == 2
++    assert len(db_opens) == 1
++
++    # Profile-scoped request NEVER returns default profile's cached status.
++    rw = client.get("/api/status?profile=work")
++    assert rw.status_code == 200
++    body_w = rw.json()
++    assert body_w["config_version"] == 3
++    assert body_w["hermes_home"] == str(work)
++
++    # Editing default config.yaml immediately invalidates the snapshot cache.
++    (home / "config.yaml").write_text("_config_version: 4\nmodel: test\n", encoding="utf-8")
++    r3 = client.get("/api/status")
++    assert r3.status_code == 200
++    assert r3.json()["config_version"] == 4
++    assert len(db_opens) == 2
++
++    # Editing gateway_state.json also invalidates the snapshot cache.
++    (home / "gateway_state.json").write_text(
++        json.dumps({"gateway_state": "stopped", "platforms": {}}),
++        encoding="utf-8",
++    )
++    r4 = client.get("/api/status")
++    assert r4.status_code == 200
++    assert len(db_opens) == 3

@@ -28,6 +28,7 @@ export type TreeNodeKind =
   | 'project-block'
   | 'project-row'
   | 'project-body'
+  | 'project-empty'
   | 'pinned-title'
   | 'pin-list'
   | 'pin-empty'
@@ -75,6 +76,8 @@ export interface TreeNode {
   chatsNode?: TreeNode | null
   subfoldersNode?: TreeNode | null
   emptyNode?: TreeNode | null
+  bodyNode?: TreeNode | null
+  foldersGroupNode?: TreeNode | null
 }
 
 export interface DragTreeSnapshot {
@@ -92,6 +95,12 @@ export interface DragTreeSnapshot {
   foldersById: Map<string, TreeNode>
   /** Visible chat .drag-item leaves indexed by chat id (non-project rows take priority). */
   chatsById: Map<string, TreeNode>
+  /** Direct project chat .drag-item leaves indexed by `${projectId}:${chatId}`. */
+  projectChatsByKey: Map<string, TreeNode>
+  /** Every visible .project-block indexed by project id in DOM order. */
+  projectBlocksById: Map<string, TreeNode>
+  /** Optional .projects-head node when the Projects section is rendered. */
+  projectsHead: TreeNode | null
   pinList: TreeNode | null
   pinnedTitle: TreeNode | null
   rootFoldersGroup: TreeNode | null
@@ -101,7 +110,7 @@ export interface DragTreeSnapshot {
 
 export interface HighlightTarget {
   key: string
-  kind: 'folder' | 'pinned'
+  kind: 'folder' | 'pinned' | 'project'
   tone: 'hot' | 'charging' | 'ready'
   node: TreeNode
 }
@@ -127,7 +136,7 @@ export interface ComputedDisplacement {
   railUpdates: Map<HTMLElement, { y: number; sy: number }>
   frameRect: {
     key: string
-    kind: 'folder' | 'pinned'
+    kind: 'folder' | 'pinned' | 'project'
     tone: 'hot' | 'charging' | 'ready'
     left: number
     width: number
@@ -138,13 +147,14 @@ export interface ComputedDisplacement {
   } | null
 }
 
-export type ChatDropZoneKind = 'pin' | 'folder' | 'section' | 'unpin' | 'unfolder' | 'none'
+export type ChatDropZoneKind = 'pin' | 'folder' | 'project' | 'section' | 'unpin' | 'unfolder' | 'unproject' | 'none'
 
 export interface ChatDropZone {
   kind: ChatDropZoneKind
   minY: number
   maxY: number
   folderId?: string
+  projectId?: string
   sectionGroup?: string
   index?: number
   isNoOp: boolean
@@ -156,14 +166,18 @@ export interface ChatDropZone {
 
 export interface ChatDragSource {
   chatId: string
-  kind: 'pinned' | 'folder' | 'section'
+  kind: 'pinned' | 'folder' | 'project' | 'section'
   folderId?: string
+  projectId?: string
   sectionGroup?: string
   step?: number
 }
 
 export interface ChatMergeRect {
   id: string
+  folderId?: string
+  projectId?: string
+  leafIndex: number
   minY: number
   maxY: number
   centerY: number
@@ -209,8 +223,11 @@ export function buildDragTreeSnapshot(scroller: HTMLElement): DragTreeSnapshot {
   const leaves: TreeNode[] = []
   const foldersById = new Map<string, TreeNode>()
   const chatsById = new Map<string, TreeNode>()
+  const projectChatsByKey = new Map<string, TreeNode>()
+  const projectBlocksById = new Map<string, TreeNode>()
   const projectFoldersGroups = new Map<string, TreeNode>()
   const sectionsByGroup = new Map<string, TreeNode>()
+  let projectsHead: TreeNode | null = null
   let pinList: TreeNode | null = null
   let pinnedTitle: TreeNode | null = null
   let rootFoldersGroup: TreeNode | null = null
@@ -248,6 +265,9 @@ export function buildDragTreeSnapshot(scroller: HTMLElement): DragTreeSnapshot {
     leaves.push(node)
     parent.children.push(node)
     if (kind === 'chat' && node.id) {
+      if (node.projectId && !node.folderId) {
+        projectChatsByKey.set(`${node.projectId}:${node.id}`, node)
+      }
       if (!node.projectId || !chatsById.has(node.id)) {
         chatsById.set(node.id, node)
       }
@@ -396,14 +416,38 @@ export function buildDragTreeSnapshot(scroller: HTMLElement): DragTreeSnapshot {
     const bRect = measureRect(blockEl)
     if (bRect.height <= 0) return
     const projectId = blockEl.dataset.projectId || undefined
+    const headerEl = directChild(blockEl, c => c.classList.contains('project-row'))
+    const hRect = headerEl ? measureRect(headerEl) : bRect
     const bodyEl = directChild(blockEl, c => c.classList.contains('project-body'))
     const bodyRect = bodyEl ? measureRect(bodyEl) : null
     if (!bodyEl || !bodyRect || bodyRect.height <= 0) {
-      pushLeaf('project-block', blockEl, parent, bRect, { id: projectId, projectId })
+      const leaf = pushLeaf('project-block', blockEl, parent, bRect, {
+        id: projectId,
+        projectId,
+        collapsed: true,
+        headerEl,
+        headerTop: hRect.top,
+        headerBottom: hRect.bottom,
+        bodyNode: null,
+        foldersGroupNode: null,
+        emptyNode: null
+      })
+      if (projectId) projectBlocksById.set(projectId, leaf)
       return
     }
-    const blockNode = makeNode('project-block', blockEl, parent, bRect, { id: projectId, projectId })
+    const blockNode = makeNode('project-block', blockEl, parent, bRect, {
+      id: projectId,
+      projectId,
+      collapsed: false,
+      headerEl,
+      headerTop: hRect.top,
+      headerBottom: hRect.bottom,
+      bodyNode: null,
+      foldersGroupNode: null,
+      emptyNode: null
+    })
     parent.children.push(blockNode)
+    if (projectId) projectBlocksById.set(projectId, blockNode)
     for (let i = 0; i < blockEl.children.length; i++) {
       const child = blockEl.children[i]
       if (!(child instanceof HTMLElement) || isOverlayElement(child)) continue
@@ -414,19 +458,27 @@ export function buildDragTreeSnapshot(scroller: HTMLElement): DragTreeSnapshot {
       } else if (child === bodyEl) {
         const bodyNode = makeNode('project-body', bodyEl, blockNode, cRect, { projectId })
         blockNode.children.push(bodyNode)
+        blockNode.bodyNode = bodyNode
         for (let j = 0; j < bodyEl.children.length; j++) {
           const bc = bodyEl.children[j]
           if (!(bc instanceof HTMLElement) || isOverlayElement(bc)) continue
           if (bc.classList.contains('folders-group')) {
-            parseFoldersGroup(bc, bodyNode, projectId)
+            const fg = parseFoldersGroup(bc, bodyNode, projectId)
+            if (fg) blockNode.foldersGroupNode = fg
           } else if (bc.classList.contains('drag-item')) {
             const bcRect = measureRect(bc)
             if (bcRect.height > 0) {
               pushLeaf('chat', bc, bodyNode, bcRect, {
-                id: bc.dataset.id || '',
+                id: bc.dataset.id || bc.dataset.chatId || '',
                 projectId,
                 isDateRow: false
               })
+            }
+          } else if (bc.classList.contains('project-empty')) {
+            const bcRect = measureRect(bc)
+            if (bcRect.height > 0) {
+              const emptyNode = pushLeaf('project-empty', bc, bodyNode, bcRect, { projectId })
+              blockNode.emptyNode = emptyNode
             }
           } else {
             const bcRect = measureRect(bc)
@@ -465,6 +517,8 @@ export function buildDragTreeSnapshot(scroller: HTMLElement): DragTreeSnapshot {
           }
         }
         listNode.leafEnd = leaves.length
+      } else if (child.classList.contains('projects-head')) {
+        projectsHead = pushLeaf('static', child, secNode, cRect)
       } else {
         pushLeaf('static', child, secNode, cRect)
       }
@@ -588,6 +642,9 @@ export function buildDragTreeSnapshot(scroller: HTMLElement): DragTreeSnapshot {
     leaves,
     foldersById,
     chatsById,
+    projectChatsByKey,
+    projectBlocksById,
+    projectsHead,
     pinList,
     pinnedTitle,
     rootFoldersGroup,
@@ -1041,6 +1098,7 @@ interface RawChatZone {
   minY: number
   maxY: number
   folderId?: string
+  projectId?: string
   sectionGroup?: string
   index?: number
   isNoOp: boolean
@@ -1054,6 +1112,7 @@ function sameChatDropZoneKey(a: RawChatZone, b: RawChatZone): boolean {
   return (
     a.kind === b.kind &&
     (a.folderId ?? '') === (b.folderId ?? '') &&
+    (a.projectId ?? '') === (b.projectId ?? '') &&
     (a.sectionGroup ?? '') === (b.sectionGroup ?? '') &&
     (a.index ?? -1) === (b.index ?? -1) &&
     Boolean(a.isCollapsedTarget) === Boolean(b.isCollapsedTarget)
@@ -1070,8 +1129,33 @@ function folderAncestorChain(node: TreeNode): TreeNode[] {
   return chain
 }
 
+export function findChatNode(tree: DragTreeSnapshot, source: ChatDragSource): TreeNode | null {
+  if (source.kind === 'project' && source.projectId) {
+    return (
+      tree.projectChatsByKey.get(`${source.projectId}:${source.chatId}`) ??
+      tree.chatsById.get(source.chatId) ??
+      null
+    )
+  }
+  if (source.kind === 'folder' && source.folderId) {
+    const folderNode = tree.foldersById.get(source.folderId)
+    const direct = folderNode?.chatsNode?.children.find(c => c.kind === 'chat' && c.id === source.chatId)
+    if (direct) return direct
+  }
+  if (source.kind === 'pinned' && tree.pinList) {
+    const pinned = tree.pinList.children.find(c => c.kind === 'chat' && c.id === source.chatId)
+    if (pinned) return pinned
+  }
+  if (source.kind === 'section' && source.sectionGroup) {
+    const sec = tree.sectionsByGroup.get(source.sectionGroup)
+    const row = sec?.children.find(c => c.kind === 'chat' && c.id === source.chatId)
+    if (row) return row
+  }
+  return tree.chatsById.get(source.chatId) ?? null
+}
+
 export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSource): ChatDragSnapshot {
-  const draggedNode = tree.chatsById.get(source.chatId) ?? null
+  const draggedNode = findChatNode(tree, source)
   const step =
     typeof source.step === 'number' && source.step > 0
       ? source.step
@@ -1099,12 +1183,10 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
 
   const rawZones: RawChatZone[] = []
 
-  // 1. Pinned region
-  if (tree.pinList) {
-    const pinList = tree.pinList
+  const emitPinZones = (pinList: TreeNode): void => {
     const allPinChats = pinList.children.filter(c => c.kind === 'chat')
     const sourcePinIdx = source.kind === 'pinned' ? allPinChats.findIndex(c => c.id === source.chatId) : -1
-    const otherPinChats = allPinChats.filter(c => c.id !== source.chatId)
+    const otherPinChats = allPinChats.filter(c => (draggedNode ? c !== draggedNode : c.id !== source.chatId))
     const pinStart = tree.pinnedTitle ? Math.min(tree.pinnedTitle.top, pinList.top) : pinList.top
     const pinEnd = pinList.bottom
     const highlight: HighlightTarget | null =
@@ -1162,10 +1244,10 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
     }
   }
 
-  // 2. Root folders (recursive nested tree)
   const emitFolderZones = (folderNode: TreeNode): void => {
     const folderId = folderNode.folderId || folderNode.id || ''
     if (!folderId) return
+    const folderProjectId = folderNode.projectId || undefined
     const isOwnFolder = source.kind === 'folder' && source.folderId === folderId
     const highlight: HighlightTarget | null = isOwnFolder
       ? null
@@ -1179,6 +1261,7 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
       rawZones.push({
         kind: 'folder',
         folderId,
+        projectId: folderProjectId,
         index: 0,
         minY: folderNode.top,
         maxY: folderNode.bottom,
@@ -1199,7 +1282,7 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
     const chatsNode = folderNode.chatsNode
     const allDirectChats = chatsNode.children.filter(c => c.kind === 'chat')
     const sourceDirectIdx = isOwnFolder ? allDirectChats.findIndex(c => c.id === source.chatId) : -1
-    const otherDirectChats = allDirectChats.filter(c => c.id !== source.chatId)
+    const otherDirectChats = allDirectChats.filter(c => (draggedNode ? c !== draggedNode : !isOwnFolder || c.id !== source.chatId))
     const subBlocks = (folderNode.subfoldersNode?.children ?? []).filter(c => c.kind === 'folder-block')
     const headerTop = folderNode.headerTop ?? folderNode.top
     const headerBottom = folderNode.headerBottom ?? folderNode.top
@@ -1212,6 +1295,7 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
       rawZones.push({
         kind: 'folder',
         folderId,
+        projectId: folderProjectId,
         index: 0,
         minY: folderNode.top,
         maxY: folderNode.bottom,
@@ -1246,6 +1330,7 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
     rawZones.push({
       kind: 'folder',
       folderId,
+      projectId: folderProjectId,
       index: 0,
       minY: headerTop,
       maxY: headerBottom,
@@ -1269,6 +1354,7 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
         rawZones.push({
           kind: 'folder',
           folderId,
+          projectId: folderProjectId,
           index: 0,
           minY: directAreaTop,
           maxY: folderNode.bottom,
@@ -1293,6 +1379,7 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
         rawZones.push({
           kind: 'folder',
           folderId,
+          projectId: folderProjectId,
           index: i,
           minY,
           maxY,
@@ -1311,35 +1398,156 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
     }
   }
 
-  if (tree.rootFoldersGroup) {
-    // If dragging out of a folder and there is no Pinned section above, dragging clearly above
-    // the folders group yields an unfolder zone.
-    if (source.kind === 'folder' && !tree.pinList) {
+  const emitProjectZones = (projectNode: TreeNode): void => {
+    const projectId = projectNode.projectId || projectNode.id || ''
+    if (!projectId) return
+    const isOwnProject = source.kind === 'project' && source.projectId === projectId
+    const highlight: HighlightTarget | null = isOwnProject
+      ? null
+      : { key: `project:${projectId}`, kind: 'project', tone: 'hot', node: projectNode }
+
+    // Collapsed project: whole block is a single drop target (spring-expand eligible; no internal gap yet).
+    if (projectNode.collapsed || !projectNode.bodyNode) {
+      const vacateAbove = Boolean(vacate && vacate.leafEnd <= projectNode.leafStart)
       rawZones.push({
-        kind: 'unfolder',
-        minY: -Infinity,
-        maxY: tree.rootFoldersGroup.top - OUTSIDE_EXIT_PAD_PX,
-        isNoOp: false,
-        plan: makeVacateOnlyPlan()
+        kind: 'project',
+        projectId,
+        index: 0,
+        minY: projectNode.top,
+        maxY: projectNode.bottom,
+        isNoOp: isOwnProject,
+        isCollapsedTarget: true,
+        plan: isOwnProject
+          ? makeNoOpPlan()
+          : {
+              draggedLeaves,
+              vacate: vacateAbove ? null : vacate,
+              insert: null,
+              highlight
+            }
       })
+      return
     }
-    for (const child of tree.rootFoldersGroup.children) {
-      if (child.kind === 'folder-block') {
-        emitFolderZones(child)
+
+    const bodyNode = projectNode.bodyNode
+    const allDirectChats = bodyNode.children.filter(c => c.kind === 'chat')
+    const sourceDirectIdx = isOwnProject ? allDirectChats.findIndex(c => c.id === source.chatId) : -1
+    const otherDirectChats = allDirectChats.filter(c =>
+      isOwnProject ? (draggedNode ? c !== draggedNode : c.id !== source.chatId) : true
+    )
+    const folderBlocks = (projectNode.foldersGroupNode?.children ?? []).filter(c => c.kind === 'folder-block')
+    const headerTop = projectNode.headerTop ?? projectNode.top
+    const headerBottom = projectNode.headerBottom ?? projectNode.top
+    const projectChain = [bodyNode]
+
+    // Open empty project (no folders and no other direct chats)
+    if (folderBlocks.length === 0 && otherDirectChats.length === 0) {
+      const isNoOp = isOwnProject
+      const emptyReplaceH = !isNoOp && projectNode.emptyNode ? projectNode.emptyNode.height : 0
+      const cutLeafIdx = projectNode.emptyNode ? projectNode.emptyNode.leafEnd : bodyNode.leafEnd
+      rawZones.push({
+        kind: 'project',
+        projectId,
+        index: 0,
+        minY: projectNode.top,
+        maxY: projectNode.bottom,
+        isNoOp,
+        cutLeafIdx,
+        emptyReplaceH,
+        plan: isNoOp
+          ? makeNoOpPlan()
+          : {
+              draggedLeaves,
+              vacate,
+              insert: step > 0 ? { cutLeafIdx, delta: step, emptyReplaceH, targetContainerChain: projectChain } : null,
+              highlight
+            }
+      })
+      return
+    }
+
+    const firstSlotCut = otherDirectChats.length > 0 ? otherDirectChats[0].leafStart : bodyNode.leafEnd
+    const firstSlotIsNoOp = isOwnProject && (otherDirectChats.length === 0 || sourceDirectIdx === 0)
+    const firstSlotPlan: DisplacementPlan = firstSlotIsNoOp
+      ? makeNoOpPlan()
+      : {
+          draggedLeaves,
+          vacate,
+          insert: step > 0 ? { cutLeafIdx: firstSlotCut, delta: step, targetContainerChain: projectChain } : null,
+          highlight
+        }
+
+    // Project header targets direct chat index 0 of this project.
+    rawZones.push({
+      kind: 'project',
+      projectId,
+      index: 0,
+      minY: headerTop,
+      maxY: headerBottom,
+      isNoOp: firstSlotIsNoOp,
+      cutLeafIdx: firstSlotCut,
+      plan: firstSlotPlan
+    })
+
+    // Folders inside the project emit normal folder zones (with projectId set).
+    for (const fb of folderBlocks) {
+      emitFolderZones(fb)
+    }
+
+    const directAreaTop = projectNode.foldersGroupNode ? projectNode.foldersGroupNode.bottom : headerBottom
+    if (otherDirectChats.length === 0) {
+      if (projectNode.bottom > directAreaTop) {
+        rawZones.push({
+          kind: 'project',
+          projectId,
+          index: 0,
+          minY: directAreaTop,
+          maxY: projectNode.bottom,
+          isNoOp: firstSlotIsNoOp,
+          cutLeafIdx: firstSlotCut,
+          plan: firstSlotPlan
+        })
+      }
+    } else {
+      for (let i = 0; i <= otherDirectChats.length; i++) {
+        const minY =
+          i === 0
+            ? directAreaTop
+            : (otherDirectChats[i - 1].top + otherDirectChats[i - 1].bottom) / 2
+        const maxY =
+          i === otherDirectChats.length
+            ? projectNode.bottom
+            : (otherDirectChats[i].top + otherDirectChats[i].bottom) / 2
+        const isNoOp = isOwnProject && i === sourceDirectIdx
+        const cutLeafIdx = i < otherDirectChats.length ? otherDirectChats[i].leafStart : bodyNode.leafEnd
+        rawZones.push({
+          kind: 'project',
+          projectId,
+          index: i,
+          minY,
+          maxY,
+          isNoOp,
+          cutLeafIdx,
+          plan: isNoOp
+            ? makeNoOpPlan()
+            : {
+                draggedLeaves,
+                vacate,
+                insert: step > 0 ? { cutLeafIdx, delta: step, targetContainerChain: projectChain } : null,
+                highlight
+              }
+        })
       }
     }
   }
 
-  // 3. Date sections (own section = reorder slots; other sections = unpin / unfolder / none)
-  let hasDateSectionZones = false
-  for (const [group, secNode] of tree.sectionsByGroup) {
-    hasDateSectionZones = true
+  const emitSectionZones = (group: string, secNode: TreeNode): void => {
     const secTop = secNode.parent?.kind === 'section-wrap' ? secNode.parent.top : secNode.top
     const secBottom = secNode.bottom
     if (source.kind === 'section' && source.sectionGroup === group) {
       const allSecChats = secNode.children.filter(c => c.kind === 'chat')
       const sourceSecIdx = allSecChats.findIndex(c => c.id === source.chatId)
-      const otherSecChats = allSecChats.filter(c => c.id !== source.chatId)
+      const otherSecChats = allSecChats.filter(c => (draggedNode ? c !== draggedNode : c.id !== source.chatId))
       if (otherSecChats.length === 0) {
         rawZones.push({
           kind: 'section',
@@ -1399,6 +1607,14 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
         isNoOp: false,
         plan: makeVacateOnlyPlan()
       })
+    } else if (source.kind === 'project') {
+      rawZones.push({
+        kind: 'unproject',
+        minY: secTop,
+        maxY: secBottom,
+        isNoOp: false,
+        plan: makeVacateOnlyPlan()
+      })
     } else {
       rawZones.push({
         kind: 'none',
@@ -1411,8 +1627,52 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
     }
   }
 
-  // Trailing unpin / unfolder zone when no date sections exist below Pinned / Folders.
+  // Walk root children in DOM order so rawZones are always strictly top-to-bottom regardless of section ordering.
+  let hasDateSectionZones = false
+  for (const child of tree.root.children) {
+    if (child.kind === 'projects-section') {
+      for (const secChild of child.children) {
+        if (secChild.kind === 'projects-list') {
+          for (const pc of secChild.children) {
+            if (pc.kind === 'project-block') emitProjectZones(pc)
+          }
+        }
+      }
+    } else if (child.kind === 'pin-list') {
+      emitPinZones(child)
+    } else if (child.kind === 'folders-group' && child === tree.rootFoldersGroup) {
+      // If dragging out of a root folder and nothing interactive sits above it, dragging clearly above yields unfolder.
+      if (source.kind === 'folder' && !source.projectId && !tree.pinList && tree.projectBlocksById.size === 0) {
+        rawZones.push({
+          kind: 'unfolder',
+          minY: -Infinity,
+          maxY: child.top - OUTSIDE_EXIT_PAD_PX,
+          isNoOp: false,
+          plan: makeVacateOnlyPlan()
+        })
+      }
+      for (const fgChild of child.children) {
+        if (fgChild.kind === 'folder-block') emitFolderZones(fgChild)
+      }
+    } else if (child.kind === 'section-wrap') {
+      const secList = child.children.find(c => c.kind === 'section-list')
+      if (secList) {
+        hasDateSectionZones = true
+        emitSectionZones(secList.sectionGroup || child.sectionGroup || '', secList)
+      }
+    } else if (child.kind === 'section-list') {
+      hasDateSectionZones = true
+      emitSectionZones(child.sectionGroup || '', child)
+    }
+  }
+
+  // Trailing unpin / unfolder / unproject zone when no date sections exist below Projects / Pinned / Folders.
   if (!hasDateSectionZones) {
+    let lowestBottom = -Infinity
+    if (tree.pinList) lowestBottom = Math.max(lowestBottom, tree.pinList.bottom)
+    if (tree.rootFoldersGroup) lowestBottom = Math.max(lowestBottom, tree.rootFoldersGroup.bottom)
+    for (const pb of tree.projectBlocksById.values()) lowestBottom = Math.max(lowestBottom, pb.bottom)
+
     if (source.kind === 'pinned' && tree.pinList) {
       const exitY = Math.max(
         tree.pinList.bottom + UNPIN_EXIT_PAD_PX,
@@ -1425,10 +1685,18 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
         isNoOp: false,
         plan: makeVacateOnlyPlan()
       })
-    } else if (source.kind === 'folder' && tree.rootFoldersGroup) {
+    } else if (source.kind === 'folder' && Number.isFinite(lowestBottom)) {
       rawZones.push({
         kind: 'unfolder',
-        minY: tree.rootFoldersGroup.bottom + OUTSIDE_EXIT_PAD_PX,
+        minY: lowestBottom + OUTSIDE_EXIT_PAD_PX,
+        maxY: Infinity,
+        isNoOp: false,
+        plan: makeVacateOnlyPlan()
+      })
+    } else if (source.kind === 'project' && Number.isFinite(lowestBottom)) {
+      rawZones.push({
+        kind: 'unproject',
+        minY: lowestBottom + OUTSIDE_EXIT_PAD_PX,
         maxY: Infinity,
         isNoOp: false,
         plan: makeVacateOnlyPlan()
@@ -1498,21 +1766,32 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
     }
   }
 
-  // Frozen date-row merge rects [top + 0.2*h, bottom - 0.2*h] for hold-to-create-folder.
+  // Frozen chat-row merge rects [top + 0.2*h, bottom - 0.2*h] for hold-to-create-folder.
+  // Any dragged chat can merge onto any other non-pinned chat (date section, folder/subfolder, or project).
   const mergeTargets: ChatMergeRect[] = []
-  if (source.kind === 'section') {
-    for (const leaf of tree.leaves) {
-      if (leaf.kind !== 'chat' || !leaf.isDateRow || !leaf.id || leaf.id === source.chatId || leaf.height <= 0) {
-        continue
-      }
-      const pad = leaf.height * 0.2
-      mergeTargets.push({
-        id: leaf.id,
-        minY: leaf.top + pad,
-        maxY: leaf.bottom - pad,
-        centerY: (leaf.top + leaf.bottom) / 2
-      })
+  for (const leaf of tree.leaves) {
+    if (
+      leaf.kind !== 'chat' ||
+      !leaf.id ||
+      leaf.id === source.chatId ||
+      leaf.height <= 0 ||
+      leaf.parent?.kind === 'pin-list'
+    ) {
+      continue
     }
+    if (!leaf.isDateRow && !leaf.folderId && !leaf.projectId) {
+      continue
+    }
+    const pad = leaf.height * 0.2
+    mergeTargets.push({
+      id: leaf.id,
+      ...(leaf.folderId ? { folderId: leaf.folderId } : {}),
+      ...(leaf.projectId ? { projectId: leaf.projectId } : {}),
+      leafIndex: leaf.leafStart,
+      minY: leaf.top + pad,
+      maxY: leaf.bottom - pad,
+      centerY: (leaf.top + leaf.bottom) / 2
+    })
   }
 
   return {
@@ -1545,19 +1824,26 @@ export function resolveChatDropZone(
   return raw
 }
 
-export function findChatMergeTarget(py: number, snap: ChatDragSnapshot): string | null {
-  let bestId: string | null = null
+export function findChatMergeTarget(
+  py: number,
+  snap: ChatDragSnapshot,
+  vacateShift?: { leafEnd: number; delta: number } | null
+): ChatMergeRect | null {
+  let best: ChatMergeRect | null = null
   let bestDist = Infinity
   for (const target of snap.mergeTargets) {
-    if (py >= target.minY && py <= target.maxY) {
-      const dist = Math.abs(py - target.centerY)
+    const shift = vacateShift && target.leafIndex >= vacateShift.leafEnd ? -vacateShift.delta : 0
+    const minY = target.minY + shift
+    const maxY = target.maxY + shift
+    if (py >= minY && py <= maxY) {
+      const dist = Math.abs(py - (target.centerY + shift))
       if (dist < bestDist) {
         bestDist = dist
-        bestId = target.id
+        best = target
       }
     }
   }
-  return bestId
+  return best
 }
 
 // ── Folder insert displacement resolver ───────────────────────
@@ -1566,10 +1852,12 @@ export function resolveFolderInsertDisplacement(
   tree: DragTreeSnapshot,
   draggedFolderId: string,
   draggedFolderStep: number,
-  intent: { kind: 'insert'; parentId?: string; index: number } | null,
+  intent:
+    | { kind: 'insert'; projectId?: string; parentId?: string; index: number }
+    | { kind: 'project'; projectId: string; collapsed?: boolean }
+    | null,
   projectId?: string
 ): DisplacementPlan {
-  const normProject = projectId || undefined
   const draggedNode = tree.foldersById.get(draggedFolderId) ?? null
   const draggedLeaves = draggedNode
     ? { leafStart: draggedNode.leafStart, leafEnd: draggedNode.leafEnd }
@@ -1586,6 +1874,57 @@ export function resolveFolderInsertDisplacement(
   }
 
   const vacate = draggedLeaves ? { leafStart: draggedLeaves.leafStart, leafEnd: draggedLeaves.leafEnd, delta: step } : null
+
+  // Direct project target (collapsed project block, or expanded project header / empty project body)
+  if (intent.kind === 'project') {
+    const projectBlock = tree.projectBlocksById.get(intent.projectId) ?? null
+    if (!projectBlock) {
+      return { draggedLeaves, vacate: null, insert: null, highlight: null }
+    }
+    const highlight: HighlightTarget = {
+      key: `project:${intent.projectId}`,
+      kind: 'project',
+      tone: 'hot',
+      node: projectBlock
+    }
+    if (projectBlock.collapsed || !projectBlock.bodyNode) {
+      const vacateAbove = Boolean(vacate && vacate.leafEnd <= projectBlock.leafStart)
+      return { draggedLeaves, vacate: vacateAbove ? null : vacate, insert: null, highlight }
+    }
+    const groupNode = projectBlock.foldersGroupNode ?? tree.projectFoldersGroups.get(intent.projectId) ?? null
+    if (groupNode) {
+      const siblings = groupNode.children.filter(
+        c => c.kind === 'folder-block' && c.folderId !== draggedFolderId
+      )
+      const cutLeafIdx = siblings.length > 0 ? siblings[0].leafStart : groupNode.leafEnd
+      return {
+        draggedLeaves,
+        vacate,
+        insert: {
+          cutLeafIdx,
+          delta: step,
+          targetContainerChain: [groupNode]
+        },
+        highlight
+      }
+    }
+    const bodyNode = projectBlock.bodyNode
+    const emptyReplaceH = projectBlock.emptyNode ? projectBlock.emptyNode.height : 0
+    const cutLeafIdx = projectBlock.emptyNode ? projectBlock.emptyNode.leafEnd : bodyNode.leafStart
+    return {
+      draggedLeaves,
+      vacate,
+      insert: {
+        cutLeafIdx,
+        delta: step,
+        emptyReplaceH,
+        targetContainerChain: [bodyNode]
+      },
+      highlight
+    }
+  }
+
+  const normProject = 'projectId' in intent ? intent.projectId || undefined : projectId || undefined
 
   if (intent.parentId) {
     const parentNode = tree.foldersById.get(intent.parentId) ?? null
@@ -1641,9 +1980,34 @@ export function resolveFolderInsertDisplacement(
     }
   }
 
-  // Root-level folder insert (scoped by projectId)
+  // Top-level folder insert (scoped by projectId; supports open project without .folders-group yet)
+  const projectBlock = normProject ? tree.projectBlocksById.get(normProject) ?? null : null
+  const isCrossProject = Boolean(normProject && projectBlock && (draggedNode?.projectId || undefined) !== normProject)
+  const projectHighlight: HighlightTarget | null = isCrossProject && projectBlock
+    ? { key: `project:${normProject}`, kind: 'project', tone: 'hot', node: projectBlock }
+    : null
   const groupNode = normProject ? tree.projectFoldersGroups.get(normProject) ?? null : tree.rootFoldersGroup
   if (!groupNode) {
+    if (normProject && projectBlock && !projectBlock.collapsed && projectBlock.bodyNode) {
+      const bodyNode = projectBlock.bodyNode
+      const emptyReplaceH = projectBlock.emptyNode ? projectBlock.emptyNode.height : 0
+      const cutLeafIdx = projectBlock.emptyNode ? projectBlock.emptyNode.leafEnd : bodyNode.leafStart
+      return {
+        draggedLeaves,
+        vacate,
+        insert: {
+          cutLeafIdx,
+          delta: step,
+          emptyReplaceH,
+          targetContainerChain: [bodyNode]
+        },
+        highlight: projectHighlight
+      }
+    }
+    // Root drop when root has no folders-group yet (e.g. moving the last folder out of a project to root)
+    if (!normProject && draggedNode?.projectId) {
+      return { draggedLeaves, vacate, insert: null, highlight: null }
+    }
     return { draggedLeaves, vacate: null, insert: null, highlight: null }
   }
   const siblings = groupNode.children.filter(
@@ -1665,6 +2029,6 @@ export function resolveFolderInsertDisplacement(
       delta: step,
       targetContainerChain: [groupNode]
     },
-    highlight: null
+    highlight: projectHighlight
   }
 }

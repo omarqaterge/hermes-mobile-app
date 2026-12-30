@@ -1,6 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { scrubHaptic } from '../bridge'
 import { SCRUB_DEFAULT_TICKS, scrubMarkForY, scrubTickCount, type Mark } from '../scrub'
+
+const railTicksCache = new WeakMap<HTMLElement, { count: number; ticks: HTMLElement[] }>()
+
+function getRailTicks(el: HTMLElement): HTMLElement[] {
+  const rail = el.firstElementChild
+  const expected = rail ? rail.childElementCount : 0
+  const cached = railTicksCache.get(el)
+  if (cached && cached.count === expected && (!expected || cached.ticks[0]?.isConnected)) {
+    return cached.ticks
+  }
+  const ticks = Array.from(el.querySelectorAll<HTMLElement>('.scrub-tick'))
+  railTicksCache.set(el, { count: expected, ticks })
+  return ticks
+}
 
 /**
  * Full-height dynamic index wave rail on the right edge of a scrollable chat: evenly-spaced micro-dashes sized to
@@ -12,7 +26,7 @@ import { SCRUB_DEFAULT_TICKS, scrubMarkForY, scrubTickCount, type Mark } from '.
  * pointer events (they also fire for touch because the rail has `touch-action: none`); the touch handlers only keep
  * swipe/pull gestures and list scrolling away from it.
  */
-export function Scrubber({
+export const Scrubber = memo(function Scrubber({
   marks,
   current,
   rail,
@@ -22,7 +36,7 @@ export function Scrubber({
   onHoverChange,
 }: {
   marks: Mark[]
-  current: number
+  current?: number
   /** The rail element, so `Chat` can move the thumb on every scroll frame without re-rendering. */
   rail: RefObject<HTMLDivElement | null>
   /** Where the screen is, counted in marks (`railPosition`). */
@@ -46,6 +60,10 @@ export function Scrubber({
   const startYRef = useRef<number | null>(null)
   const startMarkRef = useRef<number | null>(null)
   const n = marks.length
+  const readCurrent = () =>
+    current !== undefined
+      ? Math.min(Math.max(0, n - 1), Math.max(0, current))
+      : Math.min(Math.max(0, n - 1), Math.max(0, Math.floor((pos.current ?? 0) + 1e-6)))
 
   // Keep ~15 px spacing across phone, tablet, keyboard-up, and desktop heights.
   useLayoutEffect(() => {
@@ -112,7 +130,7 @@ export function Scrubber({
       dragTickRef.current = hit.tick
       setDragTick(hit.tick)
     }
-    const k = Math.max(0, Math.min(marks.length - 1, current))
+    const k = readCurrent()
     startYRef.current = clientY
     startMarkRef.current = k
     scrubbedRef.current = false
@@ -130,7 +148,7 @@ export function Scrubber({
       setDragTick(hit.tick)
     }
     const startY = startYRef.current ?? clientY
-    const startMark = startMarkRef.current ?? Math.max(0, Math.min(marks.length - 1, current))
+    const startMark = startMarkRef.current ?? readCurrent()
     const nextMark = scrubMarkForY(startY, startMark, clientY, r.top, r.height, marks.length)
     if (nextMark !== pickedRef.current) {
       pickedRef.current = nextMark
@@ -155,7 +173,7 @@ export function Scrubber({
     if (commit && scrubbed && k !== null) onPick(Math.min(k, marks.length - 1))
   }
 
-  const shown = picked ?? current
+  const shown = picked ?? readCurrent()
   const rawCenter = picked !== null ? dragTick : hoverTick
   const waveCenter = rawCenter !== null ? Math.min(tickCount - 1, Math.max(0, rawCenter)) : null
   const mark = marks[Math.min(shown, n - 1)]
@@ -250,9 +268,10 @@ export function Scrubber({
           e.preventDefault()
           onWake?.()
           // Part way through a reply, ArrowUp goes back to the start of that message first.
-          const back = (pos.current ?? 0) - current > 0.02 ? 0 : -1
-          const k = Math.min(n - 1, Math.max(0, current + (e.key === 'ArrowUp' ? back : 1)))
-          if (k !== current || back === 0) onPick(k)
+          const cur = readCurrent()
+          const back = (pos.current ?? 0) - cur > 0.02 ? 0 : -1
+          const k = Math.min(n - 1, Math.max(0, cur + (e.key === 'ArrowUp' ? back : 1)))
+          if (k !== cur || back === 0) onPick(k)
         }}
       >
         <div className="scrub-rail" aria-hidden="true">
@@ -276,7 +295,7 @@ export function Scrubber({
       )}
     </>
   )
-}
+})
 
 /** Paints the travelling amber wave crest onto the rail's ticks for scroll position `pos` (in marks), without a React
  * re-render. Writes `data-crest` (`0` peak, `1` shoulder, `2` outer ripple) directly on each `.scrub-tick`; CSS
@@ -285,7 +304,7 @@ export function paintRail(el: HTMLElement | null, pos: number, n: number, force 
   if (!el || n < 1 || (!force && el.classList.contains('active'))) return
   const p = Math.min(n - 1, Math.max(0, Number.isFinite(pos) ? pos : 0))
   const ratio = n > 1 ? p / (n - 1) : 0
-  const ticks = el.querySelectorAll<HTMLElement>('.scrub-tick')
+  const ticks = getRailTicks(el)
   const count = ticks.length
   if (!count) return
   const center = ratio * (count - 1)

@@ -42,6 +42,13 @@ except ImportError:
         def __getattr__(self, _name):
             return lambda *a, **k: (lambda f: f)
 
+    class _FieldDefault:
+        def __init__(self, default_factory=None):
+            self.default_factory = default_factory
+
+    def _Field(*, default_factory=None):
+        return _FieldDefault(default_factory=default_factory)
+
     class _BaseModel:
         def __init__(self, **kw):
             for k, v in getattr(self.__class__, "__annotations__", {}).items():
@@ -49,7 +56,10 @@ except ImportError:
                     val = kw[k]
                 elif hasattr(self.__class__, k):
                     default = getattr(self.__class__, k)
-                    val = list(default) if isinstance(default, list) else default
+                    if isinstance(default, _FieldDefault) and default.default_factory is not None:
+                        val = default.default_factory()
+                    else:
+                        val = list(default) if isinstance(default, list) else default
                 else:
                     val = None
                 setattr(self, k, val)
@@ -60,6 +70,8 @@ except ImportError:
                 v = getattr(self, k)
                 if isinstance(v, list):
                     out[k] = [x.model_dump() if hasattr(x, "model_dump") else x for x in v]
+                elif isinstance(v, dict):
+                    out[k] = {dk: list(dv) if isinstance(dv, list) else dv for dk, dv in v.items()}
                 elif hasattr(v, "model_dump"):
                     out[k] = v.model_dump()
                 else:
@@ -67,7 +79,7 @@ except ImportError:
             return out
 
     sys.modules["fastapi"] = types.SimpleNamespace(APIRouter=_Router, HTTPException=Exception, Request=object)
-    sys.modules["pydantic"] = types.SimpleNamespace(BaseModel=_BaseModel)
+    sys.modules["pydantic"] = types.SimpleNamespace(BaseModel=_BaseModel, Field=_Field)
 
 papi = load("plugin_api_prefs", ROOT / "hermes-plugin" / "hermes-mobile" / "dashboard" / "plugin_api.py")
 papi._slow_all = lambda: None
@@ -81,10 +93,10 @@ check("missing prefs file fails open to None order", papi.get_prefs() == {"order
 
 print("round-trip and at conflict resolution")
 folder = papi.ChatFolderPrefs(id="f1", name="Work", chatIds=["c1", "c2"], collapsed=True, projectId="proj-1")
-first = papi.OrderPrefs(pinned=["c1"], manual=["c1", "c2", "c3"], folders=[folder], at=1000)
+first = papi.OrderPrefs(pinned=["c1"], manual=["c1", "c2", "c3"], folders=[folder], projectChats={"proj-1": ["c1", "c3"]}, at=1000)
 res = papi.put_prefs(first)
-check("put_prefs stores and returns full order payload",
-      res["order"] == first.model_dump() and papi.get_prefs()["order"] == first.model_dump(), res)
+check("put_prefs stores and returns full order payload including projectChats",
+      res["order"] == first.model_dump() and papi.get_prefs()["order"] == first.model_dump() and res["order"]["projectChats"] == {"proj-1": ["c1", "c3"]}, res)
 
 stale = papi.OrderPrefs(pinned=["old"], manual=None, folders=[], at=999)
 stale_res = papi.put_prefs(stale)
@@ -201,7 +213,7 @@ for t in threads:
 on_disk = json.loads(prefs_path.read_text(encoding="utf-8"))
 leftover_tmp = [p.name for p in prefs_path.parent.iterdir() if p.name.endswith(".tmp")]
 all_profiles_ok = all(
-    papi.get_prefs(profile=f"p-{i}")["order"] == {"pinned": [f"p-{i}-{rounds}"], "manual": None, "folders": [], "at": rounds * 10}
+    papi.get_prefs(profile=f"p-{i}")["order"] == {"pinned": [f"p-{i}-{rounds}"], "manual": None, "folders": [], "projectChats": {}, "at": rounds * 10}
     for i in range(workers)
 )
 shared_top = papi.get_prefs(profile="shared")["order"]

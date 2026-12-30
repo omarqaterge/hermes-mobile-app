@@ -22,18 +22,34 @@ This module (stdlib only; Hermes imports are lazy):
     under it counted files for ~3 s and then skipped).
 """
 
+from collections import OrderedDict
+import copy
 import hashlib
 import json
 import os
 import subprocess
 import threading
 import time
+import zlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional, Tuple
 
 FILE_TOOLS = ("write_file", "patch")
 GC_EVERY = 24 * 3600
-_pending: dict = {}  # tool_call_id -> (session, tool, file, workdir, base, tip before)
+_PENDING_MAX = 256
+_PENDING_TTL_S = 3600.0
+_MTIME_GUARD_NS = 2_000_000_000
+_CACHE_MAX = 64
+_EMPTY_BYTES = b'{"folders":[]}'
+_EMPTY_ETAG = '"empty"'
+_pending: dict = {}  # tool_call_id -> (created_mono, session, tool, file, workdir, base, tip before)
 _lock = threading.Lock()
+_cache_lock = threading.Lock()
+# (base, workdir) -> (loose_stamp, packed_stamp, tip_sha, rows)
+_HISTORY_CACHE: OrderedDict = OrderedDict()
+# ledger_path_str -> (ledger_stamp, tuple((base, workdir, loose_stamp, packed_stamp, tip_sha)), data_dict, raw_bytes, etag)
+_SESSION_LIST_CACHE: OrderedDict = OrderedDict()
 
 
 def _root_home() -> Path:
@@ -89,15 +105,56 @@ def _git(base: str, *args: str, timeout: int = 30) -> str:
     return r.stdout if r.returncode == 0 else ""
 
 
+def _stat_stamp(p: Path) -> Optional[Tuple[int, int, int]]:
+    try:
+        st = os.stat(p)
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _ref_stamp(base: str, workdir: str) -> Tuple[str, Optional[Tuple[int, int, int]], Optional[Tuple[int, int, int]]]:
+    store = Path(base) / "store"
+    ref = ref_name(workdir)
+    loose = _stat_stamp(store / ref)
+    packed = _stat_stamp(store / "packed-refs")
+    tip = ref_tip(base, workdir)
+    return (tip, loose, packed)
+
+
+def _invalidate_session_cache(session_id: str, path=None) -> None:
+    d = Path(path) if path else ledger_dir()
+    key = str(d / f"{_safe_sid(session_id)}.jsonl")
+    with _cache_lock:
+        _SESSION_LIST_CACHE.pop(key, None)
+
+
 def history(base: str, workdir: str) -> list:
-    """The folder's snapshots, newest first: [{hash, tree, date, reason}]."""
+    """The folder's snapshots, newest first: [{hash, tree, date, reason}].
+    Cached by (ref_tip, loose_ref_stamp, packed_refs_stamp) so warm requests avoid forking git."""
+    cache_key = (base, workdir)
+    r_stamp = _ref_stamp(base, workdir)
+    if not r_stamp[0]:
+        with _cache_lock:
+            _HISTORY_CACHE.pop(cache_key, None)
+        return []
+    with _cache_lock:
+        hit = _HISTORY_CACHE.get(cache_key)
+        if hit is not None and hit[0] == r_stamp:
+            _HISTORY_CACHE.move_to_end(cache_key)
+            return [dict(r) for r in hit[1]]
     out = _git(base, "log", ref_name(workdir), "--format=%H%x00%T%x00%aI%x00%s")
     rows = []
     for line in out.splitlines():
         parts = line.split("\x00")
         if len(parts) == 4:
             rows.append({"hash": parts[0], "tree": parts[1], "date": parts[2], "reason": parts[3]})
-    return rows
+    with _cache_lock:
+        _HISTORY_CACHE[cache_key] = (r_stamp, rows)
+        _HISTORY_CACHE.move_to_end(cache_key)
+        while len(_HISTORY_CACHE) > _CACHE_MAX:
+            _HISTORY_CACHE.popitem(last=False)
+    return [dict(r) for r in rows]
 
 
 # ── recording (plugin hooks, inside Hermes) ──
@@ -121,6 +178,46 @@ def _target(path: str, task_id: str):
     return f, str(Path(wd).resolve()), str(_resolve_checkpoint_base())
 
 
+def _read_loose_commit(base: str, sha: str):
+    """Read (tree, author_iso_date, subject) directly from a loose git commit object (0 subprocesses), or None."""
+    if not sha or len(sha) < 40:
+        return None
+    obj = Path(base) / "store" / "objects" / sha[:2] / sha[2:]
+    try:
+        raw = zlib.decompress(obj.read_bytes())
+    except Exception:
+        return None
+    hdr, sep, body = raw.partition(b"\x00")
+    if not sep or not hdr.startswith(b"commit "):
+        return None
+    text = body.decode("utf-8", "replace")
+    headers, _, msg = text.partition("\n\n")
+    tree = ""
+    author_iso = ""
+    for line in headers.splitlines():
+        if line.startswith("tree "):
+            tree = line[5:].strip()
+        elif line.startswith("author "):
+            parts = line.rsplit(" ", 2)
+            if len(parts) == 3:
+                try:
+                    ts = int(parts[1])
+                    tz_s = parts[2]
+                    if len(tz_s) == 5 and tz_s[0] in ("+", "-") and tz_s[1:].isdigit():
+                        if tz_s in ("+0000", "-0000"):
+                            author_iso = datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        else:
+                            sign = 1 if tz_s[0] == "+" else -1
+                            tz = timezone(timedelta(hours=sign * int(tz_s[1:3]), minutes=sign * int(tz_s[3:5])))
+                            author_iso = datetime.fromtimestamp(ts, tz).isoformat()
+                except Exception:
+                    return None
+    if not tree or not author_iso:
+        return None
+    subject = msg.splitlines()[0] if msg else ""
+    return tree, author_iso, subject
+
+
 def pre_tool(tool_name, args, session_id, task_id, tool_call_id) -> None:
     if tool_name not in FILE_TOOLS or not isinstance(args, dict) or not args.get("path") or not session_id:
         return
@@ -128,8 +225,17 @@ def pre_tool(tool_name, args, session_id, task_id, tool_call_id) -> None:
     t = _target(str(args["path"]), task_id)
     if t:
         f, wd, base = t
+        now = time.monotonic()
+        key = tool_call_id or f"{session_id}:{f}"
         with _lock:
-            _pending[tool_call_id or f"{session_id}:{f}"] = (session_id, tool_name, f, wd, base, ref_tip(base, wd))
+            if len(_pending) >= _PENDING_MAX:
+                cutoff = now - _PENDING_TTL_S
+                stale = [k for k, v in _pending.items() if v[0] < cutoff]
+                for k in stale:
+                    _pending.pop(k, None)
+                while len(_pending) >= _PENDING_MAX:
+                    _pending.pop(next(iter(_pending)), None)
+            _pending[key] = (now, session_id, tool_name, f, wd, base, ref_tip(base, wd))
 
 
 def post_tool(tool_name, args, session_id, turn_id, tool_call_id, path=None) -> None:
@@ -140,16 +246,20 @@ def post_tool(tool_name, args, session_id, turn_id, tool_call_id, path=None) -> 
         p = _pending.pop(tool_call_id or f"{session_id}:{_resolve(str(args.get('path', '')), '')}", None)
     if not p:
         return
-    sid, tool, f, wd, base, before = p
+    _created, sid, tool, f, wd, base, before = p
     after = ref_tip(base, wd)
     if not after:
         return
     entry = {"ts": time.time(), "turn": turn_id or "", "tool": tool, "file": f, "workdir": wd, "base": base}
     if after != before:
-        info = _git(base, "log", "-1", "--format=%T%x00%aI%x00%s", after).strip().split("\x00")
-        if len(info) != 3:
-            return
-        entry.update(tree=info[0], date=info[1], reason=info[2])
+        loose = _read_loose_commit(base, after)
+        if loose is not None:
+            entry.update(tree=loose[0], date=loose[1], reason=loose[2])
+        else:
+            info = _git(base, "log", "-1", "--format=%T%x00%aI%x00%s", after).strip().split("\x00")
+            if len(info) != 3:
+                return
+            entry.update(tree=info[0], date=info[1], reason=info[2])
     else:
         # No new snapshot: a second edit of this folder in the same turn (Hermes takes one per turn).
         prev = next((e for e in reversed(read_ledger(sid, path)) if e.get("workdir") == wd and e.get("base") == base), None)
@@ -164,6 +274,7 @@ def write_entry(session_id: str, entry: dict, path=None) -> None:
     d.mkdir(parents=True, exist_ok=True)
     with open(d / f"{_safe_sid(session_id)}.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
+    _invalidate_session_cache(session_id, path)
 
 
 def read_ledger(session_id: str, path=None) -> list:
@@ -189,6 +300,7 @@ def delete_ledger(session_id: str, path=None) -> None:
         (d / f"{_safe_sid(session_id)}.jsonl").unlink()
     except OSError:
         pass
+    _invalidate_session_cache(session_id, path)
 
 
 # ── listing (dashboard API) ──
@@ -234,10 +346,75 @@ def _rel(p: str, wd: str) -> str:
         return p
 
 
-def list_for_session(session_id: str, path=None) -> dict:
+def _bytes_etag(raw: bytes) -> str:
+    return f'"{hashlib.blake2b(raw, digest_size=12).hexdigest()}"'
+
+
+def _ledger_path(session_id: str, path=None) -> Path:
+    d = Path(path) if path else ledger_dir()
+    return d / f"{_safe_sid(session_id)}.jsonl"
+
+
+def _peek_session_entry(session_id: str, path=None):
+    """Check cached list_for_session keyed by ledger + shadow git ref stamps; returns (data, raw_bytes, etag) or None."""
+    lp = _ledger_path(session_id, path)
+    l_stamp = _stat_stamp(lp)
+    if l_stamp is None:
+        return {"folders": []}, _EMPTY_BYTES, _EMPTY_ETAG
+    lp_str = str(lp)
+    with _cache_lock:
+        hit = _SESSION_LIST_CACHE.get(lp_str)
+    if hit is None or hit[0] != l_stamp:
+        return None
+    for base, workdir, want_ref_stamp in hit[1]:
+        if _ref_stamp(base, workdir) != want_ref_stamp:
+            return None
+    with _cache_lock:
+        if lp_str in _SESSION_LIST_CACHE:
+            _SESSION_LIST_CACHE.move_to_end(lp_str)
+    return hit[2], hit[3], hit[4]
+
+
+def _load_session_entry(session_id: str, path=None) -> Tuple[dict, bytes, str]:
+    hit = _peek_session_entry(session_id, path)
+    if hit is not None:
+        return hit
+    lp = _ledger_path(session_id, path)
+    l_stamp = _stat_stamp(lp)
+    if l_stamp is None:
+        return {"folders": []}, _EMPTY_BYTES, _EMPTY_ETAG
     entries = read_ledger(session_id, path)
-    keys = {(e["base"], e["workdir"]) for e in entries}
-    return {"folders": group(entries, {k: history(*k) for k in keys})}
+    keys = sorted({(e["base"], e["workdir"]) for e in entries})
+    ref_stamps = tuple((b, w, _ref_stamp(b, w)) for b, w in keys)
+    data = {"folders": group(entries, {k: history(*k) for k in keys})}
+    raw = _EMPTY_BYTES if not data["folders"] else json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    etag = _EMPTY_ETAG if not data["folders"] else _bytes_etag(raw)
+    lp_str = str(lp)
+    with _cache_lock:
+        _SESSION_LIST_CACHE[lp_str] = (l_stamp, ref_stamps, data, raw, etag)
+        _SESSION_LIST_CACHE.move_to_end(lp_str)
+        while len(_SESSION_LIST_CACHE) > _CACHE_MAX:
+            _SESSION_LIST_CACHE.popitem(last=False)
+    return data, raw, etag
+
+
+def peek_list_for_session_bytes(session_id: str, path=None) -> Optional[Tuple[bytes, str]]:
+    """Fast stamp-checked cache hit for GET /checkpoints -> (utf8_json_bytes, etag) or None."""
+    hit = _peek_session_entry(session_id, path)
+    if hit is None:
+        return None
+    return hit[1], hit[2]
+
+
+def list_for_session_bytes(session_id: str, path=None) -> Tuple[bytes, str]:
+    """Return pre-serialized (utf8_json_bytes, etag) for GET /checkpoints."""
+    _, raw, etag = _load_session_entry(session_id, path)
+    return raw, etag
+
+
+def list_for_session(session_id: str, path=None) -> dict:
+    data, _, _ = _load_session_entry(session_id, path)
+    return copy.deepcopy(data)
 
 
 def find(session_id: str, workdir: str, snap: str, path=None):

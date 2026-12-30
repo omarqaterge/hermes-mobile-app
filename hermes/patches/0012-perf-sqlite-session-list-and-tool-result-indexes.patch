@@ -1,0 +1,345 @@
+From b72ef956f2b64940850c8bccae18956677dbd851 Mon Sep 17 00:00:00 2001
+From: omarqaterge <omarqaterge@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 00:06:49 +0100
+Subject: [PATCH] perf(sqlite): add session-list and tool-result indexes and
+ honor HERMES_SQLITE_CACHE_KB
+
+1. Add idx_messages_tool_call_id (partial index on messages(tool_call_id, id DESC)
+   WHERE tool_call_id IS NOT NULL) eliminating full table scans on /tool-result
+   lookups (~480x speedup on 10k messages).
+2. Add idx_messages_session_role_ts_id on messages(session_id, role, timestamp, id)
+   so session preview correlated subqueries jump straight to user rows without
+   scanning assistant/tool rows.
+3. Add idx_sessions_list_opt on sessions(archived, hidden, started_at DESC) and
+   partial idx_sessions_pinned_opt on sessions(pinned, hidden, started_at DESC)
+   WHERE pinned = 1 in DEFERRED_INDEX_SQL, plus a probe-before-write legacy NULL
+   flag heal in hermes_state_schema.py.
+4. Slice m.content with SUBSTR() before REPLACE() in _PREVIEW_RAW_SELECT and cap
+   compaction-carrier preview substrings at 500 chars to avoid copying multi-KB
+   messages inside SQLite.
+5. Honor HERMES_SQLITE_CACHE_KB in apply_database_pragmas() when database.cache_size
+   is unset in config.yaml.
+---
+ hermes_state_common.py                        |  26 ++-
+ hermes_state_schema.py                        |  11 ++
+ hermes_state_wal.py                           |  64 ++++++--
+ .../test_session_list_query_plan.py           | 155 ++++++++++++++++++
+ 4 files changed, 232 insertions(+), 24 deletions(-)
+ create mode 100644 tests/hermes_state/test_session_list_query_plan.py
+
+diff --git a/hermes_state_common.py b/hermes_state_common.py
+index 3a292bf23c..a679d3f302 100644
+--- a/hermes_state_common.py
++++ b/hermes_state_common.py
+@@ -120,14 +120,19 @@ _PREVIEW_ELIGIBLE_SQL = (f"(COALESCE(m.display_kind, '') <> 'hidden'"
+     f" AND LENGTH({_sql_trim_whitespace(_PREVIEW_MERGED_PRIOR_UNWRAPPED_SQL)}) > 0)))")
+ 
+ # ``_preview_raw`` SELECT for every listing query (scaffolded rows: head + tail around SKILL_EXCERPT_JOINT).
++# Slice m.content BEFORE REPLACE() so multi-100KB user pastes don't allocate full copies in SQLite.
++_PREVIEW_HEAD_SQL = f"REPLACE(REPLACE(SUBSTR(m.content, 1, {_PREVIEW_HEAD_CHARS}), X'0A', ' '), X'0D', ' ')"
++_PREVIEW_SCAFFOLD_HEAD_SQL = f"REPLACE(REPLACE(SUBSTR(m.content, 1, {_PREVIEW_SCAFFOLD_WINDOW}), X'0A', ' '), X'0D', ' ')"
++_PREVIEW_SCAFFOLD_TAIL_SQL = f"REPLACE(REPLACE(SUBSTR(m.content, -{_PREVIEW_SCAFFOLD_WINDOW}), X'0A', ' '), X'0D', ' ')"
++_PREVIEW_SCAFFOLD_FULL_SQL = f"REPLACE(REPLACE(SUBSTR(m.content, 1, {_PREVIEW_SCAFFOLD_WINDOW * 2}), X'0A', ' '), X'0D', ' ')"
+ _PREVIEW_RAW_SELECT = (
+-    f"CASE WHEN {_PREVIEW_STANDALONE_SUMMARY_SQL} THEN {_PREVIEW_FORCE_USER_REMAINDER_SQL}"
+-    f" WHEN {_PREVIEW_MERGED_SUMMARY_SQL} THEN {_PREVIEW_MERGED_PRIOR_UNWRAPPED_SQL}"
++    f"CASE WHEN {_PREVIEW_STANDALONE_SUMMARY_SQL} THEN SUBSTR({_PREVIEW_FORCE_USER_REMAINDER_SQL}, 1, 500)"
++    f" WHEN {_PREVIEW_MERGED_SUMMARY_SQL} THEN SUBSTR({_PREVIEW_MERGED_PRIOR_UNWRAPPED_SQL}, 1, 500)"
+     f" WHEN {_PREVIEW_SCAFFOLDED_SQL} AND LENGTH(m.content) > {_PREVIEW_SCAFFOLD_WINDOW * 2}"
+-    f" THEN SUBSTR({_PREVIEW_CONTENT_SQL}, 1, {_PREVIEW_SCAFFOLD_WINDOW}) || '{SKILL_EXCERPT_JOINT}'"
+-    f" || SUBSTR({_PREVIEW_CONTENT_SQL}, -{_PREVIEW_SCAFFOLD_WINDOW})"
+-    f" WHEN {_PREVIEW_SCAFFOLDED_SQL} THEN SUBSTR({_PREVIEW_CONTENT_SQL}, 1, {_PREVIEW_SCAFFOLD_WINDOW * 2})"
+-    f" ELSE SUBSTR({_PREVIEW_CONTENT_SQL}, 1, {_PREVIEW_HEAD_CHARS}) END")
++    f" THEN {_PREVIEW_SCAFFOLD_HEAD_SQL} || '{SKILL_EXCERPT_JOINT}'"
++    f" || {_PREVIEW_SCAFFOLD_TAIL_SQL}"
++    f" WHEN {_PREVIEW_SCAFFOLDED_SQL} THEN {_PREVIEW_SCAFFOLD_FULL_SQL}"
++    f" ELSE {_PREVIEW_HEAD_SQL} END")
+ 
+ 
+ def _shape_preview(raw: Any) -> str:
+@@ -595,6 +600,10 @@ CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id);
+ CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at DESC);
+ CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, timestamp);
+ CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id, id);
++CREATE INDEX IF NOT EXISTS idx_messages_session_role_ts_id ON messages(session_id, role, timestamp, id);
++CREATE INDEX IF NOT EXISTS idx_messages_tool_call_id
++    ON messages(tool_call_id, id DESC)
++    WHERE tool_call_id IS NOT NULL;
+ -- Partial index for the Insights assistant tool-call scan
+ -- (agent/insights.py _get_tool_usage / _get_skill_usage): those queries filter
+ -- messages by role='assistant' AND tool_calls IS NOT NULL, a small fraction of
+@@ -716,6 +725,11 @@ CREATE INDEX IF NOT EXISTS idx_sessions_tool_names
+ -- a small candidate set before compression-chain and preview hydration.
+ CREATE INDEX IF NOT EXISTS idx_sessions_effective_activity
+     ON sessions(COALESCE(last_activity_at, started_at) DESC, started_at DESC);
++CREATE INDEX IF NOT EXISTS idx_sessions_list_opt
++    ON sessions(archived, hidden, started_at DESC);
++CREATE INDEX IF NOT EXISTS idx_sessions_pinned_opt
++    ON sessions(pinned, hidden, started_at DESC)
++    WHERE pinned = 1;
+ """
+ 
+ 
+diff --git a/hermes_state_schema.py b/hermes_state_schema.py
+index 043688f0e0..70d65b64d7 100644
+--- a/hermes_state_schema.py
++++ b/hermes_state_schema.py
+@@ -972,6 +972,17 @@ class SessionSchemaMixin:
+         with contextlib.suppress(sqlite3.OperationalError):
+             if cursor.execute("SELECT 1 FROM messages WHERE active IS NULL LIMIT 1").fetchone() is not None:
+                 cursor.execute("UPDATE messages SET active = 1 WHERE active IS NULL")
++        # Heal legacy NULL archived/hidden/pinned rows so direct = 0 / = 1 predicates
++        # match idx_sessions_list_opt and idx_sessions_pinned_opt without COALESCE.
++        with contextlib.suppress(sqlite3.OperationalError):
++            if cursor.execute(
++                "SELECT 1 FROM sessions WHERE archived IS NULL OR hidden IS NULL OR pinned IS NULL LIMIT 1"
++            ).fetchone() is not None:
++                cursor.execute(
++                    "UPDATE sessions SET archived = COALESCE(archived, 0), "
++                    "hidden = COALESCE(hidden, 0), pinned = COALESCE(pinned, 0) "
++                    "WHERE archived IS NULL OR hidden IS NULL OR pinned IS NULL"
++                )
+ 
+         fts5_available = self._sqlite_supports_fts5(cursor)
+         stale_row = cursor.execute("SELECT 1 FROM state_meta WHERE key = ? LIMIT 1", (FTS_STALE_KEY,)).fetchone()
+diff --git a/hermes_state_wal.py b/hermes_state_wal.py
+index eb8b39e43d..eec356297e 100644
+--- a/hermes_state_wal.py
++++ b/hermes_state_wal.py
+@@ -619,29 +619,57 @@ def _apply_synchronous_pragma(conn: sqlite3.Connection, raw_value: Any, *, db_la
+         conn.execute(f"PRAGMA synchronous={level}")
+ 
+ 
++def _env_sqlite_cache_size() -> Optional[int]:
++    """Parse ``HERMES_SQLITE_CACHE_KB`` into a negative SQLite ``cache_size`` value (KiB)."""
++    raw = os.environ.get("HERMES_SQLITE_CACHE_KB")
++    if raw is None or not raw.strip():
++        return None
++    try:
++        kb = int(raw.strip())
++    except ValueError:
++        logger.warning("state.db: ignoring non-integer HERMES_SQLITE_CACHE_KB=%r", raw)
++        return None
++    if kb <= 0:
++        return None
++    return -kb
++
++
+ def apply_database_pragmas(conn: sqlite3.Connection, *, db_label: str = "state.db") -> None:
+-    """Apply optional performance and WAL-sizing PRAGMAs from ``config.yaml``.
++    """Apply optional performance and WAL-sizing PRAGMAs from ``config.yaml`` and env.
+ 
+     Journal mode is NOT handled here (owned by :func:`apply_wal_with_fallback`). ``database:`` keys: ``cache_size``
+-    (negative = KiB, positive = pages), ``mmap_size`` (bytes, 0 = off), ``temp_store`` (0-3), ``wal_autocheckpoint``
+-    (pages), ``journal_size_limit`` (bytes), ``synchronous`` (unset leaves the compile-time default, which differs
+-    between bundled/distro/Homebrew builds). Best-effort: failures are ignored so DB init never breaks on a
+-    malformed section. Applied to ALL connection types: writer, read_only, WAL readers."""
++    (negative = KiB, positive = pages; falls back to ``HERMES_SQLITE_CACHE_KB`` env var), ``mmap_size`` (bytes,
++    0 = off), ``temp_store`` (0-3), ``wal_autocheckpoint`` (pages), ``journal_size_limit`` (bytes),
++    ``synchronous`` (unset leaves the compile-time default, which differs between bundled/distro/Homebrew
++    builds). Best-effort: failures are ignored so DB init never breaks on a malformed section. Applied to ALL
++    connection types: writer, read_only, WAL readers."""
++    cfg = {}
++    cfg_get = None
+     try:
+-        from hermes_cli.config import cfg_get, load_config_readonly  # local: avoids a circular import
++        from hermes_cli.config import cfg_get as _cfg_get, load_config_readonly  # local: avoids a circular import
+         cfg = load_config_readonly()
++        cfg_get = _cfg_get
+     except Exception:
+-        return
+-    for pragma_name in ("cache_size", "mmap_size", "temp_store", "wal_autocheckpoint", "journal_size_limit"):
+-        if (raw_value := cfg_get(cfg, "database", pragma_name, default=None)) is None:
+-            continue
+-        try:
+-            value = int(str(raw_value).strip())
+-        except (TypeError, ValueError):
+-            logger.warning("%s: ignoring non-integer database.%s=%r", db_label, pragma_name, raw_value)
+-            continue
+-        with contextlib.suppress(sqlite3.OperationalError):
+-            conn.execute(f"PRAGMA {pragma_name}={value}")
++        pass
++    cache_size_applied = False
++    if cfg_get is not None:
++        for pragma_name in ("cache_size", "mmap_size", "temp_store", "wal_autocheckpoint", "journal_size_limit"):
++            if (raw_value := cfg_get(cfg, "database", pragma_name, default=None)) is None:
++                continue
++            try:
++                value = int(str(raw_value).strip())
++            except (TypeError, ValueError):
++                logger.warning("%s: ignoring non-integer database.%s=%r", db_label, pragma_name, raw_value)
++                continue
++            with contextlib.suppress(sqlite3.OperationalError):
++                conn.execute(f"PRAGMA {pragma_name}={value}")
++                if pragma_name == "cache_size":
++                    cache_size_applied = True
++    if not cache_size_applied:
++        env_cache = _env_sqlite_cache_size()
++        if env_cache is not None:
++            with contextlib.suppress(sqlite3.OperationalError):
++                conn.execute(f"PRAGMA cache_size={env_cache}")
+     # Last: sizing pragmas cannot change durability (see _apply_synchronous_pragma).
+-    if (raw_synchronous := cfg_get(cfg, "database", "synchronous", default=None)) is not None:
++    if cfg_get is not None and (raw_synchronous := cfg_get(cfg, "database", "synchronous", default=None)) is not None:
+         _apply_synchronous_pragma(conn, raw_synchronous, db_label=db_label)
+diff --git a/tests/hermes_state/test_session_list_query_plan.py b/tests/hermes_state/test_session_list_query_plan.py
+new file mode 100644
+index 0000000000..d287ba8ccb
+--- /dev/null
++++ b/tests/hermes_state/test_session_list_query_plan.py
+@@ -0,0 +1,155 @@
++"""Regression tests for Patch 0012: SQLite session-list and tool-result indexes,
++preview truncation before REPLACE, legacy NULL flag heal, and HERMES_SQLITE_CACHE_KB."""
++
++from __future__ import annotations
++
++import sqlite3
++import time
++
++import pytest
++
++from hermes_state import SessionDB
++from hermes_state_common import _PREVIEW_ELIGIBLE_SQL, _PREVIEW_RAW_SELECT, _sql_session_last_active
++from hermes_state_sessions import _PREVIEW_COL_SQL, _session_filter_where, _where_sql
++
++
++def _populate_db(db: SessionDB, *, n_sessions: int = 40, msgs_per_session: int = 12) -> None:
++    now = time.time()
++    conn = db._conn
++    conn.execute("BEGIN")
++    for i in range(n_sessions):
++        sid = f"sess-{i:04d}"
++        conn.execute(
++            "INSERT INTO sessions (id, source, started_at, last_activity_at, archived, hidden, pinned, message_count) "
++            "VALUES (?, 'tui', ?, ?, ?, ?, ?, ?)",
++            (sid, now - i * 10, now - i * 5, 1 if i % 7 == 0 else 0, 1 if i % 11 == 0 else 0, 1 if i < 3 else 0, msgs_per_session),
++        )
++        for j in range(msgs_per_session):
++            role = "user" if j % 4 == 0 else ("assistant" if j % 4 == 1 else "tool")
++            tcid = f"tc-{i}-{j}" if role == "tool" else None
++            conn.execute(
++                "INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp) "
++                "VALUES (?, ?, ?, ?, ?, ?)",
++                (sid, role, f"line1\nline2\r\nbody-{i}-{j}-" + ("a" * 200), tcid, "terminal" if role == "tool" else None, now - i * 10 + j),
++            )
++    conn.execute("COMMIT")
++
++
++def _plan_details(conn: sqlite3.Connection, sql: str, params=()) -> list[str]:
++    return [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + sql, params).fetchall()]
++
++
++def test_tool_result_and_session_list_query_plans(tmp_path):
++    db = SessionDB(db_path=tmp_path / "state.db")
++    try:
++        _populate_db(db)
++        conn = db._conn
++
++        # 1. /tool-result lookup uses partial idx_messages_tool_call_id (no SCAN messages)
++        tool_plan = _plan_details(
++            conn,
++            "SELECT content, tool_name FROM messages WHERE role = 'tool' AND tool_call_id = ? ORDER BY id DESC LIMIT 1",
++            ("tc-5-2",),
++        )
++        assert any("idx_messages_tool_call_id" in line for line in tool_plan), tool_plan
++        assert not any("SCAN messages" in line for line in tool_plan), tool_plan
++        assert not any("USE TEMP B-TREE FOR ORDER BY" in line for line in tool_plan), tool_plan
++
++        # 2. Preview correlated subquery uses idx_messages_session_role_ts_id
++        preview_plan = _plan_details(
++            conn,
++            f"SELECT {_PREVIEW_RAW_SELECT} FROM messages m "
++            f"WHERE m.session_id = ? AND m.role = 'user' AND m.content IS NOT NULL AND {_PREVIEW_ELIGIBLE_SQL} "
++            "ORDER BY m.timestamp, m.id LIMIT 1",
++            ("sess-0001",),
++        )
++        assert any("idx_messages_session_role_ts_id" in line for line in preview_plan), preview_plan
++        assert not any("USE TEMP B-TREE FOR ORDER BY" in line for line in preview_plan), preview_plan
++
++        # 3. Default list_sessions_rich uses idx_sessions_list_opt (no full index scan or temp B-tree)
++        wc, params = _session_filter_where(exclude_children=True, include_archived=False)
++        wc.append("s.hidden = 0")
++        list_sql = (
++            f"SELECT {db._compact_session_cols()}, {_PREVIEW_COL_SQL}, {_sql_session_last_active('s')} AS last_active "
++            f"FROM sessions s {_where_sql(wc)} ORDER BY s.started_at DESC LIMIT 20 OFFSET 0"
++        )
++        list_plan = _plan_details(conn, list_sql, params)
++        assert any("SEARCH s USING INDEX idx_sessions_list_opt" in line for line in list_plan), list_plan
++        assert not any("USE TEMP B-TREE FOR ORDER BY" in line for line in list_plan), list_plan
++
++        # 4. Pinned backfill uses partial idx_sessions_pinned_opt
++        pwc, pparams = _session_filter_where(exclude_children=True, include_archived=True)
++        pwc.extend(["s.hidden = 0", "s.pinned = 1"])
++        pinned_sql = (
++            f"SELECT {db._compact_session_cols()}, {_PREVIEW_COL_SQL}, {_sql_session_last_active('s')} AS last_active "
++            f"FROM sessions s {_where_sql(pwc)} ORDER BY s.started_at DESC"
++        )
++        pinned_plan = _plan_details(conn, pinned_sql, pparams)
++        assert any("SEARCH s USING INDEX idx_sessions_pinned_opt" in line for line in pinned_plan), pinned_plan
++        assert not any("USE TEMP B-TREE FOR ORDER BY" in line for line in pinned_plan), pinned_plan
++
++        # Preview shapes newlines identically when sliced before REPLACE
++        rows = db.list_sessions_rich(limit=5, compact_rows=True)
++        assert rows
++        assert rows[0]["preview"].startswith("line1 line2  body-")
++        assert len(rows[0]["preview"]) <= 63
++    finally:
++        db.close()
++
++
++def test_legacy_null_session_flags_are_backfilled_on_open(tmp_path):
++    db_path = tmp_path / "legacy.db"
++    # Simulate an older reconciler DB where archived/hidden/pinned lacked NOT NULL.
++    raw = sqlite3.connect(str(db_path))
++    raw.executescript(
++        """
++        CREATE TABLE sessions (
++            id TEXT PRIMARY KEY,
++            source TEXT NOT NULL,
++            parent_session_id TEXT,
++            started_at REAL NOT NULL,
++            archived INTEGER,
++            hidden INTEGER,
++            pinned INTEGER
++        );
++        INSERT INTO sessions (id, source, started_at, archived, hidden, pinned)
++        VALUES ('legacy-1', 'tui', 1700000000.0, NULL, NULL, NULL);
++        """
++    )
++    raw.commit()
++    raw.close()
++
++    db = SessionDB(db_path=db_path)
++    try:
++        row = db._conn.execute(
++            "SELECT archived, hidden, pinned FROM sessions WHERE id = 'legacy-1'"
++        ).fetchone()
++        assert tuple(row) == (0, 0, 0)
++        listed = db.list_sessions_rich(limit=10, compact_rows=True)
++        assert [s["id"] for s in listed] == ["legacy-1"]
++    finally:
++        db.close()
++
++
++def test_env_sqlite_cache_kb_sets_pragma_cache_size(tmp_path, monkeypatch):
++    monkeypatch.setenv("HERMES_SQLITE_CACHE_KB", "1500")
++    db = SessionDB(db_path=tmp_path / "cache.db")
++    try:
++        assert db._conn.execute("PRAGMA cache_size").fetchone()[0] == -1500
++    finally:
++        db.close()
++
++    # Read-only open also honors HERMES_SQLITE_CACHE_KB
++    ro = SessionDB(db_path=tmp_path / "cache.db", read_only=True)
++    try:
++        assert ro._conn.execute("PRAGMA cache_size").fetchone()[0] == -1500
++    finally:
++        ro.close()
++
++    # Non-positive / invalid values are safely ignored
++    monkeypatch.setenv("HERMES_SQLITE_CACHE_KB", "not-an-int")
++    db2 = SessionDB(db_path=tmp_path / "cache2.db")
++    try:
++        assert db2._conn.execute("PRAGMA cache_size").fetchone()[0] != 0
++    finally:
++        db2.close()

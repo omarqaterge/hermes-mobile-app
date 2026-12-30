@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, test } from 'vitest'
-import { bootMark, bootSummary, lastBoot, onBootMark, resetBootForTest } from './boot'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { bootMark, bootSummary, flushBoot, lastBoot, onBootMark, resetBootForTest } from './boot'
 
 describe('start-up timing marks', () => {
   beforeEach(() => {
     localStorage.clear()
     resetBootForTest()
   })
-  test('each stage is kept once (the first time), in order, and survives a reload', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  test('each stage is kept once (the first time), in order, coalesced to storage, and survives a reload', () => {
+    vi.useFakeTimers()
     bootMark('script', 120)
     bootMark('token', 900)
     bootMark('token', 5000) // a reconnect later doesn't move the start-up mark
@@ -17,6 +21,28 @@ describe('start-up timing marks', () => {
       ['token', 900],
       ['socket', 1430]
     ])
+    // Coalesced: not written synchronously before the 300ms debounce window elapses
+    expect(localStorage.getItem('hm.boot.v1')).toBeNull()
+    vi.advanceTimersByTime(300)
+    expect(JSON.parse(localStorage.getItem('hm.boot.v1') || '{}').marks).toHaveLength(3)
+    // Survives a reload (cleared in-memory marks reads back from localStorage)
+    resetBootForTest()
+    expect(lastBoot()).toEqual([
+      ['script', 120],
+      ['token', 900],
+      ['socket', 1430]
+    ])
+  })
+  test('flushes immediately on chat-live and on explicit flushBoot()', () => {
+    bootMark('script', 50)
+    expect(localStorage.getItem('hm.boot.v1')).toBeNull()
+    bootMark('chat-live', 420)
+    expect(JSON.parse(localStorage.getItem('hm.boot.v1') || '{}').marks).toEqual([
+      ['script', 50],
+      ['chat-live', 420]
+    ])
+    bootMark('extra', 500)
+    flushBoot()
     expect(JSON.parse(localStorage.getItem('hm.boot.v1') || '{}').marks).toHaveLength(3)
   })
   test('summary for Settings → About', () => {

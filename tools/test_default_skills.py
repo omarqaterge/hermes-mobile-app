@@ -420,6 +420,9 @@ if fastapi is not None:
     try:
         # Import plugin_api while on_phone() is True: startup hook seeds root + existing profiles
         api_mod = load("hm_plugin_api_default_skills_test", PLUGIN / "dashboard" / "plugin_api.py")
+        t = getattr(api_mod, "_boot_sync_thread", None)
+        if t is not None:
+            t.join(timeout=5)
         check("plugin_api startup seeds root config.yaml",
               (dash_root / "config.yaml").is_file() and (dash_root / "mobile" / ds.MARKER_NAME).is_file())
         check("plugin_api startup seeds existing profile alpha",

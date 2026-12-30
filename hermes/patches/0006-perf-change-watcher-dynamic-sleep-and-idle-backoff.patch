@@ -1,0 +1,244 @@
+From a5fe700a1b28dc3f980bbfe2d98e60861bf7fa5a Mon Sep 17 00:00:00 2001
+From: omarqaterge <omarqaterge@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:34:13 +0100
+Subject: [PATCH] perf(change_watcher): dynamic sleep to next due watch and
+ idle backoff
+
+Replace the hardcoded 0.5 s watcher loop sleep with a dynamic wait until the
+next due watch (clamped by HERMES_WATCHER_MIN_TICK_S, default 0.5 s).
+
+When zero WS/IPC clients are connected and stdout is not the stdio RPC channel,
+stretch the sleep floor to HERMES_WATCHER_IDLE_TICK_S (default 20.0 s) and skip
+disk probes while idle. Connecting a client via register_live_transport() sets a
+threading.Event that wakes the watcher immediately with zero added latency.
+
+Also reuse server-level hashlib and lazily cached DB helper modules inside
+_session_db_content_sig() to avoid per-tick function-local imports.
+---
+ tests/tui_gateway/test_change_watcher.py | 72 ++++++++++++++++++++++
+ tui_gateway/change_watcher.py            | 78 +++++++++++++++++++++---
+ tui_gateway/server.py                    |  3 +
+ 3 files changed, 144 insertions(+), 9 deletions(-)
+
+diff --git a/tests/tui_gateway/test_change_watcher.py b/tests/tui_gateway/test_change_watcher.py
+index 75944972a6..8765678db4 100644
+--- a/tests/tui_gateway/test_change_watcher.py
++++ b/tests/tui_gateway/test_change_watcher.py
+@@ -445,3 +445,75 @@ def test_broken_probe_never_kills_the_pass(watcher_home, monkeypatch):
+ 
+     # The broken cron probe is skipped; sessions still broadcasts.
+     assert ("sessions.changed", {}) in events
++
++
++def test_dynamic_sleep_tracks_next_due_watch_and_min_tick(watcher_home, monkeypatch):
++    monkeypatch.setattr(server, "_stdio_is_rpc_channel", True)
++    monkeypatch.setattr(
++        server,
++        "_CHANGE_WATCHES",
++        {
++            "sessions.changed": (2.0, lambda: 1, lambda: {}),
++            "cron.changed": (5.0, lambda: 1, lambda: {}),
++            "pet.changed": (30.0, lambda: 1, lambda: {}),
++        },
++    )
++    monkeypatch.setattr(server, "_change_checked_at", {"sessions.changed": 10.0, "cron.changed": 10.0, "pet.changed": 10.0})
++    monkeypatch.delenv("HERMES_WATCHER_MIN_TICK_S", raising=False)
++
++    assert server._next_watcher_sleep(now=10.0) == pytest.approx(2.0)
++    assert server._next_watcher_sleep(now=11.2) == pytest.approx(0.8)
++    assert server._next_watcher_sleep(now=11.8) == pytest.approx(0.5)  # clamped to default min_tick
++
++    monkeypatch.setenv("HERMES_WATCHER_MIN_TICK_S", "2.5")
++    assert server._next_watcher_sleep(now=10.0) == pytest.approx(2.5)
++
++
++def test_idle_backoff_when_zero_clients_connected(watcher_home, monkeypatch):
++    monkeypatch.setattr(server, "_stdio_is_rpc_channel", False)
++    monkeypatch.setattr(server, "_live_transports", set())
++    monkeypatch.delenv("HERMES_WATCHER_IDLE_TICK_S", raising=False)
++    monkeypatch.delenv("HERMES_WATCHER_MIN_TICK_S", raising=False)
++
++    assert server._next_watcher_sleep(now=10.0) == pytest.approx(server._WATCHER_DEFAULT_IDLE_TICK_S)
++
++    monkeypatch.setenv("HERMES_WATCHER_IDLE_TICK_S", "25.0")
++    assert server._next_watcher_sleep(now=10.0) == pytest.approx(25.0)
++
++    # On an idle timeout with zero clients, no probes run.
++    probed = []
++    monkeypatch.setattr(server, "_broadcast_skin_if_changed", lambda: probed.append("skin"))
++    monkeypatch.setattr(server, "_broadcast_watched_changes", lambda: probed.append("watches"))
++    monkeypatch.setenv("HERMES_WATCHER_IDLE_TICK_S", "0.01")
++    monkeypatch.setenv("HERMES_WATCHER_MIN_TICK_S", "0.01")
++    server._watcher_wake_event.clear()
++    server._watcher_tick()
++    assert probed == []
++
++
++def test_register_live_transport_wakes_idle_watcher_immediately(watcher_home, monkeypatch):
++    import threading
++
++    monkeypatch.setattr(server, "_stdio_is_rpc_channel", False)
++    monkeypatch.setattr(server, "_live_transports", set())
++    monkeypatch.setenv("HERMES_WATCHER_IDLE_TICK_S", "30.0")
++    server._watcher_wake_event.clear()
++
++    ran = threading.Event()
++    monkeypatch.setattr(server, "_broadcast_skin_if_changed", lambda: None)
++    monkeypatch.setattr(server, "_broadcast_watched_changes", lambda: ran.set())
++
++    t = threading.Thread(target=server._watcher_tick, daemon=True)
++    started = time.monotonic()
++    t.start()
++    time.sleep(0.05)  # let the watcher enter the 30s idle wait
++    assert not ran.is_set()
++
++    peer = object()
++    server.register_live_transport(peer)
++    try:
++        assert ran.wait(timeout=1.0), "watcher did not wake on client connect"
++        t.join(timeout=1.0)
++        assert time.monotonic() - started < 2.0
++    finally:
++        server.unregister_live_transport(peer)
+diff --git a/tui_gateway/change_watcher.py b/tui_gateway/change_watcher.py
+index 0e4e8067ce..3f69886911 100644
+--- a/tui_gateway/change_watcher.py
++++ b/tui_gateway/change_watcher.py
+@@ -4,6 +4,7 @@ rebound onto server.py's globals at install time (method_ctx.bind_module)."""
+ 
+ from __future__ import annotations
+ 
++import threading
+ from pathlib import Path
+ 
+ from .method_ctx import HandlerRegistry, bind_module
+@@ -132,6 +133,7 @@ _SESSION_SIGNATURE_FIELDS = (
+ # normal 0.5 s watch pass stat-only; SQLite is read only after another process
+ # actually commits.
+ _sessions_db_sig_cache: dict[str, tuple[int | None, tuple | None]] = {}
++_sessions_db_mods: tuple[Any, Any] | None = None
+ 
+ 
+ def _session_db_content_sig(db_path: Path):
+@@ -143,6 +145,7 @@ def _session_db_content_sig(db_path: Path):
+     sessions columns that drive Desktop projections. Legacy stores safely use
+     the subset of columns they have.
+     """
++    global _sessions_db_mods
+     mtime = _newest_mtime_ns((db_path, db_path.with_name(f"{db_path.name}-wal")))
+     cache_key = str(db_path)
+     cached = _sessions_db_sig_cache.get(cache_key)
+@@ -156,12 +159,15 @@ def _session_db_content_sig(db_path: Path):
+ 
+     conn = None
+     try:
+-        import hashlib
+-        from hermes_state import _connect_tracked_db
+-        from hermes_state_holders import read_only_db_uri
+-
+-        conn = _connect_tracked_db(read_only_db_uri(db_path), tracking_path=db_path,
+-                                   uri=True, timeout=0.05)
++        mods = _sessions_db_mods
++        if mods is None:
++            import hermes_state as _hs
++            import hermes_state_holders as _hsh
++            mods = _sessions_db_mods = (_hs, _hsh)
++        hs_mod, hsh_mod = mods
++
++        conn = hs_mod._connect_tracked_db(hsh_mod.read_only_db_uri(db_path), tracking_path=db_path,
++                                          uri=True, timeout=0.05)
+         available = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+         fields = tuple(field for field in _SESSION_SIGNATURE_FIELDS if field in available)
+         if not fields:
+@@ -331,9 +337,65 @@ def _broadcast_watched_changes(now: float | None = None) -> None:
+             _broadcast_global_event(event, payload_fn())
+ 
+ 
++_WATCHER_DEFAULT_MIN_TICK_S = 0.5
++_WATCHER_DEFAULT_IDLE_TICK_S = 20.0
++_watcher_wake_event = threading.Event()
+ _skin_watcher_started = False
+ 
+ 
++def _watcher_min_tick_s() -> float:
++    val = env_float("HERMES_WATCHER_MIN_TICK_S", _WATCHER_DEFAULT_MIN_TICK_S)
++    return val if val > 0 else _WATCHER_DEFAULT_MIN_TICK_S
++
++
++def _watcher_idle_tick_s() -> float:
++    val = env_float("HERMES_WATCHER_IDLE_TICK_S", _WATCHER_DEFAULT_IDLE_TICK_S)
++    return val if val > 0 else _WATCHER_DEFAULT_IDLE_TICK_S
++
++
++def _watcher_has_clients() -> bool:
++    """True when at least one WS/IPC client (or the stdio TUI) is listening for broadcasts."""
++    if _stdio_is_rpc_channel:
++        return True
++    with _live_transports_lock:
++        return bool(_live_transports)
++
++
++def _wake_change_watcher() -> None:
++    """Interrupt the watcher's sleep immediately (e.g. when a client connects)."""
++    _watcher_wake_event.set()
++
++
++def _next_watcher_sleep(now: float | None = None) -> float:
++    """Compute sleep duration until the next due watch, stretching to the idle floor
++    when zero clients are connected."""
++    now = time.monotonic() if now is None else now
++    min_tick = _watcher_min_tick_s()
++    if not _watcher_has_clients():
++        return max(min_tick, _watcher_idle_tick_s())
++    next_due: float | None = None
++    for event, spec in _CHANGE_WATCHES.items():
++        interval = float(spec[0])
++        last = _change_checked_at.get(event)
++        due = now if last is None else last + interval
++        if next_due is None or due < next_due:
++            next_due = due
++    if next_due is None:
++        return min_tick
++    return max(min_tick, next_due - now)
++
++
++def _watcher_tick() -> None:
++    """Wait until the next due watch (or a client-connect wakeup), then run due probes."""
++    woke = _watcher_wake_event.wait(_next_watcher_sleep())
++    if woke:
++        _watcher_wake_event.clear()
++    if not _watcher_has_clients():
++        return
++    _broadcast_skin_if_changed()
++    _broadcast_watched_changes()
++
++
+ def _ensure_skin_watcher() -> None:
+     """Start the process's one change watcher (named for its original skin-only duty): cheap
+     on-disk signatures → broadcast events, so changes go live without client polling. Idempotent."""
+@@ -345,9 +407,7 @@ def _ensure_skin_watcher() -> None:
+ 
+     def _loop() -> None:
+         while True:
+-            time.sleep(0.5)
+-            _broadcast_skin_if_changed()
+-            _broadcast_watched_changes()
++            _watcher_tick()
+     threading.Thread(target=_loop, name="hermes-change-watcher", daemon=True).start()
+ 
+ 
+diff --git a/tui_gateway/server.py b/tui_gateway/server.py
+index ea84c8b6a8..d64b2d1045 100644
+--- a/tui_gateway/server.py
++++ b/tui_gateway/server.py
+@@ -703,7 +703,10 @@ def register_live_transport(transport: Transport | None) -> None:
+     """Track a connected client transport for global broadcasts. Idempotent."""
+     if transport is not None:
+         with _live_transports_lock:
++            was_empty = not _live_transports
+             _live_transports.add(transport)
++        if was_empty:
++            _wake_change_watcher()
+ 
+ 
+ def unregister_live_transport(transport: Transport | None) -> None:

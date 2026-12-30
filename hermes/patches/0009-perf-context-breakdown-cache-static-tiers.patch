@@ -1,0 +1,464 @@
+From ea94544fcdf61ccfc7ac877daad8884f10350648 Mon Sep 17 00:00:00 2001
+From: omarqaterge <omarqaterge@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:57:17 +0100
+Subject: [PATCH] perf(context_breakdown): cache static tiers and deduplicate
+ cold discovery
+
+Cache static context-breakdown token counts (system_prompt, tool_definitions, rules, skills, mcp, subagent_definitions) and context-file manifests on the live agent keyed by (id(_cached_system_prompt), id(tools), len(tools)), invalidating in invalidate_system_prompt().
+
+On warm session.context_breakdown RPCs only dynamic tiers (memory, conversation, usage anchor) are recomputed. On cold RPCs, wrap breakdown + context-file manifest inspection in a scoped context_discovery_memo() so candidate walks, file reads, and threat scans run once per file instead of twice.
+---
+ agent/context_breakdown.py            |  65 ++++++++++++---
+ agent/context_file_sources.py         |  33 +++++++-
+ agent/prompt_builder.py               |  79 ++++++++++++++++---
+ agent/system_prompt.py                |   1 +
+ tests/agent/test_context_breakdown.py | 109 ++++++++++++++++++++++++++
+ tui_gateway/methods_session.py        |   3 +-
+ 6 files changed, 260 insertions(+), 30 deletions(-)
+
+diff --git a/agent/context_breakdown.py b/agent/context_breakdown.py
+index 5f001d22cf..c7f5e4238d 100644
+--- a/agent/context_breakdown.py
++++ b/agent/context_breakdown.py
+@@ -140,6 +140,23 @@ def context_usage_fields(compressor: Any) -> Dict[str, Any]:
+             "context_source": source, "context_estimated": source != "provider_usage"}
+ 
+ 
++_STATIC_CACHE_ATTR = "_context_breakdown_static_cache"
++
++
++def _breakdown_base_key(agent: Any) -> Tuple[int, int, int]:
++    cached_prompt = getattr(agent, "_cached_system_prompt", None)
++    tools = getattr(agent, "tools", None)
++    return (id(cached_prompt), id(tools), len(tools) if tools is not None else 0)
++
++
++def invalidate_context_breakdown_cache(agent: Any) -> None:
++    """Clear cached static breakdown tiers and context-file manifest on *agent*."""
++    try:
++        setattr(agent, _STATIC_CACHE_ATTR, None)
++    except Exception:
++        pass
++
++
+ def compute_session_context_breakdown(agent: Any, messages: Optional[List[dict]] = None) -> Dict[str, Any]:
+     """Return a Cursor-style context usage breakdown for one live agent."""
+     from agent.model_metadata import estimate_messages_tokens_rough
+@@ -147,21 +164,43 @@ def compute_session_context_breakdown(agent: Any, messages: Optional[List[dict]]
+     from agent.system_prompt import build_system_prompt_parts
+ 
+     messages = messages or []
+-    parts = build_system_prompt_parts(agent)
+-    stable = parts.get("stable", "") or ""
+-    skills_index = _skills_block(stable)
++    base_key = _breakdown_base_key(agent)
++    static_key = (*base_key, id(build_system_prompt_parts))
++    cached_entry = getattr(agent, _STATIC_CACHE_ATTR, None)
++    static_tokens: Optional[Dict[str, int]] = None
++    if isinstance(cached_entry, dict) and cached_entry.get("static_key") == static_key:
++        cached_static = cached_entry.get("static_tokens")
++        if isinstance(cached_static, dict):
++            static_tokens = cached_static
++
+     memory_block, user_block = _memory_blocks(agent)
+-    system_prompt_text = _join(
+-        _strip_blocks(stable, skills_index), _strip_blocks(parts.get("volatile", "") or "", memory_block, user_block)
+-    )
+-    builtin_tools, mcp_tools, subagent_tools = _split_tools(list(getattr(agent, "tools", None) or []))
++    if static_tokens is None:
++        parts = build_system_prompt_parts(agent)
++        stable = parts.get("stable", "") or ""
++        skills_index = _skills_block(stable)
++        system_prompt_text = _join(
++            _strip_blocks(stable, skills_index), _strip_blocks(parts.get("volatile", "") or "", memory_block, user_block)
++        )
++        builtin_tools, mcp_tools, subagent_tools = _split_tools(list(getattr(agent, "tools", None) or []))
++        static_tokens = {
++            "system_prompt": _chars_to_tokens(system_prompt_text),
++            "tool_definitions": _json_tokens(builtin_tools),
++            "rules": _chars_to_tokens(parts.get("context", "") or ""),
++            "skills": _chars_to_tokens(skills_index),
++            "mcp": _json_tokens(mcp_tools),
++            "subagent_definitions": _json_tokens(subagent_tools),
++        }
++        try:
++            if isinstance(cached_entry, dict) and cached_entry.get("base_key") == base_key:
++                new_entry = {**cached_entry, "static_key": static_key, "static_tokens": static_tokens}
++            else:
++                new_entry = {"base_key": base_key, "static_key": static_key, "static_tokens": static_tokens}
++            setattr(agent, _STATIC_CACHE_ATTR, new_entry)
++        except Exception:
++            pass
++
+     tokens_by_id = {
+-        "system_prompt": _chars_to_tokens(system_prompt_text),
+-        "tool_definitions": _json_tokens(builtin_tools),
+-        "rules": _chars_to_tokens(parts.get("context", "") or ""),
+-        "skills": _chars_to_tokens(skills_index),
+-        "mcp": _json_tokens(mcp_tools),
+-        "subagent_definitions": _json_tokens(subagent_tools),
++        **static_tokens,
+         "memory": _chars_to_tokens(_join(memory_block, user_block)),
+         "conversation": estimate_messages_tokens_rough(messages),
+     }
+diff --git a/agent/context_file_sources.py b/agent/context_file_sources.py
+index 1b784652c6..6d4a8e6090 100644
+--- a/agent/context_file_sources.py
++++ b/agent/context_file_sources.py
+@@ -52,7 +52,7 @@ def _empty_status(path: Path) -> str:
+ def _loaded_status(content: str, rendered_len: int, max_chars: int, user_authored: bool = False) -> str:
+     """Same scan the builder runs (``_scan_context_content``): a hit replaces a project file with a BLOCKED
+     marker; the user's own SOUL.md (*user_authored*) still loads and is reported as ``flagged``."""
+-    if _pb._scan_for_threats(content.lstrip("\ufeff"), scope="context"):
++    if _pb._scan_for_threats_cached(content.lstrip("\ufeff"), scope="context"):
+         return "flagged" if user_authored else "blocked"
+     return "truncated" if rendered_len > max_chars else "loaded"
+ 
+@@ -101,15 +101,42 @@ def context_file_sources_for_agent(agent: Any) -> List[Dict[str, Any]]:
+     (session cwd, install-tree policy per platform, the agent's own profile home)."""
+     if getattr(agent, "skip_context_files", False):
+         return []
++    from agent.context_breakdown import _STATIC_CACHE_ATTR, _breakdown_base_key
+     from agent.runtime_cwd import resolve_context_cwd
+     from agent.system_prompt import _agent_home
+     launch_artifact = getattr(agent, "_context_cwd_is_launch_artifact", False)
+     cwd = resolve_context_cwd(include_session_override=not launch_artifact)
+     ctx_len = getattr(getattr(agent, "context_compressor", None), "context_length", None)
+-    return list_context_file_sources(
++    home_override = _agent_home(agent)
++    allow_fallback = getattr(agent, "platform", None) in ("cli", "tui")
++    base_key = _breakdown_base_key(agent)
++    files_key = (
++        *base_key,
++        str(cwd) if cwd is not None else None,
++        ctx_len if isinstance(ctx_len, int) else None,
++        allow_fallback,
++        str(home_override) if home_override is not None else None,
++        id(list_context_file_sources),
++    )
++    cached_entry = getattr(agent, _STATIC_CACHE_ATTR, None)
++    if isinstance(cached_entry, dict) and cached_entry.get("context_files_key") == files_key:
++        cached_files = cached_entry.get("context_files")
++        if isinstance(cached_files, list):
++            return [dict(row) for row in cached_files]
++
++    sources = list_context_file_sources(
+         cwd=str(cwd) if cwd is not None else None, context_length=ctx_len if isinstance(ctx_len, int) else None,
+-        allow_install_tree_fallback=getattr(agent, "platform", None) in ("cli", "tui"), home_override=_agent_home(agent),
++        allow_install_tree_fallback=allow_fallback, home_override=home_override,
+     )
++    try:
++        if isinstance(cached_entry, dict) and cached_entry.get("base_key") == base_key:
++            new_entry = {**cached_entry, "context_files_key": files_key, "context_files": [dict(row) for row in sources]}
++        else:
++            new_entry = {"base_key": base_key, "context_files_key": files_key, "context_files": [dict(row) for row in sources]}
++        setattr(agent, _STATIC_CACHE_ATTR, new_entry)
++    except Exception:
++        pass
++    return sources
+ 
+ 
+ def render_context_file_lines(sources: List[Dict[str, Any]]) -> List[str]:
+diff --git a/agent/prompt_builder.py b/agent/prompt_builder.py
+index 4dec665528..4bbb5af9b8 100644
+--- a/agent/prompt_builder.py
++++ b/agent/prompt_builder.py
+@@ -4,6 +4,7 @@ All functions are stateless; AIAgent._build_system_prompt() combines the pieces
+ with memory and ephemeral prompts.
+ """
+ 
++import contextlib
+ import contextvars
+ import json
+ import logging
+@@ -80,6 +81,37 @@ def _read_text_with_timeout(
+     raise value  # type: ignore[misc]
+ 
+ 
++_CONTEXT_DISCOVERY_MEMO: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar(
++    "hermes_context_discovery_memo", default=None
++)
++
++
++@contextlib.contextmanager
++def context_discovery_memo():
++    """Reuse context-file discovery, file reads, and threat-scan verdicts within one call scope."""
++    if _CONTEXT_DISCOVERY_MEMO.get() is not None:
++        yield
++        return
++    token = _CONTEXT_DISCOVERY_MEMO.set({"candidates": {}, "reads": {}, "scans": {}})
++    try:
++        yield
++    finally:
++        _CONTEXT_DISCOVERY_MEMO.reset(token)
++
++
++def _scan_for_threats_cached(content: str, *, scope: str = "context") -> list[str]:
++    memo = _CONTEXT_DISCOVERY_MEMO.get()
++    if memo is None:
++        return _scan_for_threats(content, scope=scope)
++    key = (scope, content)
++    scans = memo["scans"]
++    if key in scans:
++        return list(scans[key])
++    findings = list(_scan_for_threats(content, scope=scope))
++    scans[key] = findings
++    return list(findings)
++
++
+ def _scan_context_content(content: str, filename: str, *, user_authored: bool = False) -> str:
+     """Scan a context file (AGENTS.md, .cursorrules, SOUL.md) for injection; matches are BLOCKED.
+ 
+@@ -98,7 +130,7 @@ def _scan_context_content(content: str, filename: str, *, user_authored: bool =
+     # A leading UTF-8 BOM is a Windows-editor artifact, not an injection.
+     if content.startswith("\ufeff"):
+         content = content[1:]
+-    findings = _scan_for_threats(content, scope="context")
++    findings = _scan_for_threats_cached(content, scope="context")
+     if not findings:
+         return content
+     if user_authored:
+@@ -1578,7 +1610,7 @@ def load_soul_md(context_length: Optional[int] = None, home_override: "Path | No
+     if not soul_path.exists():
+         return None
+     try:
+-        content = (_read_text_with_timeout(soul_path) or "").strip()
++        content = _read_context_file(soul_path)
+         if content:
+             # Plugin-era desktop builds appended a frozen Bot Mode roster to SOUL.md; the server
+             # now injects the live section in Bot Chat only, so the copy is dead weight everywhere.
+@@ -1607,13 +1639,21 @@ def load_soul_md(context_length: Optional[int] = None, home_override: "Path | No
+ 
+ def _read_context_file(path: Path) -> str:
+     """Stripped text of *path*; "" when missing, empty or unreadable (logged at debug)."""
++    memo = _CONTEXT_DISCOVERY_MEMO.get()
++    path_key = str(path)
++    if memo is not None and path_key in memo["reads"]:
++        return memo["reads"][path_key]
+     if not path.exists():
+-        return ""
+-    try:
+-        return (_read_text_with_timeout(path) or "").strip()
+-    except Exception as e:
+-        logger.debug("Could not read %s: %s", path, e)
+-        return ""
++        text = ""
++    else:
++        try:
++            text = (_read_text_with_timeout(path) or "").strip()
++        except Exception as e:
++            logger.debug("Could not read %s: %s", path, e)
++            text = ""
++    if memo is not None:
++        memo["reads"][path_key] = text
++    return text
+ 
+ 
+ def _context_section(content: str, label: str, warn_name: str, path: Path, context_length: Optional[int]) -> str:
+@@ -1693,11 +1733,24 @@ _CONTEXT_FILE_CANDIDATES = {
+ }
+ 
+ 
++def _discover_context_kind(kind: str, cwd_path: Path) -> list[tuple[str, Path, str]]:
++    memo = _CONTEXT_DISCOVERY_MEMO.get()
++    if memo is None:
++        return _CONTEXT_FILE_CANDIDATES[kind](cwd_path)
++    key = (kind, str(cwd_path))
++    candidates = memo["candidates"]
++    if key in candidates:
++        return list(candidates[key])
++    found = list(_CONTEXT_FILE_CANDIDATES[kind](cwd_path))
++    candidates[key] = found
++    return list(found)
++
++
+ def discover_context_files(cwd_path: Path) -> list[tuple[str, str, Path, str]]:
+     """Every project-context file on disk as ``(kind, label, path, content)`` in priority order.
+     ``content == ""`` means empty or unreadable — such a file is never loaded."""
+     return [(kind, label, path, content)
+-            for kind, finder in _CONTEXT_FILE_CANDIDATES.items() for label, path, content in finder(cwd_path)]
++            for kind in _CONTEXT_FILE_CANDIDATES for label, path, content in _discover_context_kind(kind, cwd_path)]
+ 
+ 
+ def _project_context_suppressed(cwd: Optional[str], cwd_path: Path, allow_install_tree_fallback: bool) -> bool:
+@@ -1712,7 +1765,7 @@ def _project_context_suppressed(cwd: Optional[str], cwd_path: Path, allow_instal
+ 
+ def _load_hermes_md(cwd_path: Path, context_length: Optional[int] = None) -> str:
+     """.hermes.md / HERMES.md — nearest match walking up to the git root."""
+-    for label, path, content in _hermes_md_candidates(cwd_path):
++    for label, path, content in _discover_context_kind("hermes_md", cwd_path):
+         if content:
+             return _context_section(_strip_yaml_frontmatter(content), label, ".hermes.md", path, context_length)
+     return ""
+@@ -1731,7 +1784,7 @@ def _load_agents_md(cwd_path: Path, context_length: Optional[int] = None) -> str
+     """
+     sections: list[str] = []
+     seen_content: set = set()
+-    for label, candidate, content in _agents_md_candidates(cwd_path):
++    for label, candidate, content in _discover_context_kind("agents_md", cwd_path):
+         if content and content not in seen_content:  # else: empty, or an identical copy along the chain
+             seen_content.add(content)
+             sections.append(_context_section(content, label, label, candidate, context_length))
+@@ -1744,7 +1797,7 @@ def _load_agents_md(cwd_path: Path, context_length: Optional[int] = None) -> str
+ 
+ def _load_claude_md(cwd_path: Path, context_length: Optional[int] = None) -> str:
+     """CLAUDE.md / claude.md — cwd only."""
+-    for name, path, content in _claude_md_candidates(cwd_path):
++    for name, path, content in _discover_context_kind("claude_md", cwd_path):
+         if content:
+             return _context_section(content, name, "CLAUDE.md", path, context_length)
+     return ""
+@@ -1754,7 +1807,7 @@ def _load_cursorrules(cwd_path: Path, context_length: Optional[int] = None) -> s
+     """.cursorrules + .cursor/rules/*.mdc — cwd only, concatenated."""
+     cursorrules_content = "".join(
+         f"## {label}\n\n{_scan_context_content(content, label)}\n\n"
+-        for label, _path, content in _cursorrules_candidates(cwd_path) if content
++        for label, _path, content in _discover_context_kind("cursorrules", cwd_path) if content
+     )
+     if not cursorrules_content:
+         return ""
+diff --git a/agent/system_prompt.py b/agent/system_prompt.py
+index c010d59bc4..731be56193 100644
+--- a/agent/system_prompt.py
++++ b/agent/system_prompt.py
+@@ -823,6 +823,7 @@ def invalidate_system_prompt(agent: Any) -> None:
+     """
+     agent._cached_system_prompt = None
+     agent._cached_system_prompt_static = None
++    agent._context_breakdown_static_cache = None
+     if hasattr(agent, "_plugin_system_prompt_sections_snapshot"):
+         agent._plugin_system_prompt_sections_previous = agent._plugin_system_prompt_sections_snapshot
+         del agent._plugin_system_prompt_sections_snapshot
+diff --git a/tests/agent/test_context_breakdown.py b/tests/agent/test_context_breakdown.py
+index b00fc6df1c..b0ee609080 100644
+--- a/tests/agent/test_context_breakdown.py
++++ b/tests/agent/test_context_breakdown.py
+@@ -133,3 +133,112 @@ def test_breakdown_lines_grid_toggle():
+     without = render_context_breakdown_lines(_payload(), grid=False)
+     assert any("·" in line for line in with_grid[:5])
+     assert not any("·" in line for line in without[:2])
++
++
++def test_breakdown_caches_static_tiers_and_recomputes_dynamic():
++    from agent.system_prompt import invalidate_system_prompt
++
++    stable = (
++        "base guidance\n"
++        "<available_skills>\n  demo:\n    - hello: hi\n</available_skills>"
++    )
++    context = "# Project Context\nFollow AGENTS.md"
++    mem_text = ["initial memory block"]
++
++    class FakeMemStore:
++        def format_for_system_prompt(self, kind):
++            return mem_text[0] if kind == "memory" else ""
++
++        def load_from_disk(self):
++            pass
++
++    agent, parts = _make_agent(stable=stable, context=context, volatile="Current time: now\ninitial memory block")
++    agent._cached_system_prompt = "cached prompt v1"
++    agent._memory_store = FakeMemStore()
++
++    build_calls = []
++
++    def fake_build(a):
++        build_calls.append(a)
++        return {"stable": stable, "context": context, "volatile": "Current time: now\n" + mem_text[0]}
++
++    history1 = [{"role": "user", "content": "short"}]
++    history2 = history1 + [{"role": "assistant", "content": "a much longer assistant response " * 40}]
++
++    with patch("agent.system_prompt.build_system_prompt_parts", side_effect=fake_build):
++        first = compute_session_context_breakdown(agent, history1)
++        assert len(build_calls) == 1
++
++        # Mutate dynamic memory + conversation without changing _cached_system_prompt or tools.
++        mem_text[0] = "expanded memory " * 50
++        second = compute_session_context_breakdown(agent, history2)
++        assert len(build_calls) == 1  # static cache hit
++
++        # Compare against a fresh uncached computation on identical state.
++        fresh_agent, _ = _make_agent(stable=stable, context=context, volatile="Current time: now\n" + mem_text[0])
++        fresh_agent._cached_system_prompt = "cached prompt v1"
++        fresh_agent._memory_store = FakeMemStore()
++        uncached = compute_session_context_breakdown(fresh_agent, history2)
++        assert second == uncached
++        assert len(build_calls) == 2  # fresh_agent cold build
++
++        # invalidate_system_prompt clears the static cache.
++        invalidate_system_prompt(agent)
++        assert agent._context_breakdown_static_cache is None
++        compute_session_context_breakdown(agent, history2)
++        assert len(build_calls) == 3
++
++        # Replacing tools or changing len(tools) invalidates the cache key.
++        agent.tools.append({"type": "function", "function": {"name": "extra", "description": "new tool"}})
++        compute_session_context_breakdown(agent, history2)
++        assert len(build_calls) == 4
++
++
++def test_cold_context_discovery_memo_avoids_duplicate_scans_and_caches_manifest(tmp_path, monkeypatch):
++    from agent import prompt_builder as _pb
++    from agent.context_file_sources import context_file_sources_for_agent
++    from agent.system_prompt import invalidate_system_prompt
++
++    project = tmp_path / "proj"
++    home = tmp_path / "home"
++    project.mkdir()
++    home.mkdir()
++    (project / "AGENTS.md").write_text("Always write clear tests.", encoding="utf-8")
++    (home / "SOUL.md").write_text("Be helpful and concise.", encoding="utf-8")
++
++    scan_calls = []
++    real_scan = _pb._scan_for_threats
++
++    def counting_scan(text, *, scope="context"):
++        scan_calls.append((scope, text))
++        return real_scan(text, scope=scope)
++
++    monkeypatch.setattr(_pb, "_scan_for_threats", counting_scan)
++    monkeypatch.setattr("agent.runtime_cwd.resolve_context_cwd", lambda **kw: project)
++    monkeypatch.setattr("agent.system_prompt._agent_home", lambda _agent: home)
++
++    agent, _ = _make_agent()
++    agent._cached_system_prompt = "cached prompt v1"
++    agent.skip_context_files = False
++    agent._context_cwd_is_launch_artifact = False
++    agent.platform = "cli"
++    agent._memory_store = None
++
++    # Cold RPC scope: build_context_files_prompt + context_file_sources_for_agent scan each file ONCE.
++    with _pb.context_discovery_memo():
++        _pb.build_context_files_prompt(cwd=str(project), skip_soul=False, home_override=home)
++        first_files = context_file_sources_for_agent(agent)
++
++    assert len(scan_calls) == 2  # AGENTS.md + SOUL.md once each, NOT 4
++    assert {row["label"] for row in first_files} == {"AGENTS.md", "SOUL.md"}
++
++    # Warm call hits the static cache on agent: 0 additional scans.
++    second_files = context_file_sources_for_agent(agent)
++    assert len(scan_calls) == 2
++    assert second_files == first_files
++
++    # Invalidation clears cached context_files.
++    invalidate_system_prompt(agent)
++    third_files = context_file_sources_for_agent(agent)
++    assert len(scan_calls) == 4
++    assert third_files == first_files
+diff --git a/tui_gateway/methods_session.py b/tui_gateway/methods_session.py
+index a9a73514e5..f990a3c759 100644
+--- a/tui_gateway/methods_session.py
++++ b/tui_gateway/methods_session.py
+@@ -1410,9 +1410,10 @@ def _(rid, params: dict, session: dict) -> dict:
+     # whose get_secret read fails closed once this process multiplexes (#112927).
+     tokens = _set_session_context(session["session_key"])
+     try:
++        from agent import prompt_builder as _pb
+         from agent.context_breakdown import compute_session_context_breakdown
+         from agent.context_file_sources import context_file_sources_for_agent
+-        with _session_profile_runtime_scope(session):
++        with _session_profile_runtime_scope(session), _pb.context_discovery_memo():
+             payload = compute_session_context_breakdown(agent, history)
+             # Structured per-file rows so the Desktop popover can explain "why is my CLAUDE.md ignored?".
+             payload["context_files"] = context_file_sources_for_agent(agent)

@@ -36,6 +36,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -87,6 +88,38 @@ _SYNC_LOCK = threading.RLock()
 # Root (config.yaml, .env) file signatures after our last sync, per resolved root path, so
 # ensure_synced() detects external CLI edits cheaply without rewriting unchanged profiles.
 _LAST_ROOT_SIG: Dict[str, Tuple[Optional[tuple], Optional[tuple]]] = {}
+# Fast TTL + dir/file stamp cache for ensure_synced(): root_key -> (checked_mono, stamp)
+_ENSURE_CACHE: Dict[str, Tuple[float, tuple]] = {}
+_ENSURE_TTL_S = 10.0
+
+
+def _ensure_stamp(root: Path) -> tuple:
+    def _st(p: Path):
+        try:
+            s = os.stat(p)
+            return (s.st_ino, s.st_mtime_ns, s.st_size)
+        except OSError:
+            return None
+    return (_st(root / "profiles"), _st(root / "config.yaml"), _st(root / ".env"))
+
+
+def invalidate_sync_cache(root: Optional[Path] = None) -> None:
+    if root is None:
+        _ENSURE_CACHE.clear()
+    else:
+        _ENSURE_CACHE.pop(str(root.resolve(strict=False)), None)
+
+
+def ensure_synced_cached(root: Path) -> bool:
+    """True when ensure_synced(root) is definitely a no-op (within 10 s TTL and profiles/config/.env stamps unchanged)."""
+    key = str(root.resolve(strict=False))
+    hit = _ENSURE_CACHE.get(key)
+    if hit is None:
+        return False
+    checked_at, prev_stamp = hit
+    if time.monotonic() - checked_at >= _ENSURE_TTL_S:
+        return False
+    return _ensure_stamp(root) == prev_stamp
 
 
 # ── profile discovery ────────────────────────────────────────────────────────
@@ -964,22 +997,32 @@ def propagate_from_root(root: Path) -> Dict[str, List[str]]:
 
 def ensure_synced(root: Path) -> bool:
     """Fast check run before provider/model reads: syncs if a new profile appeared or root changed on disk."""
+    key = str(root.resolve(strict=False))
+    now = time.monotonic()
+    stamp = _ensure_stamp(root)
+    hit = _ENSURE_CACHE.get(key)
+    if hit is not None and now - hit[0] < _ENSURE_TTL_S and hit[1] == stamp:
+        return False
     profiles = profile_dirs(root)
     if not profiles:
+        _ENSURE_CACHE[key] = (now, stamp)
         return False
     root_auth = root / "auth.json"
     if any(not _same_link_target(p / "auth.json", root_auth) for p in profiles):
         sync_all(root)
+        _ENSURE_CACHE[key] = (time.monotonic(), _ensure_stamp(root))
         return True
-    key = str(root.resolve(strict=False))
     cur_sig = (_file_sig(root / "config.yaml"), _file_sig(root / ".env"))
     prev_sig = _LAST_ROOT_SIG.get(key)
     if prev_sig is None:
         sync_all(root)
+        _ENSURE_CACHE[key] = (time.monotonic(), _ensure_stamp(root))
         return True
     if cur_sig != prev_sig:
         propagate_from_root(root)
+        _ENSURE_CACHE[key] = (time.monotonic(), _ensure_stamp(root))
         return True
+    _ENSURE_CACHE[key] = (now, stamp)
     return False
 
 

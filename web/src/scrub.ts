@@ -197,9 +197,14 @@ export function readLine(scrollTop: number, clientHeight: number, scrollHeight: 
 export function railPosition(tops: number[], line: number): number {
   const n = tops.length
   if (!n || !(line >= tops[0])) return 0
-  let k = 0
-  while (k + 1 < n && tops[k + 1] <= line) k++
-  if (k === n - 1) return k
-  const gap = tops[k + 1] - tops[k]
-  return gap > 0 ? k + Math.min(1, (line - tops[k]) / gap) : k
+  let lo = 0
+  let hi = n - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (tops[mid] <= line) lo = mid
+    else hi = mid - 1
+  }
+  if (lo === n - 1) return lo
+  const gap = tops[lo + 1] - tops[lo]
+  return gap > 0 ? lo + Math.min(1, (line - tops[lo]) / gap) : lo
 }
