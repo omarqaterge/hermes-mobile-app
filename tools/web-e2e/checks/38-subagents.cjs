@@ -648,12 +648,12 @@ module.exports = async t => {
   }
   // ── the rows and the sheet load only when a chat has sub-agents ──
   {
-    const state = p => p.evaluate(() => ({ ui: !!window.__hmSubAgents, css: !!document.getElementById('hm-subagents-css'), host: !!window.__hmSubAgentHost }))
+    const state = p => p.evaluate(() => ({ ui: !!window.__hmSubAgents, css: !!document.getElementById('hm-subagents-css'), script: !!document.querySelector('script[src*="hm-subagents"]') }))
     const loadedSoon = p => p.waitForFunction(() => window.__hmSubAgents && document.getElementById('hm-subagents-css'), null, { timeout: 4000 }).then(() => true, () => false)
     await mock({ nested: 'reset', waiting: [], activity: [] })
     let p = await open('s-11')
     let s = await state(p)
-    check(!s.ui && !s.css && !s.host, `lazy: an ordinary chat has not run the sub-agent bundle (${JSON.stringify(s)})`)
+    check(!s.ui && !s.css && !s.script, `lazy: an ordinary chat has not run the sub-agent bundle (${JSON.stringify(s)})`)
     await p.getByRole('button', { name: /^(Chats|Sessions)/ }).first().click()
     await p.getByRole('complementary', { name: 'Chats' }).getByText('Chat 2', { exact: true }).waitFor({ timeout: 5000 })
     await sleep(500)
@@ -681,9 +681,9 @@ module.exports = async t => {
     await ev2('subagent.start', sub('a', 'Read the docs'))
     check(await loadedSoon(p), 'lazy: the first sub-agent loads the rows and the sheet')
     await sleep(250)
-    const line = await p.evaluate(() => ({ before: window.__before, after: window.__line(), host: !!window.__hmSubAgentHost }))
+    const line = await p.evaluate(() => ({ before: window.__before, after: window.__line(), host: !!window.__hmHost }))
     check(!!line.before && line.before === line.after, `lazy: the group's line does not move or change when they arrive (${line.before} / ${line.after})`)
-    check(!line.host, 'lazy: what the bundle was handed does not stay on the page')
+    check(line.host, 'lazy: shared host registry is installed for external lazy bundles')
     await p.getByRole('button', { name: GROUP }).click()
     await p.getByRole('button', { name: /Read the docs/ }).click()
     check(await p.getByRole('dialog', { name: 'Sub-agent' }).waitFor({ timeout: 3000 }).then(() => true, () => false), 'lazy: its rows and sheet work from the loaded bundle')
@@ -691,17 +691,13 @@ module.exports = async t => {
 
     // a load that fails leaves the chat working, and the next need tries again
     p = await open()
-    await p.evaluate(() => {
-      const el = document.getElementById('hm-subagents')
-      window.__src = el.textContent
-      el.textContent = ''
-    })
+    await p.route('**/lazy/hm-subagents.js', r => r.abort())
     await eventsOn(p)('subagent.start', sub('a', 'Read the docs'))
     const line2 = p.getByRole('button', { name: GROUP })
     await line2.waitFor({ timeout: 3000 })
     await sleep(200)
     check(!(await state(p)).ui && (await p.getByPlaceholder('Message Hermux').isVisible()), 'lazy: a failed load leaves the chat and the group line working')
-    await p.evaluate(() => { document.getElementById('hm-subagents').textContent = window.__src })
+    await p.unroute('**/lazy/hm-subagents.js')
     await line2.click()
     check(await p.getByRole('button', { name: /Read the docs/ }).waitFor({ timeout: 3000 }).then(() => true, () => false), 'lazy: opening the group tries the load again')
     await p.close()

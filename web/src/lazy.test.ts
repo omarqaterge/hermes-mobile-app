@@ -49,10 +49,22 @@ test('external script tag uses hm-asset.invalid on native Android and ./lazy/ in
     await loadLazy('hm-devshim-test')
     expect(appended[1]?.getAttribute('src')).toBe('./lazy/hm-devshim-test.js')
 
-    // real Android WebView -> uses https://hm-asset.invalid/lazy/
+    // http(s) page with a mocked native bridge (e.g. Playwright E2E) -> still uses ./lazy/
     ;(window as unknown as { HermesAndroid: unknown }).HermesAndroid = { appVersion: () => '0.8.0' }
-    await loadLazy('hm-native-test')
-    expect(appended[2]?.getAttribute('src')).toBe('https://hm-asset.invalid/lazy/hm-native-test.js')
+    await loadLazy('hm-e2e-mock-test')
+    expect(appended[2]?.getAttribute('src')).toBe('./lazy/hm-e2e-mock-test.js')
+
+    // real Android WebView (file:///android_asset/www/index.html) -> uses https://hm-asset.invalid/lazy/
+    const origHref = window.location.href
+    const hdom = (window as unknown as { happyDOM?: { setURL?: (u: string) => void } }).happyDOM
+    hdom?.setURL?.('file:///android_asset/www/index.html')
+    try {
+      expect(window.location.protocol).toBe('file:')
+      await loadLazy('hm-native-test')
+      expect(appended[3]?.getAttribute('src')).toBe('https://hm-asset.invalid/lazy/hm-native-test.js')
+    } finally {
+      hdom?.setURL?.(origHref)
+    }
   } finally {
     document.head.append = origAppend
   }

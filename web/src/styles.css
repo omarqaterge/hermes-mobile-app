@@ -169,7 +169,7 @@ textarea {
   position: relative;
   display: flex;
   flex-direction: column;
-  contain: layout style;
+  contain: style;
 }
 .chat {
   flex: 1;
@@ -182,7 +182,7 @@ textarea {
   gap: 10px;
   position: relative;
   -webkit-overflow-scrolling: touch;
-  contain: layout style;
+  contain: style;
 }
 .chat::-webkit-scrollbar {
   width: 4px;
@@ -468,17 +468,7 @@ textarea {
   max-width: 100%;
   line-height: 1.5;
   word-wrap: break-word;
-  contain: layout style;
-}
-.msg:not(.streaming) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 96px;
-}
-.msg.user:not(.streaming) {
-  contain-intrinsic-size: auto 72px;
-}
-.msg.assistant:not(.streaming) {
-  contain-intrinsic-size: auto 240px;
+  contain: style;
 }
 .msg.user {
   align-self: flex-end;
@@ -2103,7 +2093,7 @@ textarea {
   flex-direction: column;
   gap: 8px;
   min-height: 0;
-  contain: layout style;
+  contain: style;
 }
 .sheet-input,
 .search,
@@ -2593,7 +2583,7 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  contain: layout style;
+  contain: style;
 }
 .screen-body > * {
   flex-shrink: 0;
@@ -3425,7 +3415,7 @@ input[type='range'] { accent-color: var(--accent, #d18f2c); }
   text-transform: none; color: var(--dim);
 }
 .set-card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; contain: layout style;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; contain: style;
 }
 .set-foot { padding: 0 8px; font-size: 0.78rem; line-height: 1.4; color: var(--dim); }
 .set-row {

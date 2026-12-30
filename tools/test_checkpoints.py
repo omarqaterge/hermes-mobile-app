@@ -176,5 +176,14 @@ check("statuses", [f["status"] for f in files] == ["modified", "added", "deleted
 check("counts", [(f["added"], f["removed"]) for f in files] == [(1, 1), (1, 0), (0, 2)])
 check("each diff is its own", files[1]["diff"].startswith("diff --git a/y.py") and "+four" not in files[1]["diff"])
 
+print("UTC loose commit matches git %aI")
+C = TMP / "proj-utc"
+C.mkdir()
+(C / "u.py").write_text("v0\n")
+edit("s-utc", "u1", "cu1", C / "u.py", "v1\n", date="1798603691 +0000")
+utc_list = cp.list_for_session("s-utc", LEDGER)
+utc_snaps = utc_list["folders"][0]["snapshots"] if utc_list["folders"] else []
+check("UTC snapshot listed, not pruned", len(utc_snaps) == 1 and utc_list["folders"][0]["pruned"] == 0 and utc_snaps[0]["date"].endswith("Z"), utc_list)
+
 print("\nALL PASSED" if not fails else f"\n{fails} FAILED")
 sys.exit(1 if fails else 0)

@@ -60,6 +60,7 @@ module.exports = async t => {
   await vp.getByRole('button', { name: 'Add', exact: true }).click()
   check((await vp.locator('.picker-opt', { hasText: 'Model' }).count()) === 1, '+ menu has the model row')
   await vp.locator('.picker-opt', { hasText: 'Model' }).click()
+  await vp.locator('.sheet').first().waitFor({ timeout: 5000 }).catch(() => {})
   check((await vp.locator('.sheet').count()) > 0, 'tapping the model row opens the model picker')
   await vp.evaluate(() => window.hermesBack())
   await sleep(300)

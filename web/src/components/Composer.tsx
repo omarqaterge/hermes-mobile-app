@@ -9,6 +9,7 @@ import { haptic } from '../bridge'
 import { matchCommands, refreshCommands, useCommandCatalog, type CommandEntry } from '../commands'
 import { PickerSheet, type PickerQuickAction } from './ui'
 import { LazyQuickConnectorsSheet as QuickConnectorsSheet } from './LazyScreens'
+import { loadModalsUi } from './ModalsCore'
 import { getDraft, setDraft } from '../drafts'
 import { Spinner } from './Spinner'
 import { QuoteBar } from './QuoteBar'
@@ -518,7 +519,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
             <Icon n={expanded ? 'shrink' : 'expand'} size={16} />
           </button>
         )}
-        <button className="icon-btn" aria-label={t('composer.add')} onClick={() => { haptic(); setAttachMenu(true) }} disabled={offline}>
+        <button className="icon-btn" aria-label={t('composer.add')} onClick={() => { haptic(); void loadModalsUi().catch(() => {}); setAttachMenu(true) }} disabled={offline}>
           <Icon n="plus" size={22} />
         </button>
         <input

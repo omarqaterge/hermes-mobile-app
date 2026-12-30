@@ -8,9 +8,10 @@ function lazyAssetUrl(id: string): string {
     typeof window !== 'undefined'
       ? (window as unknown as { HermesAndroid?: { appVersion?: () => string } }).HermesAndroid
       : undefined
-  // Real Android WebView serves lazy assets via shouldInterceptRequest on https://hm-asset.invalid/lazy/.
-  // devserver.py's desktop browser shim (HM_DEV_SHELL=1) sets appVersion() === 'web-dev' and serves ./lazy/.
-  const useNativeHost = Boolean(bridge && bridge.appVersion?.() !== 'web-dev')
+  // Real Android WebView loads file:///android_asset/www/index.html and intercepts https://hm-asset.invalid/lazy/.
+  // Browser, devserver (HM_DEV_SHELL=1), and E2E pages load over http(s) and always serve ./lazy/.
+  const isHttp = typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:')
+  const useNativeHost = Boolean(bridge && bridge.appVersion?.() !== 'web-dev' && !isHttp)
   return useNativeHost ? `https://hm-asset.invalid/lazy/${id}.js` : `./lazy/${id}.js`
 }
 

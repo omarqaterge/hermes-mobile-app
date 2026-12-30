@@ -204,9 +204,12 @@ def _read_loose_commit(base: str, sha: str):
                     ts = int(parts[1])
                     tz_s = parts[2]
                     if len(tz_s) == 5 and tz_s[0] in ("+", "-") and tz_s[1:].isdigit():
-                        sign = 1 if tz_s[0] == "+" else -1
-                        tz = timezone(timedelta(hours=sign * int(tz_s[1:3]), minutes=sign * int(tz_s[3:5])))
-                        author_iso = datetime.fromtimestamp(ts, tz).isoformat()
+                        if tz_s in ("+0000", "-0000"):
+                            author_iso = datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        else:
+                            sign = 1 if tz_s[0] == "+" else -1
+                            tz = timezone(timedelta(hours=sign * int(tz_s[1:3]), minutes=sign * int(tz_s[3:5])))
+                            author_iso = datetime.fromtimestamp(ts, tz).isoformat()
                 except Exception:
                     return None
     if not tree or not author_iso:
