@@ -7,15 +7,9 @@
 .sub-group-failed { color: var(--err); white-space: nowrap; }
 /* The chat list's shimmer, at its frame limit, on one line only: the newest group that runs. */
 .sub-shimmer {
-  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.5) 35%, #000 50%, rgba(0, 0, 0, 0.5) 65%);
-  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.5) 35%, #000 50%, rgba(0, 0, 0, 0.5) 65%);
-  -webkit-mask-size: 300% 100%;
-  mask-size: 300% 100%;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  animation: working-shimmer 2s steps(48) infinite;
+  animation: working-shimmer 1.8s steps(36) infinite;
 }
-html:not([data-motion='full']) .sub-shimmer { animation: none; -webkit-mask-image: none; mask-image: none; }
+html:not([data-motion='full']) .sub-shimmer { animation: none; }
 .nested-toggle {
   flex: none;
   width: 32px;

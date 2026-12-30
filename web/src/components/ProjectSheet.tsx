@@ -13,7 +13,7 @@ import {
   type Project
 } from '../projects'
 import { Icon, type IconName } from './icons'
-import { Sheet } from './Screens'
+import { Sheet } from './Shell'
 import { MenuGroup, MenuRow, Segmented } from './ui'
 
 type ProjectSource = 'local' | 'github'

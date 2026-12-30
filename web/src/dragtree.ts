@@ -175,6 +175,9 @@ export interface ChatDragSource {
 
 export interface ChatMergeRect {
   id: string
+  folderId?: string
+  projectId?: string
+  leafIndex: number
   minY: number
   maxY: number
   centerY: number
@@ -1763,21 +1766,32 @@ export function buildChatDragSnapshot(tree: DragTreeSnapshot, source: ChatDragSo
     }
   }
 
-  // Frozen date-row merge rects [top + 0.2*h, bottom - 0.2*h] for hold-to-create-folder.
+  // Frozen chat-row merge rects [top + 0.2*h, bottom - 0.2*h] for hold-to-create-folder.
+  // Any dragged chat can merge onto any other non-pinned chat (date section, folder/subfolder, or project).
   const mergeTargets: ChatMergeRect[] = []
-  if (source.kind === 'section') {
-    for (const leaf of tree.leaves) {
-      if (leaf.kind !== 'chat' || !leaf.isDateRow || !leaf.id || leaf.id === source.chatId || leaf.height <= 0) {
-        continue
-      }
-      const pad = leaf.height * 0.2
-      mergeTargets.push({
-        id: leaf.id,
-        minY: leaf.top + pad,
-        maxY: leaf.bottom - pad,
-        centerY: (leaf.top + leaf.bottom) / 2
-      })
+  for (const leaf of tree.leaves) {
+    if (
+      leaf.kind !== 'chat' ||
+      !leaf.id ||
+      leaf.id === source.chatId ||
+      leaf.height <= 0 ||
+      leaf.parent?.kind === 'pin-list'
+    ) {
+      continue
     }
+    if (!leaf.isDateRow && !leaf.folderId && !leaf.projectId) {
+      continue
+    }
+    const pad = leaf.height * 0.2
+    mergeTargets.push({
+      id: leaf.id,
+      ...(leaf.folderId ? { folderId: leaf.folderId } : {}),
+      ...(leaf.projectId ? { projectId: leaf.projectId } : {}),
+      leafIndex: leaf.leafStart,
+      minY: leaf.top + pad,
+      maxY: leaf.bottom - pad,
+      centerY: (leaf.top + leaf.bottom) / 2
+    })
   }
 
   return {
@@ -1810,19 +1824,26 @@ export function resolveChatDropZone(
   return raw
 }
 
-export function findChatMergeTarget(py: number, snap: ChatDragSnapshot): string | null {
-  let bestId: string | null = null
+export function findChatMergeTarget(
+  py: number,
+  snap: ChatDragSnapshot,
+  vacateShift?: { leafEnd: number; delta: number } | null
+): ChatMergeRect | null {
+  let best: ChatMergeRect | null = null
   let bestDist = Infinity
   for (const target of snap.mergeTargets) {
-    if (py >= target.minY && py <= target.maxY) {
-      const dist = Math.abs(py - target.centerY)
+    const shift = vacateShift && target.leafIndex >= vacateShift.leafEnd ? -vacateShift.delta : 0
+    const minY = target.minY + shift
+    const maxY = target.maxY + shift
+    if (py >= minY && py <= maxY) {
+      const dist = Math.abs(py - (target.centerY + shift))
       if (dist < bestDist) {
         bestDist = dist
-        bestId = target.id
+        best = target
       }
     }
   }
-  return bestId
+  return best
 }
 
 // ── Folder insert displacement resolver ───────────────────────

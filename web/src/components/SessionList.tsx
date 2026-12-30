@@ -52,29 +52,23 @@ import {
 } from '../projects'
 import { openLibrary } from '../library'
 import { MenuGroup, MenuHeader, MenuRow, MenuSheet } from './ui'
-import { ChatMenuHeader } from './ChatMenu'
-import { ProjectSheet } from './ProjectSheet'
+import { ChatMenuHeader } from './ChatMenuHeader'
+import { LazyProjectSheet as ProjectSheet } from './LazyScreens'
 import { Icon, type IconName } from './icons'
 import { NestedRows, NestedToggle } from './SubAgentsCore'
 import { forgetChat, nestedOf, noteStored, searchNested, useChatsWithAgents, useNested, useRunningChats, type NestedHit } from '../subagents'
 import { t, useLang } from '../i18n'
 import { motionLevel } from '../motion'
-import { DropFxController, type DropLandingPlan } from '../dragdropfx'
-import {
-  buildChatDragSnapshot,
-  buildDragTreeSnapshot,
-  CHAT_MERGE_ANCHOR_RADIUS_PX,
-  CHAT_SPRING_EXPAND_MS,
-  computeIntraListStep,
-  findChatMergeTarget,
-  resolveChatDropZone,
-  resolveFolderInsertDisplacement,
-  TreeDragDisplacer,
-  type ChatDragSnapshot,
-  type ChatDragSource,
-  type ChatDropZone,
-  type DisplacementPlan,
-  type DragTreeSnapshot
+import { createLazyDropFx, getDragTree, loadDragTree, type LazyDropFx } from '../dragtree-lazy'
+import type { DropLandingPlan } from '../dragdropfx'
+import type {
+  ChatDragSnapshot,
+  ChatDragSource,
+  ChatDropZone,
+  ChatMergeRect,
+  DisplacementPlan,
+  DragTreeSnapshot,
+  TreeDragDisplacer
 } from '../dragtree'
 
 /** A scheduled job's run (source "cron"): a clock and the job's name. */
@@ -522,8 +516,12 @@ function folderBreadcrumb(folder: ChatFolder, allFolders: ChatFolder[], projectN
   return parts.length > 0 ? parts.join(' / ') : undefined
 }
 
-interface MergeState {
+interface MergeTargetInfo {
   targetId: string
+  folderId?: string
+  projectId?: string
+}
+interface MergeState extends MergeTargetInfo {
   phase: 'charging' | 'ready'
 }
 type ChatDragHoverKind = '' | 'pin' | 'unpin' | 'unfolder' | 'unproject'
@@ -541,7 +539,7 @@ interface DragOpts {
   onSpringExpandProject?: (projectId: string) => void
   onExpandProjectsSection?: () => void
   onMergeState?: (state: MergeState | null) => void
-  onMergeCreate?: (targetId: string) => string | void
+  onMergeCreate?: (target: MergeTargetInfo) => string | void
   onDrop: (zone: ChatDropZone) => void
 }
 interface DragView {
@@ -566,7 +564,7 @@ function commitSync(fn: () => void): void {
   }
 }
 
-function useDrag(dropFx: DropFxController) {
+function useDrag(dropFx: LazyDropFx) {
   const [view, setView] = useState<DragView | null>(null)
   const ghostRef = useRef<HTMLDivElement | null>(null)
   const ghostYRef = useRef(0)
@@ -591,10 +589,16 @@ function useDrag(dropFx: DropFxController) {
     rowTop: number,
     opts: DragOpts
   ) => {
+    const loaded = getDragTree()
+    if (!loaded) {
+      void loadDragTree().catch(() => {})
+      return
+    }
+    const dt = loaded
     dropFx.cancelAll()
     active.current?.()
     const scroller = (container.closest('.drawer-list') as HTMLElement | null) || container
-    const displacer = (displacerRef.current ??= new TreeDragDisplacer())
+    const displacer = (displacerRef.current ??= new dt.TreeDragDisplacer())
     holdChatSnapshot(true) // the list's order is not read again until the row is dropped (chatsnapshot.ts)
 
     const source: ChatDragSource =
@@ -625,7 +629,9 @@ function useDrag(dropFx: DropFxController) {
     let suppressInitialPin = false
     let pinSuppressAnchorY = 0
     let sawPointerMove = false
-    let mergeId: string | null = null
+    let mergeTarget: ChatMergeRect | null = null
+    let mergeKey = ''
+    let mergeKeepVacate = false
     let mergePhase: '' | 'charging' | 'ready' = ''
     let mergeAnchorY = 0
     let chargeTimer: ReturnType<typeof setTimeout> | null = null
@@ -656,11 +662,18 @@ function useDrag(dropFx: DropFxController) {
       if (el) el.style.transform = `translate3d(${ghostLeft}px, ${y}px, 0)`
     }
 
-    const makeHoldPlan = (): DisplacementPlan => {
+    const mergeTargetKey = (target: { id: string; folderId?: string; projectId?: string }) =>
+      `${target.projectId ?? ''}\0${target.folderId ?? ''}\0${target.id}`
+
+    const makeHoldPlan = (keepVacate = false): DisplacementPlan => {
       const dn = chatSnap?.draggedNode ?? null
+      const vacate =
+        keepVacate && dn && chatSnap && chatSnap.step > 0
+          ? { leafStart: dn.leafStart, leafEnd: dn.leafEnd, delta: chatSnap.step }
+          : null
       return {
         draggedLeaves: dn ? { leafStart: dn.leafStart, leafEnd: dn.leafEnd } : null,
-        vacate: null,
+        vacate,
         insert: null,
         highlight: null
       }
@@ -679,30 +692,48 @@ function useDrag(dropFx: DropFxController) {
 
     const clearMerge = () => {
       clearMergeTimers()
-      if (mergeId !== null || mergePhase !== '') {
+      if (mergeTarget !== null || mergeKey !== '' || mergePhase !== '') {
         const hadState = mergePhase !== ''
-        mergeId = null
+        mergeTarget = null
+        mergeKey = ''
+        mergeKeepVacate = false
         mergePhase = ''
         if (hadState) opts.onMergeState?.(null)
       }
     }
 
-    const scheduleMergeTimers = (hitId: string) => {
+    const scheduleMergeTimers = (hit: ChatMergeRect, key: string, keepVacate: boolean) => {
       clearMergeTimers()
       chargeTimer = setTimeout(() => {
         chargeTimer = null
-        if (done || mergeId !== hitId) return
+        if (done || mergeKey !== key) return
         mergePhase = 'charging'
-        opts.onMergeState?.({ targetId: hitId, phase: 'charging' })
-        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan())
+        if (lastHoverKind !== '' || lastHoverFolderId !== null || lastHoverProjectId !== null) {
+          lastHoverKind = ''
+          lastHoverFolderId = null
+          lastHoverProjectId = null
+          opts.onHoverChange?.('', null, null)
+        }
+        opts.onMergeState?.({
+          targetId: hit.id,
+          folderId: hit.folderId,
+          projectId: hit.projectId,
+          phase: 'charging'
+        })
+        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan(keepVacate))
       }, MERGE_CHARGE_MS)
       readyTimer = setTimeout(() => {
         readyTimer = null
-        if (done || mergeId !== hitId) return
+        if (done || mergeKey !== key) return
         mergePhase = 'ready'
         haptic()
-        opts.onMergeState?.({ targetId: hitId, phase: 'ready' })
-        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan())
+        opts.onMergeState?.({
+          targetId: hit.id,
+          folderId: hit.folderId,
+          projectId: hit.projectId,
+          phase: 'ready'
+        })
+        if (treeSnap) displacer.apply(treeSnap, makeHoldPlan(keepVacate))
       }, MERGE_READY_MS)
     }
 
@@ -744,13 +775,13 @@ function useDrag(dropFx: DropFxController) {
             opts.onExpandProjectsSection?.()
           })
         }
-        treeSnap = buildDragTreeSnapshot(scroller)
-        chatSnap = buildChatDragSnapshot(treeSnap, source)
+        treeSnap = dt.buildDragTreeSnapshot(scroller)
+        chatSnap = dt.buildChatDragSnapshot(treeSnap, source)
         prevZone = null
         activeZone = null
         haptic()
         update()
-      }, target.kind === 'projects-section' ? PROJECTS_HEAD_SPRING_EXPAND_MS : CHAT_SPRING_EXPAND_MS)
+      }, target.kind === 'projects-section' ? PROJECTS_HEAD_SPRING_EXPAND_MS : dt.CHAT_SPRING_EXPAND_MS)
     }
 
     const doLift = () => {
@@ -772,8 +803,8 @@ function useDrag(dropFx: DropFxController) {
         opts.onLift?.()
         setView({ list, id, lifted: true, isTouch, ghostLeft, ghostWidth, ghostHeight })
       })
-      treeSnap = buildDragTreeSnapshot(scroller)
-      chatSnap = buildChatDragSnapshot(treeSnap, source)
+      treeSnap = dt.buildDragTreeSnapshot(scroller)
+      chatSnap = dt.buildChatDragSnapshot(treeSnap, source)
       if (!hadPinList && Boolean(treeSnap.pinList) && source.kind !== 'pinned' && lastY >= pointerY - 4) {
         suppressInitialPin = true
         pinSuppressAnchorY = lastY
@@ -790,7 +821,7 @@ function useDrag(dropFx: DropFxController) {
       if (!treeSnap || !chatSnap) return
 
       const py = lastY - treeSnap.scrollerTop + scroller.scrollTop
-      const rawZone = resolveChatDropZone(py, chatSnap, prevZone)
+      const rawZone = dt.resolveChatDropZone(py, chatSnap, prevZone)
       let zone = rawZone
       if (suppressInitialPin) {
         if (rawZone.kind !== 'pin' || lastY < pinSuppressAnchorY - 12) {
@@ -819,7 +850,7 @@ function useDrag(dropFx: DropFxController) {
       if (overCollapsedProjectsHead) {
         if (springTarget?.kind !== 'projects-section') {
           scheduleSpring({ kind: 'projects-section', id: 'projects' }, py)
-        } else if (Math.abs(py - springAnchorY) > CHAT_MERGE_ANCHOR_RADIUS_PX) {
+        } else if (Math.abs(py - springAnchorY) > dt.CHAT_MERGE_ANCHOR_RADIUS_PX) {
           scheduleSpring({ kind: 'projects-section', id: 'projects' }, py)
         }
       } else if (
@@ -831,7 +862,7 @@ function useDrag(dropFx: DropFxController) {
       ) {
         if (springTarget?.kind !== 'folder' || springTarget.id !== zone.folderId) {
           scheduleSpring({ kind: 'folder', id: zone.folderId }, py)
-        } else if (Math.abs(py - springAnchorY) > CHAT_MERGE_ANCHOR_RADIUS_PX) {
+        } else if (Math.abs(py - springAnchorY) > dt.CHAT_MERGE_ANCHOR_RADIUS_PX) {
           scheduleSpring({ kind: 'folder', id: zone.folderId }, py)
         }
       } else if (
@@ -843,37 +874,54 @@ function useDrag(dropFx: DropFxController) {
       ) {
         if (springTarget?.kind !== 'project' || springTarget.id !== zone.projectId) {
           scheduleSpring({ kind: 'project', id: zone.projectId }, py)
-        } else if (Math.abs(py - springAnchorY) > CHAT_MERGE_ANCHOR_RADIUS_PX) {
+        } else if (Math.abs(py - springAnchorY) > dt.CHAT_MERGE_ANCHOR_RADIUS_PX) {
           scheduleSpring({ kind: 'project', id: zone.projectId }, py)
         }
       } else {
         clearSpring()
       }
 
-      // Hold-to-create-folder merge for unpinned/unfoldered date chats
-      const canMerge = source.kind === 'section' && (zone.kind === 'section' || zone.kind === 'none') && Boolean(opts.onMergeCreate)
+      // Hold-to-create-folder merge for any chat held over another non-pinned chat (date section, folder, or project)
+      const canMerge =
+        Boolean(opts.onMergeCreate) &&
+        !overCollapsedProjectsHead &&
+        zone.kind !== 'pin' &&
+        !zone.isCollapsedTarget
       if (!canMerge) {
         clearMerge()
       } else {
-        const hitId = findChatMergeTarget(py, chatSnap)
-        if (!hitId) {
+        const vacateShift =
+          zone.kind === 'unfolder' || zone.kind === 'unpin' || zone.kind === 'unproject'
+            ? (zone.plan.vacate ?? null)
+            : null
+        const hit = dt.findChatMergeTarget(py, chatSnap, vacateShift)
+        if (!hit) {
           clearMerge()
-        } else if (hitId !== mergeId) {
-          clearMerge()
-          mergeId = hitId
-          mergeAnchorY = py
-          scheduleMergeTimers(hitId)
-        } else if (mergePhase === '' && Math.abs(py - mergeAnchorY) > CHAT_MERGE_ANCHOR_RADIUS_PX) {
-          mergeAnchorY = py
-          scheduleMergeTimers(hitId)
+        } else {
+          const hitKey = mergeTargetKey(hit)
+          const keepVacate = Boolean(vacateShift && hit.leafIndex >= vacateShift.leafEnd)
+          if (hitKey !== mergeKey) {
+            clearMerge()
+            mergeTarget = hit
+            mergeKey = hitKey
+            mergeKeepVacate = keepVacate
+            mergeAnchorY = py
+            scheduleMergeTimers(hit, hitKey, keepVacate)
+          } else if (mergePhase === '' && Math.abs(py - mergeAnchorY) > dt.CHAT_MERGE_ANCHOR_RADIUS_PX) {
+            mergeAnchorY = py
+            mergeKeepVacate = keepVacate
+            scheduleMergeTimers(hit, hitKey, keepVacate)
+          }
         }
       }
 
-      const plan = mergePhase === 'charging' || mergePhase === 'ready' ? makeHoldPlan() : zone.plan
+      const mergeActive = mergePhase === 'charging' || mergePhase === 'ready'
+      const plan = mergeActive ? makeHoldPlan(mergeKeepVacate) : zone.plan
       displacer.apply(treeSnap, plan)
 
-      const nextHover: ChatDragHoverKind =
-        zone.kind === 'pin' && source.kind !== 'pinned'
+      const nextHover: ChatDragHoverKind = mergeActive
+        ? ''
+        : zone.kind === 'pin' && source.kind !== 'pinned'
           ? 'pin'
           : zone.kind === 'unpin'
             ? 'unpin'
@@ -882,12 +930,14 @@ function useDrag(dropFx: DropFxController) {
               : zone.kind === 'unproject'
                 ? 'unproject'
                 : ''
-      const nextFolderId =
-        zone.kind === 'folder' && zone.folderId && !(source.kind === 'folder' && source.folderId === zone.folderId)
+      const nextFolderId = mergeActive
+        ? null
+        : zone.kind === 'folder' && zone.folderId && !(source.kind === 'folder' && source.folderId === zone.folderId)
           ? zone.folderId
           : null
-      const nextProjectId =
-        zone.kind === 'project' && zone.projectId && !(source.kind === 'project' && source.projectId === zone.projectId)
+      const nextProjectId = mergeActive
+        ? null
+        : zone.kind === 'project' && zone.projectId && !(source.kind === 'project' && source.projectId === zone.projectId)
           ? zone.projectId
           : null
 
@@ -978,7 +1028,7 @@ function useDrag(dropFx: DropFxController) {
     function finish(doCommit: boolean) {
       if (done) return
       const wasLifted = lifted
-      const finalMergeId = mergeId
+      const finalMergeTarget = mergeTarget
       const finalMergePhase = mergePhase
       const finalZone = activeZone
       const finalSnap = chatSnap
@@ -987,10 +1037,10 @@ function useDrag(dropFx: DropFxController) {
       cleanup()
 
       let dropZone = finalZone
-      if (doCommit && wasLifted && !(finalMergePhase === 'ready' && finalMergeId && opts.onMergeCreate)) {
+      if (doCommit && wasLifted && !(finalMergePhase === 'ready' && finalMergeTarget && opts.onMergeCreate)) {
         if (!dropZone && finalTree && finalSnap) {
           const py = lastY - finalTree.scrollerTop + scroller.scrollTop
-          dropZone = resolveChatDropZone(py, finalSnap, prevZone)
+          dropZone = dt.resolveChatDropZone(py, finalSnap, prevZone)
         }
       }
 
@@ -1007,8 +1057,12 @@ function useDrag(dropFx: DropFxController) {
           opts.onStill?.()
           return
         }
-        if (finalMergePhase === 'ready' && finalMergeId && opts.onMergeCreate) {
-          const createdId = opts.onMergeCreate(finalMergeId)
+        if (finalMergePhase === 'ready' && finalMergeTarget && opts.onMergeCreate) {
+          const createdId = opts.onMergeCreate({
+            targetId: finalMergeTarget.id,
+            folderId: finalMergeTarget.folderId,
+            projectId: finalMergeTarget.projectId
+          })
           landingPlan = createdId
             ? { kind: 'merge-folder', folderId: createdId, chatId: id }
             : { kind: 'row', chatId: id, isCancel: false }
@@ -1787,7 +1841,7 @@ interface ProjectFolderTreeEntry {
   hasChats: boolean
 }
 
-function useFolderTreeDrag(dropFx: DropFxController) {
+function useFolderTreeDrag(dropFx: LazyDropFx) {
   const [state, setState] = useState<FolderTreeDragState | null>(null)
   const ghostRef = useRef<HTMLDivElement | null>(null)
   const ghostYRef = useRef(0)
@@ -1820,6 +1874,12 @@ function useFolderTreeDrag(dropFx: DropFxController) {
     pointerType: string
     onCommit: (intent: NonNullable<FolderDropIntent>, opts?: { keepCollapsed?: boolean }) => boolean | void
   }): boolean => {
+    const loaded = getDragTree()
+    if (!loaded) {
+      void loadDragTree().catch(() => {})
+      return false
+    }
+    const dt = loaded
     dropFx.cancelAll()
     active.current?.()
     const {
@@ -1844,7 +1904,7 @@ function useFolderTreeDrag(dropFx: DropFxController) {
     const scrollerEl = (draggedBlock?.closest('.drawer-list') as HTMLElement | null) ?? null
     if (!draggedBlock || !scrollerEl) return false
     const scroller: HTMLElement = scrollerEl
-    const displacer = (displacerRef.current ??= new TreeDragDisplacer())
+    const displacer = (displacerRef.current ??= new dt.TreeDragDisplacer())
 
     const scrollerRect = scroller.getBoundingClientRect()
     const draggedHeader = draggedBlock.querySelector<HTMLElement>(':scope > .folder-row') ?? draggedBlock
@@ -1991,12 +2051,12 @@ function useFolderTreeDrag(dropFx: DropFxController) {
       if (open) flushSync(() => setState(null))
       return false
     }
-    let treeSnap = buildDragTreeSnapshot(scroller)
+    let treeSnap = dt.buildDragTreeSnapshot(scroller)
     const scrollerTop = treeSnap.scrollerTop
     const scrollerLeft = treeSnap.scrollerLeft
     const initialDraggedNode = treeSnap.foldersById.get(folder.id) ?? null
     const draggedStep = initialDraggedNode
-      ? computeIntraListStep(initialDraggedNode, initialDraggedNode.parent)
+      ? dt.computeIntraListStep(initialDraggedNode, initialDraggedNode.parent)
       : initialGhostHeight
 
     holdChatSnapshot(true)
@@ -2109,7 +2169,7 @@ function useFolderTreeDrag(dropFx: DropFxController) {
           setState(cur => (cur ? { ...cur, springExpandedProjectIds: expandedCopy } : cur))
         })
         snapshot = measureSnapshot()
-        treeSnap = buildDragTreeSnapshot(scroller)
+        treeSnap = dt.buildDragTreeSnapshot(scroller)
         prevInsertZone = null
         haptic()
         updateIntent()
@@ -2128,7 +2188,7 @@ function useFolderTreeDrag(dropFx: DropFxController) {
           onExpandProjectsSection?.()
         })
         snapshot = measureSnapshot()
-        treeSnap = buildDragTreeSnapshot(scroller)
+        treeSnap = dt.buildDragTreeSnapshot(scroller)
         prevInsertZone = null
         haptic()
         updateIntent()
@@ -2167,7 +2227,7 @@ function useFolderTreeDrag(dropFx: DropFxController) {
           setState(cur => (cur ? { ...cur, springExpandedIds: expandedCopy } : cur))
         })
         snapshot = measureSnapshot()
-        treeSnap = buildDragTreeSnapshot(scroller)
+        treeSnap = dt.buildDragTreeSnapshot(scroller)
         prevInsertZone = null
       }
       if (res.anchorChanged) scheduleDwellTimers()
@@ -2227,7 +2287,7 @@ function useFolderTreeDrag(dropFx: DropFxController) {
           nextVisualLineY = nextFallbackInsert.lineY
         }
       } else if (nextIntent?.kind === 'project') {
-        plan = resolveFolderInsertDisplacement(
+        plan = dt.resolveFolderInsertDisplacement(
           treeSnap,
           folder.id,
           draggedStep,
@@ -2236,7 +2296,7 @@ function useFolderTreeDrag(dropFx: DropFxController) {
         )
         nextVisualLineY = null
       } else if (nextIntent?.kind === 'insert') {
-        const candidatePlan = resolveFolderInsertDisplacement(
+        const candidatePlan = dt.resolveFolderInsertDisplacement(
           treeSnap,
           folder.id,
           draggedStep,
@@ -3099,7 +3159,10 @@ export function SessionList({ query = '' }: { query?: string }) {
   const folderBlockRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const projectBodyRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const projectBlockRefs = useRef<Record<string, HTMLDivElement | null>>({})
-  const [dropFx] = useState(() => new DropFxController())
+  const [dropFx] = useState(createLazyDropFx)
+  useEffect(() => {
+    void loadDragTree().catch(() => {})
+  }, [])
 
   useEffect(() => {
     dropFx.cancelAll()
@@ -3125,6 +3188,7 @@ export function SessionList({ query = '' }: { query?: string }) {
 
   useEffect(() => {
     if (!filterOpen) return
+    document.documentElement.setAttribute('data-drawer-popover', '')
     const onPointerDown = (e: PointerEvent) => {
       if (filterWrapRef.current && !filterWrapRef.current.contains(e.target as Node)) setFilterOpen(false)
     }
@@ -3134,6 +3198,7 @@ export function SessionList({ query = '' }: { query?: string }) {
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
     return () => {
+      document.documentElement.removeAttribute('data-drawer-popover')
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
@@ -3246,6 +3311,11 @@ export function SessionList({ query = '' }: { query?: string }) {
     () => new Set(order.folders.filter(f => !f.projectId).flatMap(f => f.chatIds)),
     [order.folders]
   )
+  const folderProjectById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const f of order.folders) if (f.projectId) map.set(f.id, f.projectId)
+    return map
+  }, [order.folders])
 
   const fallbackAsOf = useRef(Date.now())
   const asOf = snap.at || fallbackAsOf.current
@@ -3765,20 +3835,36 @@ export function SessionList({ query = '' }: { query?: string }) {
         })
       },
       onExpandProjectsSection: expandProjectsSection,
-      onMergeState: isDateRow ? st => setMergeHover(st) : undefined,
-      onMergeCreate: isDateRow
-        ? targetId => {
-            let createdId = ''
-            setOrder(o => {
-              const res = createFolder(o, nextFolderName(o.folders), [targetId, s.id])
-              createdId = res.id
-              return res.order
-            })
-            if (createdId) setJustCreatedFolderId(createdId)
-            toast(t('drawer.folderCreated'))
-            return createdId || undefined
-          }
-        : undefined,
+      onMergeState: st => setMergeHover(st),
+      onMergeCreate: target => {
+        const targetParentId = target.folderId || undefined
+        const targetParentFolder = targetParentId ? order.folders.find(f => f.id === targetParentId) : undefined
+        const targetProjectId = targetParentFolder?.projectId || target.projectId || undefined
+        if (targetProjectId) {
+          setExpandedProjects(prev => (prev[targetProjectId] ? prev : { ...prev, [targetProjectId]: true }))
+          loadProjectSessions(targetProjectId)
+        }
+        let createdId = ''
+        setOrder(o => {
+          const liveParent = targetParentId ? o.folders.find(f => f.id === targetParentId) : undefined
+          const resolvedProjectId = liveParent ? liveParent.projectId : targetProjectId
+          const scopeFolders = o.folders.filter(f => (f.projectId || undefined) === (resolvedProjectId || undefined))
+          const res = createFolder(o, nextFolderName(scopeFolders), [target.targetId, s.id], resolvedProjectId, liveParent?.id)
+          createdId = res.id
+          return res.order
+        })
+        if (ownProjectId && ownProjectId !== targetProjectId) {
+          removeProjectSessionLocal(ownProjectId, s.id, profile)
+          if (!targetProjectId) void detachChatFromProject(ownProjectId, s.id)
+        }
+        if (targetProjectId && targetProjectId !== ownProjectId) {
+          const targetProject = projectsSnap.projects.find(p => p.id === targetProjectId)
+          if (targetProject) void assignChatToProject(targetProject, toProjectSession(s), { profile })
+        }
+        if (createdId) setJustCreatedFolderId(createdId)
+        toast(t('drawer.folderCreated'))
+        return createdId || undefined
+      },
       onDrop: zone => {
         if (zone.kind === 'project' && zone.projectId) {
           const targetPid = zone.projectId
@@ -3958,8 +4044,20 @@ export function SessionList({ query = '' }: { query?: string }) {
 
   const row = (s: SessionListRow, list: ListName | null, _idx: number, need?: Need, archivedRow = false) => {
     const isDateRow = Boolean(list && list !== 'pinned' && !isFolderList(list) && !isProjectList(list))
-    const isMergeTarget = isDateRow && mergeHover?.targetId === s.id
-    const mergePhase = isMergeTarget ? mergeHover.phase : ''
+    const rowFolderId = list && isFolderList(list) ? folderListId(list) : undefined
+    const rowProjectId = list && isProjectList(list)
+      ? projectListId(list)
+      : rowFolderId
+        ? folderProjectById.get(rowFolderId)
+        : undefined
+    const isMergeTarget =
+      Boolean(mergeHover) &&
+      Boolean(list) &&
+      list !== 'pinned' &&
+      mergeHover!.targetId === s.id &&
+      (mergeHover!.folderId ?? '') === (rowFolderId ?? '') &&
+      (mergeHover!.projectId ?? '') === (rowProjectId ?? '')
+    const mergePhase = isMergeTarget && mergeHover ? mergeHover.phase : ''
     const isDraggingThis = drag.view?.id === s.id && drag.view?.list === list
     const isGhosted = isDraggingThis && Boolean(drag.view?.lifted)
     const mergeArmedDrag = isDraggingThis && mergeHover?.phase === 'ready'

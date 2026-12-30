@@ -5,7 +5,7 @@
 // provider was connected or a model chosen (`recheckModel`). A dropped connection forgets the answers.
 import { useEffect, useSyncExternalStore } from 'react'
 import { getState, subscribe, useStore } from './store'
-import { modelConnected } from './components/Setup'
+import { modelConnected } from './setup-boot'
 
 const answers = new Map<string, boolean | null>()
 const asking = new Set<string>()

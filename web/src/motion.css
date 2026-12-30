@@ -129,6 +129,7 @@ html[data-motion='off'] .scrub-rail,
 html[data-motion='off'] .scrub-tick,
 html[data-motion='off'] .chevron,
 html[data-motion='off'] .seg button,
+html[data-motion='off'] .skills-tab,
 html[data-motion='off'] .usage-bar-fill,
 html[data-motion='off'] .rs-bar,
 html[data-motion='off'] .rs-spark-icon,
@@ -155,7 +156,9 @@ html:not([data-motion='full']) .send.mic.on,
 html:not([data-motion='full']) .canvas-btn.writing .canvas-dot,
 html:not([data-motion='full']) .canvas-btn.writing::after,
 html:not([data-motion='full']) .skeleton-msg span,
+html:not([data-motion='full']) .skeleton-msg span::after,
 html:not([data-motion='full']) .canvas-skeleton span,
+html:not([data-motion='full']) .canvas-skeleton span::after,
 html:not([data-motion='full']) .usage-skel-label,
 html:not([data-motion='full']) .usage-skel-pct,
 html:not([data-motion='full']) .usage-skel-bar,
@@ -165,21 +168,47 @@ html:not([data-motion='full']) .usage-refresh-bar {
 html:not([data-motion='full']) .queued-dock-chev {
   transition: none !important;
 }
-html:not([data-motion='full']) .session-title.working {
-  -webkit-mask-position: 50% 0;
-  mask-position: 50% 0;
-}
-/* Every animation stands still while the app is away (motion.ts setAppAway, from the shell's hermesPause), and a
-   repeating one also while its element is off screen (motion.ts pauseWhenHidden). */
-html[data-app-away] *,
-html[data-app-away] *::before,
-html[data-app-away] *::after,
-html[data-paused] .usage-skel-label,
-html[data-paused] .usage-skel-pct,
-html[data-paused] .usage-skel-bar,
-html[data-paused] .usage-refresh-bar,
+/* Every repeating animation stands still while the app is away (motion.ts setAppAway, from the shell's hermesPause),
+   and while its element is off screen (motion.ts pauseWhenHidden). Named explicitly instead of `*` so Blink never
+   pays universal-bucket ancestor walks on every streamed token. */
+html[data-app-away] .session-title.working,
+html[data-app-away] .caret,
+html[data-app-away] .conn-dot.wait,
+html[data-app-away] .live-dot,
+html[data-app-away] .send.mic.on::after,
+html[data-app-away] .canvas-btn.writing .canvas-dot,
+html[data-app-away] .canvas-btn.writing::after,
+html[data-app-away] .skeleton-msg span::after,
+html[data-app-away] .canvas-skeleton span::after,
+html[data-app-away] .usage-skel-label,
+html[data-app-away] .usage-skel-pct,
+html[data-app-away] .usage-skel-bar,
+html[data-app-away] .usage-refresh-bar,
+html[data-app-away] .edge-light > .edge-light-layer,
+html[data-app-away] .think-orb,
+html[data-app-away] .tool.step-live .tool-name,
+html[data-app-away] .tool-run.step-live .tool-run-label,
+html[data-app-away] .sub-lane > .sub-lane-run,
+html[data-app-away] .sub-shimmer,
+html[data-app-away] .sub-ring.turning,
+html[data-app-away] .needs-dot::after,
 [data-motion-paused],
-[data-motion-paused] * {
+[data-motion-paused]::after,
+[data-motion-paused] > .edge-light-layer,
+[data-motion-paused] > .sub-lane-run,
+[data-motion-paused] .tool-name,
+[data-motion-paused] .tool-run-label,
+[data-motion-paused] .needs-dot::after,
+[data-motion-paused] .usage-skel-label,
+[data-motion-paused] .usage-skel-pct,
+[data-motion-paused] .usage-skel-bar,
+[data-motion-paused] .usage-refresh-bar,
+[data-motion-paused] .sub-ring.turning,
+[data-motion-paused] .sub-shimmer,
+[data-motion-paused] .session-title.working,
+[data-motion-paused] .live-dot,
+[data-motion-paused] .caret,
+[data-motion-paused] .think-orb {
   animation-play-state: paused !important;
 }
 
@@ -232,11 +261,11 @@ html[data-paused] .usage-refresh-bar,
   animation: motion-lift var(--motion-base) var(--spring-settle) backwards;
   transform-origin: 50% 100%;
 }
+/* Blurred popovers (.slash-menu, .tray-hint) scale/translate without opacity fade so backdrop-filter never pops in. */
 @keyframes motion-lift {
   from {
     translate: 0 calc(var(--motion-move) * 10px);
     scale: calc(1 - var(--motion-move) * 0.03);
-    opacity: 0;
   }
 }
 
@@ -468,7 +497,8 @@ html[data-motion='full'] .todos-head:active:not(:disabled) {
 .switch span {
   transition: transform var(--motion-bounce) var(--spring-bounce), background var(--motion-base) var(--ease-fade);
 }
-.seg button {
+.seg button,
+.skills-tab {
   transition: background var(--motion-base) var(--ease-fade), color var(--motion-base) var(--ease-fade), scale var(--motion-bounce) var(--spring-bounce);
 }
 .seg button.on {
@@ -490,18 +520,17 @@ html[data-motion='full'] .todos-head:active:not(:disabled) {
 .toast.leaving {
   animation: motion-toast-out var(--motion-base) var(--ease-fade) forwards;
 }
+/* Blurred toasts translate/scale without fading opacity so backdrop-filter never pops in. */
 @keyframes motion-toast {
   from {
     translate: 0 calc(var(--motion-move) * -14px);
     scale: calc(1 - var(--motion-move) * 0.06);
-    opacity: 0;
   }
 }
 @keyframes motion-toast-out {
   to {
-    translate: 0 calc(var(--motion-move) * -8px);
-    scale: calc(1 - var(--motion-move) * 0.04);
-    opacity: 0;
+    translate: 0 calc(var(--motion-move) * -14px);
+    scale: calc(1 - var(--motion-move) * 0.06);
   }
 }
 

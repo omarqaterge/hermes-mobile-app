@@ -1,10 +1,45 @@
 // Resolves authentic SVG brand marks for models and providers across single-vendor APIs,
 // OAuth subscriptions, mixed-provider catalogs (OpenRouter, Copilot, Antigravity, Bedrock,
 // Vertex, Nous Portal, Alibaba/Tencent plans, Kilo Code, OpenCode, etc.) and custom endpoints.
-import { BRAND_SVGS, type BrandId, type BrandSvg } from './brand-logos-data'
+import type { BrandId, BrandSvg } from './brand-logos-data'
+import { runLazy } from './lazy'
 
 export type { BrandId, BrandSvg }
-export { BRAND_SVGS }
+
+type BrandSvgMap = Record<BrandId, BrandSvg>
+let logosMap: BrandSvgMap | null = null
+let logosPending: Promise<BrandSvgMap> | null = null
+const logoSubs = new Set<() => void>()
+
+/** Subscribe to lazy brand SVG table arrival (used by BrandLogo.tsx via useSyncExternalStore). */
+export function subscribeBrandLogos(fn: () => void): () => void {
+  logoSubs.add(fn)
+  return () => logoSubs.delete(fn)
+}
+
+export function brandLogosLoaded(): boolean {
+  return logosMap !== null
+}
+
+/** Loads `hm-brand-logos.js` once (~4 ms from local WebView assets); resolves to the SVG path table. */
+export function loadBrandLogos(): Promise<BrandSvgMap> {
+  if (logosMap) return Promise.resolve(logosMap)
+  if (!logosPending) {
+    const p =
+      import.meta.env.DEV || import.meta.env.MODE === 'test'
+        ? import('./brand-logos-entry').then(m => m.default)
+        : runLazy<BrandSvgMap>('hm-brand-logos', '__hmBrandLogos')
+    logosPending = p.then(map => {
+      logosMap = map
+      logoSubs.forEach(f => f())
+      return map
+    })
+    logosPending.catch(() => {
+      logosPending = null
+    })
+  }
+  return logosPending
+}
 
 /** Direct lookup from normalized Hermes provider slug / alias to a bundled brand SVG. */
 const PROVIDER_MAP: Record<string, BrandId> = {
@@ -534,9 +569,11 @@ export function resolveModelBrand(
  */
 export function brandSvgMarkup(
   id: BrandId,
-  uid = ''
-): { html: string; viewBox: string; currentColor: boolean; evenOdd: boolean } {
-  const entry: BrandSvg = BRAND_SVGS[id]
+  uid = '',
+  map: BrandSvgMap | null = logosMap
+): { html: string; viewBox: string; currentColor: boolean; evenOdd: boolean } | null {
+  const entry: BrandSvg | undefined = map?.[id]
+  if (!entry) return null
   let html = entry.d
   if (entry.u && uid) {
     const safe = uid.replace(/[^a-zA-Z0-9_-]/g, '')

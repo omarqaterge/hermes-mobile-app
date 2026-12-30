@@ -8,7 +8,7 @@ import { getState, setState, toast, useStore, type Attachment } from '../store'
 import { haptic } from '../bridge'
 import { matchCommands, refreshCommands, useCommandCatalog, type CommandEntry } from '../commands'
 import { PickerSheet, type PickerQuickAction } from './ui'
-import { QuickConnectorsSheet } from './Connectors'
+import { LazyQuickConnectorsSheet as QuickConnectorsSheet } from './LazyScreens'
 import { getDraft, setDraft } from '../drafts'
 import { Spinner } from './Spinner'
 import { QuoteBar } from './QuoteBar'
@@ -113,7 +113,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
   // Slash autocomplete: open while the text is "/<letters>" (no space yet) and something matches.
   // The token can sit anywhere: a "/word" right before the caret, at the start or after whitespace.
   const [caret, setCaret] = useState(text.length)
-  const tok = /(^|\s)(\/[^\s]*)$/.exec(text.slice(0, caret))
+  const tok = text.includes('/') ? /(^|\s)(\/[^\s]*)$/.exec(text.slice(0, caret)) : null
   const slashQuery = tok ? tok[2] : null
   const slashStart = tok ? caret - tok[2].length : 0
   const matches = slashQuery != null && catalog ? matchCommands(catalog, slashQuery) : []
@@ -622,14 +622,16 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
           value={text}
           placeholder={placeholder}
           onChange={e => {
-            setText(e.target.value)
-            setCaret(e.target.selectionStart)
-            reanchor(e.target.value, e.target.selectionStart)
+            const next = e.target.value
+            const pos = e.target.selectionStart
+            setText(next)
+            if (next.includes('/') || slashQuery != null || dict.current) setCaret(pos)
+            reanchor(next, pos)
           }}
           onSelect={e => {
             const el = e.currentTarget
-            setCaret(el.selectionStart)
             const d = dict.current
+            if (el.value.includes('/') || slashQuery != null || d) setCaret(el.selectionStart)
             if (!d || el.selectionStart !== el.selectionEnd || el.selectionStart === d.caret) return
             // Cursor moved by hand: drop the half-recognised phrase (it comes back whole, at the new spot).
             let v = el.value
@@ -763,11 +765,12 @@ function fitExpanded(el: HTMLTextAreaElement): void {
   const bottom = el.closest('.bar-bottom')
   const top = stage?.querySelector('.bar-top')
   if (!stage || !bottom) return
-  // Measured at the usual height: a taller box can push the bottom bar past the screen's edge.
-  el.style.height = `${BOX_MAX}px`
-  const rest = bottom.getBoundingClientRect().height - BOX_MAX
-  const room = Math.floor(stage.getBoundingClientRect().height - (top?.getBoundingClientRect().height ?? 0) - rest - 12)
+  // Single read pass: derive non-textarea bottom chrome from current geometry, then write final height once.
+  const stageRect = stage.getBoundingClientRect()
+  const bottomRect = bottom.getBoundingClientRect()
+  const elRect = el.getBoundingClientRect()
+  const topH = top ? top.getBoundingClientRect().height : 0
+  const rest = Math.max(0, bottomRect.height - elRect.height)
+  const room = Math.floor(stageRect.height - topH - rest - 12)
   el.style.height = `${Math.max(BOX_MAX, room)}px`
-  const over = bottom.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom
-  if (over > 0) el.style.height = `${Math.max(BOX_MAX, Math.floor(room - over))}px`
 }

@@ -8,12 +8,13 @@
 // `opacity` only, following the finger during a drag (on the handle or downward on the tray body) and settling with
 // the shared spring (motion.css tokens). Nothing in the closed tray is rendered, so nothing in it ticks or redraws.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { useStore } from '../store'
+import { useStore, type ChatItem } from '../store'
 import { useVoice, fmtClock } from '../voice'
 import { ctxLevel } from '../ctxring'
 import { motionLevel } from '../motion'
 import { refreshBarInsets } from '../barinsets'
 import { dismissTrayHint, setTrayOpen, takeTrayJump, trayState, useTray } from '../tray'
+import { useStreamTps } from '../stream-tail'
 import { Spinner } from './Spinner'
 
 /** Finger travel (px) under which a press on the handle or tray is a tap. */
@@ -589,7 +590,9 @@ function useElapsed(start: number | null, running: boolean): number {
 export function StatusLine() {
   const running = useStore(s => s.active?.running ?? false)
   const status = useStore(s => s.active?.status ?? '')
-  const tps = useStore(s => s.active?.tps ?? null)
+  const liveTps = useStreamTps()
+  const storeTps = useStore(s => s.active?.tps ?? null)
+  const tps = liveTps ?? storeTps
   const turnStart = useStore(s => s.active?.turnStart ?? null)
   const elapsed = useElapsed(turnStart, running)
   if (!running) return null
@@ -602,18 +605,29 @@ export function StatusLine() {
   )
 }
 
+const lastSpeedCache = new WeakMap<readonly ChatItem[], string>()
+
+function speedOfItems(items: readonly ChatItem[]): string {
+  const hit = lastSpeedCache.get(items)
+  if (hit !== undefined) return hit
+  let speed = ''
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind !== 'assistant') continue
+    const m = /(~?\d+(?:\.\d+)?) tok\/s/.exec(it.meta || '')
+    speed = m ? `${m[1]} tok/s` : ''
+    break
+  }
+  lastSpeedCache.set(items, speed)
+  return speed
+}
+
 /** The last reply's speed (from the line under it), dim, beside the context ring while no reply runs. */
 export function LastSpeed() {
   const speed = useStore(s => {
     const a = s.active
     if (!a || a.running) return ''
-    for (let i = a.items.length - 1; i >= 0; i--) {
-      const it = a.items[i]
-      if (it.kind !== 'assistant') continue
-      const m = /(~?\d+(?:\.\d+)?) tok\/s/.exec(it.meta || '')
-      return m ? `${m[1]} tok/s` : ''
-    }
-    return ''
+    return speedOfItems(a.items)
   })
   return speed ? <span className="tray-speed dim small">{speed}</span> : null
 }

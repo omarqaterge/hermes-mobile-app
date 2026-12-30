@@ -576,7 +576,8 @@ html[data-glass='off'] :is(.sheet, .slash-menu) .proj-textarea {
    solid for the same reason. Only `:has(> …)` on the app: a `:has()` that looks at every descendant is re-checked at
    each word a streamed reply adds, which doubled the restyles while a reply arrived. A sheet opened inside a bar or
    the chat leaves the bars blurring: three surfaces, still within the budget. */
-.app:has(> .sheet-backdrop) > .stage .glass::before {
+.app:has(> .sheet-backdrop) > .stage .glass::before,
+.app[data-screen='1'] > .stage .glass::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background: var(--surface);

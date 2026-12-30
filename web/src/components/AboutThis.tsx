@@ -1,7 +1,7 @@
 // "About this": the longer explanation of a section, behind one row, so the section's footer stays one sentence. The row
 // opens a sheet with the text; nothing in it is a setting.
 import { useState, type ReactNode } from 'react'
-import { Sheet } from './Screens'
+import { Sheet } from './Shell'
 import { Row } from './ui'
 
 export function AboutThis({ title, children }: { title: string; children: ReactNode }) {

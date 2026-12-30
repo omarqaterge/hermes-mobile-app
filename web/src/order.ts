@@ -289,7 +289,8 @@ export function collectFolderChatIds(folders: ChatFolder[], folderId: string): s
 function stripChatsFromFoldersWhere(
   folders: ChatFolder[],
   chatIds: ReadonlySet<string>,
-  shouldStrip: (f: ChatFolder) => boolean
+  shouldStrip: (f: ChatFolder) => boolean,
+  keepFolderIds?: ReadonlySet<string>
 ): ChatFolder[] {
   const out: ChatFolder[] = []
   for (const f of folders) {
@@ -298,7 +299,7 @@ function stripChatsFromFoldersWhere(
       continue
     }
     const rest = f.chatIds.filter(x => !chatIds.has(x))
-    if (rest.length > 0 || hasChildFolders(folders, f.id)) out.push({ ...f, chatIds: rest })
+    if (rest.length > 0 || hasChildFolders(folders, f.id) || keepFolderIds?.has(f.id)) out.push({ ...f, chatIds: rest })
   }
   return out
 }
@@ -399,7 +400,8 @@ export function createFolder(
   const resolvedProjectId = parent ? parent.projectId : projectId
   const resolvedParentId = parent ? parent.id : undefined
   const ancestors = resolvedParentId ? new Set([resolvedParentId, ...ancestorFolderIds(o.folders, resolvedParentId)]) : null
-  const folders = stripChatsFromFolders(o.folders, moved).map(f =>
+  const keepParents = resolvedParentId ? new Set([resolvedParentId]) : undefined
+  const folders = stripChatsFromFoldersWhere(o.folders, moved, () => true, keepParents).map(f =>
     ancestors && ancestors.has(f.id) ? { ...f, collapsed: false } : f
   )
   const scopeFolders = o.folders.filter(f => (f.projectId || undefined) === (resolvedProjectId || undefined))

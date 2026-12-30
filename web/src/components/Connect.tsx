@@ -10,8 +10,11 @@ import { api, qs } from '../api'
 import { copyText, haptic, openExternal } from '../bridge'
 import { errText, rpc } from '../gateway'
 import { toast, useStore } from '../store'
-import { Sheet } from './Screens'
-import { ModelPicker, setProfileModel } from './Settings'
+import { markWelcomeDone, welcomeDone } from '../setup-boot'
+import { Sheet } from './Shell'
+import { ModelPicker, setProfileModel } from './SetUi'
+
+export { markWelcomeDone, welcomeDone }
 import { ProviderLogo } from './BrandLogo'
 import { ProviderList } from './Providers'
 import { Spinner } from './Spinner'
@@ -158,21 +161,7 @@ const hostOf = (u: string, fallback: string) => {
 
 // ── First run ────────────────────────────────────────────────
 
-const DONE = 'hm.welcomeDone'
-export const welcomeDone = () => {
-  try {
-    return localStorage.getItem(DONE) === '1'
-  } catch {
-    return false
-  }
-}
-export const markWelcomeDone = () => {
-  try {
-    localStorage.setItem(DONE, '1')
-  } catch {
-    /* private mode */
-  }
-}
+// welcomeDone / markWelcomeDone live in ../setup-boot (re-exported above)
 
 /** The "model" step of the first-run SetupFlow (Setup.tsx): sign in or paste a key, then pick the model.
  *  `onChange` runs when a provider was connected, `onFinish` when the user picked a model, kept the current one or skipped. */

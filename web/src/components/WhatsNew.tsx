@@ -57,11 +57,16 @@ function WhatsNewNotes({ text, full }: { text: string; full?: boolean }) {
 /** The one-time sheet over the chat after an update; waits while Setup, a dialog, a request or another sheet shows. */
 export function WhatsNewAfterUpdate() {
   const notes = useWhatsNewAfterUpdate()
+  if (!notes.length) return null
+  return <WhatsNewReady notes={notes} />
+}
+
+export function WhatsNewReady({ notes }: { notes: ReleaseNotes[] }) {
   const screen = useStore(s => s.screen)
   const sheet = useStore(s => s.sheet)
   const request = useStore(s => s.requests.length > 0)
   const dialog = useDialogOpen()
-  if (!notes.length || screen === 'welcome' || screen === 'setup' || sheet || request || dialog) return null
+  if (screen === 'welcome' || screen === 'setup' || sheet || request || dialog) return null
   return <AfterUpdateSheet notes={notes} />
 }
 

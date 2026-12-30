@@ -140,10 +140,24 @@ export function railCascadeClass(rail?: RailPos, idx?: number, headReveal?: bool
 // ── keeping repeating animations cheap ──────────────────────
 
 const paused = new Set<HTMLElement>()
+const awaySubs = new Set<(away: boolean) => void>()
 let away = false
 
 function paint(el: HTMLElement, onScreen: boolean): void {
   el.toggleAttribute('data-motion-paused', away || !onScreen)
+}
+
+/** True while the app is backgrounded (`setAppAway(true)` or `<html data-app-away>`). */
+export function isAppAway(): boolean {
+  return away || document.documentElement.hasAttribute('data-app-away')
+}
+
+/** Subscribes to `setAppAway` transitions so JS timers and rAF loops pause while the app is away. */
+export function onAppAway(fn: (away: boolean) => void): () => void {
+  awaySubs.add(fn)
+  return () => {
+    awaySubs.delete(fn)
+  }
 }
 
 /** Called by App on the shell's hermesPause / hermesResume (and the page's own visibilitychange): every CSS animation
@@ -154,6 +168,7 @@ export function setAppAway(isAway: boolean): void {
   away = isAway
   document.documentElement.toggleAttribute('data-app-away', away) // motion.css pauses every CSS animation meanwhile
   paused.forEach(el => paint(el, el.dataset.motionVisible !== '0'))
+  awaySubs.forEach(f => f(away))
 }
 
 /** Pauses the CSS animations of `el` (and its children, motion.css `[data-motion-paused]`) while the app is in the

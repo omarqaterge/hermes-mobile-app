@@ -36,6 +36,7 @@
   border-radius: inherit;
   padding: 1.5px;
   overflow: hidden;
+  contain: strict;
   pointer-events: none;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
@@ -200,13 +201,7 @@ html:not([data-motion='full']) .think-orb,
 }
 html[data-motion='full'] .tool.step-live .tool-name,
 html[data-motion='full'] .tool-run.step-live .tool-run-label {
-  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.5) 35%, #000 50%, rgba(0, 0, 0, 0.5) 65%);
-  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.5) 35%, #000 50%, rgba(0, 0, 0, 0.5) 65%);
-  -webkit-mask-size: 300% 100%;
-  mask-size: 300% 100%;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  animation: working-shimmer 2s steps(48) infinite;
+  animation: working-shimmer 1.8s steps(36) infinite;
 }
 
 /* ── 6 and 7. a step ends: the ring becomes a tick that draws itself with a small pop; a failed one draws a cross in
@@ -388,9 +383,11 @@ html[data-motion='full'] .drawer.open [aria-labelledby='needs-you-title']:not(.n
 }
 .live-speaking .live-dot {
   animation-duration: 0.7s;
+  animation-timing-function: steps(16);
 }
 .live-thinking .live-dot {
   animation-duration: 2.4s;
+  animation-timing-function: steps(36);
 }
 .send.mic.on {
   position: relative;

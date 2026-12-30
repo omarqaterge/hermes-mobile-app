@@ -4,7 +4,8 @@ import { openSettingsOn } from './settings-open'
 import { useModelReady } from './model-ready'
 import { appVersion, haptic, isDevtoolsBuild } from './bridge'
 import { remoteDebugStrip, useRemoteDebug } from './remotedebug'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { onStreamTailChange } from './stream-tail'
 import { afterChatOpens, compressChat, connect, errText, loadEarlierMessages, loadEarlierToMark, openSessionFromNotification, reconnectNow, requestChat, switchProfile } from './gateway'
 import { MAX_JUMP_PAGES } from './history-paging'
 import { closeScreen, getState, setState, toast, useStore, type ChatItem, type Toast, type Todo } from './store'
@@ -26,18 +27,31 @@ import { Scrubber, paintRail } from './components/Scrubber'
 import { SCROLL_FADE_MS, SCRUB_MIN, SCRUB_OVERFLOW_PX, mergeScrubMarks, railPosition, readLine } from './scrub'
 import { TtsPlayer } from './components/TtsPlayer'
 import { Drawer } from './components/Drawer'
-import { RequestSheet } from './components/RequestSheet'
-import { CommandsSheet, GoalSheet, ModelSheet, ContextSheet, RollbackSheet, SessionActionsSheet, StatusSheet, useCompress } from './components/Sheets'
-import { ChatMenuSheet, DraftMenuSheet } from './components/ChatMenu'
+
+import {
+  BtwSheet,
+  ChatMenuSheet,
+  CommandsSheet,
+  ContextSheet,
+  DraftMenuSheet,
+  GoalSheet,
+  ModelSheet,
+  ReportHost,
+  RequestSheet,
+  RollbackSheet,
+  SessionActionsSheet,
+  StarCard,
+  StatsCard,
+  StatusSheet,
+  useCompress,
+  WhatsNewAfterUpdate
+} from './components/ModalsCore'
 import { bannerItems, startActivityPolling } from './activity'
 import { aimAtNeed, currentRequest, needsPhrase, openNeeds, setRequestChat, sheetBackInView, useLockView } from './needsyou'
 import { DialogHost } from './dialog'
-import { WhatsNewAfterUpdate } from './components/WhatsNew'
 import { startWhatsNewAfterUpdate } from './whatsnew'
 import { startStarAsk } from './starask'
-import { StarCard } from './components/StarCard'
-import { BtwSheet } from './components/Btw'
-import { CanvasPanel, CanvasPull } from './components/Canvas'
+import { CanvasPanel, CanvasPull } from './components/CanvasCore'
 import { startCanvasSync, useCanvas } from './canvas'
 import { screenChat, shownItems, shownKey, shownTitle, viewKind, viewSettled } from './chatview'
 import { backTop } from './backstack'
@@ -55,14 +69,19 @@ import { bare, useCommandCatalog, type CommandEntry } from './commands'
 import { Title, plainTitle } from './components/Title'
 import { useAutoRead, useDraftAutoRead } from './voice'
 import { dotState, startHealthPolling, checkHealth } from './health'
-import { SettingsScreen } from './components/Settings'
-import { SetupFlow, SetupScreen, checkSetupFlow, watchFirstRun } from './components/Setup'
-import { StatsCard } from './components/StatsCard'
-import { ReportHost } from './components/Report'
-import { BotsScreen } from './components/Bots'
-import { CronScreen, MemoryScreen, SkillsScreen } from './components/Screens'
-import { LibraryScreen } from './components/Library'
-import { SearchScreen } from './components/SearchScreen'
+import {
+  LazyBotsScreen as BotsScreen,
+  LazyCronScreen as CronScreen,
+  LazyLibraryScreen as LibraryScreen,
+  LazyMemoryScreen as MemoryScreen,
+  LazySearchScreen as SearchScreen,
+  LazySettingsScreen as SettingsScreen,
+  LazySetupFlow as SetupFlow,
+  LazySetupScreen as SetupScreen,
+  LazySkillsScreen as SkillsScreen,
+  LazyUninstallResume as UninstallResume
+} from './components/LazyScreens'
+import { checkSetupFlow, watchFirstRun } from './setup-boot'
 import { refreshPanelValues } from './panelvalues'
 import { refreshProjects } from './projects'
 import { onAppResume } from './chatsnapshot'
@@ -73,7 +92,6 @@ import { BgApp } from './components/BgApp'
 import { LocalAlertBanner } from './components/LocalAlertBanner'
 import { refreshBg } from './bgapp'
 import { bootMark } from './boot'
-import { UninstallResume } from './components/Uninstall'
 import { toggleSide, useSidePanel } from './sidepanel'
 import { Icon, type IconName } from './components/icons'
 import { barInsets, onBarInsets, watchBars } from './barinsets'
@@ -87,8 +105,26 @@ declare global {
     hermesResume?: () => void
     hermesPause?: () => void
     hermesOpenSession?: (id: string, draft?: string) => void
+    __hmRepaint?: () => void
   }
 }
+
+let repaintRaf = 0
+// Forces a zero-layout, zero-flicker 1-frame root paint invalidation so Android WebView commits a fresh
+// CompositorFrame after Chromium's 10 s hidden DrawFunctor reclaim or screen-off renderer idle.
+function nudgeWebViewPaint(): void {
+  const el = document.getElementById('root') || document.body
+  if (!el) return
+  el.style.outline = '1px solid rgba(128,128,128,0.004)'
+  el.style.outlineOffset = '-1px'
+  if (repaintRaf) cancelAnimationFrame(repaintRaf)
+  repaintRaf = requestAnimationFrame(() => {
+    repaintRaf = 0
+    el.style.outline = ''
+    el.style.outlineOffset = ''
+  })
+}
+window.__hmRepaint = nudgeWebViewPaint
 
 // Android back button: close the top-most overlay first.
 window.hermesBack = () => {
@@ -112,6 +148,7 @@ window.hermesOpenSession = (id: string, draft?: string) => openSessionFromNotifi
 // Called by the shell when the app returns to the foreground.
 window.hermesResume = () => {
   setAppAway(false)
+  nudgeWebViewPaint()
   sheetBackInView()
   if (window.matchMedia('(min-width: 840px)').matches && !sideHidden()) {
     refreshPanelValues() // the docked list's rows (at most once a minute)
@@ -131,12 +168,15 @@ window.hermesPause = () => {
 }
 document.addEventListener('visibilitychange', () => {
   setAppAway(document.visibilityState === 'hidden')
-  if (document.visibilityState === 'visible') sheetBackInView()
+  if (document.visibilityState === 'visible') {
+    nudgeWebViewPaint()
+    sheetBackInView()
+  }
 })
 
 setRequestChat(requestChat) // needsyou.ts stays free of gateway.ts
 
-function Header() {
+const Header = memo(function Header() {
   const { t } = useLang()
   const rawTitle = useStore(shownTitle)
   const settled = useStore(viewSettled) // false while another chat opens: `active` is not the chat on screen
@@ -202,7 +242,7 @@ function Header() {
       </button>
     </header>
   )
-}
+})
 
 function ConnBanner() {
   const { t } = useLang()
@@ -215,8 +255,24 @@ function ConnBanner() {
       return
     }
     const t0 = Date.now()
-    const id = setInterval(() => setSecs(Math.floor((Date.now() - t0) / 1000)), 1000)
-    return () => clearInterval(id)
+    let id: ReturnType<typeof setInterval> | undefined
+    const stop = () => {
+      if (id !== undefined) clearInterval(id)
+      id = undefined
+    }
+    const go = () => {
+      stop()
+      if (document.visibilityState === 'visible') {
+        setSecs(Math.floor((Date.now() - t0) / 1000))
+        id = setInterval(() => setSecs(Math.floor((Date.now() - t0) / 1000)), 1000)
+      }
+    }
+    go()
+    document.addEventListener('visibilitychange', go)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', go)
+    }
   }, [conn])
   if (conn === 'open') return null
   const label = detail || (conn === 'connecting' ? t('header.connecting') : t('header.offline'))
@@ -407,6 +463,11 @@ function suggestions(skills: CommandEntry[] | null, defaults: Pick<Suggestion, '
 function Empty({ onPick }: { onPick: (t: string) => void }) {
   const { locale, t } = useLang()
   const profile = useStore(s => s.profile)
+  const [wide, hidden] = useSidePanel()
+  const docked = wide && !hidden
+  const occluded = useStore(s => Boolean(s.screen || s.sheet || (!docked && s.drawer) || currentRequest(s)))
+  const canvasOpen = useCanvas(s => s.open)
+  const bgPaused = occluded || (!docked && canvasOpen)
   const catalog = useCommandCatalog()
   const picks = useMemo(() => suggestions(catalog, STARTERS.map(([key, icon]) => ({ text: t(key), icon }))), [catalog, profile, locale, t])
   // The bot can't think yet: a notice under the mark (which keeps its place: `.has-notice` adds the notice's height above
@@ -416,7 +477,7 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
     <div className="empty-wrap">
       <div className={noModel ? 'empty has-notice' : 'empty'}>
         <div className="empty-mark">
-          <EmptyBg />
+          <EmptyBg paused={bgPaused} />
           <HermuxMark className="logo" label="Hermux" />
         </div>
         <div className="empty-title">Hermux</div>
@@ -446,18 +507,22 @@ function Empty({ onPick }: { onPick: (t: string) => void }) {
 const WINDOW = 40
 
 /** The search bar under the header while searching inside the open chat. */
-function FindBar() {
-  const { t } = useLang()
+const FindBar = memo(function FindBar() {
   const find = useStore(s => s.find)
+  if (!find) return null
+  return <FindBarInner find={find} />
+})
+
+function FindBarInner({ find }: { find: { q: string; i: number } }) {
+  const { t } = useLang()
   const items = useStore(s => s.active?.items)
   const key = useStore(s => s.active?.storedId)
   const [seen] = useState({ key })
   useEffect(() => {
-    if (find && key !== seen.key) setState({ find: null })
+    if (key !== seen.key) setState({ find: null })
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
-  const close = () => setState({ find: null })
-  useBackHandler(close, !!find)
-  if (!find) return null
+  const close = useCallback(() => setState({ find: null }), [])
+  useBackHandler(close, true)
   const n = items && find.q.trim() ? findMatches(items, find.q).length : 0
   const i = Math.min(find.i, Math.max(0, n - 1))
   const go = (d: number) => n > 0 && setState({ find: { ...find, i: (i + d + n) % n } })
@@ -486,12 +551,85 @@ function FindBar() {
   )
 }
 
-export function Chat({ onPick }: { onPick: (t: string) => void }) {
+interface JumpCtl {
+  get: () => boolean
+  set: (next: boolean) => void
+  sub: (fn: () => void) => () => void
+}
+
+/** Isolated jump-to-bottom button so toggling visibility on scroll never re-renders `Chat`. */
+const JumpButton = memo(function JumpButton({
+  ctl,
+  btnRef,
+  scrollVisible,
+  scroller,
+  onHover,
+  onFocus,
+  onHide,
+  syncJumpBtn
+}: {
+  ctl: JumpCtl
+  btnRef: RefObject<HTMLButtonElement | null>
+  scrollVisible: RefObject<boolean>
+  scroller: RefObject<HTMLDivElement | null>
+  onHover: (hovering: boolean) => void
+  onFocus: (focused: boolean) => void
+  onHide: () => void
+  syncJumpBtn: (visible: boolean) => void
+}) {
+  const show = useSyncExternalStore(ctl.sub, ctl.get)
+  useLayoutEffect(() => {
+    if (show) {
+      syncJumpBtn(Boolean(scrollVisible.current))
+      return
+    }
+    onHide()
+  }, [show, onHide, scrollVisible, syncJumpBtn])
+  if (!show) return null
+  const vis = Boolean(scrollVisible.current)
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      className={`jump${vis ? ' visible' : ''}`}
+      aria-label="Scroll to the newest message"
+      aria-hidden={vis ? undefined : true}
+      tabIndex={vis ? undefined : -1}
+      onPointerEnter={e => {
+        if (e.pointerType === 'mouse') onHover(true)
+      }}
+      onPointerLeave={e => {
+        if (e.pointerType === 'mouse') onHover(false)
+      }}
+      onFocus={() => onFocus(true)}
+      onBlur={() => onFocus(false)}
+      onClick={e => {
+        e.currentTarget.blur()
+        const el = scroller.current
+        if (el) el.scrollTo({ top: el.scrollHeight, behavior: lessMotion() ? 'auto' : 'smooth' })
+        onHide()
+      }}
+    >
+      <Icon n="arrowDown" size={18} />
+    </button>
+  )
+})
+
+export const Chat = memo(function Chat({ onPick }: { onPick: (t: string) => void }) {
   const { t } = useLang()
   // While a chat opens, its last-seen items (chatcache.ts) stand in: read-only, no message actions.
   const kind = useStore(viewKind)
   const previewing = kind === 'preview'
   const items = useStore(shownItems)
+  const itemsRef = useRef(items)
+  itemsRef.current = items
+  // Unchanged during pure streaming text/reasoning deltas (`deltaOnly: true`), bumped on every structural change.
+  const itemsStructKey = useStore(s => {
+    const k = viewKind(s)
+    if (k === 'preview') return s.preview?.items ?? null
+    if (!s.active) return null
+    return `${s.active.storedId}:${s.active.structureRev ?? 0}`
+  })
   const running = useStore(s => s.active?.running ?? false)
   const historyHasMore = useStore(s => s.active?.historyHasMore ?? false)
   const loadingEarlier = useStore(s => s.active?.loadingEarlier ?? false)
@@ -500,7 +638,22 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   const sessionKey = useStore(shownKey)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
-  const [showJump, setShowJump] = useState(false)
+  const jumpCtl = useMemo<JumpCtl>(() => {
+    let show = false
+    const subs = new Set<() => void>()
+    return {
+      get: () => show,
+      set: (next: boolean) => {
+        if (next === show) return
+        show = next
+        subs.forEach(fn => fn())
+      },
+      sub: (fn: () => void) => {
+        subs.add(fn)
+        return () => subs.delete(fn)
+      }
+    }
+  }, [])
   // "New Messages" (visit.ts): the last-seen time is read once when the chat opens (before leaving it
   // marks anything) and the first newer message is found once, from the chat itself (not its cached preview).
   const visitRef = useRef<{ key: string | undefined; since: number | null; idx: number | null; applied: boolean }>({ key: undefined, since: null, idx: null, applied: false })
@@ -573,7 +726,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   const firstOffset = hasEarlierRow ? 1 : 0
   // Runs of tool calls fold into one line; tapping it opens them (keyed by the run's first item id).
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set())
-  const folds = useMemo(() => foldMap(items ?? [], openRuns), [items, openRuns])
+  const folds = useMemo(() => foldMap(itemsRef.current ?? [], openRuns), [itemsStructKey, openRuns])
   // A finished turn's work folds into one line above its answer (turnfold.ts). The choice made by a tap is kept per
   // turn while this chat stays open. A turn that finishes on screen is first drawn as it was while it ran (`settling`);
   // before the screen is painted it folds only if all of its work is above what the reader sees (nothing visible
@@ -591,8 +744,8 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     interactedRuns.current.clear()
   }
   const liveTurn = useRef<string | null>(null)
-  useMemo(() => trackThought(items ?? []), [items])
-  const works = useMemo(() => turnWorks(items ?? [], running), [items, running])
+  useMemo(() => trackThought(itemsRef.current ?? []), [itemsStructKey])
+  const works = useMemo(() => turnWorks(itemsRef.current ?? [], running), [itemsStructKey, running])
   const settling = !running && liveTurn.current && !openTurns.has(liveTurn.current) ? liveTurn.current : null
   const turnFolds = useMemo(() => turnFoldMap(works, openTurns, settling), [works, openTurns, settling])
   const setTurn = useCallback((key: string, open: TurnChoice) => {
@@ -604,8 +757,6 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   }, [])
   /** Opened with a failed step: that step (its run opened too) is brought to the top of the view once drawn. */
   const showFailed = useRef(-1)
-  const itemsRef = useRef(items)
-  itemsRef.current = items
   const toggleTurn = useCallback((w: TurnWork, wasOpen: boolean) => {
     if (!wasOpen) {
       revealed.current.add(w.key)
@@ -622,7 +773,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     setTurn(w.key, !wasOpen)
   }, [setTurn])
   // A chat's sub-agents fold the same way: one line, opened by a tap (keyed by the group's first item id).
-  const subFolds = useMemo(() => subFoldMap(items ?? []), [items])
+  const subFolds = useMemo(() => subFoldMap(itemsRef.current ?? []), [itemsStructKey])
   // A running group's members → its line's index, for the one thing that moves (agentmotion.ts liveStep).
   const runningGroupOf = useMemo(() => {
     const m = new Map<number, number>()
@@ -635,11 +786,11 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   // The one thing that moves besides the text box's light (agentmotion.ts liveStep): the newest live item, a streaming
   // reply's orb or caret, a running tool card (or the folded run that holds it), a running group's line or lanes;
   // nothing while Hermux waits. Two repeating animations at most.
-  const liveAt = useMemo(() => (waiting ? -1 : liveStep(items ?? [], i => runningGroupOf.get(i) ?? -1)), [items, runningGroupOf, waiting])
+  const liveAt = useMemo(() => (waiting ? -1 : liveStep(itemsRef.current ?? [], i => runningGroupOf.get(i) ?? -1)), [itemsStructKey, runningGroupOf, waiting])
   // Vertical process rail linking contiguous thinking & tool steps and stopping cleanly before the reply.
   const railMap = useMemo(
-    () => workRail(items ?? [], { turns: turnFolds, folds, subs: subFolds, waiting, breakAt: dividerIdx >= 0 ? dividerIdx : undefined }),
-    [items, turnFolds, folds, subFolds, waiting, dividerIdx]
+    () => workRail(itemsRef.current ?? [], { turns: turnFolds, folds, subs: subFolds, waiting, breakAt: dividerIdx >= 0 ? dividerIdx : undefined }),
+    [itemsStructKey, turnFolds, folds, subFolds, waiting, dividerIdx]
   )
   const [openSubs, setOpenSubs] = useState<ReadonlySet<string>>(() => new Set())
   const toggleSubs = useCallback((id: string) => {
@@ -652,7 +803,8 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   }, [])
   // The chat whose items are drawn: while one chat opens without a preview, that is still the chat being left.
   const subChat = useStore(s => shownKey(s) ?? '')
-  const changes = useMemo(() => turnChanges(items ?? [], running), [items, running])
+  const changes = useMemo(() => turnChanges(itemsRef.current ?? [], running), [itemsStructKey, running])
+  const actionIndices = useMemo(() => computeActionIndices(itemsRef.current ?? []), [itemsStructKey])
   const toggleRun = useCallback((id: string) => {
     interactedRuns.current.add(id)
     setOpenRuns(o => {
@@ -670,10 +822,11 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     const runMap = new Map<number, number>()
     const turnMap = new Map<number, number>()
     const finalMap = new Map<number, number>()
-    if (!items) return { runCascade: runMap, turnCascade: turnMap, finalReasoningCascade: finalMap }
+    const list = itemsRef.current
+    if (!list) return { runCascade: runMap, turnCascade: turnMap, finalReasoningCascade: finalMap }
     for (const [startIdx, f] of folds) {
       if (!('head' in f) || !f.open) continue
-      const runId = items[startIdx]?.id
+      const runId = list[startIdx]?.id
       if (!runId || !revealedRuns.current.has(runId)) continue
       let idx = 0
       for (let k = f.head.start; k < f.head.end; k++) {
@@ -696,13 +849,13 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
         turnMap.set(k, idx++)
       }
       const fin = entry.work.final
-      const finItem = items[fin]
+      const finItem = list[fin]
       if (fin >= start && finItem?.kind === 'assistant' && finItem.reasoning.trim()) {
         finalMap.set(fin, idx++)
       }
     }
     return { runCascade: runMap, turnCascade: turnMap, finalReasoningCascade: finalMap }
-  }, [items, start, turnFolds, folds, subFolds])
+  }, [itemsStructKey, start, turnFolds, folds, subFolds])
   /** A search hit inside a folded run: open the run first (its first item id), true if that was needed. */
   const unfold = (idx: number): boolean => {
     // A finished turn's fold first (the whole turn opens), then a run inside it.
@@ -731,14 +884,14 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   const itemsFirstId = items?.[0]?.id
   const anchorNode = useCallback((el: HTMLElement | null): Element | null => {
     if (!el) return null
-    const viewTop = el.getBoundingClientRect().top + barInsets().top
+    const viewTop = el.scrollTop + barInsets().top
     let fallback: Element | null = null
     for (let i = firstOffset; i < el.children.length; i++) {
-      const child = el.children[i]
+      const child = el.children[i] as HTMLElement
       if (child.classList.contains('folded') || child.classList.contains('chat-earlier') || child.classList.contains('pull-hint')) continue
       if (!fallback) fallback = child
-      const r = child.getBoundingClientRect()
-      if (r.height > 0 && r.bottom > viewTop) return child
+      const h = child.offsetHeight
+      if (h > 0 && child.offsetTop + h > viewTop) return child
     }
     return fallback ?? el.children[firstOffset] ?? null
   }, [firstOffset])
@@ -872,43 +1025,56 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   const jumpBtn = useRef<HTMLButtonElement>(null)
   const scrollFadeTimer = useRef(0)
   const scrollVisible = useRef(false)
-  const [scrollShown, setScrollShown] = useState(false)
   const hoveringRail = useRef(false)
   const hoveringEdge = useRef(false)
   const hoveringJump = useRef(false)
   const focusedJump = useRef(false)
   const silentScrollTop = useRef<number | null>(null)
+  const syncJumpBtn = useCallback((visible: boolean) => {
+    const btn = jumpBtn.current
+    if (!btn) return
+    btn.classList.toggle('visible', visible)
+    if (visible) {
+      btn.removeAttribute('aria-hidden')
+      btn.removeAttribute('tabindex')
+    } else {
+      btn.setAttribute('aria-hidden', 'true')
+      btn.setAttribute('tabindex', '-1')
+    }
+  }, [])
   const setScrollSilent = (el: HTMLElement, next: number) => {
     const before = el.scrollTop
-    el.scrollTop = next
-    if (Math.abs(el.scrollTop - before) > 0.5) silentScrollTop.current = el.scrollTop
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+    const target = Math.max(0, Math.min(next, maxScroll))
+    if (Math.abs(target - before) <= 0.5) return
+    silentScrollTop.current = target
+    el.scrollTop = target
   }
-  const hideScroll = () => {
+  const hideScroll = useCallback(() => {
     scrollFadeTimer.current = 0
     if ((hoveringRail.current || hoveringEdge.current || hoveringJump.current || focusedJump.current) && (scrollVisible.current || rail.current?.classList.contains('visible'))) return
     if (rail.current?.classList.contains('active')) return
     scrollVisible.current = false
     scroller.current?.classList.remove('scrolling')
     rail.current?.classList.remove('visible')
-    jumpBtn.current?.classList.remove('visible')
-    setScrollShown(false)
-  }
-  const scheduleHideScroll = () => {
+    syncJumpBtn(false)
+  }, [])
+  const scheduleHideScroll = useCallback(() => {
     if ((scrollVisible.current || rail.current?.classList.contains('visible')) && !scrollFadeTimer.current && !hoveringRail.current && !hoveringEdge.current && !hoveringJump.current && !focusedJump.current) {
       scrollFadeTimer.current = window.setTimeout(hideScroll, SCROLL_FADE_MS)
     }
-  }
-  const wakeScroll = () => {
-    const was = scrollVisible.current
-    scrollVisible.current = true
-    scroller.current?.classList.add('scrolling')
-    rail.current?.classList.add('visible')
-    jumpBtn.current?.classList.add('visible')
-    if (!was) setScrollShown(true)
+  }, [hideScroll])
+  const wakeScroll = useCallback(() => {
+    if (!scrollVisible.current) {
+      scrollVisible.current = true
+      scroller.current?.classList.add('scrolling')
+      rail.current?.classList.add('visible')
+      syncJumpBtn(true)
+    }
     clearTimeout(scrollFadeTimer.current)
     scrollFadeTimer.current = window.setTimeout(hideScroll, SCROLL_FADE_MS)
-  }
-  const clearScrollVisible = () => {
+  }, [hideScroll])
+  const clearScrollVisible = useCallback(() => {
     clearTimeout(scrollFadeTimer.current)
     scrollFadeTimer.current = 0
     scrollVisible.current = false
@@ -919,10 +1085,9 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     silentScrollTop.current = null
     scroller.current?.classList.remove('scrolling')
     rail.current?.classList.remove('visible')
-    jumpBtn.current?.classList.remove('visible')
-    setScrollShown(false)
-  }
-  const onRailHover = (hovering: boolean) => {
+    syncJumpBtn(false)
+  }, [])
+  const onRailHover = useCallback((hovering: boolean) => {
     hoveringRail.current = hovering
     if (hovering) {
       clearTimeout(scrollFadeTimer.current)
@@ -931,7 +1096,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     } else {
       scheduleHideScroll()
     }
-  }
+  }, [scheduleHideScroll])
   const onEdgeHover = (hovering: boolean) => {
     hoveringEdge.current = hovering
     if (hovering) {
@@ -942,21 +1107,20 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
       scheduleHideScroll()
     }
   }
-  const onJumpHover = (hovering: boolean) => {
+  const onJumpHover = useCallback((hovering: boolean) => {
     hoveringJump.current = hovering
     if (!hovering) scheduleHideScroll()
-  }
-  const onJumpFocus = (focused: boolean) => {
+  }, [scheduleHideScroll])
+  const onJumpFocus = useCallback((focused: boolean) => {
     focusedJump.current = focused
     if (!focused) scheduleHideScroll()
-  }
-  useEffect(() => () => clearTimeout(scrollFadeTimer.current), [])
-  useEffect(() => {
-    if (showJump) return
+  }, [scheduleHideScroll])
+  const onJumpHide = useCallback(() => {
     hoveringJump.current = false
     focusedJump.current = false
     scheduleHideScroll()
-  }, [showJump]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scheduleHideScroll])
+  useEffect(() => () => clearTimeout(scrollFadeTimer.current), [])
 
   useLayoutEffect(() => {
     const el = scroller.current
@@ -1020,7 +1184,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     foldAnchor.current = text && !stick.current ? { node: text, top: text.getBoundingClientRect().top } : { node: null, top: 0 }
     arrived.current = key
     setTurn(key, false)
-  }, [running, items]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [running, itemsStructKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const el = scroller.current
     const a = foldAnchor.current
@@ -1051,25 +1215,69 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - barInsets().top - 8
   }, [turnFolds, folds]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const markTopsRef = useRef<{ sh: number; start: number; first: number; marks: readonly { idx: number | null; text: string }[]; tops: number[] } | null>(null)
+  const lastCurMarkRef = useRef(-1)
+  const pinRaf = useRef(0)
+
   // A bar grew or shrank (the status bar appeared, a banner left): a reader at the end stays at the end.
   useEffect(
     () =>
       onBarInsets(() => {
+        markTopsRef.current = null
         const el = scroller.current
         if (el && stick.current) setScrollSilent(el, el.scrollHeight)
       }),
     []
   )
 
+  // Streaming text/reasoning deltas bypass `store.ts` via `stream-tail.ts` so `Chat` never re-renders per token.
+  // Keep readers at the end pinned with a single rAF-batched scroll update.
+  useEffect(() => {
+    const pin = () => {
+      pinRaf.current = 0
+      markTopsRef.current = null
+      const el = scroller.current
+      if (!el || !stick.current) return
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+      if (Math.abs(maxScroll - el.scrollTop) > 0.5) {
+        silentScrollTop.current = maxScroll
+        el.scrollTop = maxScroll
+      }
+    }
+    const off = onStreamTailChange(() => {
+      markTopsRef.current = null
+      if (!stick.current) return
+      if (!pinRaf.current) pinRaf.current = requestAnimationFrame(pin)
+    })
+    return () => {
+      off()
+      if (pinRaf.current) {
+        cancelAnimationFrame(pinRaf.current)
+        pinRaf.current = 0
+      }
+    }
+  }, [])
+
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) return
-    if (stick.current) setScrollSilent(el, el.scrollHeight)
+    const sh = el.scrollHeight
+    const ch = el.clientHeight
+    const st = el.scrollTop
+    if (stick.current) {
+      const maxScroll = Math.max(0, sh - ch)
+      if (Math.abs(maxScroll - st) > 0.5) {
+        silentScrollTop.current = maxScroll
+        el.scrollTop = maxScroll
+      }
+      jumpCtl.set(false)
+      return
+    }
     // Content can shrink under the button (edit/retry drop turns) without a scroll event.
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    const near = sh - st - ch < 80
     stick.current = near
-    setShowJump(!near)
-  }, [items])
+    jumpCtl.set(!near)
+  }, [items, jumpCtl])
 
   // Open with the divider near the top instead of at the end (when it is above the last screenful). A search jump or
   // an in-chat search that is waiting wins; so does the user's own scrolling (this runs once per opened chat).
@@ -1092,18 +1300,21 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     if (top >= el.scrollHeight - el.clientHeight) return // already within the last screenful: stay at the end
     stick.current = false
     setScrollSilent(el, top - 8 - barInsets().top)
-    setShowJump(true)
+    jumpCtl.set(true)
   }, [items, dividerIdx, start, sessionKey, previewing]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scrubber (components/Scrubber.tsx): spans all user messages in the chat (unloaded earlier pages + loaded tail);
   // lifting the finger on an unloaded message loads that part of the chat first, then jumps and flashes it.
   type ScrubTarget = { idx: number } | { rowId: number; fromEnd?: number; text: string; settled?: boolean }
-  const marks = useMemo(() => mergeScrubMarks(scrubMarks, items ?? [], historyHasMore && !previewing), [scrubMarks, items, historyHasMore, previewing])
+  const marks = useMemo(
+    () => mergeScrubMarks(scrubMarks, itemsRef.current ?? [], historyHasMore && !previewing),
+    [scrubMarks, itemsStructKey, historyHasMore, previewing]
+  )
   const marksRef = useRef(marks)
   marksRef.current = marks
-  const [curMark, setCurMark] = useState(0)
   const railPos = useRef(0)
   const [tall, setTall] = useState(false)
+  const tallRef = useRef(false)
   const [scrubTo, setScrubTo] = useState<ScrubTarget | null>(null)
   scrubPendingRef.current = scrubTo !== null
   const scrubSeqRef = useRef(0)
@@ -1114,44 +1325,85 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
   historyHasMoreRef.current = historyHasMore && !previewing
   const firstOffsetRef = useRef(firstOffset)
   firstOffsetRef.current = firstOffset
+  const runningRef = useRef(running)
+  runningRef.current = running
   const topRaf = useRef(0)
   /** Where the screen is between your messages (moves the rail's thumb), and whether the chat is scrollable enough for the rail. */
-  const trackTop = () => {
-    topRaf.current = 0
+  const trackTop = useCallback(() => {
+    if (topRaf.current) {
+      cancelAnimationFrame(topRaf.current)
+      topRaf.current = 0
+    }
     if (scrubPendingRef.current) return
     const el = scroller.current
     if (!el) return
-    const bars = barInsets() // what scrolls between the glass bars
-    setTall(startRef.current > 0 || historyHasMoreRef.current || el.scrollHeight > el.clientHeight + SCRUB_OVERFLOW_PX)
+    const sh = el.scrollHeight
+    const ch = el.clientHeight
+    const nextTall = startRef.current > 0 || historyHasMoreRef.current || sh > ch + SCRUB_OVERFLOW_PX
+    if (nextTall !== tallRef.current) {
+      tallRef.current = nextTall
+      setTall(nextTall)
+    }
     const ms = marksRef.current
     if (ms.length < SCRUB_MIN) return
-    // Each mark's top in the list's content (`.chat` is the children's offsetParent); marks above the drawn window
-    // or in unloaded earlier pages share the top of the list (0).
-    const first = firstOffsetRef.current
-    const tops = ms.map(m => {
-      const node = m.idx !== null && m.idx >= startRef.current ? (el.children[first + m.idx - startRef.current] as HTMLElement | undefined) : undefined
-      return node ? node.offsetTop : 0
-    })
-    const pos = railPosition(tops, readLine(el.scrollTop + bars.top, el.clientHeight - bars.top - bars.bottom, el.scrollHeight - bars.bottom))
+    let pos: number
+    if (stick.current && runningRef.current) {
+      pos = ms.length - 1
+    } else {
+      const bars = barInsets() // what scrolls between the glass bars
+      // Each mark's top in the list's content (`.chat` is the children's offsetParent); marks above the drawn window
+      // or in unloaded earlier pages share the top of the list (0). Cached across scroll frames while layout is steady.
+      const first = firstOffsetRef.current
+      const curStart = startRef.current
+      let cached = markTopsRef.current
+      if (!cached || cached.sh !== sh || cached.start !== curStart || cached.first !== first || cached.marks !== ms) {
+        const tops = ms.map(m => {
+          const node = m.idx !== null && m.idx >= curStart ? (el.children[first + m.idx - curStart] as HTMLElement | undefined) : undefined
+          return node ? node.offsetTop : 0
+        })
+        cached = { sh, start: curStart, first, marks: ms, tops }
+        markTopsRef.current = cached
+      }
+      pos = railPosition(cached.tops, readLine(el.scrollTop + bars.top, ch - bars.top - bars.bottom, sh - bars.bottom))
+    }
     railPos.current = pos
     paintRail(rail.current, pos, ms.length)
-    setCurMark(Math.floor(pos + 1e-6))
-  }
-  useLayoutEffect(trackTop, [items, marks, start, firstOffset, historyHasMore, previewing, folds, turnFolds]) // eslint-disable-line react-hooks/exhaustive-deps
+    const cur = Math.min(ms.length - 1, Math.max(0, Math.floor(pos + 1e-6)))
+    if (cur !== lastCurMarkRef.current) {
+      lastCurMarkRef.current = cur
+      const railEl = rail.current
+      if (railEl) {
+        railEl.setAttribute('aria-valuenow', String(cur + 1))
+        const txt = ms[cur]?.text
+        if (txt !== undefined) railEl.setAttribute('aria-valuetext', txt)
+      }
+    }
+  }, [])
+  useLayoutEffect(() => {
+    markTopsRef.current = null
+    if (!topRaf.current) topRaf.current = requestAnimationFrame(trackTop)
+  }, [items, running, marks, start, firstOffset, historyHasMore, previewing, folds, turnFolds, trackTop])
   useEffect(() => () => cancelAnimationFrame(topRaf.current), [])
   useEffect(() => {
     scrubSeqRef.current++
     scrubPendingRef.current = false
+    markTopsRef.current = null
+    lastCurMarkRef.current = -1
+    if (pinRaf.current) {
+      cancelAnimationFrame(pinRaf.current)
+      pinRaf.current = 0
+    }
     setScrubTo(null)
   }, [sessionKey])
-  const pickMark = (k: number) => {
-    const m = marks[k]
+  const pickMark = useCallback((k: number) => {
+    const m = marksRef.current[k]
     if (!m) return
     const seq = ++scrubSeqRef.current
     anchor.current = null
     stick.current = false
     railPos.current = k
-    setCurMark(k)
+    lastCurMarkRef.current = k
+    paintRail(rail.current, k, marksRef.current.length)
     if (m.idx !== null) {
       scrubPendingRef.current = true
       setScrubTo({ idx: m.idx })
@@ -1171,7 +1423,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
       }
       setScrubTo(prev => (prev && 'rowId' in prev && prev.rowId === m.rowId ? { ...prev, settled: true } : prev))
     })
-  }
+  }, [wakeScroll, trackTop])
   // Same steps as the search jump: wait for unloaded earlier pages when needed, draw earlier turns if above the window, then scroll and flash.
   useEffect(() => {
     const el = scroller.current
@@ -1237,15 +1489,34 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     scroller.current?.classList.add('scrolling')
     if (railShown) rail.current?.classList.add('visible')
   }, [railShown])
+  const chatWrap = useRef<HTMLDivElement>(null)
+  const wrapRight = useRef<number | null>(null)
   useEffect(() => {
     const el = scroller.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => {
+      markTopsRef.current = null
       if (!topRaf.current) topRaf.current = requestAnimationFrame(trackTop)
     })
     ro.observe(el)
     return () => ro.disconnect()
   }, [hasList, kind, opening, openingActive]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const el = chatWrap.current
+    if (!el) return
+    const sync = () => {
+      wrapRight.current = el.getBoundingClientRect().right
+    }
+    sync()
+    window.addEventListener('resize', sync)
+    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', sync)
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
+    return () => {
+      window.removeEventListener('resize', sync)
+      ro.disconnect()
+    }
+  }, [hasList, kind, opening, openingActive])
   useEffect(() => {
     const el = scroller.current
     if (!el) return undefined
@@ -1323,7 +1594,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
       <ItemView
         key={it.id}
         item={it}
-        actions={!previewing && hasActions(items, g)}
+        actions={!previewing && actionIndices.has(g)}
         busy={running || previewing}
         quiet={turnFolds.quiet.has(g)}
         live={g === liveAt}
@@ -1384,18 +1655,21 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
 
   return (
     <div
+      ref={chatWrap}
       className="chat-wrap"
+      onPointerEnter={e => {
+        if (e.pointerType === 'mouse') wrapRight.current = e.currentTarget.getBoundingClientRect().right
+      }}
       onPointerMoveCapture={e => {
         if (e.pointerType !== 'mouse' || !railShown) return
-        const r = e.currentTarget.getBoundingClientRect()
-        const overPull = Boolean((e.target as Element | null)?.closest?.('.canvas-pull'))
-        const near = !overPull && r.right - e.clientX <= 64
+        const right = wrapRight.current ?? (wrapRight.current = e.currentTarget.getBoundingClientRect().right)
+        const near = right - e.clientX <= 64 && !Boolean((e.target as Element | null)?.closest?.('.canvas-pull'))
         if (near !== hoveringEdge.current) onEdgeHover(near)
       }}
       onPointerUpCapture={e => {
         if (e.pointerType !== 'mouse' || !hoveringEdge.current) return
-        const r = e.currentTarget.getBoundingClientRect()
-        if (r.right - e.clientX > 64) onEdgeHover(false)
+        const right = wrapRight.current ?? (wrapRight.current = e.currentTarget.getBoundingClientRect().right)
+        if (right - e.clientX > 64) onEdgeHover(false)
       }}
       onPointerLeave={e => {
         if (e.pointerType === 'mouse' && hoveringEdge.current) onEdgeHover(false)
@@ -1406,20 +1680,28 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
       ref={scroller}
       onScroll={e => {
         const el = e.currentTarget
+        // Read scroll metrics before wakeScroll() mutates classList.
+        const st = el.scrollTop
+        const sh = el.scrollHeight
+        const ch = el.clientHeight
+        const anchorTop =
+          (loadingEarlier || fetchingEarlier.current) && anchor.current?.node.isConnected
+            ? anchor.current.node.getBoundingClientRect().top
+            : null
         const silent = silentScrollTop.current
         if (silent !== null) {
           silentScrollTop.current = null
-          if (Math.abs(el.scrollTop - silent) >= 1) wakeScroll()
+          if (Math.abs(st - silent) >= 1) wakeScroll()
         } else {
           wakeScroll()
         }
-        const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        const near = sh - st - ch < 80
         stick.current = near
-        setShowJump(!near)
-        if ((loadingEarlier || fetchingEarlier.current) && anchor.current?.node.isConnected) {
-          anchor.current.top = anchor.current.node.getBoundingClientRect().top
+        jumpCtl.set(!near)
+        if (anchorTop !== null && anchor.current) {
+          anchor.current.top = anchorTop
         }
-        if (hasEarlierRow && el.scrollTop < 800 && (!near || el.scrollHeight <= el.clientHeight + 80)) {
+        if (hasEarlierRow && st < 800 && (!near || sh <= ch + 80)) {
           triggerEarlier()
         }
         if (!topRaf.current) topRaf.current = requestAnimationFrame(trackTop)
@@ -1440,10 +1722,12 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
             >
               {earlierError}
             </button>
-          ) : (
+          ) : start === 0 && loadingEarlier ? (
             <>
-              <Spinner small /> {start === 0 && loadingEarlier ? t('chat.loadingEarlier') : t('chat.earlierMessages')}
+              <Spinner small /> {t('chat.loadingEarlier')}
             </>
+          ) : (
+            t('chat.earlierMessages')
           )}
         </div>
       )}
@@ -1478,34 +1762,16 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
         return drawItem(it, g, mark, turnCascade.get(g))
       })}
       <div className="chat-pad" />
-      {showJump && (
-        <button
-          ref={jumpBtn}
-          type="button"
-          className={`jump${scrollShown ? ' visible' : ''}`}
-          aria-label="Scroll to the newest message"
-          aria-hidden={!scrollShown || undefined}
-          tabIndex={scrollShown ? undefined : -1}
-          onPointerEnter={e => {
-            if (e.pointerType === 'mouse') onJumpHover(true)
-          }}
-          onPointerLeave={e => {
-            if (e.pointerType === 'mouse') onJumpHover(false)
-          }}
-          onFocus={() => onJumpFocus(true)}
-          onBlur={() => onJumpFocus(false)}
-          onClick={e => {
-            hoveringJump.current = false
-            focusedJump.current = false
-            e.currentTarget.blur()
-            const el = scroller.current
-            if (el) el.scrollTo({ top: el.scrollHeight, behavior: lessMotion() ? 'auto' : 'smooth' })
-            scheduleHideScroll()
-          }}
-        >
-          <Icon n="arrowDown" size={18} />
-        </button>
-      )}
+      <JumpButton
+        ctl={jumpCtl}
+        btnRef={jumpBtn}
+        scrollVisible={scrollVisible}
+        scroller={scroller}
+        onHover={onJumpHover}
+        onFocus={onJumpFocus}
+        onHide={onJumpHide}
+        syncJumpBtn={syncJumpBtn}
+      />
       <div className="pull-hint" aria-hidden="true">
         <span>Release for a side question</span>
       </div>
@@ -1513,7 +1779,6 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     {railShown && (
       <Scrubber
         marks={marks}
-        current={Math.min(curMark, marks.length - 1)}
         rail={rail}
         pos={railPos}
         onPick={pickMark}
@@ -1523,7 +1788,7 @@ export function Chat({ onPick }: { onPick: (t: string) => void }) {
     )}
     </div>
   )
-}
+})
 
 /** Test builds only (`HM_DEVTOOLS=1`): a thin strip that can't be dismissed, drawn above everything, full screens included. */
 function DevtoolsStrip() {
@@ -1540,14 +1805,16 @@ function DevtoolsStrip() {
   )
 }
 
+const MemoComposer = memo(Composer)
+
 export function App() {
   const sheet = useStore(s => s.sheet)
   const screen = useStore(s => s.screen)
   const screenKey = useStore(s => s.screenProfile) || '-'
   const request = useStore(currentRequest)
-  const toasts = useStore(s => s.toasts)
   const scale = useStore(s => s.textScale)
   const [injected, setInjected] = useState<string | null>(null)
+  const onPick = useCallback((t: string) => setInjected(t), [])
   const clearInjected = useCallback(() => setInjected(null), [])
   const stage = useRef<HTMLDivElement>(null)
   const barTop = useRef<HTMLDivElement>(null)
@@ -1598,7 +1865,7 @@ export function App() {
   }, [])
 
   return (
-    <div className="app">
+    <div className="app" data-screen={screen ? '1' : undefined}>
       <DevtoolsStrip />
       {/* The chat screen: two glass bars with the message list reaching under both (glass.css, barinsets.ts). Sheets,
           dialogs, pages and the side panel slide over the full-size stage without scaling it (motion.css). */}
@@ -1609,7 +1876,7 @@ export function App() {
           <ConnBanner />
           <FindBar />
         </div>
-        <Chat onPick={t => setInjected(t)} />
+        <Chat onPick={onPick} />
         <div className="bar-bottom glass" ref={barBottom}>
           <ActivityBanner />
           <StatusBar />
@@ -1617,17 +1884,17 @@ export function App() {
           <TtsPlayer />
           <BgApp />
           <QueuedDock />
-          <Composer injected={injected} onInjected={clearInjected} />
+          <MemoComposer injected={injected} onInjected={clearInjected} />
           <TrayHandle />
         </div>
       </div>
       {screen === 'search' && <SearchScreen />}
-      {screen === 'skills' && <SkillsScreen onUse={t => setInjected(t)} />}
+      {screen === 'skills' && <SkillsScreen onUse={onPick} />}
       {screen === 'memory' && <MemoryScreen />}
       {screen === 'cron' && <CronScreen />}
-      {screen === 'library' && <LibraryScreen onUse={t => setInjected(t)} />}
+      {screen === 'library' && <LibraryScreen onUse={onPick} />}
       {screen === 'bots' && <BotsScreen />}
-      {screen === 'settings' && <SettingsScreen key={screenKey} onUse={t => setInjected(t)} />}
+      {screen === 'settings' && <SettingsScreen key={screenKey} onUse={onPick} />}
       {screen === 'setup' && <SetupScreen />}
       {screen === 'welcome' && <SetupFlow />}
       <Drawer />
@@ -1657,7 +1924,7 @@ export function App() {
       <WhatsNewAfterUpdate />
       <StarCard />
       <DialogHost />
-      <Toasts toasts={toasts} />
+      <Toasts />
     </div>
   )
 }
@@ -1666,7 +1933,8 @@ const TOAST_LEAVE_MS = 240 // motion.css: --motion-base, the length of motion-to
 
 /** The toasts, each leaving softly (Full motion): a toast gone from the store stays a moment, in its place, with
  *  `leaving`. Only this list's own copy is kept; the store is not touched. */
-function Toasts({ toasts }: { toasts: Toast[] }) {
+const Toasts = memo(function Toasts() {
+  const toasts = useStore(s => s.toasts)
   const [shown, setShown] = useState<Array<Toast & { leaving?: boolean }>>(toasts)
   const timers = useRef(new Set<number>())
   useEffect(() => () => timers.current.forEach(id => window.clearTimeout(id)), [])
@@ -1706,17 +1974,23 @@ function Toasts({ toasts }: { toasts: Toast[] }) {
       ))}
     </div>
   )
-}
+})
 
-/** Users get actions on every message; assistant replies only on the last text segment of each turn. */
-function hasActions(items: ChatItem[], i: number): boolean {
-  const it = items[i]
-  if (it.kind === 'user') return true
-  if (it.kind !== 'assistant' || !it.text.trim()) return false
-  for (let j = i + 1; j < items.length; j++) {
-    const n = items[j]
-    if (n.kind === 'user') return true
-    if (n.kind === 'assistant' && n.text.trim()) return false
+/** Users get actions on every message; assistant replies only on the last text segment of each turn (O(N) backward pass). */
+function computeActionIndices(items: readonly ChatItem[]): Set<number> {
+  const out = new Set<number>()
+  let seenAssistantText = false
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.kind === 'user') {
+      out.add(i)
+      seenAssistantText = false
+    } else if (it.kind === 'assistant' && it.text.trim()) {
+      if (!seenAssistantText) {
+        out.add(i)
+        seenAssistantText = true
+      }
+    }
   }
-  return true
+  return out
 }

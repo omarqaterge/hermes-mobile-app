@@ -1,6 +1,6 @@
-import { Children, cloneElement, createContext, isValidElement, memo, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { Children, cloneElement, createContext, isValidElement, memo, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactElement, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown'
-import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import { visit } from 'unist-util-visit'
 import type { Root, Element } from 'hast'
@@ -15,7 +15,7 @@ import { createDoc } from '../canvas'
 import { useBackHandler } from '../backstack'
 import { hashText, setTask, subscribeTasks, useTask } from '../tasks'
 import { runLazy } from '../lazy'
-import { loadRich, needsRich, richApi, subscribeRich, type RichApi } from '../rich'
+import { hasRawHtml, loadRich, needsRich, richApi, subscribeRich, type RichApi } from '../rich'
 import { OpenUIBlock, OpenUICtx } from './OpenUIBlock'
 import { HtmlFrame } from './HtmlFrame'
 import { REMARK, splitStream, type Split } from '../mdsplit'
@@ -45,6 +45,7 @@ function langOf(children: ReactNode): string {
 // ── Mermaid (loaded on first use; a partial/invalid diagram stays visible as code) ──
 type MermaidApi = typeof import('mermaid').default
 let mermaidReady: Promise<MermaidApi> | null = null
+let lastMermaidTheme = ''
 function getMermaid() {
   mermaidReady ||= import.meta.env.DEV
     ? import('mermaid').then(m => m.default)
@@ -86,8 +87,12 @@ function Mermaid({ code }: { code: string }) {
     const t = setTimeout(() => {
       getMermaid()
         .then(m => {
-          // Re-initialised per render so diagrams follow the current theme.
-          m.initialize({ startOnLoad: false, theme: document.documentElement.dataset.theme === 'light' ? 'default' : 'dark', securityLevel: 'strict', fontFamily: 'system-ui' })
+          // Only re-initialise when the theme actually changes.
+          const theme = document.documentElement.dataset.theme === 'light' ? 'default' : 'dark'
+          if (theme !== lastMermaidTheme) {
+            m.initialize({ startOnLoad: false, theme, securityLevel: 'strict', fontFamily: 'system-ui' })
+            lastMermaidTheme = theme
+          }
           return m.render(id, code)
         })
         .then(r => {
@@ -161,7 +166,7 @@ function DiagramViewer({ svg, source, onClose }: { svg: string; source: string; 
       setZoom(next)
     }
   }
-  return (
+  const viewer = (
     <div className="diagram-view" onClick={onClose}>
       <div className="diagram-bar" onClick={e => e.stopPropagation()}>
         <button onClick={() => setZoom(z => Math.max(0.5, z / 1.35))} aria-label="Zoom out"><Icon n="minus" /></button>
@@ -207,17 +212,19 @@ function DiagramViewer({ svg, source, onClose }: { svg: string; source: string; 
       </div>
     </div>
   )
+  return typeof document !== 'undefined' ? createPortal(viewer, document.body) : viewer
 }
 
 /** Full-screen view of an html preview (same offline sandbox as the inline frame). Android Back closes it. */
 function HtmlViewer({ html, onClose }: { html: string; onClose: () => void }) {
   useBackHandler(onClose, true)
-  return (
+  const viewer = (
     <div className="html-viewer" role="dialog" aria-modal="true" aria-label="HTML preview">
       <button className="close" onClick={onClose} aria-label="Close preview"><Icon n="close" /></button>
       <HtmlFrame html={html} network={false} />
     </div>
   )
+  return typeof document !== 'undefined' ? createPortal(viewer, document.body) : viewer
 }
 
 function CodeBlock({ children }: { children?: ReactNode }) {
@@ -421,13 +428,14 @@ function MdTable({ children }: { children?: ReactNode }) {
       const n = parseFloat(t.replace(/[,\s$€£%]/g, ''))
       return Number.isFinite(n) && /^[-+]?[\d.,\s$€£%]+$/.test(t.trim()) ? n : null
     }
-    return [...bodyRows].sort((a, b) => {
-      const x = cellText(a)[sort.col] ?? ''
-      const y = cellText(b)[sort.col] ?? ''
-      const nx = num(x)
-      const ny = num(y)
-      return (nx != null && ny != null ? nx - ny : x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' })) * sort.dir
-    })
+    // Schwartzian transform: extract each row's sort key once instead of walking React children O(R log R) times.
+    return bodyRows
+      .map(row => {
+        const s = cellText(row)[sort.col] ?? ''
+        return { row, s, n: num(s) }
+      })
+      .sort((a, b) => (a.n != null && b.n != null ? a.n - b.n : a.s.localeCompare(b.s, undefined, { numeric: true, sensitivity: 'base' })) * sort.dir)
+      .map(x => x.row)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sort, children])
 
@@ -744,39 +752,104 @@ function rehypeTaintStrip() {
     walk(tree)
   }
 }
-const rehypeFor = (detect: boolean, rich: RichApi | null) => [
-  rehypeMathInHtml,
-  rehypeRaw,
-  [rehypeSanitize, schema],
-  rehypeSafeStyle,
-  [rehypeVideoEmbeds, { live: !detect }],
-  rehypeSvgRefs,
-  rehypeCallouts,
-  ...(rich ? [[rich.rehypeKatex, { throwOnError: false, strict: false, macros: KATEX_MACROS }]] : []),
-  rehypeColorboxContrast,
-  ...(rich ? [[rich.rehypeHighlight, { detect, ignoreMissing: true }]] : [])
-]
-const PLAIN = { done: rehypeFor(true, null), live: rehypeFor(false, null) }
-let withRich: { api: RichApi; done: ReturnType<typeof rehypeFor>; live: ReturnType<typeof rehypeFor> } | null = null
-function baseRehype(streaming: boolean, rich: RichApi | null) {
-  if (!rich) return streaming ? PLAIN.live : PLAIN.done
-  if (withRich?.api !== rich) withRich = { api: rich, done: rehypeFor(true, rich), live: rehypeFor(false, rich) }
-  return streaming ? withRich.live : withRich.done
+const HAS_STYLE_ATTR = /style\s*=/i
+const HAS_SVG_TAG = /<svg\b/i
+const HAS_VIDEO_TAG = /<(?:iframe|video)\b/i
+const HAS_INDENT_CODE = /^(?: {4}|\t)/m
+
+const RF_DETECT = 1 << 0
+const RF_RAW = 1 << 1
+const RF_STYLE = 1 << 2
+const RF_VIDEO = 1 << 3
+const RF_SVG = 1 << 4
+const RF_CALLOUT = 1 << 5
+const RF_KATEX = 1 << 6
+const RF_COLORBOX = 1 << 7
+const RF_HIGHLIGHT = 1 << 8
+const RF_GUARDED = 1 << 9
+
+function buildRehype(mask: number, rich: RichApi | null) {
+  const detect = Boolean(mask & RF_DETECT)
+  const out: unknown[] = []
+  if (rich && (mask & RF_RAW)) out.push(rehypeMathInHtml, rich.rehypeRaw)
+  out.push([rehypeSanitize, schema])
+  if (mask & RF_STYLE) out.push(rehypeSafeStyle)
+  if (mask & RF_VIDEO) out.push([rehypeVideoEmbeds, { live: !detect }])
+  if (mask & RF_SVG) out.push(rehypeSvgRefs)
+  if (mask & RF_CALLOUT) out.push(rehypeCallouts)
+  if (rich && (mask & RF_KATEX)) out.push([rich.rehypeKatex, { throwOnError: false, strict: false, macros: KATEX_MACROS }])
+  if (mask & RF_COLORBOX) out.push(rehypeColorboxContrast)
+  if (rich && (mask & RF_HIGHLIGHT)) out.push([rich.rehypeHighlight, { detect, ignoreMissing: true }])
+  if (mask & RF_GUARDED) out.push(rehypeTaintStrip)
+  return out
 }
-const guardedPlugins = new WeakMap<object, ReturnType<typeof rehypeFor>>()
-function rehypePlugins(streaming: boolean, rich: RichApi | null, guarded: boolean) {
-  const base = baseRehype(streaming, rich)
-  if (!guarded) return base
-  let g = guardedPlugins.get(base)
-  if (!g) {
-    g = [...base, rehypeTaintStrip] as ReturnType<typeof rehypeFor>
-    guardedPlugins.set(base, g)
+
+const plainRehypeCache = new Map<number, unknown[]>()
+const richRehypeCache = new WeakMap<RichApi, Map<number, unknown[]>>()
+
+function rehypePlugins(streaming: boolean, rich: RichApi | null, guarded: boolean, prepared: string) {
+  const useRaw = Boolean(rich && hasRawHtml(prepared))
+  let mask = streaming ? 0 : RF_DETECT
+  if (useRaw) {
+    mask |= RF_RAW
+    if (HAS_STYLE_ATTR.test(prepared)) mask |= RF_STYLE
+    if (HAS_SVG_TAG.test(prepared)) mask |= RF_SVG
   }
-  return g
+  if ((useRaw && HAS_VIDEO_TAG.test(prepared)) || (!streaming && prepared.includes('://'))) mask |= RF_VIDEO
+  if (prepared.includes('[!')) mask |= RF_CALLOUT
+  if (rich) {
+    if (prepared.includes('$') || prepared.includes('\\(') || prepared.includes('\\[')) {
+      mask |= RF_KATEX
+      if (prepared.includes('colorbox')) mask |= RF_COLORBOX
+    }
+    if (prepared.includes('```') || prepared.includes('~~~') || HAS_INDENT_CODE.test(prepared)) mask |= RF_HIGHLIGHT
+  }
+  if (guarded) mask |= RF_GUARDED
+
+  let cache = rich ? richRehypeCache.get(rich) : plainRehypeCache
+  if (rich && !cache) {
+    cache = new Map()
+    richRehypeCache.set(rich, cache)
+  }
+  let list = cache!.get(mask)
+  if (!list) {
+    list = buildRehype(mask, rich)
+    cache!.set(mask, list)
+  }
+  return list
 }
 
 // Keep local paths (react-markdown would otherwise strip unknown schemes but leaves /paths alone).
 const urlTransform = (url: string) => (isLocal(url) || CHAT_HREF.test(url) ? url : defaultUrlTransform(url))
+
+const HAS_TASK = /^[ \t>]*[-*+][ \t]+\[[ xX]\][ \t]|^[ \t>]*\d+[.)][ \t]+\[[ xX]\][ \t]/m
+
+function onMdClick(e: MouseEvent<HTMLDivElement>): void {
+  // Tap inline code or a formula to copy it (a selection in progress is left alone).
+  const t = e.target as HTMLElement
+  if (t.closest('a, button, summary, .hm-openui') || window.getSelection()?.toString()) return
+  const code = t.closest('code')
+  if (code && !code.closest('pre')) {
+    void copyText(code.textContent || '')
+    haptic()
+    toast('Copied')
+    return
+  }
+  const math = t.closest('.katex')
+  const tex = math?.querySelector('annotation[encoding="application/x-tex"]')?.textContent
+  if (tex) {
+    void copyText(tex)
+    haptic()
+    toast('LaTeX copied')
+  }
+}
+
+function preparePart(part: string, isFirst: boolean): string {
+  const linked = chatLinks(part)
+  // obsidianFrontmatter() inside prepare() only applies at the start of the whole message.
+  if (!isFirst && linked.startsWith('---')) return prepare('\n' + linked).slice(1)
+  return prepare(linked)
+}
 
 // interactive: card buttons may send (chat replies only; canvas, files and /btw just show cards).
 // guard: the chat has read phone data (phone-data-taint.ts): remote media waits for a tap and addresses are shown before opening.
@@ -797,52 +870,76 @@ export const Markdown = memo(function Markdown({
   const tainted = useTainted() // wherever this text is shown (chat, notice, canvas, tool card), a chat that has read phone data guards it
   const guarded = guard || tainted
   const seed = useRef('')
-  seed.current = useMemo(() => hashText(text), [text])
+  // Skip hashing while streaming: task seeds are only needed once the reply is complete.
+  const hash = useMemo(() => (streaming ? '' : hashText(text)), [streaming, text])
+  seed.current = hash
   const nextBox = useRef(0)
   // Built once per message: new component functions on every render would make React rebuild every code
   // block, table and diagram on each streamed update (losing "Show all", Wrap, a drawn diagram…).
   const components = useMemo<Components>(() => mdComponents(seed, nextBox), [])
   const rich = useSyncExternalStore(subscribeRich, richApi)
+  const richScan = useRef({ len: 0, tail: '', triggered: false })
   useEffect(() => {
-    if (!rich && needsRich(text)) void loadRich()
+    if (rich || richScan.current.triggered) return
+    const prev = richScan.current
+    const isAppend = prev.len > 0 && text.length >= prev.len && text.slice(Math.max(0, prev.len - 16), prev.len) === prev.tail
+    const from = isAppend ? Math.max(0, prev.len - 64) : 0
+    const alignedFrom = from > 0 ? Math.max(0, text.lastIndexOf('\n', from) + 1) : 0
+    const chunk = alignedFrom > 0 ? text.slice(alignedFrom) : text
+    prev.len = text.length
+    prev.tail = text.slice(Math.max(0, text.length - 16))
+    if (needsRich(chunk)) {
+      prev.triggered = true
+      void loadRich()
+    }
   }, [rich, text])
-  const prepared = useMemo(() => prepare(chatLinks(text)), [text])
   // A reply that arrives in pieces is drawn in parts, so only its last part is read again on each update (mdsplit.ts).
-  // It stays in parts once complete: one drawing of the whole would build every code block, picture and frame anew.
+  // prepare(chatLinks(...)) runs per part inside MdPart so frozen prefix parts are never re-processed on each flush.
   const split = useRef<Split | null>(null)
-  if (streaming || split.current) split.current = splitStream(split.current, prepared)
-  const parts = split.current ? split.current.parts : [prepared]
-  const plugins = rehypePlugins(streaming, rich, guarded)
+  if (streaming || split.current) split.current = splitStream(split.current, text)
+  const parts = split.current ? split.current.parts : [text]
+  const partRichCache = useRef(new Map<string, boolean>())
   return (
     <OpenUICtx.Provider value={ui}>
     <StreamingCtx.Provider value={streaming}>
     <CanvasBtnCtx.Provider value={canvasButton}>
     <GuardCtx.Provider value={guarded}>
-    <div
-      className="md"
-      onClick={e => {
-        // Tap inline code or a formula to copy it (a selection in progress is left alone).
-        const t = e.target as HTMLElement
-        if (t.closest('a, button, summary, .hm-openui') || window.getSelection()?.toString()) return
-        const code = t.closest('code')
-        if (code && !code.closest('pre')) {
-          void copyText(code.textContent || '')
-          haptic()
-          toast('Copied')
-          return
+    <div className="md" onClick={onMdClick}>
+      {parts.map((part, i) => {
+        const isLast = i === parts.length - 1
+        // Frozen parts (i < parts.length - 1) never change again: keep them on `done` plugins immediately
+        // and only pass a task `seed` to parts that actually contain task-list syntax so stream-end only
+        // re-renders the final tail part.
+        const partStreaming = streaming && isLast
+        const partSeed = !partStreaming && hash && HAS_TASK.test(part) ? hash : ''
+        let partRich: RichApi | null = null
+        if (rich) {
+          if (isLast) {
+            partRich = needsRich(part) ? rich : null
+          } else {
+            let need = partRichCache.current.get(part)
+            if (need === undefined) {
+              need = needsRich(part)
+              if (partRichCache.current.size > 128) partRichCache.current.clear()
+              partRichCache.current.set(part, need)
+            }
+            partRich = need ? rich : null
+          }
         }
-        const math = t.closest('.katex')
-        const tex = math?.querySelector('annotation[encoding="application/x-tex"]')?.textContent
-        if (tex) {
-          void copyText(tex)
-          haptic()
-          toast('LaTeX copied')
-        }
-      }}
-    >
-      {parts.map((part, i) => (
-        <MdPart key={i} text={part} plugins={plugins} components={components} nextBox={nextBox} seed={streaming ? '' : seed.current} />
-      ))}
+        return (
+          <MdPart
+            key={i}
+            text={part}
+            isFirst={i === 0}
+            streaming={partStreaming}
+            rich={partRich}
+            guarded={guarded}
+            components={components}
+            nextBox={nextBox}
+            seed={partSeed}
+          />
+        )
+      })}
     </div>
     </GuardCtx.Provider>
     </CanvasBtnCtx.Provider>
@@ -853,8 +950,27 @@ export const Markdown = memo(function Markdown({
 
 // One part of a reply's text (all of it, unless it arrived in pieces). A part whose text and plugins are unchanged is not
 // read again. `seed` is only here to draw the task boxes again when the reply they are keyed by has changed.
-const MdPart = memo(function MdPart({ text, plugins, components, nextBox }: { text: string; plugins: ReturnType<typeof rehypePlugins>; components: Components; nextBox: { current: number }; seed: string }) {
+const MdPart = memo(function MdPart({
+  text,
+  isFirst,
+  streaming,
+  rich,
+  guarded,
+  components,
+  nextBox
+}: {
+  text: string
+  isFirst: boolean
+  streaming: boolean
+  rich: RichApi | null
+  guarded: boolean
+  components: Components
+  nextBox: { current: number }
+  seed: string
+}) {
   nextBox.current = 0 // task boxes are numbered in document order, per drawing; mdsplit keeps them all in one part
+  const prepared = useMemo(() => preparePart(text, isFirst), [text, isFirst])
+  const plugins = rehypePlugins(streaming, rich, guarded, prepared)
   return (
     <ReactMarkdown
       remarkPlugins={REMARK as unknown as Options['remarkPlugins']}
@@ -864,7 +980,7 @@ const MdPart = memo(function MdPart({ text, plugins, components, nextBox }: { te
       urlTransform={urlTransform}
       components={components}
     >
-      {text}
+      {prepared}
     </ReactMarkdown>
   )
 })

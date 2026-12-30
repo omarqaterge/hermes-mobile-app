@@ -971,7 +971,7 @@ describe('chat drop-zone hysteresis, trailing unpin/unfolder, and frozen merge t
     expect(snap.zones[snap.zones.length - 1].kind).toBe('unfolder')
   })
 
-  it('finds merge targets strictly within frozen [top + 0.2*h, bottom - 0.2*h] of other date rows', () => {
+  it('finds merge targets within frozen [top + 0.2*h, bottom - 0.2*h] across date, folder, and project rows', () => {
     const { scroller } = buildSidebarFixture()
     const tree = buildDragTreeSnapshot(scroller)
     const snap = buildChatDragSnapshot(tree, { chatId: 't1', kind: 'section', sectionGroup: 'Today' })
@@ -981,26 +981,57 @@ describe('chat drop-zone hysteresis, trailing unpin/unfolder, and frozen merge t
     const y1 = tree.chatsById.get('y1')!
     const pin1 = tree.chatsById.get('pin1')!
     const f1c1 = tree.chatsById.get('f1_chat1')!
+    const f1c2 = tree.chatsById.get('f1_chat2')!
+    const d1c1 = tree.chatsById.get('d1_chat1')!
+    const pchat1 = tree.chatsById.get('pchat1')!
+    const pdirect1 = tree.chatsById.get('pdirect1')!
 
-    // Source chat itself is never a merge target
+    // Source chat itself and pinned rows are never merge targets
     expect(findChatMergeTarget((t1.top + t1.bottom) / 2, snap)).toBeNull()
-    // Pinned and folder rows are never merge targets
     expect(findChatMergeTarget((pin1.top + pin1.bottom) / 2, snap)).toBeNull()
-    expect(findChatMergeTarget((f1c1.top + f1c1.bottom) / 2, snap)).toBeNull()
+
+    // Folder, subfolder, project folder, and project direct rows ARE merge targets carrying their scope metadata
+    expect(findChatMergeTarget((f1c1.top + f1c1.bottom) / 2, snap)).toMatchObject({ id: 'f1_chat1', folderId: 'f1' })
+    expect(findChatMergeTarget((d1c1.top + d1c1.bottom) / 2, snap)).toMatchObject({ id: 'd1_chat1', folderId: 'f1a' })
+    expect(findChatMergeTarget((pchat1.top + pchat1.bottom) / 2, snap)).toMatchObject({
+      id: 'pchat1',
+      folderId: 'pf1',
+      projectId: 'proj1'
+    })
+    expect(findChatMergeTarget((pdirect1.top + pdirect1.bottom) / 2, snap)).toMatchObject({
+      id: 'pdirect1',
+      projectId: 'proj1'
+    })
 
     // Inner 60% of t2_tall matches t2_tall; outer 20% margins return null
     const t2Pad = t2.height * 0.2
     expect(findChatMergeTarget(t2.top + t2Pad - 0.5, snap)).toBeNull()
-    expect(findChatMergeTarget(t2.top + t2Pad + 0.5, snap)).toBe('t2_tall')
-    expect(findChatMergeTarget(t2.bottom - t2Pad - 0.5, snap)).toBe('t2_tall')
+    expect(findChatMergeTarget(t2.top + t2Pad + 0.5, snap)?.id).toBe('t2_tall')
+    expect(findChatMergeTarget(t2.bottom - t2Pad - 0.5, snap)?.id).toBe('t2_tall')
     expect(findChatMergeTarget(t2.bottom - t2Pad + 0.5, snap)).toBeNull()
 
     // Another date section row (y1) is also merge-eligible
-    expect(findChatMergeTarget((y1.top + y1.bottom) / 2, snap)).toBe('y1')
+    expect(findChatMergeTarget((y1.top + y1.bottom) / 2, snap)?.id).toBe('y1')
 
-    // Non-section drags have zero merge targets
+    // Folder chats can merge onto sibling chats in the same folder, nested subfolders, or date rows
+    const folderSnap = buildChatDragSnapshot(tree, { chatId: 'f1_chat1', kind: 'folder', folderId: 'f1' })
+    expect(findChatMergeTarget((f1c1.top + f1c1.bottom) / 2, folderSnap)).toBeNull()
+    expect(findChatMergeTarget((f1c2.top + f1c2.bottom) / 2, folderSnap)).toMatchObject({
+      id: 'f1_chat2',
+      folderId: 'f1'
+    })
+    expect(findChatMergeTarget((d1c1.top + d1c1.bottom) / 2, folderSnap)).toMatchObject({
+      id: 'd1_chat1',
+      folderId: 'f1a'
+    })
+    // With vacateShift applied (dragging from folder into date section), shifted date rows still match at their visual Y
+    const vacate = { leafEnd: f1c1.leafEnd, delta: folderSnap.step }
+    expect(findChatMergeTarget((t1.top + t1.bottom) / 2 - folderSnap.step, folderSnap, vacate)?.id).toBe('t1')
+
+    // Pinned chats can also merge onto non-pinned chats, while pinned rows remain excluded
     const pinSnap = buildChatDragSnapshot(tree, { chatId: 'pin1', kind: 'pinned' })
-    expect(pinSnap.mergeTargets).toEqual([])
+    expect(pinSnap.mergeTargets.some(m => m.id === 'pin2')).toBe(false)
+    expect(findChatMergeTarget((t1.top + t1.bottom) / 2, pinSnap)?.id).toBe('t1')
   })
 })
 

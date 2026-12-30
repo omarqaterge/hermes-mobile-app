@@ -41,7 +41,8 @@ import {
   reorderFolders,
   syncOrder,
   toggleFolderCollapsed,
-  updateOrder
+  updateOrder,
+  type Order
 } from './order'
 
 const flush = async () => {
@@ -553,5 +554,37 @@ describe('project chats and cross-project folder moves', () => {
     updateOrder('push-pc', o => assignChatToProjectOrder(o, 'proj-x', 'c-77'))
     await new Promise(r => setTimeout(r, 1100))
     expect(net.puts.some(p => p.projectChats?.['proj-x']?.[0] === 'c-77')).toBe(true)
+  })
+
+  test('createFolder preserves the target parent folder when both of its chats merge into a nested subfolder', () => {
+    const base: Order = {
+      pinned: [],
+      manual: null,
+      folders: [
+        { id: 'f-parent', name: 'Parent', chatIds: ['c-1', 'c-2'], collapsed: false },
+        { id: 'f-other', name: 'Other', chatIds: ['c-3'], collapsed: false }
+      ]
+    }
+    const { order: nested, id: subId } = createFolder(base, 'Folder 1', ['c-1', 'c-2'], undefined, 'f-parent')
+    const parent = nested.folders.find(f => f.id === 'f-parent')
+    const sub = nested.folders.find(f => f.id === subId)
+    expect(parent).toBeDefined()
+    expect(parent!.chatIds).toEqual([])
+    expect(parent!.collapsed).toBe(false)
+    expect(sub).toMatchObject({ id: subId, name: 'Folder 1', parentId: 'f-parent', chatIds: ['c-1', 'c-2'], collapsed: false })
+
+    // Merging a chat from a single-chat sibling folder into a parent folder still prunes the now-empty sibling.
+    const base2: Order = {
+      pinned: [],
+      manual: null,
+      folders: [
+        { id: 'f-parent', name: 'Parent', chatIds: ['c-1'], collapsed: false },
+        { id: 'f-other', name: 'Other', chatIds: ['c-3'], collapsed: false }
+      ]
+    }
+    const { order: cross, id: sub2Id } = createFolder(base2, 'Folder 1', ['c-1', 'c-3'], undefined, 'f-parent')
+    expect(cross.folders.find(f => f.id === 'f-parent')).toBeDefined()
+    expect(cross.folders.find(f => f.id === 'f-other')).toBeUndefined()
+    expect(cross.folders.find(f => f.id === sub2Id)).toMatchObject({ parentId: 'f-parent', chatIds: ['c-1', 'c-3'] })
   })
 })

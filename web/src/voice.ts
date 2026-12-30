@@ -433,13 +433,25 @@ function readChats(): Record<string, boolean> {
   }
 }
 
-let auto = { global: (() => { try { return localStorage.getItem(AUTO) === '1' } catch { return false } })(), chats: readChats() }
+type AutoRead = { global: boolean; chats: Record<string, boolean> }
+let auto: AutoRead | null = null
+function readAuto(): AutoRead {
+  let global = false
+  try {
+    global = localStorage.getItem(AUTO) === '1'
+  } catch {
+    global = false
+  }
+  return { global, chats: readChats() }
+}
+const getAuto = (): AutoRead => (auto ??= readAuto())
 const autoSubs = new Set<() => void>()
 
 function pushAuto(): void {
+  const cur = getAuto()
   try {
-    localStorage.setItem(AUTO, auto.global ? '1' : '0')
-    localStorage.setItem(AUTO_CHATS, JSON.stringify(auto.chats))
+    localStorage.setItem(AUTO, cur.global ? '1' : '0')
+    localStorage.setItem(AUTO_CHATS, JSON.stringify(cur.chats))
   } catch {
     /* ignore */
   }
@@ -450,16 +462,7 @@ function pushAuto(): void {
 
 /** Re-read read-aloud and voice settings from localStorage (used after settings restore). */
 export function reloadAutoRead(): void {
-  auto = {
-    global: (() => {
-      try {
-        return localStorage.getItem(AUTO) === '1'
-      } catch {
-        return false
-      }
-    })(),
-    chats: readChats()
-  }
+  auto = readAuto()
   syncReadAloud()
   autoSubs.forEach(f => f())
 }
@@ -467,29 +470,34 @@ export function reloadAutoRead(): void {
 /** Copy the mode + voice settings to the Android service (so it can read replies in the background). */
 export function syncReadAloud(): void {
   const n = window.HermesAndroid as unknown as { setReadAloud?: (j: string) => void } | undefined
-  n?.setReadAloud?.(JSON.stringify({ global: auto.global, sessions: auto.chats, tts: ttsConfig() }))
+  if (!n?.setReadAloud) return
+  const cur = getAuto()
+  n.setReadAloud(JSON.stringify({ global: cur.global, sessions: cur.chats, tts: ttsConfig() }))
 }
 
-export const autoReadOn = (): boolean => auto.global
+export const autoReadOn = (): boolean => getAuto().global
 export const setAutoRead = (on: boolean): void => {
-  auto = { ...auto, global: on }
+  auto = { ...getAuto(), global: on }
   pushAuto()
 }
 /** Effective mode for a chat: its own choice if it has one, else the global setting. */
-export const autoReadFor = (storedId?: string | null): boolean =>
-  storedId != null && storedId in auto.chats ? auto.chats[storedId] : auto.global
-export const hasChatOverride = (storedId?: string | null): boolean => storedId != null && storedId in auto.chats
+export const autoReadFor = (storedId?: string | null): boolean => {
+  const cur = getAuto()
+  return storedId != null && storedId in cur.chats ? cur.chats[storedId] : cur.global
+}
+export const hasChatOverride = (storedId?: string | null): boolean => storedId != null && storedId in getAuto().chats
 
 /** Turn read-aloud on/off for one chat. Always persists the per-chat choice so later global changes do not flip it. */
 export function setAutoReadFor(storedId: string, on: boolean): void {
-  const chats = { ...auto.chats, [storedId]: on }
-  auto = { ...auto, chats }
+  const cur = getAuto()
+  const chats = { ...cur.chats, [storedId]: on }
+  auto = { ...cur, chats }
   pushAuto()
 }
 
 // The empty "new chat" screen has no chat id yet: remember the choice and apply it when the chat is created.
 let draftRead: boolean | null = null
-export const draftReadValue = (): boolean => (draftRead === null ? auto.global : draftRead)
+export const draftReadValue = (): boolean => (draftRead === null ? getAuto().global : draftRead)
 export function setDraftRead(on: boolean | null): void {
   draftRead = on
   autoSubs.forEach(f => f())
@@ -556,5 +564,6 @@ export function testVoice(): void {
   speak('test', 'This is how Hermux will sound when reading your replies aloud.')
 }
 
-// Tell the service about the current mode as soon as the page loads.
-syncReadAloud()
+// Tell the service about the current mode after module evaluation so boot localStorage reads stay lazy.
+if (typeof queueMicrotask === 'function') queueMicrotask(syncReadAloud)
+else setTimeout(syncReadAloud, 0)

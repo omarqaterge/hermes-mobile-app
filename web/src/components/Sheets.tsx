@@ -7,7 +7,7 @@ import { compressChat, errText, goalAction, reconnectNow, rpc, setModel, setReas
 import { confirmDialog } from '../dialog'
 import { plainTitle } from './Title'
 import { checkHealth, dotState, type Health } from '../health'
-import { setState, toast, useStore } from '../store'
+import { getState, setState, toast, useStore } from '../store'
 import { copyText, haptic, setupFix, setupState } from '../bridge'
 import { api } from '../api'
 import { shizukuRow } from '../statusrows'
@@ -20,12 +20,15 @@ import { DiffView } from './Diff'
 import { useBackHandler } from '../backstack'
 import { Spinner } from './Spinner'
 import { fmtCost } from '../ctxring'
-import { openReport } from './Report'
+import { openReport } from '../report-open'
 import { Icon } from './icons'
 import { ModelLogo, ProviderLogo } from './BrandLogo'
 import { ProfileAvatarBadge } from './ProfileAvatar'
 import { Row as SetRow, Section } from './ui'
-import { LoadError } from './Screens'
+import { LoadError } from './Shell'
+import { useCompress } from './ModalsCore'
+
+export { useCompress }
 import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
 import { LOGIN_LIMIT_MS, cachedModels, liveOnce, refreshDue, refreshing, saveModels, slim, visibleModels, type ModelList } from '../modelcache'
 import { findProviderUsage } from '../provider-usage'
@@ -48,7 +51,10 @@ function Shell({ title, children, onClose }: { title: string; children: React.Re
 
 export function ModelSheet() {
   const { t } = useLang()
-  const active = useStore(s => s.active)
+  const runtimeId = useStore(s => s.active?.runtimeId)
+  const activeModel = useStore(s => s.active?.info.model)
+  const activeProvider = useStore(s => s.active?.info.provider)
+  const activeEffort = useStore(s => s.active?.info.reasoning_effort)
   const profile = useStore(s => s.profile)
   // The list shown last time, at once (Hermes takes seconds to build it on a phone); Hermes's answer replaces it.
   const [data, setData] = useState<ModelList | null>(() => cachedModels(profile))
@@ -58,15 +64,13 @@ export function ModelSheet() {
   const [tries, setTries] = useState(0) // Try again / Refresh: load once more
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const forced = useRef(false)
-  const workingRef = useRef(Boolean(active?.running))
-  workingRef.current = Boolean(active?.running)
   useEffect(() => {
     let gone = false
     let live = false // a live list arrived: a later plain read (maybe staler) must not replace it
     setErr('')
     // A plain open reads Hermes's disk cache of each provider's catalog (stale after a new login or new models).
     // No answer within LOAD_LIMIT_MS ends in an error with Try again; a late answer still fills the list.
-    const plain = rpc<ModelOptionsResult>('model.options', { session_id: active?.runtimeId })
+    const plain = rpc<ModelOptionsResult>('model.options', { session_id: runtimeId })
     plain
       .then(r => {
         if (gone || live) return
@@ -80,7 +84,7 @@ export function ModelSheet() {
     // The live list (every catalog fetched again) only when the last one is old, or when asked: it is slow on a phone.
     // While a reply is streaming (`working`), defer automatic background live refresh so it never competes for proot
     // CPU/radio; manual Refresh (`forced`) always runs immediately, and an already-running refresh is rejoined.
-    const working = workingRef.current
+    const working = Boolean(getState().active?.running)
     if (forced.current || refreshing(profile) || (!working && refreshDue(profile))) {
       forced.current = false
       setUpdating(true)
@@ -89,7 +93,7 @@ export function ModelSheet() {
         // doesn't answer holds it for LOGIN_LIMIT_MS at most.
         timeLimit(refreshLogins(profile), LOGIN_LIMIT_MS)
           .catch(() => null)
-          .then(() => rpc<ModelOptionsResult>('model.options', { session_id: active?.runtimeId, refresh: true }))
+          .then(() => rpc<ModelOptionsResult>('model.options', { session_id: runtimeId, refresh: true }))
       )
         .then(list => {
           if (gone) return
@@ -103,18 +107,18 @@ export function ModelSheet() {
     return () => {
       gone = true
     }
-  }, [active?.runtimeId, profile, tries])
+  }, [runtimeId, profile, tries])
   const again = (live: boolean) => {
     haptic()
     forced.current = live
     setTries(n => n + 1)
   }
-  const currentModel = active?.info.model || data?.model
-  const currentProvider = active?.info.provider || data?.provider
+  const currentModel = activeModel || data?.model
+  const currentProvider = activeProvider || data?.provider
   const quota = useProviderUsage(profile, { provider: currentProvider || undefined, enabled: Boolean(currentProvider) })
   const quotaEntry = findProviderUsage(quota.data?.providers, currentProvider)
   const defaultEffort = useStore(s => s.defaultEffort)
-  const effort = active?.info.reasoning_effort || defaultEffort || 'medium'
+  const effort = activeEffort || defaultEffort || 'medium'
   const touched = useRef(false) // a level picked in this sheet wins over the medium reset on a model switch
   const customs = useCustoms()
   // Connected providers (current first) with the model ids typed in earlier added to their lists. A provider whose
@@ -329,37 +333,43 @@ export function CommandsSheet({ onPick }: { onPick: (cmd: string) => void }) {
  *  menu itself. */
 export function SessionActionsSheet() {
   const { t } = useLang()
-  const active = useStore(s => s.active)
+  const hasActive = useStore(s => Boolean(s.active))
+  const storedId = useStore(s => s.active?.storedId ?? '')
+  const title = useStore(s => s.active?.title ?? '')
+  const profile = useStore(s => s.active?.profile ?? '')
+  const cwd = useStore(s => s.active?.info.cwd ?? '')
+  const model = useStore(s => s.active?.info.model ?? '')
+  const provider = useStore(s => s.active?.info.provider ?? '')
+  const u = useStore(s => s.active?.usage)
   const profiles = useStore(s => s.profiles)
-  if (!active) return null
-  const u = active.usage
-  const bot = profiles.find(p => p.name === active.profile)
+  if (!hasActive) return null
+  const bot = profiles.find(p => p.name === profile)
   const tokens = u != null && (u.input != null || u.output != null)
   const usage = u != null && (tokens || u.context_percent != null || u.cost_usd != null)
   return (
     <Shell title={t('chatMenu.chatDetails')}>
       <div className="sheet-scroll details">
         <Section title="Chat">
-          <SetRow title="Title" value={plainTitle(active.title) || '—'} />
+          <SetRow title="Title" value={plainTitle(title) || '—'} />
           <SetRow
             title="Bot"
             value={
               <span className="inline-brand">
-                <ProfileAvatarBadge profile={active.profile} label={bot?.display_name || active.profile} size="xs" />
-                <span className="inline-brand-text">{bot?.display_name || active.profile || '—'}</span>
+                <ProfileAvatarBadge profile={profile} label={bot?.display_name || profile} size="xs" />
+                <span className="inline-brand-text">{bot?.display_name || profile || '—'}</span>
               </span>
             }
           />
-          <SetRow title="Working folder" sub={<span className="mono">{active.info.cwd || '—'}</span>} />
+          <SetRow title="Working folder" sub={<span className="mono">{cwd || '—'}</span>} />
         </Section>
         <Section title="Model">
           <SetRow
             title="Model"
             value={
-              active.info.model ? (
+              model ? (
                 <span className="inline-brand">
-                  <ModelLogo model={active.info.model} provider={active.info.provider} size={14} fallback="none" />
-                  <span className="inline-brand-text">{active.info.model}</span>
+                  <ModelLogo model={model} provider={provider} size={14} fallback="none" />
+                  <span className="inline-brand-text">{model}</span>
                 </span>
               ) : (
                 '—'
@@ -369,10 +379,10 @@ export function SessionActionsSheet() {
           <SetRow
             title="Provider"
             value={
-              active.info.provider ? (
+              provider ? (
                 <span className="inline-brand">
-                  <ProviderLogo provider={active.info.provider} size={14} fallback="none" />
-                  <span className="inline-brand-text">{active.info.provider}</span>
+                  <ProviderLogo provider={provider} size={14} fallback="none" />
+                  <span className="inline-brand-text">{provider}</span>
                 </span>
               ) : (
                 '—'
@@ -390,14 +400,14 @@ export function SessionActionsSheet() {
         <Section>
           <SetRow
             title="Chat ID"
-            sub={<span className="mono">{active.storedId}</span>}
+            sub={<span className="mono">{storedId}</span>}
             trailing={
               <button
                 className="icon-btn"
                 aria-label="Copy chat ID"
                 onClick={() => {
                   haptic()
-                  void copyText(active.storedId).then(() => toast('Copied'))
+                  void copyText(storedId).then(() => toast('Copied'))
                 }}
               >
                 <Icon n="copy" />
@@ -541,7 +551,7 @@ const when = (ts?: string) => {
 /** Hermes snapshots a folder before it edits a file there (once per turn). This lists the snapshots this chat
  * caused, grouped by folder, with what changed since each one, and restores a folder or one file. */
 export function RollbackSheet() {
-  const a = useStore(s => s.active)
+  const storedId = useStore(s => s.active?.storedId ?? '')
   const [folders, setFolders] = useState<CheckpointFolder[] | null>(null)
   const [err, setErr] = useState('')
   const [open, setOpen] = useState<{ workdir: string; snap: Snapshot } | null>(null)
@@ -550,21 +560,21 @@ export function RollbackSheet() {
   const [busy, setBusy] = useState(false)
   useBackHandler(() => setOpen(null), open != null)
   const load = () => {
-    if (!a) return
-    listCheckpoints(a.storedId)
+    if (!storedId) return
+    listCheckpoints(storedId)
       .then(setFolders)
       .catch(e => setErr(errText(e)))
   }
-  useEffect(load, [a?.storedId]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [storedId]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     setDiff(null)
     setDiffErr('')
-    if (!a || !open) return
-    checkpointDiff(a.storedId, open.workdir, open.snap.id)
+    if (!storedId || !open) return
+    checkpointDiff(storedId, open.workdir, open.snap.id)
       .then(setDiff)
       .catch(e => setDiffErr(errText(e)))
-  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (!a) return null
+  }, [open, storedId]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!storedId) return null
   const restore = async (only = '') => {
     if (!open || !diff || busy) return
     const lines = restoreLines(diff, only)
@@ -581,7 +591,7 @@ export function RollbackSheet() {
     if (!ok) return
     setBusy(true)
     try {
-      const r = await restoreCheckpoint(a.storedId, open.workdir, open.snap.id, only)
+      const r = await restoreCheckpoint(storedId, open.workdir, open.snap.id, only)
       const sum = restoreSummary(r, only)
       toast(sum.text, sum.warn ? 'warn' : 'info', 5000)
       setOpen(null)
@@ -769,23 +779,7 @@ export function GoalSheet({ goal, onClose }: { goal: GoalSnapshot; onClose: () =
   )
 }
 
-/** Compress older turns (session.compress), shared by the compress hint and the context sheet. `run` toasts the result; `onDone` runs afterwards. */
-export function useCompress(onDone?: () => void): { busy: boolean; run: () => void } {
-  const [busy, setBusy] = useState(false)
-  const run = () => {
-    if (busy) return
-    setBusy(true)
-    haptic()
-    compressChat()
-      .then(t => toast(t))
-      .catch(e => toast(errText(e), 'error'))
-      .finally(() => {
-        onDone?.()
-        setBusy(false)
-      })
-  }
-  return { busy, run }
-}
+// useCompress lives in ./ModalsCore (re-exported above)
 
 /** The chat's context window: how full it is, what Hermes reports about tokens, cost and cache, active provider quota, and a Compress button. */
 export function ContextSheet() {

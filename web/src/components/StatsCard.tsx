@@ -6,7 +6,7 @@ import { answerStatsSource, markStatsAsked, markStatsSourceAsked, setStatsChoice
 import { useStore } from '../store'
 import { useBackHandler } from '../backstack'
 import { useSheetDrag } from './useSheetDrag'
-import { welcomeDone } from './Connect'
+import { welcomeDone } from '../setup-boot'
 import { useLang } from '../i18n'
 import { ToggleRow } from './ui'
 
@@ -52,6 +52,11 @@ function SourceSheet({ onClose }: { onClose: () => void }) {
 
 /** Once, when setup is finished and nothing else is on screen. Closing it any way but Yes leaves stats off. */
 export function StatsCard() {
+  if (!statsAvailable() || !statsUndecided()) return null
+  return <StatsCardGate />
+}
+
+export function StatsCardGate() {
   const free = useStore(s => s.conn === 'open' && !s.screen && !s.sheet && !s.drawer && !s.requests.length)
   const [step, setStep] = useState<'ask' | 'source' | null>(null)
   useEffect(() => {

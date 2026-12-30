@@ -12,11 +12,25 @@ import {
   FLOW_WATCH_EVERY_MS, SHIZUKU_WATCH_EVERY_MS, appsPlan, flowNav, flowWatchActive, flowPages, nextStep, probeState, progressView, recommendedGaps, replaceDue, setupSteps, shizukuAutoKind, shizukuWatchActive, shouldOpenFlow, termuxNoRunCommand, type FlowPage, type FlowStep, type PhoneAccess, type PreHermes,
   type ProbeRaw, type Progress, type Remote, type StepId, type StepState
 } from '../setupflow'
-import { WelcomeBody, markWelcomeDone, welcomeDone } from './Connect'
-import { ScreenShell, Sheet } from './Screens'
+import {
+  checkSetupFlow,
+  flowDone,
+  markFlowDone,
+  markFlowShowedStep,
+  markWelcomeDone,
+  modelConnected,
+  openFirstRun,
+  remoteSetup,
+  setFlowDismissed,
+  watchFirstRun,
+  welcomeDone
+} from '../setup-boot'
+import { LazyWelcomeBody as WelcomeBody } from './LazyScreens'
+import { ReportLink, ScreenShell, Sheet } from './Shell'
 import { Spinner } from './Spinner'
 import { formatDuration } from '../text'
-import { ReportLink } from './Report'
+
+export { checkSetupFlow, modelConnected, openFirstRun, watchFirstRun }
 import { runPluginUpdate } from '../plugin-sync'
 import { Icon } from './icons'
 import { LANG_OPTIONS, langNativeName, resolveLang, setLang, t as tr, useLang, type LangChoice, type MessageKey } from '../i18n'
@@ -67,30 +81,7 @@ interface Check {
   done?: () => void
 }
 
-async function remote(): Promise<Remote> {
-  const [plugins, config, phone] = await Promise.all([
-    api<{ name: string }[]>('GET', '/api/dashboard/plugins', undefined, { profile: false }).catch(() => null),
-    api<{ plugins?: { enabled?: string[] } }>('GET', '/api/config').catch(() => null),
-    api<PhoneAccess>('GET', '/api/plugins/hermes-mobile/phone-access', undefined, { profile: false }).catch(() => null)
-  ])
-  const list = config?.plugins?.enabled ?? []
-  return {
-    plugin: plugins ? plugins.some(p => p.name === 'hermes-mobile') : null,
-    enabled: config ? list.includes('hermes-mobile') : null,
-    enabledList: list,
-    phone: phone && typeof phone.files === 'boolean' ? phone : null
-  }
-}
-
-/** Can Hermes serve a model? setup.runtime_check runs the same resolver as a new chat. setup.status is not enough: scoped
- *  to a profile it answers with a loose probe that says yes on a fresh install with no provider (seen on the pinned
- *  Hermes). An older Hermes without runtime_check falls back to setup.status, where null counts as yes: never block. */
-export async function modelConnected(): Promise<boolean | null> {
-  const c = await rpc<{ ok?: boolean }>('setup.runtime_check').catch(() => null)
-  if (typeof c?.ok === 'boolean') return c.ok
-  const r = await rpc<{ provider_configured?: boolean | null }>('setup.status').catch(() => null)
-  return r ? r.provider_configured !== false : null
-}
+// remoteSetup / modelConnected live in ../setup-boot (re-exported above)
 
 const copyInstall = () => {
   void copyText(INSTALL)
@@ -596,7 +587,7 @@ export function useSetupState(opts: { poll?: boolean; model?: boolean } = {}) {
       }
       return
     }
-    void remote().then(setR)
+    void remoteSetup().then(setR)
     if (wantModel) void modelConnected().then(v => v != null && setHasModel(v))
   }, [wantModel])
   useEffect(
@@ -793,26 +784,7 @@ function SetupLanguageSheet({ choice, onClose }: { choice: LangChoice; onClose: 
 
 // ── The first-run flow ───────────────────────────────────────
 
-const FLOW_DONE = 'hm.setupFlowDone'
-const flowDone = () => {
-  try {
-    return localStorage.getItem(FLOW_DONE) === '1'
-  } catch {
-    return false
-  }
-}
-const markFlowDone = () => {
-  try {
-    localStorage.setItem(FLOW_DONE, '1')
-  } catch {
-    /* private mode */
-  }
-}
-/** "Not now" on a required step: don't open it again until the app is restarted. */
-let flowDismissed = false
-/** The flow showed a step before Hermes answered (Start Hermes, the installer…): the start-up takeover then stays when
- *  Hermes connects, and ends at "All set" instead of vanishing. */
-let flowShowedStep = false
+// flowDone / markFlowDone / flowDismissed / flowShowedStep live in ../setup-boot
 
 /** Resume at the first missing step: shows that step with its fix, moves on by itself when it turns ✓, then lists the
  *  recommended items that are still missing once, then "All set". Opens from checkSetupFlow() / watchFirstRun(). */
@@ -872,7 +844,7 @@ export function SetupFlow() {
       document.removeEventListener('visibilitychange', sync)
     }
   }, [watchId, refresh])
-  if (!loading && cur && conn !== 'open') flowShowedStep = true // e.g. Start Hermes, the installer
+  if (!loading && cur && conn !== 'open') markFlowShowedStep() // e.g. Start Hermes, the installer
   const stateOf = (id: StepId) => steps.find(s => s.id === id)?.state
   // skip = the step went away (the installer made it unnecessary): counts as finished, no ✓.
   const finished = todo.current.filter(id => ((stateOf(id) === 'ok' || stateOf(id) === 'skip') && !(id === 'model' && !modelDone)) || (id === 'model' && modelDone)).length
@@ -887,7 +859,7 @@ export function SetupFlow() {
   const back = () => {
     if (!loading && nav.prev) return goPrev()
     if (cur) {
-      flowDismissed = true
+      setFlowDismissed(true)
       if (cur.id === 'model') markWelcomeDone() // as the old welcome's back arrow did: never ask again
       return closeScreen()
     }
@@ -1416,71 +1388,4 @@ function InstallerStep({ progress, onCopied }: { progress: Progress | null; onCo
   )
 }
 
-/** Once connected on a first run (neither flag set): work out what is missing and open the flow when something is.
- *  Nothing missing: remember it, so an established install is never checked (or interrupted) again. */
-let flowChecked = false
-export async function checkSetupFlow(): Promise<void> {
-  const takeover = () => takenOver && getState().screen === 'welcome'
-  if (flowChecked || flowDismissed || welcomeDone() || flowDone() || (getState().screen && !takeover())) return
-  const [hasModel, r] = await Promise.all([modelConnected(), remote()])
-  if (hasModel == null || getState().conn !== 'open') return // no answer: try again on the next connect
-  flowChecked = true
-  const steps = setupSteps(setupState(), 'open', r, hasModel)
-  if (!shouldOpenFlow(steps, { welcomeDone: false, flowDone: false })) {
-    markWelcomeDone()
-    markFlowDone()
-    // The app was reinstalled on a phone where Hermes already works (the flow only said "Checking…"): the start-up
-    // takeover steps aside for the chat. Once it showed a missing step, it stays and ends at "All set".
-    if (takeover() && !flowShowedStep) setState({ screen: null })
-  } else if (!getState().screen) setState({ screen: 'welcome' })
-}
-
-const SEEN = 'hm.connectedOnce'
-
-/** A fresh install (Hermes never answered, setup never finished): the setup flow is the first thing on screen, before
- *  any connection attempt, instead of the chat trying to reach a Hermes that isn't there. Called once before the first
- *  render. Returns whether it took over. */
-let takenOver = false
-export function openFirstRun(): boolean {
-  let seen = false
-  try {
-    seen = localStorage.getItem(SEEN) === '1'
-  } catch {
-    /* private mode */
-  }
-  if (seen || welcomeDone() || flowDone()) return false
-  takenOver = true
-  firstRunShown = true
-  setState({ screen: 'welcome' })
-  return true
-}
-
-/** First run that can't reach Hermes: open the setup flow (at "Start Hermes") by itself once per launch, after a grace
- *  period. The timer is not restarted by the connection flapping between connecting and closed while it retries. */
-let firstRunTimer = 0
-export function watchFirstRun(conn: string, open: () => void): () => void {
-  let seen = false
-  try {
-    seen = localStorage.getItem(SEEN) === '1'
-    if (conn === 'open') localStorage.setItem(SEEN, '1')
-  } catch {
-    /* private mode */
-  }
-  if (conn === 'open') {
-    clearTimeout(firstRunTimer)
-    firstRunTimer = 0
-  }
-  if (seen || conn === 'open' || firstRunShown || firstRunTimer) return () => {}
-  // Nothing to wait for when Termux isn't even there, or the installer is running: open the flow at once.
-  const nat = setupState()
-  const now = Boolean(nat && nat.canInstall !== undefined && (!nat.termux || setupProgress()?.active))
-  firstRunTimer = window.setTimeout(() => {
-    firstRunTimer = 0
-    if (getState().conn !== 'open' && !getState().screen && !flowDismissed) {
-      firstRunShown = true
-      open()
-    }
-  }, now ? 0 : 15000)
-  return () => {}
-}
-let firstRunShown = false
+// checkSetupFlow / openFirstRun / watchFirstRun live in ../setup-boot (re-exported above)

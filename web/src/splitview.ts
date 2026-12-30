@@ -69,6 +69,19 @@ function keep(v: number) {
 
 type Drag = { edge: boolean; offset: number; roomW: number; frac: number; lastX: number; lastT: number; v: number }
 let drag: Drag | null = null
+let dragRaf = 0
+let pendingPx: string | null = null
+let pendingSnap = ''
+
+function flushDragPaint(): void {
+  dragRaf = 0
+  if (!drag || pendingPx === null) return
+  root.style.setProperty('--canvas-live', pendingPx)
+  if ((root.dataset.snap || '') !== pendingSnap) {
+    if (pendingSnap) root.dataset.snap = pendingSnap
+    else delete root.dataset.snap
+  }
+}
 
 function begin(edge: boolean, x: number, offset: number) {
   const roomW = room()
@@ -109,15 +122,22 @@ export function dragTo(x: number): void {
   const r = d.roomW
   const w = window.innerWidth - x - d.offset
   d.frac = w / r
-  root.style.setProperty('--canvas-live', `${Math.round(Math.max(0, Math.min(w, r - CHAT_MIN)))}px`)
-  const snap = d.frac < MIN ? 'close' : d.frac > MAX ? 'max' : ''
-  if ((root.dataset.snap || '') !== snap) {
-    if (snap) root.dataset.snap = snap
-    else delete root.dataset.snap
+  pendingPx = `${Math.round(Math.max(0, Math.min(w, r - CHAT_MIN)))}px`
+  pendingSnap = d.frac < MIN ? 'close' : d.frac > MAX ? 'max' : ''
+  if (typeof requestAnimationFrame === 'function') {
+    if (!dragRaf) dragRaf = requestAnimationFrame(flushDragPaint)
+  } else {
+    flushDragPaint()
   }
 }
 
 function finish() {
+  if (dragRaf) {
+    cancelAnimationFrame(dragRaf)
+    dragRaf = 0
+  }
+  pendingPx = null
+  pendingSnap = ''
   drag = null
   root.classList.remove('resizing')
   delete root.dataset.snap

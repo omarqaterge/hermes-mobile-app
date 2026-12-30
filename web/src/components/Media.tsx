@@ -20,19 +20,49 @@ export function localPath(src: string): string {
 }
 
 const MAX_INLINE = 25 * 1024 * 1024
-const cache = new Map<string, Promise<string>>()
+const MAX_CACHE_ENTRIES = 10
+const MAX_CACHE_BYTES = 20 * 1024 * 1024
+const cache = new Map<string, { promise: Promise<string>; bytes: number }>()
+let cacheBytes = 0
+
+function evictCache(): void {
+  while (cache.size > MAX_CACHE_ENTRIES || (cacheBytes > MAX_CACHE_BYTES && cache.size > 1)) {
+    const first = cache.entries().next().value
+    if (!first) break
+    const [k, entry] = first
+    cache.delete(k)
+    cacheBytes = Math.max(0, cacheBytes - entry.bytes)
+  }
+}
 
 /** data: URL for a file on the phone, read through the Hermes dashboard's files API. */
 function loadLocal(path: string): Promise<string> {
-  let p = cache.get(path)
-  if (!p) {
-    p = api<{ data_url: string; size?: number }>('GET', `/api/files/read?path=${encodeURIComponent(path)}`, undefined, { profile: false }).then(r => {
-      if ((r.size ?? 0) > MAX_INLINE) throw new Error('too large to show inline')
-      return r.data_url
-    })
-    p.catch(() => cache.delete(path))
-    cache.set(path, p)
+  const hit = cache.get(path)
+  if (hit) {
+    cache.delete(path)
+    cache.set(path, hit)
+    return hit.promise
   }
+  const entry: { promise: Promise<string>; bytes: number } = { promise: null as unknown as Promise<string>, bytes: 0 }
+  const p = api<{ data_url: string; size?: number }>('GET', `/api/files/read?path=${encodeURIComponent(path)}`, undefined, { profile: false }).then(r => {
+    if ((r.size ?? 0) > MAX_INLINE) throw new Error('too large to show inline')
+    const bytes = r.data_url.length
+    if (cache.get(path) === entry) {
+      entry.bytes = bytes
+      cacheBytes += bytes
+      evictCache()
+    }
+    return r.data_url
+  })
+  entry.promise = p
+  p.catch(() => {
+    if (cache.get(path) === entry) {
+      cache.delete(path)
+      cacheBytes = Math.max(0, cacheBytes - entry.bytes)
+    }
+  })
+  cache.set(path, entry)
+  evictCache()
   return p
 }
 

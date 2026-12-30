@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { REASONING_EFFORT_VALUES, type ReasoningEffortValue } from '@hermes/shared/reasoning-effort'
 import { scrubHaptic } from '../bridge'
 import { useLang } from '../i18n'
-import { useMotionLevel } from '../motion'
+import { isAppAway, onAppAway, useMotionLevel } from '../motion'
 import { Icon } from './icons'
 import {
   SLIDER_SPEED_MULT,
@@ -311,12 +311,14 @@ export function ReasoningSlider({
   pref: prefProp,
   label,
   className,
+  paused = false,
 }: {
   value: string
   onChange: (value: ReasoningEffortValue) => void
   pref?: ReasoningSliderPref
   label?: string
   className?: string
+  paused?: boolean
 }) {
   const { t } = useLang()
   const livePref = useReasoningSlider()
@@ -360,6 +362,10 @@ export function ReasoningSlider({
   const sparkScale = currentIdx === 0 ? 0.85 : Number((0.95 + (currentIdx / MAX_IDX) * 0.18).toFixed(2))
 
   const revertTimerRef = useRef<number | null>(null)
+  const wakeRef = useRef<() => void>(() => {})
+  const lastClipPathRef = useRef<string | null>(null)
+  const lastBoxShadowRef = useRef<string | null>(null)
+  const lastSpinCharRef = useRef<string | null>(null)
   const stateRef = useRef({
     idx: currentIdx,
     targetFill: currentIdx / MAX_IDX,
@@ -376,6 +382,7 @@ export function ReasoningSlider({
     width: 0,
     height: 56,
     visible: true,
+    paused,
     needsRedraw: true,
     pref,
     motion,
@@ -383,6 +390,7 @@ export function ReasoningSlider({
   })
   stateRef.current.pref = pref
   stateRef.current.motion = motion
+  stateRef.current.paused = paused
   stateRef.current.onChange = onChange
   if (!stateRef.current.dragging && stateRef.current.idx !== currentIdx) {
     const dir = currentIdx >= stateRef.current.idx ? 1 : -1
@@ -403,7 +411,8 @@ export function ReasoningSlider({
 
   useEffect(() => {
     stateRef.current.needsRedraw = true
-  }, [pref.style, pref.charset, pref.palette, pref.speed, motion])
+    wakeRef.current()
+  }, [currentIdx, pref.style, pref.charset, pref.palette, pref.speed, motion])
 
   useEffect(() => {
     const bar = barRef.current
@@ -422,6 +431,14 @@ export function ReasoningSlider({
     let wavePhase = 2.4
     let spinPhase = 0
     let rafId = 0
+    let scheduleFn: () => void = () => {}
+
+    const stopLoop = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+    }
 
     const resize = () => {
       const r = bar.getBoundingClientRect()
@@ -435,6 +452,7 @@ export function ReasoningSlider({
       canvas.height = Math.round(H * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       stateRef.current.needsRedraw = true
+      scheduleFn()
     }
 
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null
@@ -444,23 +462,48 @@ export function ReasoningSlider({
     const io = typeof IntersectionObserver !== 'undefined'
       ? new IntersectionObserver(entries => {
           stateRef.current.visible = entries[0]?.isIntersecting ?? true
-          if (stateRef.current.visible) stateRef.current.needsRedraw = true
+          if (stateRef.current.visible) {
+            stateRef.current.needsRedraw = true
+            scheduleFn()
+          } else {
+            stopLoop()
+          }
         }, { threshold: 0.01 })
       : null
     io?.observe(bar)
 
     const mo = typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(() => { stateRef.current.needsRedraw = true })
+      ? new MutationObserver(() => {
+          if (document.hidden || isAppAway() || !stateRef.current.visible) {
+            stopLoop()
+            stateRef.current.needsRedraw = true
+            return
+          }
+          stateRef.current.needsRedraw = true
+          scheduleFn()
+        })
       : null
-    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-app-away', 'data-motion'] })
 
     const onVis = () => {
-      if (!document.hidden) {
+      if (!document.hidden && !isAppAway()) {
         lastTime = performance.now()
         stateRef.current.needsRedraw = true
+        scheduleFn()
+      } else {
+        stopLoop()
       }
     }
     document.addEventListener('visibilitychange', onVis)
+    const offAway = onAppAway(away => {
+      if (away) {
+        stopLoop()
+      } else if (!document.hidden) {
+        lastTime = performance.now()
+        stateRef.current.needsRedraw = true
+        scheduleFn()
+      }
+    })
 
     const labelQuietFactor = (px: number, py: number): number => {
       const dy = (py - H * 0.5) / 13.5
@@ -1119,13 +1162,16 @@ export function ReasoningSlider({
       else drawBlockBraille(spec, light, fillX, norm, pal, cs, tVal, speedMult)
 
       if (filledLayerRef.current) {
+        let nextClipPath = 'inset(0 100% 0 0)'
         if (spec.dualInk) {
           const pct = norm <= 0.003 ? 100 : clamp((1 - norm) * 100, 0, 100)
-          filledLayerRef.current.style.clipPath = spec.engine === 'liquid' && pct > 0.4
+          nextClipPath = spec.engine === 'liquid' && pct > 0.4
             ? `inset(0 ${pct.toFixed(2)}% 0 0 round 14px)`
             : `inset(0 ${pct.toFixed(2)}% 0 0)`
-        } else {
-          filledLayerRef.current.style.clipPath = 'inset(0 100% 0 0)'
+        }
+        if (nextClipPath !== lastClipPathRef.current) {
+          filledLayerRef.current.style.clipPath = nextClipPath
+          lastClipPathRef.current = nextClipPath
         }
       }
 
@@ -1133,37 +1179,59 @@ export function ReasoningSlider({
       const glowAmt = spec.engine === 'liquid'
         ? (curValIdx <= 1 ? 0 : Math.pow((curValIdx - 1) / (MAX_IDX - 1), 1.35) * (st.dragging ? 1.15 : 0.82))
         : (norm > 0.65 ? (norm - 0.65) / 0.35 : 0)
-      bar.style.boxShadow = glowAmt > 0.02
+      const nextBoxShadow = glowAmt > 0.02
         ? `0 0 ${(20 * glowAmt).toFixed(1)}px ${rgba(pal.halo(0.72), Number((0.26 * glowAmt).toFixed(3)))}, var(--rs-track-inner)`
         : ''
+      if (nextBoxShadow !== lastBoxShadowRef.current) {
+        bar.style.boxShadow = nextBoxShadow
+        lastBoxShadowRef.current = nextBoxShadow
+      }
 
-      bar.style.transform = ''
+      if (bar.style.transform) bar.style.transform = ''
 
       if (spec.engine !== 'liquid') {
         const spinArr = cs.spin ?? cs.shades ?? cs.quads ?? cs.levels ?? cs.ramp ?? cs.chars ?? [MID]
         const spinChar = st.idx === 0 || norm < 0.02
           ? (cs.idle || MID)
           : spinArr[Math.floor(spinPhase) % spinArr.length]
-        if (iconBaseRef.current) iconBaseRef.current.textContent = spinChar
-        if (iconFilledRef.current) iconFilledRef.current.textContent = spinChar
+        if (spinChar !== lastSpinCharRef.current) {
+          if (iconBaseRef.current) iconBaseRef.current.textContent = spinChar
+          if (iconFilledRef.current) iconFilledRef.current.textContent = spinChar
+          lastSpinCharRef.current = spinChar
+        }
+      } else {
+        lastSpinCharRef.current = null
       }
     }
 
+    const isMoving = (st: typeof stateRef.current): boolean =>
+      Math.abs(st.targetFill - st.fill) > 0.0008 ||
+      Math.abs(st.vel) > 0.002 ||
+      Math.abs(st.targetOver - st.over) > 0.001 ||
+      Math.abs(st.velOver) > 0.004 ||
+      Math.abs(st.sloshPos) > 0.02 ||
+      Math.abs(st.sloshVel) > 0.05 ||
+      st.bump > 0.005
+
+    const wantsContinue = (st: typeof stateRef.current): boolean => {
+      if (!alive || document.hidden || isAppAway() || !st.visible || st.paused || st.motion === 'off') return false
+      const moving = isMoving(st)
+      const specNow = getSliderStyle(st.pref.style)
+      const wantsIdleAnim = st.motion === 'full' && st.fill > 0.002 && (specNow.engine !== 'liquid' || st.pref.charset === 2)
+      const hasParticles = st.droplets.length > 0
+      return moving || wantsIdleAnim || st.dragging || hasParticles
+    }
+
     const tick = (now: number) => {
+      rafId = 0
       if (!alive) return
       const st = stateRef.current
+      if (document.hidden || isAppAway() || !st.visible || st.paused) return
+
       const dt = Math.min(0.05, Math.max(0.004, (now - lastTime) / 1000))
       lastTime = now
 
-      const moving =
-        Math.abs(st.targetFill - st.fill) > 0.0008 ||
-        Math.abs(st.vel) > 0.002 ||
-        Math.abs(st.targetOver - st.over) > 0.001 ||
-        Math.abs(st.velOver) > 0.004 ||
-        Math.abs(st.sloshPos) > 0.02 ||
-        Math.abs(st.sloshVel) > 0.05 ||
-        st.bump > 0.005
-
+      const moving = isMoving(st)
       if (moving) {
         if (st.motion === 'off') {
           st.fill = st.targetFill
@@ -1209,22 +1277,43 @@ export function ReasoningSlider({
       const specNow = getSliderStyle(st.pref.style)
       const wantsIdleAnim = st.motion === 'full' && st.fill > 0.002 && (specNow.engine !== 'liquid' || st.pref.charset === 2)
       const hasParticles = st.droplets.length > 0
-      const canAnimate = !document.hidden && st.visible && (wantsIdleAnim || moving || st.dragging || hasParticles)
-      if (canAnimate && now - lastDraw >= FRAME_MS) {
+      const active = wantsIdleAnim || moving || st.dragging || hasParticles
+      if (active && now - lastDraw >= FRAME_MS) {
         const frameDt = lastDraw ? Math.min(0.08, Math.max(0.004, (now - lastDraw) / 1000)) : FRAME_MS / 1000
         if (st.motion === 'full') simTime += frameDt
         lastDraw = now
         st.needsRedraw = false
         drawFrame(simTime, frameDt)
-      } else if (st.needsRedraw && !document.hidden && st.visible) {
+      } else if (st.needsRedraw) {
         lastDraw = now
         st.needsRedraw = false
         drawFrame(simTime, 0)
       }
 
-      rafId = requestAnimationFrame(tick)
+      if (wantsContinue(st) || st.needsRedraw) {
+        rafId = requestAnimationFrame(tick)
+      }
     }
-    rafId = requestAnimationFrame(tick)
+
+    const schedule = () => {
+      if (!alive) return
+      const st = stateRef.current
+      if (document.hidden || isAppAway() || !st.visible || st.paused) {
+        stopLoop()
+        return
+      }
+      if (!st.needsRedraw && !wantsContinue(st)) {
+        stopLoop()
+        return
+      }
+      if (!rafId) {
+        lastTime = performance.now()
+        rafId = requestAnimationFrame(tick)
+      }
+    }
+    scheduleFn = schedule
+    wakeRef.current = schedule
+    schedule()
 
     const stopTouchScroll = (e: TouchEvent) => {
       e.stopPropagation()
@@ -1234,7 +1323,9 @@ export function ReasoningSlider({
 
     return () => {
       alive = false
-      cancelAnimationFrame(rafId)
+      stopLoop()
+      wakeRef.current = () => {}
+      offAway()
       bar.removeEventListener('touchmove', stopTouchScroll)
       ro?.disconnect()
       io?.disconnect()
@@ -1242,6 +1333,12 @@ export function ReasoningSlider({
       document.removeEventListener('visibilitychange', onVis)
     }
   }, [])
+
+  useEffect(() => {
+    stateRef.current.paused = paused
+    if (!paused) stateRef.current.needsRedraw = true
+    wakeRef.current()
+  }, [paused])
 
   const pulseDetent = (crossedIdx: number, dir: 1 | -1) => {
     const st = stateRef.current
@@ -1292,6 +1389,7 @@ export function ReasoningSlider({
       st.vel = 0
     }
     st.needsRedraw = true
+    wakeRef.current()
     if (changed) {
       scrubHaptic()
       st.onChange(LEVELS[clamped])
@@ -1313,6 +1411,7 @@ export function ReasoningSlider({
       st.vel = 0
     }
     st.needsRedraw = true
+    wakeRef.current()
 
     const nearest = clamp(Math.round(u * MAX_IDX), 0, MAX_IDX)
     if (nearest !== st.idx) {
@@ -1346,6 +1445,7 @@ export function ReasoningSlider({
       st.vel = 0
     }
     st.needsRedraw = true
+    wakeRef.current()
 
     if (snapped === propIdx) {
       setLocalIdx(null)

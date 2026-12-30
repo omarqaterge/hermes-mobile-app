@@ -9,7 +9,7 @@ import { STATE_WORDS } from '../connectors'
 import { confirmDialog } from '../dialog'
 import { errText } from '../gateway'
 import { toast } from '../store'
-import { Sheet, useLoader } from './Screens'
+import { Sheet, useLoader } from './Shell'
 import { Row, Section } from './ui'
 
 export interface GoogleStatus {

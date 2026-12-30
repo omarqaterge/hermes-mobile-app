@@ -2,7 +2,7 @@
 // when the user includes it in a problem report (Report.tsx).
 import { useState } from 'react'
 import { confirmDialog } from '../dialog'
-import { clearDiagnostics, diagnosticsEnabled, setDiagnosticsEnabled } from '../diagnostics'
+import { clearDiagnostics, diagnosticsEnabled, setDiagnosticsEnabled } from '../diagnostics-prefs'
 import { useLang } from '../i18n'
 import { toast } from '../store'
 import { Row, ToggleRow } from './ui'

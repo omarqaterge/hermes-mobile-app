@@ -28,6 +28,13 @@ type Drag = {
 let drag: Drag | null = null
 let clearTimer = 0
 let settling: Els | null = null
+const startSubs = new Set<() => void>()
+
+/** Notified when a swipe-to-open gesture begins on a closed mobile drawer (so lazy drawer contents can mount). */
+export function onDrawerDragStart(fn: () => void): () => void {
+  startSubs.add(fn)
+  return () => startSubs.delete(fn)
+}
 
 function els(): Els | null {
   const drawer = document.querySelector<HTMLElement>('.drawer')
@@ -84,7 +91,10 @@ export function drawerDragStart(x: number, open: boolean): void {
       /* fallback to open/closed resting position */
     }
   }
-  if (!open) panelOpenGestureStarted() // the chats are put in order before the panel comes into view (chatsnapshot.ts)
+  if (!open) {
+    startSubs.forEach(fn => fn())
+    panelOpenGestureStarted() // the chats are put in order before the panel comes into view (chatsnapshot.ts)
+  }
   e.drawer.classList.add('drawer-moving')
   e.drawer.style.transition = 'none'
   e.drawer.style.willChange = 'transform'

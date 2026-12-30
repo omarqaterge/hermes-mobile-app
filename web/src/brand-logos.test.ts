@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { BRAND_SVGS, brandSvgMarkup, resolveModelBrand, resolveProviderBrand, type BrandId, type BrandSvg } from './brand-logos'
+import { BRAND_SVGS } from './brand-logos-data'
+import { brandSvgMarkup, loadBrandLogos, resolveModelBrand, resolveProviderBrand, type BrandId, type BrandSvg } from './brand-logos'
 
 describe('resolveModelBrand', () => {
   test('identifies flagship model families directly by model name', () => {
@@ -115,7 +116,8 @@ describe('resolveProviderBrand', () => {
 })
 
 describe('BRAND_SVGS integrity', () => {
-  test('every bundled SVG is valid, non-empty, has no <title>, and scopes internal IDs', () => {
+  test('every bundled SVG is valid, non-empty, has no <title>, and scopes internal IDs', async () => {
+    await loadBrandLogos()
     const ids = Object.keys(BRAND_SVGS) as BrandId[]
     expect(ids.length).toBeGreaterThanOrEqual(80)
     for (const id of ids) {
@@ -135,8 +137,10 @@ describe('BRAND_SVGS integrity', () => {
       }
     }
     // Verify per-instance ID rewriting produces distinct IDs for gradient marks.
-    const a = brandSvgMarkup('gemini', ':r1:')
-    const b = brandSvgMarkup('gemini', ':r2:')
+    const a = brandSvgMarkup('gemini', ':r1:')!
+    const b = brandSvgMarkup('gemini', ':r2:')!
+    expect(a).not.toBeNull()
+    expect(b).not.toBeNull()
     expect(a.html).not.toContain('__ID0__')
     expect(a.html).toContain('bl-gemini-r1-0')
     expect(b.html).toContain('bl-gemini-r2-0')

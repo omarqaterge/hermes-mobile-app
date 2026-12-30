@@ -6,7 +6,7 @@ import { haptic, isNative, onSetupEvent, setupFix, setupState, startHermes, type
 import { reconnectNow } from '../gateway'
 import { useLang } from '../i18n'
 import { toast } from '../store'
-import { Sheet } from './Screens'
+import { Sheet } from './Shell'
 import { Row, Section, ToggleRow } from './ui'
 import { Spinner } from './Spinner'
 import {

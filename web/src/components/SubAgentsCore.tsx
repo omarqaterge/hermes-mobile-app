@@ -2,57 +2,17 @@
 // rest. The rows and the sheet (SubAgents.tsx, subagents.css) are a lazy bundle (`hm-subagents`, vite.config.ts, run through
 // lazy.ts), run the first time a group is on screen, or the chat list is showing or about to show a chat's sub-agents. It
 // shares this page's React and stores: what it imports is handed to it here (`subAgentHost`), so nothing exists twice.
-import { Component, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType } from 'react'
-import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
-import { api } from '../api'
+import { memo, useEffect, useRef, useSyncExternalStore, type ComponentType } from 'react'
 import { haptic } from '../bridge'
-import { useBackHandler } from '../backstack'
-import { confirmDialog } from '../dialog'
-import { continueSubAgent, errText, openSubAgentChat, resumeSession, steerSubAgent, stopSubAgent, subAgentTail } from '../gateway'
 import { runLazy } from '../lazy'
-import { askUnlock, lockView } from '../lockview'
+import { ensureLazyHost } from '../lazy-host'
 import { useLockView } from '../needsyou'
-import { GuardCtx, chatTainted, idsReadState } from '../phone-data-taint'
-import { openSettingsOn } from '../settings-open'
 import { useSidePanel } from '../sidepanel'
-import { getState, setState, toast, useStore } from '../store'
-import {
-  EFFORT_WORD,
-  STATE_WORD,
-  cleanStored,
-  getSubAgent,
-  groupWords,
-  isLive,
-  listHeld,
-  listState,
-  loadStored,
-  nestedIsOpen,
-  noteItems,
-  noteStored,
-  openSubSheet,
-  plainLine,
-  quotedGoal,
-  resolveChat,
-  setNestedOpen,
-  shortTime,
-  subAgentsOf,
-  useListFree,
-  useNested,
-  useNestedChoice,
-  useSubAgent,
-  useSubAgentRow,
-  useSubTarget,
-  wentWrong,
-  type SubGroup,
-  type SubItem
-} from '../subagents'
+import { setState, useStore } from '../store'
+import { groupWords, nestedIsOpen, setNestedOpen, useNested, useNestedChoice, type SubGroup, type SubItem } from '../subagents'
 import { Icon } from './icons'
-import { ModelLogo } from './BrandLogo'
-import { Linked } from './Linked'
-import { plainTitle } from './Title'
 import { Chevron } from './ui'
-import { DrawnMark, useStepEnd } from './AgentMotion'
-import { cascade, pauseWhenHidden, railCascadeClass, stagger } from '../motion'
+import { cascade, railCascadeClass } from '../motion'
 import type { RailPos } from '../agentmotion'
 
 export interface SubAgentUi {
@@ -69,34 +29,9 @@ export function useListShown(): boolean {
   return (wide && !hidden) || open
 }
 
-/** What the lazy bundle imports from the app, by the module it names (vite.config.ts `hostedByApp`). */
+/** Shared host registry used by `hm-subagents` and all other `hostedByApp` lazy bundles (src/lazy-host.ts). */
 export function subAgentHost(): Record<string, Record<string, unknown>> {
-  return {
-    react: { Component, memo, useEffect, useLayoutEffect, useRef, useState },
-    'react/jsx-runtime': { Fragment, jsx, jsxs },
-    api: { api },
-    bridge: { haptic },
-    backstack: { useBackHandler },
-    dialog: { confirmDialog },
-    gateway: { continueSubAgent, errText, openSubAgentChat, resumeSession, steerSubAgent, stopSubAgent, subAgentTail },
-    lockview: { askUnlock, lockView },
-    needsyou: { useLockView },
-    'phone-data-taint': { GuardCtx, chatTainted, idsReadState },
-    'settings-open': { openSettingsOn },
-    store: { getState, setState, toast, useStore },
-    subagents: {
-      EFFORT_WORD, STATE_WORD, cleanStored, getSubAgent, isLive, listHeld, listState, loadStored, nestedIsOpen, noteItems, noteStored,
-      openSubSheet, plainLine, quotedGoal, resolveChat, shortTime, subAgentsOf, useListFree, useNested, useNestedChoice, useSubAgent, useSubAgentRow,
-      useSubTarget, wentWrong
-    },
-    'components/icons': { Icon },
-    'components/BrandLogo': { ModelLogo },
-    'components/Linked': { Linked },
-    'components/Title': { plainTitle },
-    'components/SubAgentsCore': { useListShown },
-    'components/AgentMotion': { DrawnMark, useStepEnd },
-    motion: { cascade, pauseWhenHidden, stagger }
-  }
+  return ensureLazyHost()
 }
 
 let ui: SubAgentUi | null = null
@@ -105,12 +40,14 @@ const uiSubs = new Set<() => void>()
 
 export function loadSubAgentUi(): Promise<void> {
   if (!loading) {
-    const page = window as unknown as { __hmSubAgentHost?: unknown }
-    if (!import.meta.env.DEV) page.__hmSubAgentHost = subAgentHost()
-    const load = import.meta.env.DEV ? import('../subagents-ui-entry').then(m => m.default) : runLazy<SubAgentUi>('hm-subagents', '__hmSubAgents')
-    const done = () => delete page.__hmSubAgentHost // the bundle took what it needs when it ran
+    let load: Promise<SubAgentUi>
+    if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
+      load = import('../subagents-ui-entry').then(m => m.default)
+    } else {
+      ensureLazyHost()
+      load = runLazy<SubAgentUi>('hm-subagents', '__hmSubAgents')
+    }
     loading = load.then(a => {
-      done()
       const style = document.createElement('style') // after the page's own CSS
       style.id = 'hm-subagents-css'
       style.textContent = a.css
@@ -119,7 +56,6 @@ export function loadSubAgentUi(): Promise<void> {
       uiSubs.forEach(f => f())
     })
     loading.catch(() => {
-      done()
       loading = null // a failed load can be tried again
     })
   }
