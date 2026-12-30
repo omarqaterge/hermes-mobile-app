@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * The one owner of the shared key that local authentication ({@link LocalAuth}) and the raw key header use: the app's
@@ -179,6 +180,10 @@ final class LocalKey implements LocalClient.KeySet {
     static final long LEGACY_SAVE_MS = 60_000L;
 
     private final java.util.function.IntSupplier boot;
+    private String cachedKey, cachedKid;
+    private SecretKeySpec cachedSpec;
+    private String cachedPrevKey, cachedPrevKid;
+    private SecretKeySpec cachedPrevSpec;
 
     /** The same clock for both (tests, where time only moves forward); no boot count. */
     LocalKey(Store store, LongSupplier clock, long appVersion) {
@@ -221,10 +226,39 @@ final class LocalKey implements LocalClient.KeySet {
         return k;
     }
 
+    private String kidOfCurrent(String k) {
+        if (k == null) return null;
+        if (!k.equals(cachedKey)) {
+            cachedKey = k;
+            cachedKid = LocalAuth.kid(k);
+            cachedSpec = LocalAuth.keySpec(k);
+        }
+        return cachedKid;
+    }
+
+    private String kidOfPrev(String k) {
+        if (k == null) return null;
+        if (!k.equals(cachedPrevKey)) {
+            cachedPrevKey = k;
+            cachedPrevKid = LocalAuth.kid(k);
+            cachedPrevSpec = LocalAuth.keySpec(k);
+        }
+        return cachedPrevKid;
+    }
+
+    private void invalidateCache() {
+        cachedKey = null;
+        cachedKid = null;
+        cachedSpec = null;
+        cachedPrevKey = null;
+        cachedPrevKid = null;
+        cachedPrevSpec = null;
+    }
+
     /** The key id a client names in its hello: the current key's. */
     @Override
-    public String hint() {
-        return LocalAuth.kid(current());
+    public synchronized String hint() {
+        return kidOfCurrent(current());
     }
 
     /** The keys a request may use: the current one, then the previous one while its grace lasts. */
@@ -240,8 +274,21 @@ final class LocalKey implements LocalClient.KeySet {
     @Override
     public synchronized String byKid(String kid) {
         if (!LocalAuth.isKid(kid)) return null;
-        String found = null;
-        for (String k : accepted()) if (LocalAuth.same(LocalAuth.kid(k), kid) && found == null) found = k;
+        String cur = current();
+        String found = LocalAuth.same(kidOfCurrent(cur), kid) ? cur : null;
+        String prev = prevInGrace();
+        if (prev != null && LocalAuth.same(kidOfPrev(prev), kid) && found == null) found = prev;
+        return found;
+    }
+
+    /** Cached HMAC key spec for {@code kid}, else null. Compares every accepted key's id. */
+    @Override
+    public synchronized SecretKeySpec specByKid(String kid) {
+        if (!LocalAuth.isKid(kid)) return null;
+        String cur = current();
+        SecretKeySpec found = LocalAuth.same(kidOfCurrent(cur), kid) ? cachedSpec : null;
+        String prev = prevInGrace();
+        if (prev != null && LocalAuth.same(kidOfPrev(prev), kid) && found == null) found = cachedPrevSpec;
         return found;
     }
 
@@ -324,7 +371,7 @@ final class LocalKey implements LocalClient.KeySet {
      * when the grace was cut.
      */
     synchronized boolean confirm(String kid) {
-        if (!LocalAuth.isKid(kid) || !LocalAuth.same(kid, LocalAuth.kid(current()))) return false;
+        if (!LocalAuth.isKid(kid) || !LocalAuth.same(kid, kidOfCurrent(current()))) return false;
         Map<String, Object> c = new LinkedHashMap<>();
         if (!store.getBoolean(P_SEEN)) c.put(P_SEEN, true);
         if (!store.getBoolean(P_VERIFIED)) c.put(P_VERIFIED, true);
@@ -344,7 +391,7 @@ final class LocalKey implements LocalClient.KeySet {
     /** A request was verified under the previous key during its grace: Termux still holds that one (share again). */
     synchronized boolean stale(String kid) {
         String prev = prevInGrace();
-        boolean old = prev != null && LocalAuth.isKid(kid) && LocalAuth.same(kid, LocalAuth.kid(prev));
+        boolean old = prev != null && LocalAuth.isKid(kid) && LocalAuth.same(kid, kidOfPrev(prev));
         if (old) shareWanted = true;
         return old;
     }
@@ -707,7 +754,10 @@ final class LocalKey implements LocalClient.KeySet {
     private void saveOrFail(Map<String, Object> c) {
         Map<String, Object> undo = new LinkedHashMap<>();
         for (String n : c.keySet()) undo.put(n, store.get(n));
-        if (store.save(c) || store.save(c)) return;
+        if (store.save(c) || store.save(c)) {
+            if (c.containsKey(P_KEY) || c.containsKey(P_PREV)) invalidateCache();
+            return;
+        }
         store.save(undo); // whatever reaches the disk, the values read back are the saved ones again
         throw new NotSaved();
     }

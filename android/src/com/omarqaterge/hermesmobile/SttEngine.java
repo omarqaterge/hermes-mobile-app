@@ -185,7 +185,8 @@ final class SttEngine {
         // VAD models: samples not yet a full window, the speech heard so far (for partial results) and a short pre-roll
         private final float[] pending = new float[WINDOW];
         private int pendingN = 0;
-        private final ArrayDeque<float[]> speech = new ArrayDeque<>(), preroll = new ArrayDeque<>();
+        private float[] speechBuf = new float[0];
+        private final ArrayDeque<float[]> preroll = new ArrayDeque<>();
         private int speechN = 0, sincePartial = 0;
         /** Set by the caller while unread audio piles up (a slow phone): no previews until decoding has caught up. */
         volatile boolean behind = false;
@@ -213,8 +214,7 @@ final class SttEngine {
                 return;
             }
             if (vad == null) { // no VAD file: one phrase per session
-                speech.add(f);
-                speechN += f.length;
+                appendSpeech(f);
                 return;
             }
             for (int i = 0; i < f.length; ) {
@@ -245,15 +245,11 @@ final class SttEngine {
         private void window(float[] w) {
             vad.acceptWaveform(w);
             if (vad.isSpeechDetected()) {
-                if (speech.isEmpty()) {
-                    for (float[] p : preroll) {
-                        speech.add(p);
-                        speechN += p.length;
-                    }
+                if (speechN == 0) {
+                    for (float[] p : preroll) appendSpeech(p);
                     preroll.clear();
                 }
-                speech.add(w);
-                speechN += w.length;
+                appendSpeech(w);
                 sincePartial += w.length;
                 if (sincePartial >= PARTIAL_EVERY && speechN < maxPhraseS * RATE && !behind) {
                     sincePartial = 0;
@@ -273,20 +269,29 @@ final class SttEngine {
                 vad.pop();
                 String t = decodeOffline(seg.getSamples(), language);
                 if (!t.isEmpty()) out.phrase(t);
-                speech.clear();
-                speechN = 0;
+                clearSpeech();
                 sincePartial = 0;
             }
         }
 
-        private float[] joined() {
-            float[] all = new float[speechN];
-            int at = 0;
-            for (float[] p : speech) {
-                System.arraycopy(p, 0, all, at, p.length);
-                at += p.length;
+        private void appendSpeech(float[] f) {
+            if (f == null || f.length == 0) return;
+            int need = speechN + f.length;
+            if (need > speechBuf.length) {
+                int cap = Math.max(need, Math.max(RATE, speechBuf.length * 2));
+                speechBuf = java.util.Arrays.copyOf(speechBuf, cap);
             }
-            return all;
+            System.arraycopy(f, 0, speechBuf, speechN, f.length);
+            speechN = need;
+        }
+
+        private void clearSpeech() {
+            speechN = 0;
+            if (speechBuf.length > RATE * 60) speechBuf = new float[0];
+        }
+
+        private float[] joined() {
+            return speechN == speechBuf.length ? speechBuf : java.util.Arrays.copyOf(speechBuf, speechN);
         }
 
         /** The user stopped: the words still being said become the last phrase. */
@@ -302,8 +307,7 @@ final class SttEngine {
             if (vad == null) {
                 String t = speechN > 0 ? decodeOffline(joined(), language) : "";
                 if (!t.isEmpty()) out.phrase(t);
-                speech.clear();
-                speechN = 0;
+                clearSpeech();
                 return;
             }
             if (pendingN > 0) {
@@ -315,9 +319,8 @@ final class SttEngine {
             vad.flush();
             drain();
             vad.reset();
-            speech.clear();
+            clearSpeech();
             preroll.clear();
-            speechN = 0;
         }
     }
 

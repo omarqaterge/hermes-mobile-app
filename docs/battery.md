@@ -115,6 +115,48 @@ per token); `HermesService` timers and the wake lock (bounded as 2.5 says; the a
 notification once a second, for the minute or so an approval lasts); the dashboard's idle polling (what is left needs
 a change in Hermes, see above).
 
+## Round 5 (2026-12-29): full-stack power, startup & runtime sweep
+
+Measured on a real phone (Android 16, screen off, `bench.py idle --secs 60` and `reqcost.py --n 10`) and in desktop
+Chromium at 4× CPU (`coldstart.cjs`, `uicost.cjs`, `streamcost.cjs`). Full breakdown in
+`docs/status/battery-perf-round5.md`.
+
+| Metric | Before | After | Change |
+|---|---:|---:|---:|
+| Real phone: idle Hermux services CPU (`dash` + `ticker` + `app` + supervisor, 60 s) | 2.60 s (41.3 ms/s) | 0.57 s (9.1 ms/s) | −78.1% |
+| Real phone: idle `dash.py` + `dash.proot` (60 s) | 2.21 s (35.1 ms/s) | 0.50 s (8.0 ms/s) | −77.4% |
+| Real phone: idle `ticker.py` + `ticker.proot` (60 s) | 0.16 s | 0.01 s | −93.8% |
+| Real phone: `GET /api/status` CPU (`reqcost.py --n 10`) | 159 ms | 14 ms | −91.2% |
+| Real phone: `rpc session.context_breakdown` CPU (`reqcost.py --n 10`) | 95 ms | 10 ms | −89.5% |
+| Real phone: `GET /api/plugins/hermes-mobile/activity` CPU | 20 ms | 11 ms | −45.0% |
+| `web/dist/index.html` raw / gzip size | 10.42 MB / 3.06 MB | 1.84 MB / 554 KB | −82.3% |
+| Desktop 4× CPU `coldstart.cjs` (composer visible / DCL) | 599 ms / 409 ms | 407 ms / 233 ms | −32.1% / −43.0% |
+| Desktop 4× CPU `uicost.cjs` start-up (wall / main thread) | 920 ms / 847 ms | 486 ms / 481 ms | −47.2% / −43.2% |
+| Desktop 4× CPU `uicost.cjs` long chat scroll slow frames (>25 ms) | 64 frames | 41 frames | −35.9% |
+| Desktop 4× CPU `uicost.cjs` 10-sub-agent chat list main-thread work | 250 ms | 94 ms | −62.4% |
+| Desktop 4× CPU `streamcost.cjs` (8,000 chars, median tasks) | 2.76 s (4 >50 ms) | 2.47 s (3 >50 ms) | −10.5% |
+
+## Round 6 (2026-12-30): deep full-stack sweep (patches 0010–0013, lazy split, ASGI, Android transport & lifecycle)
+
+Measured on the same real phone (Android 16, screen off, `bench.py idle --secs 60 --tag r6-after` and `reqcost.py --n 10`) and in desktop Chromium at 4× CPU (`coldstart.cjs`, `uicost.cjs`, `streamcost.cjs`). Full breakdown in `docs/status/battery-perf-round6.md`.
+
+| Metric | Pre-R5 baseline | Round 5 | Round 6 | Total change |
+|---|---:|---:|---:|---:|
+| Real phone: idle Hermux services CPU (`dash` + `ticker` + `app`, 60 s) | 2.60 s (41.3 ms/s) | 0.57 s (9.1 ms/s) | **0.24 s (3.9 ms/s)** | **−90.8%** |
+| Real phone: idle `dash.py` + `dash.proot` (60 s) | 2.21 s (35.1 ms/s) | 0.50 s (8.0 ms/s) | **0.16 s (2.6 ms/s)** | **−92.8%** |
+| Real phone: idle `dash.py` alone (60 s) | 1.87 s | 0.33 s | **0.11 s** | **−94.1%** |
+| Real phone: idle `dash.py` RSS / threads (fresh idle) | 289.4 MB / 21 thr | 277.8 MB / 16 thr | **198.7 MB / 7 thr** | **−31.3% / −66.7%** |
+| Real phone: `dash.py` idle with active WS (`reqcost.py`) | 34.6 ms/s | 12.6 ms/s | **7.9 ms/s** | **−77.2%** |
+| Real phone: `GET /api/status` CPU (`reqcost.py --n 10`) | 159 ms | 14 ms | **10 ms** | **−93.7%** |
+| Real phone: `rpc session.list limit=100` CPU (`reqcost.py --n 10`) | — | — | **8 ms** | — |
+| Real phone: `rpc session.context_breakdown` CPU (`reqcost.py --n 10`) | 95 ms | 10 ms | **17 ms** | **−82.1%** |
+| `web/dist/index.html` raw / gzip size | 10.42 MB / 3.06 MB | 1.84 MB / 554 KB | **1.34 MB / 404 KB** | **−87.2% / −86.8%** |
+| Android `classes.dex` size (`d8 --release` + `sherpa-slim`) | 863 KB | 863 KB | **803 KB** | **−7.0%** |
+| Desktop 4× CPU `coldstart.cjs` (composer visible / DCL) | 599 ms / 409 ms | 407 ms / 233 ms | **318 ms / 185 ms** | **−46.9% / −54.8%** |
+| Desktop 4× CPU `uicost.cjs` start-up (wall / main thread) | 920 ms / 847 ms | 486 ms / 481 ms | **378 ms / 374 ms** | **−58.9% / −55.8%** |
+| Desktop 4× CPU `uicost.cjs` 10-sub-agent chat list main-thread work | 250 ms | 94 ms | **52 ms** | **−79.2%** |
+| Desktop 4× CPU `streamcost.cjs` (8,000 chars, median tasks) | 2.76 s (4 >50 ms) | 2.47 s (3 >50 ms) | **1.23 s (1 >50 ms)** | **−55.4% (−75% long)** |
+
 ## How to measure
 
 Repeatable benchmark (chat via the app or the gateway, cron via a temporary job, idle): `tools/battery/bench.py`,

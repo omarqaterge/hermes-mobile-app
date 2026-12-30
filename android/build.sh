@@ -46,7 +46,12 @@ else
   ( cd ../web && npx vite build >/dev/null )
 fi
 mkdir -p assets/www
+rm -rf assets/www/lazy
 cp ../web/dist/index.html assets/www/index.html
+if [ -d ../web/dist/lazy ]; then
+  mkdir -p assets/www/lazy
+  cp -R ../web/dist/lazy/. assets/www/lazy/
+fi
 # Settings → Uninstall Hermux runs this in Termux (Uninstall.java); shipped in the APK so it matches the app.
 mkdir -p assets/phone
 cp ../phone/uninstall.sh assets/phone/uninstall.sh
@@ -84,7 +89,19 @@ if [ "$DEVTOOLS" = 1 ]; then
   "$BT/aapt2" compile --dir build/res-devtools -o build/res-devtools.zip
   RES_ZIPS+=(build/res-devtools.zip)
 fi
-"$BT/aapt2" link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A assets \
+# Uncompressed 16 KB page-aligned native libs + extractNativeLibs="false" for per-ABI builds (or explicit HM_UNCOMPRESSED_SO=1);
+# default universal builds keep .so compressed so the combined APK stays compact. assets/www/lazy/*.js stays compressed.
+UNCOMPRESSED_SO="${HM_UNCOMPRESSED_SO:-}"
+if [ -z "$UNCOMPRESSED_SO" ]; then
+  if [ -n "${HM_ABI:-}" ]; then UNCOMPRESSED_SO=1; else UNCOMPRESSED_SO=0; fi
+fi
+MANIFEST="AndroidManifest.xml"
+if [ "$UNCOMPRESSED_SO" = 1 ]; then
+  MANIFEST="build/AndroidManifest.xml"
+  sed 's/android:allowBackup="false">/android:allowBackup="false" android:extractNativeLibs="false">/' AndroidManifest.xml > "$MANIFEST"
+  grep -q 'extractNativeLibs="false"' "$MANIFEST" || { echo "failed to set extractNativeLibs=false in $MANIFEST" >&2; exit 1; }
+fi
+"$BT/aapt2" link -I "$ANDROID_JAR" --manifest "$MANIFEST" -A assets \
   --min-sdk-version 26 --target-sdk-version "$PLATFORM" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
   --java build/gen -o build/unsigned.apk "${RES_ZIPS[@]}"
@@ -96,14 +113,104 @@ SHERPA_JAR=$(sed -n 1p <<< "$SHERPA")
 SHERPA_LIBS=$(sed -n 2p <<< "$SHERPA")
 find src build/gen -name '*.java' > build/sources.txt
 javac -encoding UTF-8 -source 11 -target 11 -Xlint:-options -classpath "$ANDROID_JAR:$SHERPA_JAR" -d build/classes @build/sources.txt
-"$BT/d8" --min-api 26 --lib "$ANDROID_JAR" --output build/dex $(find build/classes -name '*.class') "$SHERPA_JAR"
-( cd build/dex && zip -q -j ../unsigned.apk classes.dex )
-( cd "$SHERPA_LIBS" && zip -q -r "$OLDPWD/build/unsigned.apk" lib -x '*.done' )
+# Prune unused sherpa-onnx classes (TTS, Speaker ID, Denoiser, KWS, etc.) by walking bytecode constant-pool refs
+# from our compiled classes to compute the exact transitive closure (plus all nested $ classes).
+SHERPA_DEX_JAR="$SHERPA_JAR"
+if command -v python3 >/dev/null 2>&1; then
+  python3 - "$SHERPA_JAR" build/classes build/sherpa-slim.jar <<'PY'
+import os, struct, sys, zipfile
 
-# 4. align + sign
+jar_in, classes_dir, jar_out = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def parse_k2fsa_refs(data):
+    cp_count = struct.unpack(">H", data[8:10])[0]
+    pos = 10
+    cp = [None] * cp_count
+    i = 1
+    while i < cp_count:
+        tag = data[pos]; pos += 1
+        if tag == 1:
+            ln = struct.unpack(">H", data[pos:pos+2])[0]; pos += 2
+            cp[i] = ("utf8", data[pos:pos+ln].decode("utf-8", "replace")); pos += ln
+        elif tag in (3, 4): pos += 4
+        elif tag in (5, 6): pos += 8; i += 1
+        elif tag in (7, 8, 16, 19, 20):
+            idx = struct.unpack(">H", data[pos:pos+2])[0]; pos += 2
+            cp[i] = (tag, idx)
+        elif tag in (9, 10, 11, 12, 17, 18): pos += 4
+        elif tag == 15: pos += 3
+        else: raise ValueError(f"unknown constant-pool tag {tag}")
+        i += 1
+    refs = set()
+    for e in cp:
+        if e and e[0] == 7:
+            u = cp[e[1]]
+            if u and u[0] == "utf8":
+                s = u[1]
+                if s.startswith("[") and "L" in s:
+                    s = s[s.index("L")+1:].rstrip(";")
+                if s.startswith("com/k2fsa/"):
+                    refs.add(s)
+        elif e and e[0] == "utf8":
+            s = e[1]
+            idx = 0
+            while True:
+                p = s.find("Lcom/k2fsa/", idx)
+                if p < 0: break
+                q = s.find(";", p)
+                if q < 0: break
+                refs.add(s[p+1:q])
+                idx = q + 1
+    return refs
+
+seeds = set()
+for root, _, files in os.walk(classes_dir):
+    for f in files:
+        if f.endswith(".class"):
+            with open(os.path.join(root, f), "rb") as fp:
+                seeds |= parse_k2fsa_refs(fp.read())
+
+with zipfile.ZipFile(jar_in, "r") as zin:
+    class_names = [n for n in zin.namelist() if n.endswith(".class")]
+    all_cls = {n[:-6] for n in class_names}
+    graph = {n[:-6]: parse_k2fsa_refs(zin.read(n)) & all_cls for n in class_names}
+    seen = set()
+    stack = list(seeds & all_cls)
+    while stack:
+        c = stack.pop()
+        if c in seen: continue
+        seen.add(c)
+        for r in graph[c]:
+            if r not in seen: stack.append(r)
+        prefix = c + "$"
+        for other in all_cls:
+            if other.startswith(prefix) and other not in seen:
+                stack.append(other)
+    if not seen:
+        raise SystemExit("sherpa-onnx prune found 0 reachable classes")
+    with zipfile.ZipFile(jar_out, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for c in sorted(seen):
+            zout.writestr(c + ".class", zin.read(c + ".class"))
+PY
+  SHERPA_DEX_JAR="build/sherpa-slim.jar"
+fi
+D8_MODE="--release"
+[ "$DEVTOOLS" = 1 ] && D8_MODE="--debug"
+"$BT/d8" "$D8_MODE" --min-api 26 --lib "$ANDROID_JAR" --output build/dex $(find build/classes -name '*.class') "$SHERPA_DEX_JAR"
+( cd build/dex && zip -q -j ../unsigned.apk classes.dex )
+SO_ZIP_FLAGS="-q -r"
+[ "$UNCOMPRESSED_SO" = 1 ] && SO_ZIP_FLAGS="-q -0 -r"
+if [ -n "${HM_ABI:-}" ]; then
+  [ -d "$SHERPA_LIBS/lib/$HM_ABI" ] || { echo "missing $SHERPA_LIBS/lib/$HM_ABI (HM_ABI=$HM_ABI)" >&2; exit 1; }
+  ( cd "$SHERPA_LIBS" && zip $SO_ZIP_FLAGS "$OLDPWD/build/unsigned.apk" "lib/$HM_ABI" -x '*.done' )
+else
+  ( cd "$SHERPA_LIBS" && zip $SO_ZIP_FLAGS "$OLDPWD/build/unsigned.apk" lib -x '*.done' )
+fi
+
+# 4. align + sign (16 KB page alignment for uncompressed .so, safe down to API 26)
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass:env KEYSTORE_PASS -keypass:env KEYSTORE_KEY_PASS \
   -alias hermes -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Hermes Mobile, O=omarqaterge" >/dev/null 2>&1
-"$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
+"$BT/zipalign" -f -P 16 4 build/unsigned.apk build/aligned.apk
 "$BT/apksigner" sign --ks "$KS" --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_KEY_PASS \
   --out build/hermes-mobile.apk build/aligned.apk
 "$BT/apksigner" verify build/hermes-mobile.apk

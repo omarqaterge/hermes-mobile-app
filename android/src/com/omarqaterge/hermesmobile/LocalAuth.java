@@ -44,6 +44,28 @@ final class LocalAuth {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] HEX = "0123456789abcdef".toCharArray();
+    private static final ThreadLocal<Mac> HMAC = new ThreadLocal<>();
+    private static final ThreadLocal<MessageDigest> SHA256 = new ThreadLocal<>();
+
+    private static Mac hmacInstance() throws GeneralSecurityException {
+        Mac m = HMAC.get();
+        if (m == null) {
+            m = Mac.getInstance("HmacSHA256");
+            HMAC.set(m);
+        }
+        return m;
+    }
+
+    private static MessageDigest sha256Instance() throws GeneralSecurityException {
+        MessageDigest md = SHA256.get();
+        if (md == null) {
+            md = MessageDigest.getInstance("SHA-256");
+            SHA256.set(md);
+        } else {
+            md.reset();
+        }
+        return md;
+    }
 
     /** A fresh nonce: 16 random bytes as 32 lowercase hex characters. */
     static String nonce() {
@@ -57,6 +79,11 @@ final class LocalAuth {
         return sha256hex(("hermux-kid-v1\n" + keyText(key)).getBytes(StandardCharsets.UTF_8)).substring(0, 8);
     }
 
+    /** Validates {@code key} via {@link #keyText} and builds a reusable HMAC-SHA256 key spec. */
+    static SecretKeySpec keySpec(String key) {
+        return new SecretKeySpec(keyText(key).getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+    }
+
     /**
      * The MAC of one message. Throws {@link IllegalArgumentException} (naming the field, never its value) when a field is
      * missing or outside its alphabet: {@code dir} and {@code role} from their lists, {@code addr} {@code 127.0.0.1:<port>},
@@ -64,7 +91,12 @@ final class LocalAuth {
      * lowercase hex characters.
      */
     static String mac(String key, String dir, String role, String addr, String nc, String ns, String what, String hash) {
-        byte[] k = keyText(key).getBytes(StandardCharsets.UTF_8);
+        return mac(keySpec(key), dir, role, addr, nc, ns, what, hash);
+    }
+
+    /** As {@link #mac(String, String, String, String, String, String, String, String)} with a pre-validated key spec. */
+    static String mac(SecretKeySpec spec, String dir, String role, String addr, String nc, String ns, String what, String hash) {
+        if (spec == null) throw new IllegalArgumentException("key");
         if (!DIRS.contains(dir)) throw new IllegalArgumentException("dir");
         if (!ROLES.contains(role)) throw new IllegalArgumentException("role");
         if (!isAddr(addr)) throw new IllegalArgumentException("addr");
@@ -74,19 +106,22 @@ final class LocalAuth {
         if (!isHash(hash)) throw new IllegalArgumentException("hash");
         String msg = VERSION + "\n" + dir + "\n" + role + "\n" + addr + "\n" + nc + "\n" + ns + "\n" + what + "\n" + hash;
         try {
-            Mac m = Mac.getInstance("HmacSHA256");
-            m.init(new SecretKeySpec(k, "HmacSHA256"));
+            Mac m = hmacInstance();
+            m.init(spec);
             return hex(m.doFinal(msg.getBytes(StandardCharsets.UTF_8)));
         } catch (GeneralSecurityException e) {
+            HMAC.remove();
             throw new IllegalStateException("HmacSHA256 unavailable");
         }
     }
 
     /** Lowercase hex SHA-256 of some bytes ({@code null} counts as none). */
     static String sha256hex(byte[] b) {
+        if (b == null || b.length == 0) return EMPTY_HASH;
         try {
-            return hex(MessageDigest.getInstance("SHA-256").digest(b == null ? new byte[0] : b));
+            return hex(sha256Instance().digest(b));
         } catch (GeneralSecurityException e) {
+            SHA256.remove();
             throw new IllegalStateException("SHA-256 unavailable");
         }
     }

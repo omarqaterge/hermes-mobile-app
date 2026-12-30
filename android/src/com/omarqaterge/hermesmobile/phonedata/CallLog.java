@@ -1,7 +1,9 @@
 package com.omarqaterge.hermesmobile.phonedata;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
+import android.os.Bundle;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -29,8 +31,14 @@ public final class CallLog {
         JSONArray rows = new JSONArray();
         boolean truncated = false;
         Caps.Cut cut = new Caps.Cut();
+        Bundle queryArgs = new Bundle();
+        queryArgs.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, date + " >= ? AND " + date + " <= ?");
+        queryArgs.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                new String[]{String.valueOf(from), String.valueOf(to)});
+        queryArgs.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, date + " DESC");
+        queryArgs.putInt(ContentResolver.QUERY_ARG_LIMIT, limit + 1);
         try (Cursor q = c.getContentResolver().query(android.provider.CallLog.Calls.CONTENT_URI, proj,
-                date + " >= ? AND " + date + " <= ?", new String[]{String.valueOf(from), String.valueOf(to)}, date + " DESC")) {
+                queryArgs, null)) {
             while (q != null && q.moveToNext()) {
                 if (rows.length() >= limit) { truncated = true; break; }
                 rows.put(new JSONObject()

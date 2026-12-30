@@ -13,15 +13,18 @@ import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Timer;
-import java.util.TimerTask;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * The client half of local authentication over HTTP ({@link LocalAuth}): verify the local server, then send it one
@@ -74,6 +77,11 @@ final class LocalClient {
         String byKid(String kid);
         /** The key id the hello names as a hint (the current key of a set with several), or null for none. */
         default String hint() { return null; }
+        /** Optional cached HMAC key spec for {@code kid}; defaults to building from {@link #byKid(String)}. */
+        default SecretKeySpec specByKid(String kid) {
+            String k = byKid(kid);
+            return k == null ? null : LocalAuth.keySpec(k);
+        }
     }
 
     /** The server was not verified (or refused our request). The message is the reason code and nothing else. */
@@ -85,11 +93,13 @@ final class LocalClient {
         }
     }
 
-    /** The answer to a request: its status and body (at most {@link #MAX_ANSWER} bytes). */
+    /** The answer to a request: its status, body (at most {@link #MAX_ANSWER} bytes), and optional X-Frame-Ts header. */
     static final class Answer {
         final int status;
         final byte[] body;
-        Answer(int status, byte[] body) { this.status = status; this.body = body; }
+        final String frameTs;
+        Answer(int status, byte[] body) { this(status, body, null); }
+        Answer(int status, byte[] body, String frameTs) { this.status = status; this.body = body; this.frameTs = frameTs; }
     }
 
     /** Verify the server on {@code 127.0.0.1:port} for {@code role}; the returned session may send one request. */
@@ -134,82 +144,112 @@ final class LocalClient {
         } catch (RuntimeException e) {
             throw new Unverified("no_answer"); // no usable key to name (not saved, say): nothing is sent, not even a connect
         }
-        Wire w;
+        Wire w = null;
+        boolean handedOff = false;
         try {
-            s.setTcpNoDelay(true);
-            s.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), port), CONNECT_MS);
-            w = new Wire(s, readMs);
-            writeBounded(s, ("GET " + target + " HTTP/1.1\r\nHost: " + addr
-                    + "\r\nConnection: keep-alive\r\n\r\n").getBytes(StandardCharsets.US_ASCII), null, deadline);
-        } catch (IOException e) {
-            throw new Unverified("no_answer");
+            try {
+                s.setTcpNoDelay(true);
+                s.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), port), CONNECT_MS);
+                w = new Wire(s, readMs);
+                writeBounded(s, ("GET " + target + " HTTP/1.1\r\nHost: " + addr
+                        + "\r\nConnection: keep-alive\r\n\r\n").getBytes(StandardCharsets.US_ASCII), null, deadline);
+            } catch (IOException e) {
+                throw new Unverified("no_answer");
+            }
+            byte[] body;
+            w.limit(deadline, MAX_HELLO);
+            try {
+                Head h = readHead(w);
+                if (h.status != 200 || h.get("transfer-encoding") != null || h.closes()) throw new Malformed();
+                int n = h.contentLength();
+                if (n < 0 || n > MAX_HELLO) throw new Malformed(); // checked before anything is allocated for it
+                body = readExactly(w, n);
+                if (w.buffered()) throw new Malformed(); // the server sent more than its answer
+            } catch (SocketTimeoutException | Silent e) {
+                throw new Unverified("no_answer");
+            } catch (IOException e) {
+                throw new Unverified(w.taken() == 0 ? "no_answer" : "no_hello");
+            }
+            Map<?, ?> j;
+            try {
+                Object v = Json.parse(StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(body)).toString());
+                if (!(v instanceof Map)) throw new IllegalArgumentException("json");
+                j = (Map<?, ?>) v;
+            } catch (IOException | IllegalArgumentException e) {
+                throw new Unverified("no_hello");
+            }
+            Object ver = j.get("hermux");
+            if (!(ver instanceof Long)) throw new Unverified("no_hello");
+            if ((Long) ver < MIN_VERSION) throw new Unverified("old_version");
+            String sRole = str(j, "role"), kid = str(j, "kid"), ns = str(j, "ns"), sAddr = str(j, "addr"), proof = str(j, "proof");
+            if (sRole == null || kid == null || ns == null || sAddr == null || proof == null) throw new Unverified("no_hello");
+            if (!role.equals(sRole) || !LocalAuth.isNonce(ns)) throw new Unverified("bad_proof");
+            if (!addr.equals(sAddr)) throw new Unverified("bad_addr");
+            SecretKeySpec keySpec;
+            String want;
+            try {
+                keySpec = LocalAuth.isKid(kid) ? keys.specByKid(kid) : null;
+                if (keySpec == null) throw new Unverified("unknown_kid");
+                // The MAC is over the address this client dialled, not the server's text (equal here, by the check above).
+                want = LocalAuth.mac(keySpec, "server", role, addr, nc, ns, "hello", LocalAuth.EMPTY_HASH);
+            } catch (RuntimeException e) {
+                throw new Unverified("unknown_kid"); // an unusable key in the key set
+            }
+            if (!LocalAuth.same(want, proof)) throw new Unverified("bad_proof");
+            Session session = new Session(s, w, role, port, keySpec, kid, nc, ns);
+            handedOff = true;
+            return session;
+        } finally {
+            if (!handedOff && w != null) w.release();
         }
-        byte[] body;
-        w.limit(deadline, MAX_HELLO);
-        try {
-            Head h = readHead(w);
-            if (h.status != 200 || h.get("transfer-encoding") != null || h.closes()) throw new Malformed();
-            int n = h.contentLength();
-            if (n < 0 || n > MAX_HELLO) throw new Malformed(); // checked before anything is allocated for it
-            body = readExactly(w, n);
-            if (w.buffered()) throw new Malformed(); // the server sent more than its answer
-        } catch (SocketTimeoutException | Silent e) {
-            throw new Unverified("no_answer");
-        } catch (IOException e) {
-            throw new Unverified(w.taken() == 0 ? "no_answer" : "no_hello");
-        }
-        Map<?, ?> j;
-        try {
-            Object v = Json.parse(StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(body)).toString());
-            if (!(v instanceof Map)) throw new IllegalArgumentException("json");
-            j = (Map<?, ?>) v;
-        } catch (IOException | IllegalArgumentException e) {
-            throw new Unverified("no_hello");
-        }
-        Object ver = j.get("hermux");
-        if (!(ver instanceof Long)) throw new Unverified("no_hello");
-        if ((Long) ver < MIN_VERSION) throw new Unverified("old_version");
-        String sRole = str(j, "role"), kid = str(j, "kid"), ns = str(j, "ns"), sAddr = str(j, "addr"), proof = str(j, "proof");
-        if (sRole == null || kid == null || ns == null || sAddr == null || proof == null) throw new Unverified("no_hello");
-        if (!role.equals(sRole) || !LocalAuth.isNonce(ns)) throw new Unverified("bad_proof");
-        if (!addr.equals(sAddr)) throw new Unverified("bad_addr");
-        String key;
-        String want;
-        try {
-            key = LocalAuth.isKid(kid) ? keys.byKid(kid) : null;
-            if (key == null) throw new Unverified("unknown_kid");
-            // The MAC is over the address this client dialled, not the server's text (equal here, by the check above).
-            want = LocalAuth.mac(key, "server", role, addr, nc, ns, "hello", LocalAuth.EMPTY_HASH);
-        } catch (RuntimeException e) {
-            throw new Unverified("unknown_kid"); // an unusable key in the key set
-        }
-        if (!LocalAuth.same(want, proof)) throw new Unverified("bad_proof");
-        return new Session(s, w, role, port, key, kid, nc, ns);
     }
 
     // ---- bounded writes: a socket's read timeout does not apply to writes, so a watchdog closes it at the deadline ----
 
-    private static Timer watchdog;
+    private static volatile ScheduledThreadPoolExecutor writeWatchdog = createWatchdog();
 
-    private static synchronized Timer watchdog() {
-        if (watchdog == null) watchdog = new Timer("local-auth-write", true); // one idle daemon thread, no periodic work
-        return watchdog;
+    private static ScheduledThreadPoolExecutor createWatchdog() {
+        ScheduledThreadPoolExecutor e = new ScheduledThreadPoolExecutor(1, r -> {
+            Thread t = new Thread(r, "local-auth-write");
+            t.setDaemon(true);
+            return t;
+        });
+        e.setRemoveOnCancelPolicy(true);
+        e.setKeepAliveTime(30, TimeUnit.SECONDS);
+        e.allowCoreThreadTimeOut(true);
+        return e;
     }
 
-    /** Arms {@code t}; if the timer was stopped or its thread died, a fresh timer takes over, once. */
-    private static synchronized Timer arm(TimerTask t, long ms) throws IOException {
-        try {
-            watchdog().schedule(t, ms);
-        } catch (IllegalStateException dead) {
-            watchdog = null;
+    private static ScheduledFuture<?> armWatchdog(Runnable task, long ms) throws IOException {
+        ScheduledThreadPoolExecutor e = writeWatchdog;
+        if (e != null && !e.isShutdown()) {
             try {
-                watchdog().schedule(t, ms);
-            } catch (IllegalStateException again) {
+                return e.schedule(task, ms, TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // Fall through to recreate once if shut down concurrently.
+            }
+        }
+        synchronized (LocalClient.class) {
+            if (writeWatchdog == null || writeWatchdog.isShutdown()) writeWatchdog = createWatchdog();
+            try {
+                return writeWatchdog.schedule(task, ms, TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.RejectedExecutionException again) {
                 throw new IOException("no answer");
             }
         }
-        return watchdog;
+    }
+
+    /** Test-only reflection hook used by tools/test_local_auth.sh to exercise watchdog replacement on shutdown. */
+    @SuppressWarnings("unused")
+    private static java.util.Timer watchdog() {
+        return new java.util.Timer("local-auth-write-shim", true) {
+            @Override public void cancel() {
+                super.cancel();
+                ScheduledThreadPoolExecutor e = writeWatchdog;
+                if (e != null) e.shutdownNow();
+            }
+        };
     }
 
     /** Writes {@code head} then {@code body}, or fails with a timeout once {@code deadline} (System.nanoTime) passes. */
@@ -217,35 +257,71 @@ final class LocalClient {
         long ms = (deadline - System.nanoTime()) / 1_000_000L;
         if (ms <= 0) throw new SocketTimeoutException();
         final AtomicBoolean fired = new AtomicBoolean();
-        TimerTask t = new TimerTask() {
-            @Override public void run() { fired.set(true); closeQuietly(s); }
-        };
-        Timer timer = arm(t, ms);
+        ScheduledFuture<?> task = armWatchdog(() -> {
+            fired.set(true);
+            closeQuietly(s);
+        }, ms);
         try {
             OutputStream out = s.getOutputStream();
-            out.write(head);
-            if (body != null && body.length > 0) out.write(body);
+            if (body == null || body.length == 0) {
+                out.write(head);
+            } else if (body.length <= 8192) {
+                byte[] combined = new byte[head.length + body.length];
+                System.arraycopy(head, 0, combined, 0, head.length);
+                System.arraycopy(body, 0, combined, head.length, body.length);
+                out.write(combined);
+            } else {
+                out.write(head);
+                out.write(body);
+            }
             out.flush();
         } catch (IOException e) {
             if (fired.get()) throw new SocketTimeoutException();
             throw e;
         } finally {
-            t.cancel();
-            timer.purge();
+            task.cancel(false);
         }
         if (fired.get()) throw new SocketTimeoutException();
+    }
+
+    // ---- bounded 16 KB scratch buffer pool for Wire/readToEnd ----
+
+    private static final int BUF_SIZE = 16384;
+    private static final int MAX_POOLED_BUFS = 8;
+    private static final ArrayDeque<byte[]> BUF_POOL = new ArrayDeque<>(MAX_POOLED_BUFS);
+
+    static byte[] borrowBuf16k() {
+        synchronized (BUF_POOL) {
+            byte[] b = BUF_POOL.pollFirst();
+            return b != null ? b : new byte[BUF_SIZE];
+        }
+    }
+
+    static void returnBuf16k(byte[] b) {
+        if (b == null || b.length != BUF_SIZE) return;
+        synchronized (BUF_POOL) {
+            if (BUF_POOL.size() < MAX_POOLED_BUFS) BUF_POOL.offerFirst(b);
+        }
+    }
+
+    /** Drops cached scratch buffers (called on memory pressure). */
+    static void clearBuffers() {
+        synchronized (BUF_POOL) {
+            BUF_POOL.clear();
+        }
     }
 
     /** A verified connection. It sends exactly one request, then closes; it is not shared between threads. */
     static final class Session implements Closeable {
         private final Socket sock;
         private final Wire wire;
-        private final String role, key, kid, nc, ns;
+        private final String role, kid, nc, ns;
+        private final SecretKeySpec keySpec;
         private final int port;
         private boolean used;
 
-        private Session(Socket sock, Wire wire, String role, int port, String key, String kid, String nc, String ns) {
-            this.sock = sock; this.wire = wire; this.role = role; this.port = port; this.key = key; this.kid = kid;
+        private Session(Socket sock, Wire wire, String role, int port, SecretKeySpec keySpec, String kid, String nc, String ns) {
+            this.sock = sock; this.wire = wire; this.role = role; this.port = port; this.keySpec = keySpec; this.kid = kid;
             this.nc = nc; this.ns = ns;
         }
 
@@ -260,6 +336,7 @@ final class LocalClient {
         synchronized Socket handOff() {
             if (used) throw new IllegalStateException("used");
             used = true;
+            wire.release();
             return sock;
         }
 
@@ -288,7 +365,7 @@ final class LocalClient {
                 if (!isMethod(method) || !isPath(path) || maxAnswer < 0) throw new IllegalArgumentException("request");
                 byte[] b = body == null ? new byte[0] : body;
                 String what = method + " " + path;
-                String mac = LocalAuth.mac(key, "client", role, LocalAuth.addr(port), nc, ns, what, LocalAuth.sha256hex(b));
+                String mac = LocalAuth.mac(keySpec, "client", role, LocalAuth.addr(port), nc, ns, what, LocalAuth.sha256hex(b));
                 String head = what + " HTTP/1.1\r\nHost: " + LocalAuth.addr(port) + "\r\nX-Hermux-Auth: 1 " + kid + " " + ns + " "
                         + (withNc ? nc + " " : "") + mac + "\r\nContent-Length: " + b.length + "\r\n"
                         + (b.length > 0 ? "Content-Type: application/json\r\n" : "") + "Connection: close\r\n\r\n";
@@ -312,7 +389,7 @@ final class LocalClient {
                         wire.limit(deadline, maxAnswer);
                         ab = readToEnd(wire);
                     }
-                    return new Answer(h.status, ab);
+                    return new Answer(h.status, ab, h.get("x-frame-ts"));
                 } catch (TooMuch e) {
                     throw new IOException("answer too large");
                 } catch (Silent e) {
@@ -325,7 +402,10 @@ final class LocalClient {
             }
         }
 
-        @Override public void close() { closeQuietly(sock); }
+        @Override public synchronized void close() {
+            wire.release();
+            closeQuietly(sock);
+        }
     }
 
     // ---- the dashboard's token step ----
@@ -346,7 +426,8 @@ final class LocalClient {
      */
     static String dashboardToken(int port, KeySet keys) throws IOException {
         Session s = open("dashboard", port, keys);
-        String key = s.key, nc = s.nc, ns = s.ns;
+        SecretKeySpec keySpec = s.keySpec;
+        String nc = s.nc, ns = s.ns;
         Answer a;
         try {
             a = s.send("GET", TOKEN_PATH, null, true, MAX_ANSWER);
@@ -362,7 +443,7 @@ final class LocalClient {
                 || !(proof instanceof String)) throw new IOException("bad answer");
         String want;
         try {
-            want = LocalAuth.mac(key, "answer", "dashboard", LocalAuth.addr(port), nc, ns, "token",
+            want = LocalAuth.mac(keySpec, "answer", "dashboard", LocalAuth.addr(port), nc, ns, "token",
                     LocalAuth.sha256hex(((String) tok).getBytes(StandardCharsets.US_ASCII)));
         } catch (RuntimeException e) {
             throw new IOException("bad answer");
@@ -419,13 +500,16 @@ final class LocalClient {
     /** A key set of one key (the background host's per-start token): its id is the hint, and only that id is known. */
     static KeySet single(final String key) {
         final String kid;
+        final SecretKeySpec spec;
         try {
             kid = LocalAuth.kid(key);
+            spec = LocalAuth.keySpec(key);
         } catch (RuntimeException e) {
             throw new IllegalArgumentException("key");
         }
         return new KeySet() {
             @Override public String byKid(String k) { return LocalAuth.same(k, kid) ? key : null; }
+            @Override public SecretKeySpec specByKid(String k) { return LocalAuth.same(k, kid) ? spec : null; }
             @Override public String hint() { return kid; }
             @Override public String toString() { return "KeySet"; }
         };
@@ -463,8 +547,8 @@ final class LocalClient {
             throw new Unverified("no_answer"); // no usable key to name: nothing is sent, not even a connect
         }
         Socket s = new Socket(Proxy.NO_PROXY);
+        Wire w = null;
         try {
-            Wire w;
             try {
                 s.setTcpNoDelay(true);
                 s.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), port), TICKER_CONNECT_MS);
@@ -498,12 +582,13 @@ final class LocalClient {
             if (Integer.parseInt(p[1]) < MIN_VERSION) throw new Unverified("old_version");
             if (!"ticker".equals(p[2]) || !LocalAuth.isNonce(p[4])) throw new Unverified("bad_proof");
             if (!addr.equals(p[5])) throw new Unverified("bad_addr");
-            String key, want, mac;
+            SecretKeySpec keySpec;
+            String want, mac;
             try {
-                key = LocalAuth.isKid(p[3]) ? keys.byKid(p[3]) : null;
-                if (key == null) throw new Unverified("unknown_kid");
-                want = LocalAuth.mac(key, "server", "ticker", addr, nc, p[4], "hello", LocalAuth.EMPTY_HASH);
-                mac = LocalAuth.mac(key, "client", "ticker", addr, nc, p[4], "POKE", LocalAuth.EMPTY_HASH);
+                keySpec = LocalAuth.isKid(p[3]) ? keys.specByKid(p[3]) : null;
+                if (keySpec == null) throw new Unverified("unknown_kid");
+                want = LocalAuth.mac(keySpec, "server", "ticker", addr, nc, p[4], "hello", LocalAuth.EMPTY_HASH);
+                mac = LocalAuth.mac(keySpec, "client", "ticker", addr, nc, p[4], "POKE", LocalAuth.EMPTY_HASH);
             } catch (RuntimeException e) {
                 throw new Unverified("unknown_kid");
             }
@@ -516,6 +601,7 @@ final class LocalClient {
         } catch (RuntimeException e) {
             throw new Unverified("no_hello");
         } finally {
+            if (w != null) w.release();
             closeQuietly(s);
         }
     }
@@ -531,7 +617,7 @@ final class LocalClient {
     private static final class Wire {
         private final Socket sock;
         private final InputStream in;
-        private final byte[] buf = new byte[2048];
+        private byte[] buf;
         private int pos, lim, left, taken;
         private long deadline;
 
@@ -539,7 +625,16 @@ final class LocalClient {
 
         Wire(Socket s) throws IOException { this(s, READ_MS); }
         /** {@code readMs}: the longest one read may wait (within the deadline). */
-        Wire(Socket s, int readMs) throws IOException { sock = s; in = s.getInputStream(); this.readMs = readMs; }
+        Wire(Socket s, int readMs) throws IOException {
+            sock = s; in = s.getInputStream(); this.readMs = readMs;
+            this.buf = borrowBuf16k();
+        }
+
+        void release() {
+            byte[] b = buf;
+            buf = null;
+            if (b != null) returnBuf16k(b);
+        }
 
         void limit(long deadlineNanos, int maxBytes) { deadline = deadlineNanos; left = maxBytes; taken = 0; }
         boolean buffered() { return pos < lim; }
@@ -553,6 +648,34 @@ final class LocalClient {
             left--;
             taken++;
             return buf[pos++] & 0xff;
+        }
+
+        /** Reads exactly {@code len} bytes into {@code dst[off..off+len)} using bulk arraycopy. */
+        void readFully(byte[] dst, int off, int len) throws IOException {
+            if (len < 0 || len > left) throw new TooMuch();
+            int rem = len;
+            while (rem > 0) {
+                if (pos == lim && !fill()) throw new Malformed();
+                int take = Math.min(rem, lim - pos);
+                System.arraycopy(buf, pos, dst, off, take);
+                pos += take;
+                off += take;
+                rem -= take;
+                left -= take;
+                taken += take;
+            }
+        }
+
+        /** Reads up to {@code maxLen} bytes into {@code dst}, or -1 at EOF; {@link TooMuch} past the budget. */
+        int readSome(byte[] dst, int off, int maxLen) throws IOException {
+            if (pos == lim && !fill()) return -1;
+            if (left <= 0) throw new TooMuch();
+            int take = Math.min(Math.min(maxLen, left), lim - pos);
+            System.arraycopy(buf, pos, dst, off, take);
+            pos += take;
+            left -= take;
+            taken += take;
+            return take;
         }
 
         private boolean fill() throws IOException {
@@ -645,17 +768,18 @@ final class LocalClient {
     private static byte[] readExactly(Wire w, int n) throws IOException {
         if (n < 0 || n > w.left()) throw new TooMuch(); // never allocate more than the budget allows
         byte[] b = new byte[n];
-        for (int i = 0; i < n; i++) {
-            int c = w.next();
-            if (c < 0) throw new Malformed();
-            b[i] = (byte) c;
-        }
+        w.readFully(b, 0, n);
         return b;
     }
 
     private static byte[] readToEnd(Wire w) throws IOException {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
-        for (int c; (c = w.next()) >= 0; ) o.write(c);
+        byte[] tmp = borrowBuf16k();
+        try {
+            for (int r; (r = w.readSome(tmp, 0, tmp.length)) >= 0; ) o.write(tmp, 0, r);
+        } finally {
+            returnBuf16k(tmp);
+        }
         return o.toByteArray();
     }
 

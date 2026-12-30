@@ -1,7 +1,9 @@
 package com.omarqaterge.hermesmobile.phonedata;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
+import android.os.Bundle;
 import android.telephony.PhoneNumberUtils;
 
 import org.json.JSONArray;
@@ -57,8 +59,13 @@ public final class Sms {
         boolean truncated = false;
         Caps.Cut cut = new Caps.Cut();
         int scanned = 0;
-        try (Cursor q = c.getContentResolver().query(android.provider.Telephony.Sms.CONTENT_URI, proj, sel,
-                a.toArray(new String[0]), date + " DESC")) {
+        Bundle queryArgs = new Bundle();
+        queryArgs.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, sel);
+        if (!a.isEmpty()) queryArgs.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, a.toArray(new String[0]));
+        queryArgs.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, date + " DESC");
+        queryArgs.putInt(ContentResolver.QUERY_ARG_LIMIT, digits == null ? limit + 1 : MAX_SCAN + 1);
+        try (Cursor q = c.getContentResolver().query(android.provider.Telephony.Sms.CONTENT_URI, proj,
+                queryArgs, null)) {
             while (q != null && q.moveToNext()) {
                 if (rows.length() >= limit || scanned >= MAX_SCAN) { truncated = true; break; }
                 scanned++;

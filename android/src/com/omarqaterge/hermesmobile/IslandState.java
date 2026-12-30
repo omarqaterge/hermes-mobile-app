@@ -27,6 +27,18 @@ final class IslandState {
     static final String SENT_SPOKEN = "Sent";
     /** At most this many choices are shown (the plugin sends five at most). */
     static final int MAX_CHOICES = 5;
+    /** At most this many waiting questions are carried in a snapshot (oldest first). */
+    static final int MAX_ASKS = 16;
+    static final String NEXT_IN_QUEUE = "Next in queue";
+    static final String NEXT_QUESTION = "Next question";
+    static final String COPY = "Copy";
+    static final String COPIED = "Copied";
+    static final String READ_ALOUD = "Read aloud";
+    static final String STOP_READING = "Stop reading";
+    static final String REPLY_HINT = "Reply to chat\u2026";
+    static final String REPLY_FAILED = "Couldn't send your reply. Open the chat; your text is kept.";
+    static final String EXPAND_REPLY = "Expand full reply";
+    static final String SHOW_LESS = "Show less";
 
     // ── on-screen words of the Permission state (design 5.1) ──
     static final String RUN_COMMAND = "Run a command?";
@@ -665,6 +677,8 @@ final class IslandState {
     final String kind;
     /** The question waiting (the oldest, as on the chip), or null. */
     final Ask ask;
+    /** Every waiting question, oldest first (at most {@link #MAX_ASKS}). */
+    final List<Ask> asks;
     /** The last outcome, or null. */
     final Outcome outcome;
     /** The last question that expired, or null. */
@@ -692,13 +706,22 @@ final class IslandState {
     static final int MAX_DONE = 8;
 
     IslandState(String kind, Ask ask, Outcome outcome, Expired expired, List<Approval> approvals) {
-        this(kind, ask, outcome, expired, approvals, null, 0, null);
+        this(kind, ask, null, outcome, expired, approvals, null, 0, null);
     }
 
     IslandState(String kind, Ask ask, Outcome outcome, Expired expired, List<Approval> approvals, List<Progress> working,
                 int busy, List<Done> dones) {
+        this(kind, ask, null, outcome, expired, approvals, working, busy, dones);
+    }
+
+    IslandState(String kind, Ask ask, List<Ask> asks, Outcome outcome, Expired expired, List<Approval> approvals,
+                List<Progress> working, int busy, List<Done> dones) {
         this.kind = kind == null ? NONE : kind;
-        this.ask = ask;
+        List<Ask> qs = new ArrayList<>();
+        if (asks != null) for (Ask q : asks) if (q != null && qs.size() < MAX_ASKS) qs.add(q);
+        if (qs.isEmpty() && ask != null) qs.add(ask);
+        this.asks = Collections.unmodifiableList(qs);
+        this.ask = ask != null ? ask : (qs.isEmpty() ? null : qs.get(0));
         this.outcome = outcome;
         this.expired = expired;
         List<Approval> a = new ArrayList<>();
@@ -850,8 +873,7 @@ final class IslandState {
      *  {@code overQ}, else NONE (it closes). */
     String nextAfter(Approval overA, Ask overQ) {
         if (next(overA) != null) return PERMISSION;
-        Ask a = askToShow();
-        return a != null && !a.same(overQ) ? QUESTION : NONE;
+        return nextAsk(overQ) != null ? QUESTION : NONE;
     }
 
     /** A request or question arrived while the panel shows Progress or Done: the state it changes to, or NONE. */
@@ -879,8 +901,8 @@ final class IslandState {
                 return Outcome.SENT.equals(o.result) ? Outcome.SENT : Outcome.FAILED;
             return SENDING;
         }
-        Ask live = now == null ? null : now.ask;
-        if (live != null && live.single && live.same(shown)) return OPEN;
+        Ask live = now == null ? null : now.liveAsk(shown);
+        if (live != null && live.single) return OPEN;
         return now != null && now.expired != null && now.expired.is(shown) ? EXPIRED : CLOSED;
     }
 
@@ -902,6 +924,25 @@ final class IslandState {
         return approvals.isEmpty() ? null : approvals.get(0);
     }
 
+    /** Total number of waiting permission requests. */
+    int approvalCount() {
+        return approvals.size();
+    }
+
+    /** 1-based position of {@code shown} in {@link #approvals} (1 if not found and non-empty, 0 if empty). */
+    int approvalIndex(Approval shown) {
+        if (approvals.isEmpty()) return 0;
+        if (shown != null) {
+            for (int i = 0; i < approvals.size(); i++) if (approvals.get(i).same(shown)) return i + 1;
+        }
+        return 1;
+    }
+
+    /** Header chip label for multiple permissions: "1 of 2", or "" for one or none. */
+    static String approvalPosition(int index, int total) {
+        return total > 1 && index > 0 ? index + " of " + total : "";
+    }
+
     /** How many other requests wait besides {@code shown}. */
     int othersWaiting(Approval shown) {
         int n = 0;
@@ -913,6 +954,31 @@ final class IslandState {
     Approval next(Approval done) {
         for (Approval a : approvals) if (!a.same(done)) return a;
         return null;
+    }
+
+    /** The next waiting permission after {@code shown} (wrapping to index 0 after the last), or null. */
+    Approval nextInQueue(Approval shown) {
+        if (approvals.size() <= 1) return null;
+        int idx = -1;
+        if (shown != null) {
+            for (int i = 0; i < approvals.size(); i++) {
+                if (approvals.get(i).same(shown)) { idx = i; break; }
+            }
+        }
+        int start = idx < 0 ? 0 : (idx + 1) % approvals.size();
+        for (int step = 0; step < approvals.size(); step++) {
+            Approval cand = approvals.get((start + step) % approvals.size());
+            if (!cand.same(shown)) return cand;
+        }
+        return null;
+    }
+
+    /** Safe single-line preview for a queued permission (never leaks command/body for phone-data requests). */
+    static String approvalPreview(Approval a) {
+        if (a == null) return "";
+        if (a.phoneData || a.unreadable) return a.headline();
+        if (!a.command.isEmpty()) return a.command;
+        return !a.what.isEmpty() ? a.what : a.headline();
     }
 
     /**
@@ -937,8 +1003,80 @@ final class IslandState {
         return now >= shown.deadline - EXPIRY_SLACK_MS ? EXPIRED : GONE;
     }
 
-    /** The question the panel opens on: the live one, when it is a single question. */
+    /** Total number of waiting questions across chats. */
+    int askCount() {
+        return asks.size();
+    }
+
+    /** 1-based position of {@code shown} in {@link #asks} (1 if not found and non-empty, 0 if empty). */
+    int askIndex(Ask shown) {
+        if (asks.isEmpty()) return 0;
+        if (shown != null) {
+            for (int i = 0; i < asks.size(); i++) if (asks.get(i).same(shown)) return i + 1;
+        }
+        return 1;
+    }
+
+    /** How many other questions wait besides {@code shown}. */
+    int othersAsking(Ask shown) {
+        int n = 0;
+        for (Ask a : asks) if (!a.same(shown)) n++;
+        return n;
+    }
+
+    /** Header chip label for pending questions: "1 pending", "1 of 2 pending", or "" for none. */
+    static String pendingQuestions(int index, int total) {
+        return total <= 0 ? "" : (total == 1 ? "1 pending" : (index > 0 ? index + " of " + total : total) + " pending");
+    }
+
+    /** The live waiting question matching {@code shown}, or null. */
+    Ask liveAsk(Ask shown) {
+        if (shown == null) return null;
+        for (Ask a : asks) if (a.same(shown)) return a;
+        return null;
+    }
+
+    /** The question the panel opens on: the oldest waiting single question, or null. */
     Ask askToShow() {
-        return ask != null && ask.single ? ask : null;
+        if (ask != null && ask.single) return ask;
+        for (Ask a : asks) if (a.single) return a;
+        return null;
+    }
+
+    /** The single waiting question for {@code session}, else {@link #askToShow()}. */
+    Ask askToShow(String session) {
+        String s = session == null ? "" : session;
+        if (!s.isEmpty()) {
+            for (Ask a : asks) if (a.single && a.session.equals(s)) return a;
+        }
+        return askToShow();
+    }
+
+    /** The next single waiting question after {@code done} was answered, or null. */
+    Ask nextAsk(Ask done) {
+        for (Ask a : asks) if (a.single && !a.same(done)) return a;
+        return null;
+    }
+
+    /** The next waiting question after {@code shown} (wrapping to index 0 after the last), or null. */
+    Ask nextAskInQueue(Ask shown) {
+        if (asks.size() <= 1) return null;
+        int idx = -1;
+        if (shown != null) {
+            for (int i = 0; i < asks.size(); i++) {
+                if (asks.get(i).same(shown)) { idx = i; break; }
+            }
+        }
+        int start = idx < 0 ? 0 : (idx + 1) % asks.size();
+        for (int step = 0; step < asks.size(); step++) {
+            Ask cand = asks.get((start + step) % asks.size());
+            if (!cand.same(shown)) return cand;
+        }
+        return null;
+    }
+
+    /** Single-line preview for a queued question. */
+    static String askPreview(Ask a) {
+        return a == null ? "" : a.question;
     }
 }

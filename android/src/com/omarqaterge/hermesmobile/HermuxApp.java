@@ -31,7 +31,7 @@ public class HermuxApp extends Application {
         if (log == null) {
             Context a = c.getApplicationContext() != null ? c.getApplicationContext() : c;
             // The no-backup folder: app-private, never in a device backup or a transfer to a new phone.
-            log = new DiagLog(new java.io.File(a.getNoBackupFilesDir(), "diag"));
+            log = new DiagLog(new java.io.File(a.getNoBackupFilesDir(), "diag"), true);
             log.setEnabled(!a.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(P_OFF, false));
         }
         return log;
@@ -58,7 +58,7 @@ public class HermuxApp extends Application {
                 if (next != null) next.uncaughtException(thread, e); // Android's own handler ends the process as before
             }
         });
-        new Thread(() -> {
+        DiagLog.runIo(() -> {
             exitReasons(d);
             String version = "";
             try {
@@ -66,19 +66,25 @@ public class HermuxApp extends Application {
             } catch (Exception ignored) {
             }
             d.event("app", "start", "version", version);
-        }, "hermes-diag").start();
+        });
     }
 
-    /** Application.getProcessName is API 28; this file works on every Android. */
+    private Boolean isMain;
+
+    /** API 28+ Application.getProcessName avoids /proc/self/cmdline I/O; cached for the process lifetime. */
     private boolean mainProcess() {
+        if (isMain != null) return isMain;
+        if (Build.VERSION.SDK_INT >= 28) {
+            return isMain = getPackageName().equals(Application.getProcessName());
+        }
         try (java.io.FileInputStream in = new java.io.FileInputStream("/proc/self/cmdline")) {
             byte[] b = new byte[256];
             int n = in.read(b);
             int end = 0;
             while (end < n && b[end] != 0) end++;
-            return new String(b, 0, end, java.nio.charset.StandardCharsets.UTF_8).equals(getPackageName());
+            return isMain = new String(b, 0, end, java.nio.charset.StandardCharsets.UTF_8).equals(getPackageName());
         } catch (Exception e) {
-            return true;
+            return isMain = true;
         }
     }
 
@@ -86,6 +92,11 @@ public class HermuxApp extends Application {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (!mainProcess()) return;
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            LocalDashboard.evictIdle();
+            LocalClient.clearBuffers();
+            LocalServer.clearBuffers();
+        }
         // Only the levels that mean the phone is short of memory, not every hide of the app.
         if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
             log(this).event("app", "low_memory", "level", String.valueOf(level));

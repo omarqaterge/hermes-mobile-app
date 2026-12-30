@@ -109,6 +109,14 @@ public final class BgHost {
     static ImageReader reader;
     static Image last;
     static byte[] jpg; static int jpgW; static long jpgTs = -1; // frame()'s last picture, sent again while nothing changed
+    static Bitmap rawBuf;
+    static Bitmap scaledBuf;
+    static Canvas scaledCanvas;
+    static final Paint SCALE_PAINT = new Paint(Paint.FILTER_BITMAP_FLAG);
+    static final Rect SRC_RECT = new Rect(0, 0, W, H);
+    static final Rect DST_RECT = new Rect();
+    static ByteArrayOutputStream jpegBuf = new ByteArrayOutputStream(32768);
+    static final int MAX_JPEG_BUF = 256 * 1024;
     static int displayId = -1;
     static String pkg = "";
     static UiAutomation ua;
@@ -134,7 +142,6 @@ public final class BgHost {
         Runtime.getRuntime().addShutdownHook(new Thread(BgHost::release));
 
         ServerSocket ss = new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"));
-        ss.setSoTimeout(1000);
         long start = SystemClock.elapsedRealtime(), lastReq = start;
         // The port actually bound and the token's key id: whoever started this host finds it by its own kid.
         System.out.println("LISTENING " + ss.getLocalPort() + " " + kid);
@@ -142,7 +149,9 @@ public final class BgHost {
         boolean quit = false;
         while (!quit) {
             long now = SystemClock.elapsedRealtime();
-            if (now - lastReq > IDLE_MS || now - start > MAX_MS) { System.out.println("timeout"); break; }
+            long rem = Math.min(IDLE_MS - (now - lastReq), MAX_MS - (now - start));
+            if (rem <= 0) { System.out.println("timeout"); break; }
+            ss.setSoTimeout((int) Math.min(Integer.MAX_VALUE, rem));
             Socket s;
             try { s = ss.accept(); } catch (SocketTimeoutException e) { continue; }
             lastReq = SystemClock.elapsedRealtime();
@@ -201,9 +210,31 @@ public final class BgHost {
         int len = body.length;
         if (path.equals("/frame")) {
             int w = 540;
-            for (String p : query.split("&")) if (p.startsWith("w=")) try { w = Integer.parseInt(p.substring(2)); } catch (Exception ignored) {}
-            byte[] jpg = frame(Math.max(120, Math.min(w, W)));
-            if (jpg == null) send(out, 204, "text/plain", new byte[0]); else send(out, 200, "image/jpeg", jpg);
+            long since = -1;
+            for (String p : query.split("&")) {
+                if (p.startsWith("w=")) try { w = Integer.parseInt(p.substring(2)); } catch (Exception ignored) {}
+                else if (p.startsWith("since=")) try { since = Long.parseLong(p.substring(6)); } catch (Exception ignored) {}
+            }
+            int cw = Math.max(120, Math.min(w, W));
+            byte[] frameBytes = null;
+            long ts = -1;
+            boolean notModified = false;
+            synchronized (BgHost.class) {
+                Image img = latest();
+                if (img != null) {
+                    long curTs = img.getTimestamp();
+                    if (since > 0 && curTs > 0 && curTs == since) {
+                        notModified = true;
+                        ts = curTs;
+                    } else {
+                        frameBytes = frame(cw);
+                        ts = jpgTs;
+                    }
+                }
+            }
+            if (notModified) LocalServer.answer(out, 304, "image/jpeg", new byte[0], "X-Frame-Ts: " + ts + "\r\n");
+            else if (frameBytes == null) send(out, 204, "text/plain", new byte[0]);
+            else LocalServer.answer(out, 200, "image/jpeg", frameBytes, "X-Frame-Ts: " + ts + "\r\n");
             return false;
         }
         JSONObject a = len > 0 ? new JSONObject(new String(body, StandardCharsets.UTF_8)) : new JSONObject();
@@ -314,6 +345,10 @@ public final class BgHost {
         if (uaThread != null) { uaThread.quitSafely(); uaThread = null; }
         if (last != null) { last.close(); last = null; }
         jpg = null; jpgTs = -1;
+        if (rawBuf != null) { rawBuf.recycle(); rawBuf = null; }
+        if (scaledBuf != null) { scaledBuf.recycle(); scaledBuf = null; }
+        scaledCanvas = null;
+        jpegBuf = new ByteArrayOutputStream(32768);
         if (vd != null) { vd.release(); vd = null; System.out.println("RELEASED " + displayId); }
         if (reader != null) { reader.close(); reader = null; }
     }
@@ -557,16 +592,47 @@ public final class BgHost {
         return last;
     }
 
-    /** A mutable W×H copy of a picture (its buffer rows can be wider than the display). */
-    static Bitmap toBitmap(Image img) {
+    /** Copies {@code img} pixels into the reusable full-stride {@link #rawBuf} (caller holds BgHost.class lock). */
+    private static Bitmap copyToRaw(Image img) {
         Image.Plane p = img.getPlanes()[0];
-        int rs = p.getRowStride(), ps = p.getPixelStride();
-        Bitmap bm = Bitmap.createBitmap(rs / ps, H, Bitmap.Config.ARGB_8888);
-        ByteBuffer buf = p.getBuffer(); buf.rewind(); bm.copyPixelsFromBuffer(buf);
-        if (rs / ps == W) return bm;
+        int strideW = p.getRowStride() / p.getPixelStride();
+        if (rawBuf == null || rawBuf.isRecycled() || rawBuf.getWidth() != strideW || rawBuf.getHeight() != H) {
+            if (rawBuf != null && !rawBuf.isRecycled()) rawBuf.recycle();
+            rawBuf = Bitmap.createBitmap(strideW, H, Bitmap.Config.ARGB_8888);
+        }
+        ByteBuffer buf = p.getBuffer();
+        buf.rewind();
+        rawBuf.copyPixelsFromBuffer(buf);
+        return rawBuf;
+    }
+
+    private static Bitmap ensureScaled(int outW, int outH) {
+        if (scaledBuf == null || scaledBuf.isRecycled() || scaledBuf.getWidth() != outW || scaledBuf.getHeight() != outH) {
+            if (scaledBuf != null && !scaledBuf.isRecycled()) scaledBuf.recycle();
+            scaledBuf = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+            scaledCanvas = new Canvas(scaledBuf);
+        }
+        return scaledBuf;
+    }
+
+    private static byte[] compressJpeg(Bitmap bm) {
+        jpegBuf.reset();
+        bm.compress(Bitmap.CompressFormat.JPEG, 70, jpegBuf);
+        byte[] out = jpegBuf.toByteArray();
+        if (jpegBuf.size() > MAX_JPEG_BUF) {
+            jpegBuf = new ByteArrayOutputStream(32768);
+        } else {
+            jpegBuf.reset();
+        }
+        return out;
+    }
+
+    /** A mutable W×H copy of a picture (caller owns and recycles it, e.g. for drawMarks in capture()). */
+    static synchronized Bitmap toBitmap(Image img) {
+        Bitmap raw = copyToRaw(img);
         Bitmap c = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
-        new Canvas(c).drawBitmap(bm, 0, 0, null);
-        bm.recycle();
+        DST_RECT.set(0, 0, W, H);
+        new Canvas(c).drawBitmap(raw, SRC_RECT, DST_RECT, null);
         return c;
     }
 
@@ -576,22 +642,41 @@ public final class BgHost {
     }
 
     /** The live view's picture, w pixels wide. While the hidden screen draws nothing new, the last JPEG is sent again
-     *  instead of copying and compressing the same picture every half second. */
+     *  instead of copying and compressing the same picture every half second. Single-pass reusable bitmap pipeline. */
     static synchronized byte[] frame(int w) {
         Image img = latest();
         if (img == null) return null;
-        if (jpg != null && jpgW == w && jpgTs == img.getTimestamp()) return jpg;
-        jpg = jpeg(toBitmap(img), w);
+        long ts = img.getTimestamp();
+        if (jpg != null && jpgW == w && jpgTs == ts) return jpg;
+        Bitmap raw = copyToRaw(img);
+        int outW = Math.min(w, W);
+        int outH = outW >= W ? H : Math.round(H * (outW / (float) W));
+        Bitmap target;
+        if (outW == W && outH == H && raw.getWidth() == W) {
+            target = raw;
+        } else {
+            target = ensureScaled(outW, outH);
+            DST_RECT.set(0, 0, outW, outH);
+            scaledCanvas.drawBitmap(raw, SRC_RECT, DST_RECT, SCALE_PAINT);
+        }
+        jpg = compressJpeg(target);
         jpgW = w;
-        jpgTs = img.getTimestamp();
+        jpgTs = ts;
         return jpg;
     }
 
-    static byte[] jpeg(Bitmap bm, int w) {
-        Bitmap s = w >= W ? bm : Bitmap.createScaledBitmap(bm, w, Math.round(H * (w / (float) W)), true);
-        ByteArrayOutputStream bo = new ByteArrayOutputStream();
-        s.compress(Bitmap.CompressFormat.JPEG, 70, bo);
-        return bo.toByteArray();
+    static synchronized byte[] jpeg(Bitmap bm, int w) {
+        Bitmap target;
+        if (w >= W && bm.getWidth() == W && bm.getHeight() == H) {
+            target = bm;
+        } else {
+            int outW = Math.min(w, W);
+            int outH = outW >= W ? H : Math.round(H * (outW / (float) W));
+            target = ensureScaled(outW, outH);
+            DST_RECT.set(0, 0, outW, outH);
+            scaledCanvas.drawBitmap(bm, SRC_RECT, DST_RECT, SCALE_PAINT);
+        }
+        return compressJpeg(target);
     }
 
     /** True when the picture is black all over: the app marked its screen secure (FLAG_SECURE), so pictures of it are
@@ -720,9 +805,13 @@ public final class BgHost {
         if (image) {
             Bitmap bm = snapshot();
             if (bm != null) {
-                if (allBlack(bm)) r.put("black", true);
-                else if (marks) drawMarks(bm, s);
-                r.put("image_b64", Base64.encodeToString(jpeg(bm, Math.max(240, Math.min(maxW, W))), Base64.NO_WRAP));
+                try {
+                    if (allBlack(bm)) r.put("black", true);
+                    else if (marks) drawMarks(bm, s);
+                    r.put("image_b64", Base64.encodeToString(jpeg(bm, Math.max(240, Math.min(maxW, W))), Base64.NO_WRAP));
+                } finally {
+                    bm.recycle();
+                }
             }
         }
         return r;

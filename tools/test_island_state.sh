@@ -470,6 +470,69 @@ public class IslandStateTest {
         check(new IslandState(IslandState.NONE, null, null, null, null).working.isEmpty()
                 && new IslandState(IslandState.NONE, null, null, null, null).done == null, "the older snapshots carry no work and no reply");
 
+        // ── multiple permissions & queue helpers ──
+        IslandState.Approval r2 = new IslandState.Approval("B", "r2", "Deploy", "push image", "docker push app:v2", "",
+                false, false, false, 61_000, 60_000);
+        IslandState.Approval r3 = new IslandState.Approval("C", "r3", "Health", "read calendar", "secret-cmd", "",
+                false, true, false, 61_000, 60_000);
+        IslandState.Approval r4 = new IslandState.Approval("D", "r4", "Contacts", "Unreadable", "secret-cmd-2", "",
+                false, true, true, 61_000, 60_000);
+        IslandState multiPerm = new IslandState(IslandState.PERMISSION, null, null, null, null,
+                Arrays.asList(r1, r2, r3, r4), null, 0, null);
+        check(multiPerm.approvalCount() == 4, "approvalCount reports all waiting permissions");
+        check(multiPerm.approvalIndex(r1) == 1 && multiPerm.approvalIndex(r2) == 2 && multiPerm.approvalIndex(r4) == 4
+                && multiPerm.approvalIndex(null) == 1 && quiet.approvalIndex(r1) == 0,
+                "approvalIndex is 1-based (1 fallback when non-empty, 0 when empty)");
+        check("1 of 2".equals(IslandState.approvalPosition(1, 2)) && "2 of 4".equals(IslandState.approvalPosition(2, 4))
+                && "".equals(IslandState.approvalPosition(1, 1)) && "".equals(IslandState.approvalPosition(0, 0)),
+                "approvalPosition formats 'i of N' only when total > 1");
+        check(multiPerm.nextInQueue(r1) == r2 && multiPerm.nextInQueue(r2) == r3 && multiPerm.nextInQueue(r4) == r1
+                && new IslandState(IslandState.PERMISSION, null, null, null, Arrays.asList(r1)).nextInQueue(r1) == null,
+                "nextInQueue advances and wraps around, null for single or empty");
+        check(r1.command.equals(IslandState.approvalPreview(r1))
+                && "docker push app:v2".equals(IslandState.approvalPreview(r2))
+                && r3.headline().equals(IslandState.approvalPreview(r3))
+                && !IslandState.approvalPreview(r3).contains("secret-cmd")
+                && r4.headline().equals(IslandState.approvalPreview(r4))
+                && !IslandState.approvalPreview(r4).contains("secret-cmd-2")
+                && "".equals(IslandState.approvalPreview(null)),
+                "approvalPreview shows command for normal approvals and headline only (never command) for phone-data/unreadable");
+
+        // ── multiple pending questions & queue helpers ──
+        IslandState.Ask q1 = ask("A", "Which branch?", "main", "dev");
+        IslandState.Ask q2 = ask("B", "Run migrations?", "Yes", "No");
+        IslandState.Ask qBatch = new IslandState.Ask("C", "Setup", "2 questions", null, false);
+        IslandState multiAsk = new IslandState(IslandState.QUESTION, q1, Arrays.asList(q1, q2, qBatch),
+                null, null, null, null, 0, null);
+        check(multiAsk.askCount() == 3 && multiAsk.ask == q1, "multiAsk retains full asks list and oldest ask");
+        check(multiAsk.askIndex(q1) == 1 && multiAsk.askIndex(q2) == 2 && multiAsk.askIndex(qBatch) == 3
+                && quiet.askIndex(q1) == 0, "askIndex is 1-based across asks");
+        check(multiAsk.othersAsking(q1) == 2 && multiAsk.othersAsking(q2) == 2 && onlyQ.othersAsking(qA) == 0,
+                "othersAsking counts waiting questions other than shown");
+        check("1 pending".equals(IslandState.pendingQuestions(1, 1))
+                && "1 of 2 pending".equals(IslandState.pendingQuestions(1, 2))
+                && "2 of 3 pending".equals(IslandState.pendingQuestions(2, 3))
+                && "".equals(IslandState.pendingQuestions(0, 0)),
+                "pendingQuestions formats '1 pending' and 'i of N pending'");
+        check(multiAsk.liveAsk(q1) == q1 && multiAsk.liveAsk(q2) == q2 && multiAsk.liveAsk(qA) == null,
+                "liveAsk matches across every waiting question");
+        check(multiAsk.askToShow("B") == q2 && multiAsk.askToShow("C") == q1 && multiAsk.askToShow(null) == q1,
+                "askToShow(session) returns that chat's single question, falling back to oldest single question");
+        check(multiAsk.nextAsk(q1) == q2 && multiAsk.nextAsk(q2) == q1
+                && new IslandState(IslandState.QUESTION, null, Arrays.asList(q1, qBatch), null, null, null, null, 0, null).nextAsk(q1) == null,
+                "nextAsk finds next single question and skips batch questions");
+        check(multiAsk.nextAskInQueue(q1) == q2 && multiAsk.nextAskInQueue(q2) == qBatch && multiAsk.nextAskInQueue(qBatch) == q1
+                && onlyQ.nextAskInQueue(qA) == null, "nextAskInQueue cycles through all waiting questions");
+        check("Run migrations?".equals(IslandState.askPreview(q2)) && "".equals(IslandState.askPreview(null)),
+                "askPreview returns question text");
+        check(IslandState.OPEN.equals(IslandState.askFate(q2, false, 0, multiAsk)),
+                "askFate stays OPEN while viewing question #2 of multiple pending questions");
+        check(IslandState.QUESTION.equals(multiAsk.nextAfter(null, q1)) && multiAsk.nextAsk(q1) == q2,
+                "nextAfter transitions from question #1 to question #2 when another single question waits");
+        IslandState fromAsksOnly = new IslandState(IslandState.QUESTION, null, Arrays.asList(q2), null, null, null, null, 0, null);
+        check(fromAsksOnly.ask == q2 && fromAsksOnly.asks.size() == 1,
+                "9-arg constructor populates ask from asks.get(0) when ask is null");
+
         System.out.println(fails == 0 ? "\nALL PASSED" : "\n" + fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }
@@ -617,4 +680,10 @@ ok '! src "void update(IslandState.Progress a" IslandProgress | grep -q "sameTur
 # behind a panel nobody looks at, or behind our own PIN screen); whether the pop-up may cover the panel is the owner's.
 APPROVAL=$(sed -n '/case "approval": {/,/^            }/p' "$SVC"); ASK=$(sed -n '/case "ask": {/,/^            }/p' "$SVC")
 ok '[ -n "$APPROVAL" ] && [ -n "$ASK" ] && ! grep -q "IslandPanel" <<<"$APPROVAL" && ! grep -q "IslandPanel" <<<"$ASK" && ! src "void tickApproval()" HermesService | grep -q "IslandPanel" && ! grep -q "static boolean showsRequests\|static boolean takesArrivals" "$PANEL"' "the pop-up and its reminders come whatever the panel shows, as on redesign"
+# Ambient Stage + Command Deck queue rules: ambient hairline, permission/question header count chips and queue cards,
+# Done copy/read-aloud privacy guard, Done quick-reply clears unseen, and multi-chat working pager.
+ok 'grep -q "void setAmbientColor(int color)" "$PANEL" && grep -q "p.setAmbientColor(colour)" "$PERM" && grep -q "p.setAmbientColor(IslandViews.GREEN)" "$PROG"' "Ambient Stage top hairline glow is driven across Panel, Permission timer, and Progress/Done"
+ok 'grep -q "approvalPosition(" "$PERM" && grep -q "approvalPreview(" "$PERM" && grep -q "pendingQuestions(" "$PANEL" && grep -q "askPreview(" "$PANEL"' "Permission and Question states show header count chips and safe queue preview cards"
+ok 'src "synchronized java.util.List<IslandState.Ask> islandAsks()" HermesService | grep -q "NotifyPrivacy.ASK_OPEN_APP" && src "boolean toggleReadAloudFromPanel(" HermesService | grep -q "hasReadPhoneData(session)"' "multiple pending questions and Done read-aloud both enforce phone-data privacy"
+ok 'grep -q "NotifyPrivacy.REPLY_READY.equals(doneReply)" "$PROG" && grep -q "buildPager()" "$PROG" && grep -q "quickReplyField()" "$PROG"' "Done gates Copy/Read aloud/Quick reply on phone-data privacy and Progress includes the multi-chat pager"
 [ "$fails" = 0 ] && echo "source rules: ALL PASSED" || { echo "source rules: $fails FAILED"; exit 1; }

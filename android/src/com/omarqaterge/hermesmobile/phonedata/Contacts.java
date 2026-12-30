@@ -66,14 +66,18 @@ public final class Contacts {
         if (ids.isEmpty()) return out;
         StringBuilder in = new StringBuilder(idCol + " IN (");
         String[] a = new String[ids.size()];
+        java.util.HashMap<Long, Integer> idIndex = new java.util.HashMap<>(ids.size() * 2);
         for (int i = 0; i < a.length; i++) {
             in.append(i == 0 ? "?" : ",?");
-            a[i] = String.valueOf(ids.get(i));
+            Long id = ids.get(i);
+            a[i] = String.valueOf(id);
+            idIndex.put(id, i);
         }
         in.append(")");
         try (Cursor q = c.getContentResolver().query(uri, new String[]{idCol, valCol}, in.toString(), a, null)) {
             while (q != null && q.moveToNext()) {
-                int at = ids.indexOf(q.getLong(0));
+                Integer idx = idIndex.get(q.getLong(0));
+                int at = idx == null ? -1 : idx;
                 String v = Caps.text(q.getString(1), Caps.MAX_FIELD, cut);
                 if (at < 0 || v.isEmpty() || out.get(at).contains(v)) continue;
                 if (out.get(at).size() < MAX_PER_CONTACT) out.get(at).add(v);

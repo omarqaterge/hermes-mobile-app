@@ -36,6 +36,17 @@ final class Uninstall {
     static volatile boolean running = false;
     static volatile long runningSince = 0;
     static boolean receiverOn = false;
+    static BroadcastReceiver receiver = null;
+
+    static synchronized void unregisterReceiver(Context c) {
+        if (!receiverOn || receiver == null) return;
+        try {
+            c.getApplicationContext().unregisterReceiver(receiver);
+        } catch (Exception ignored) {
+        }
+        receiver = null;
+        receiverOn = false;
+    }
     /** The nonce the current run's result must carry (PluginSync.NONCE_EXTRA, inside the result PendingIntent only
      *  Termux holds): below API 33 the receiver can't be registered as not exported. Taken once. */
     static final LocalAuth.Awaited awaited = new LocalAuth.Awaited();
@@ -134,6 +145,7 @@ final class Uninstall {
             // The application context: the answer still lands when the activity was recreated meanwhile.
             if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(rx, f, Context.RECEIVER_NOT_EXPORTED);
             else app.registerReceiver(rx, f);
+            receiver = rx;
             receiverOn = true;
         }
         try {
@@ -156,6 +168,7 @@ final class Uninstall {
         } catch (Exception e) {
             running = false;
             awaited.clear();
+            unregisterReceiver(app);
             prefs(app).edit().putBoolean("uninstall_started", prefs(app).getBoolean("uninstall_removed", false)).apply();
             return "error: " + e.getMessage();
         }
@@ -163,6 +176,7 @@ final class Uninstall {
 
     /** Termux's answer: {exit, stdout, stderr, err, errmsg}. Exit 3 (or Termux refusing) = nothing was removed. */
     static void done(Context c, Bundle b) {
+        unregisterReceiver(c);
         running = false;
         JSONObject o = new JSONObject();
         int exit = -1;

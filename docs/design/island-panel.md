@@ -15,10 +15,10 @@ over whatever app is open, and changes shape as things happen. It has four state
 
 | State | When | The user can |
 |---|---|---|
-| **Permission** | Hermux wants to run a command or read phone data | see the command and the time left, Deny, Allow once, Allow this session |
-| **Question** | Hermux asks something | tap a choice, or type an answer |
-| **Progress** | Hermux is working | see the current step, the tasks and the time, Stop, open the chat |
-| **Done** | the turn ends while the panel is open | read the start of the reply, open the chat |
+| **Permission** | Hermux wants to run a command or read phone data | see the command, count chip (`1 of N`), queue preview, and time left; Deny, Allow once, Allow this session, or switch to the next queued request |
+| **Question** | Hermux asks something | see pending count chip (`1 pending` / `1 of N pending`), tap a choice, type an answer, or switch to the next queued question |
+| **Progress** | Hermux is working | see the current step, tasks, time, multi-chat pager when several chats work, Stop, open the chat |
+| **Done** | the turn ends while the panel is open | read/expand the Markdown reply, Copy, Read aloud, send a quick reply, or open the chat |
 
 The panel replaces `AnswerBox` (today's plain answer box) and adds the other three states.
 
@@ -95,9 +95,11 @@ The phone's own sans font; monospace for commands and `code`. Sizes in sp, so th
 
 ### Layout
 
-- **The panel:** as wide as the screen minus 12 dp each side, at most 420 dp, centred. Its top is 8 dp under the
-  status bar. Corners 28 dp. Padding 16 dp (9 dp at the bottom). It is as tall as its content, at most the space above
-  the keyboard minus 16 dp; beyond that the body scrolls and the header and buttons stay.
+- **The panel (Ambient Stage):** as wide as the screen minus 12 dp each side, at most 420 dp, centred. Its top is 8 dp under the
+  status bar. Corners 28 dp. A 2 dp centered top ambient hairline glow reflects state (gold for Question/Working, timer-blended
+  gold→amber→red for Permission, green for Done/Allowed/Sent, red for Denied/Stopped/Failed/Expired). Padding 16 dp (9 dp at the
+  bottom). It is as tall as its content, at most the space above the keyboard minus 16 dp; beyond that the body scrolls and the
+  header and buttons stay.
 - **Header** (at least 44 dp high): a 40 dp round badge on the left (gold at 14 %, with the caduceus or the shield in
   gold), then the chat title over the headline, then the state's own item on the right (the timer ring, or the clock).
 - **Body:** 14 dp under the header.
@@ -203,11 +205,12 @@ The header is the same everywhere: badge, the chat's title (or "Hermux" when it 
 | Part | Content |
 |---|---|
 | Badge | the shield |
+| Chat eyebrow | the chat title, plus a red tabular count chip (`1 of N`) whenever more than one permission waits |
 | Headline | "Run a command?" (a phone-data read: "Let Hermux read your phone?"; one that can't be read: "Unreadable phone data request") |
 | Right | **the timer**: a 44 dp ring, 3 dp thick, round ends, on a white 10 % track, with the seconds left inside |
 | Body | the plain-words line (first letter capitalised), then the command in the code block with a gold `$`. More than four lines of command: the block shows four and scrolls |
 | Buttons | "Deny" (red wash) and "Allow once" (gold). Under them the text button "Allow this session", when the request offers it |
-| Under the buttons | "1 more waiting" / "N more waiting", when other requests wait |
+| Under the buttons | "1 more waiting" / "N more waiting" and a dashed "Next in queue" preview card (safe headline only for phone-data/unreadable requests) that switches in place on tap, when other requests wait |
 
 **The timer.** The ring drains clockwise from full, every frame, from the request's real deadline (not in one-second
 steps). Its colour is gold above half the time, amber down to a fifth, red below, blended over ±5 % around each line
@@ -244,10 +247,11 @@ the request. An unreadable request has "Deny" and "Open chat".
 |---|---|
 | Badge | the caduceus, with a gold ring pulsing outward three times (to 155 %, fading, 1.6 s each) |
 | Headline | "Hermux asks" |
+| Right | gold tabular pending chip (`1 pending` or `1 of N pending`), updated live |
 | Body | the question (scrolls beyond 6 lines) |
 | Choices | one row per choice (up to 5): at least 50 dp high, corners 16 dp, fill, text wraps, 8 dp apart |
 | Field | a 50 dp rounded field, hint "Type your answer", with a round 40 dp send button inside on the right: quiet while empty, gold with a dark arrow once there is text |
-| Under it | the text button "Open chat" (takes the typed text into the chat's composer) |
+| Under it | the text button "Open chat" (takes the typed text into the chat's composer), and a dashed "Next question" preview card when another question waits (swaps in place for a single question or opens the chat for a batch) |
 
 The keyboard opens by itself only when there are no choices. With choices it stays down until the field is tapped, so
 the question and the choices are not covered.
@@ -276,6 +280,7 @@ A batch of several questions opens the app, as today: the panel shows single que
 | Body, without one | a 4 dp line with a soft gold band sweeping across (1.25 s), and "7 steps so far" |
 | Other chats | one dim line per other busy chat ("Title: step"), two at most, then "+N more chats" |
 | An app in use | when Hermux uses an app for this chat: a row with its live picture (72 dp, corners 12 dp), "Using <app>" and a quiet "Watch" button (opens the live viewer) |
+| Multi-chat pager | when more than one chat is working, a compact `<` · dots · `>` bar (`1 of N · M active chats`) switches between active chats in place |
 | Buttons | "Stop" with a small square (red wash) and "Open chat" (quiet) |
 
 **A task finishing:** its segment fills green from left to right in 300 ms, then swells to 170 % of its height and
@@ -293,9 +298,11 @@ it failed), the panel closes; the failure has its own notification.
 | Part | Content |
 |---|---|
 | Badge | green wash; it pops in from 60 % size (380 ms on **back**), a check draws itself (300 ms), and one green ring expands and fades (to 160 %, 520 ms) |
-| Headline | "Done" |
-| Body | the start of the reply, three lines at most, then "9 steps · 1m 31s" in dim |
-| Button | "Open chat" (gold, full width): opens the chat and clears the Done chip, as tapping the Done chip does |
+| Headline | "Done", with right-aligned dim tabular stats (`9 steps · 1m 31s`) when present |
+| Body | Markdown-formatted reply in a scrollable area (220 dp base height, expandable) |
+| Action bar | "Expand full reply" / "Show less" on the left (when overflowing), Copy and Read aloud icon buttons on the right (hidden for redacted phone-data replies) |
+| Quick reply | compact inline reply field + Send button (hidden for redacted phone-data replies); sends `kind=reply`, clears `unseen` on success, or hands any draft to Open chat on failure |
+| Button | "Open chat" (gold, full width): opens the chat (carrying any draft) and clears the Done chip, as tapping the Done chip does |
 
 Done doesn't close by itself: the user is reading.
 

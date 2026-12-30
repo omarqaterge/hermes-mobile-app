@@ -443,6 +443,10 @@ final class Voice {
         }
     }
 
+    boolean isSpeaking() {
+        return speaking;
+    }
+
     void stopSpeaking() {
         stopSpeaking(false);
     }
@@ -458,28 +462,46 @@ final class Voice {
         if (active == this) TtsMedia.hide();
     }
 
+    private static final java.util.regex.Pattern P_OPENUI = java.util.regex.Pattern.compile("(?s)```openui(?:-lang)?.*?(?:```|$)");
+    private static final java.util.regex.Pattern P_FENCE = java.util.regex.Pattern.compile("(?s)```.*?```");
+    private static final java.util.regex.Pattern P_MEDIA = java.util.regex.Pattern.compile("(?m)^\\s*MEDIA:.*$");
+    private static final java.util.regex.Pattern P_IMAGE = java.util.regex.Pattern.compile("!\\[[^\\]]*\\]\\([^)]*\\)");
+    private static final java.util.regex.Pattern P_LINK = java.util.regex.Pattern.compile("\\[([^\\]]+)\\]\\([^)]*\\)");
+    private static final java.util.regex.Pattern P_INLINE_CODE = java.util.regex.Pattern.compile("`([^`]+)`");
+    private static final java.util.regex.Pattern P_HEADING = java.util.regex.Pattern.compile("(?m)^\\s{0,3}#{1,6}\\s+");
+    private static final java.util.regex.Pattern P_BULLET = java.util.regex.Pattern.compile("(?m)^\\s*[-*+]\\s+");
+    private static final java.util.regex.Pattern P_ORDERED = java.util.regex.Pattern.compile("(?m)^\\s*\\d+\\.\\s+");
+    private static final java.util.regex.Pattern P_QUOTE = java.util.regex.Pattern.compile("(?m)^\\s*>\\s?");
+    private static final java.util.regex.Pattern P_TABLE = java.util.regex.Pattern.compile("(?m)^\\s*\\|.*\\|\\s*$");
+    private static final java.util.regex.Pattern P_HR = java.util.regex.Pattern.compile("(?m)^[-=*_]{3,}\\s*$");
+    private static final java.util.regex.Pattern P_EMPH = java.util.regex.Pattern.compile("[*_~]{1,3}([^*_~\\n]+)[*_~]{1,3}");
+    private static final java.util.regex.Pattern P_URL = java.util.regex.Pattern.compile("https?://\\S+");
+    private static final java.util.regex.Pattern P_EMOJI = java.util.regex.Pattern.compile("[\\x{1F000}-\\x{1FFFF}\\x{2600}-\\x{27BF}\\x{FE0F}]");
+    private static final java.util.regex.Pattern P_BLANK_LINES = java.util.regex.Pattern.compile("\\n{2,}");
+    private static final java.util.regex.Pattern P_SPACES = java.util.regex.Pattern.compile("[ \\t]+");
+
     /** Markdown → text a voice can read (port of speakable() in voice.ts). */
     static String speakable(String md) {
         if (md == null) return "";
         String t = md;
-        t = t.replaceAll("(?s)```openui(?:-lang)?.*?(?:```|$)", " (card shown in the app). ");
+        t = P_OPENUI.matcher(t).replaceAll(" (card shown in the app). ");
         t = t.replace("[card]", " (card shown in the app). "); // the plugin's strip_ui() marker in reply events
-        t = t.replaceAll("(?s)```.*?```", " (code omitted). ");
-        t = t.replaceAll("(?m)^\\s*MEDIA:.*$", "");
-        t = t.replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", "");
-        t = t.replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
-        t = t.replaceAll("`([^`]+)`", "$1");
-        t = t.replaceAll("(?m)^\\s{0,3}#{1,6}\\s+", "");
-        t = t.replaceAll("(?m)^\\s*[-*+]\\s+", "");
-        t = t.replaceAll("(?m)^\\s*\\d+\\.\\s+", "");
-        t = t.replaceAll("(?m)^\\s*>\\s?", "");
-        t = t.replaceAll("(?m)^\\s*\\|.*\\|\\s*$", "");
-        t = t.replaceAll("(?m)^[-=*_]{3,}\\s*$", "");
-        t = t.replaceAll("[*_~]{1,3}([^*_~\\n]+)[*_~]{1,3}", "$1");
-        t = t.replaceAll("https?://\\S+", "link");
-        t = t.replaceAll("[\\x{1F000}-\\x{1FFFF}\\x{2600}-\\x{27BF}\\x{FE0F}]", "");
-        t = t.replaceAll("\\n{2,}", ".\n");
-        t = t.replaceAll("[ \\t]+", " ");
+        t = P_FENCE.matcher(t).replaceAll(" (code omitted). ");
+        t = P_MEDIA.matcher(t).replaceAll("");
+        t = P_IMAGE.matcher(t).replaceAll("");
+        t = P_LINK.matcher(t).replaceAll("$1");
+        t = P_INLINE_CODE.matcher(t).replaceAll("$1");
+        t = P_HEADING.matcher(t).replaceAll("");
+        t = P_BULLET.matcher(t).replaceAll("");
+        t = P_ORDERED.matcher(t).replaceAll("");
+        t = P_QUOTE.matcher(t).replaceAll("");
+        t = P_TABLE.matcher(t).replaceAll("");
+        t = P_HR.matcher(t).replaceAll("");
+        t = P_EMPH.matcher(t).replaceAll("$1");
+        t = P_URL.matcher(t).replaceAll("link");
+        t = P_EMOJI.matcher(t).replaceAll("");
+        t = P_BLANK_LINES.matcher(t).replaceAll(".\n");
+        t = P_SPACES.matcher(t).replaceAll(" ");
         return t.trim();
     }
 

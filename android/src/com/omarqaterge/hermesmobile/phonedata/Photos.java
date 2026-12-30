@@ -1,7 +1,9 @@
 package com.omarqaterge.hermesmobile.phonedata;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
+import android.os.Bundle;
 import android.provider.MediaStore;
 
 import org.json.JSONArray;
@@ -33,10 +35,14 @@ public final class Photos {
             MediaStore.Images.Media.WIDTH,
             MediaStore.Images.Media.HEIGHT,
         };
-        // No LIMIT in the sort order: the loop stops at the limit instead. Plain columns, newest date taken first, then
-        // date added; rows with no date taken sort after dated ones. A row's time is the date taken, else date added.
+        // Limit via ContentResolver.QUERY_ARG_LIMIT (API 26+) with limit + 1 probe so truncated stays exact while
+        // avoiding sorting/windowing the full gallery. Newest date taken first, then date added.
+        Bundle queryArgs = new Bundle();
+        queryArgs.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+            MediaStore.Images.Media.DATE_TAKEN + " DESC, " + MediaStore.Images.Media.DATE_ADDED + " DESC");
+        queryArgs.putInt(ContentResolver.QUERY_ARG_LIMIT, limit + 1);
         Cursor cur = c.getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection,
-            null, null, MediaStore.Images.Media.DATE_TAKEN + " DESC, " + MediaStore.Images.Media.DATE_ADDED + " DESC");
+            queryArgs, null);
         if (cur == null) return new Result(rows, false);
         try {
             while (cur.moveToNext()) {

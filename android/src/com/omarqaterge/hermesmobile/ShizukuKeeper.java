@@ -381,7 +381,7 @@ final class ShizukuKeeper {
         final int g;
         final NsdManager nsd = app.getSystemService(NsdManager.class);
         final long t0 = android.os.SystemClock.uptimeMillis();
-        final Set<String> local = localHosts();
+        volatile Set<String> local; // computed off the main thread in check()
         final ArrayList<NsdServiceInfo> seen = new ArrayList<>();
         final ArrayDeque<NsdServiceInfo> queue = new ArrayDeque<>();
         final ArrayList<String[]> found = new ArrayList<>();
@@ -472,12 +472,23 @@ final class ShizukuKeeper {
 
         /** Try each untested local port on loopback (off the main thread); the first that accepts wins. */
         void check() {
-            if (done || checking) return;
-            final ArrayList<Integer> todo = new ArrayList<>();
-            for (Integer p : KeeperPlan.localPorts(found, local)) if (!dead.contains(p)) todo.add(p);
-            if (todo.isEmpty()) return;
+            if (done || checking || found.isEmpty()) return;
+            final ArrayList<String[]> foundSnap = new ArrayList<>(found);
+            final Set<Integer> deadSnap = new HashSet<>(dead);
+            final int seenFound = foundSnap.size();
             checking = true;
             new Thread(() -> {
+                Set<String> hosts = local;
+                if (hosts == null) local = hosts = localHosts();
+                ArrayList<Integer> todo = new ArrayList<>();
+                for (Integer p : KeeperPlan.localPorts(foundSnap, hosts)) if (!deadSnap.contains(p)) todo.add(p);
+                if (todo.isEmpty()) {
+                    H.post(() -> {
+                        checking = false;
+                        if (!done && found.size() > seenFound) check();
+                    });
+                    return;
+                }
                 int open = 0;
                 ArrayList<Integer> closed = new ArrayList<>();
                 for (int p : todo) {

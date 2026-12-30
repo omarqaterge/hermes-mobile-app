@@ -497,4 +497,16 @@ final class AdbPairing {
         if (disc != null) Log.i(TAG, "discovery stopped");
         stopNsd();
     }
+
+    /** Service shutting down: stop any active NSD discovery, timers and pending pairing state. */
+    static void stop(Context c) {
+        Runnable r = () -> {
+            if (app == null && c != null) app = c.getApplicationContext();
+            waiting = false;
+            main.removeCallbacks(noAnswer);
+            stopDiscovery();
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run();
+        else main.post(r);
+    }
 }
