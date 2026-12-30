@@ -1404,6 +1404,11 @@ export const Chat = memo(function Chat({ onPick }: { onPick: (t: string) => void
     railPos.current = k
     lastCurMarkRef.current = k
     paintRail(rail.current, k, marksRef.current.length)
+    const railEl = rail.current
+    if (railEl) {
+      railEl.setAttribute('aria-valuenow', String(k + 1))
+      if (m.text !== undefined) railEl.setAttribute('aria-valuetext', m.text)
+    }
     if (m.idx !== null) {
       scrubPendingRef.current = true
       setScrubTo({ idx: m.idx })

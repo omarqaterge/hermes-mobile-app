@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from './store'
-import { metaSecs, thoughtSecs, trackThought, turnFoldMap, turnWorks, wholeTime, workLabel } from './turnfold'
+import { metaSecs, noteThoughtStart, thoughtSecs, trackThought, turnFoldMap, turnWorks, wholeTime, workLabel } from './turnfold'
 
 const user = (id: string, at?: number): ChatItem => ({ kind: 'user', id, text: 'do it', at })
 const tool = (id: string, status: 'done' | 'error' | 'running' = 'done', name = 'terminal', duration = 2): ChatItem => ({ kind: 'tool', id, name, status, duration })
@@ -116,5 +116,10 @@ describe('trackThought', () => {
     trackThought([user('u1'), reply('b1', '', { reasoning: 'x', streaming: true })], 0)
     trackThought([user('u1'), reply('b1', '', { reasoning: 'x', streaming: false }), tool('t1', 'running')], 4000)
     expect(thoughtSecs('b1')).toBe(4)
+  })
+  it('measures a fast thought started via noteThoughtStart before text arrives in the same batch', () => {
+    noteThoughtStart('c1', 1000)
+    trackThought([user('u1'), reply('c1', 'Done', { reasoning: 'quick', streaming: true })], 1080)
+    expect(thoughtSecs('c1')).toBeCloseTo(0.08, 3)
   })
 })

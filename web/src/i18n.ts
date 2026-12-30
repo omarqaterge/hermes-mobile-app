@@ -113,12 +113,14 @@ export interface LangState {
 
 let currentChoice: LangChoice = savedLang()
 let currentLocale: LocaleCode = resolveLang(currentChoice)
-let snapshot: LangState = {
-  choice: currentChoice,
-  locale: currentLocale,
-  rtl: isRtl(currentLocale),
-  t
+
+function makeSnapshot(choice: LangChoice, locale: LocaleCode): LangState {
+  // Fresh `t` wrapper per snapshot so `useMemo(..., [locale, t])` recomputes when an async locale finishes loading.
+  const translate: typeof t = (key, vars) => t(key, vars)
+  return { choice, locale, rtl: isRtl(locale), t: translate }
 }
+
+let snapshot: LangState = makeSnapshot(currentChoice, currentLocale)
 
 const listeners = new Set<() => void>()
 
@@ -152,7 +154,7 @@ export async function ensureLocale(lang?: LangChoice): Promise<void> {
       if (dict) {
         LOCALES[code] = dict
         if (currentLocale === code) {
-          snapshot = { choice: currentChoice, locale: currentLocale, rtl: isRtl(currentLocale), t }
+          snapshot = makeSnapshot(currentChoice, currentLocale)
           emit()
         }
       }
@@ -175,7 +177,7 @@ export function applyLang(choice?: LangChoice): void {
     document.documentElement.dir = rtl ? 'rtl' : 'ltr'
   }
   if (changed) {
-    snapshot = { choice: nextChoice, locale: nextLocale, rtl, t }
+    snapshot = makeSnapshot(nextChoice, nextLocale)
     emit()
   }
   if (nextLocale !== 'en' && !LOCALES[nextLocale]) {

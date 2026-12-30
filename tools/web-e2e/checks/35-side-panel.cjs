@@ -423,6 +423,7 @@ module.exports = async t => {
     await sessions(p).click()
     await p.getByRole('button', { name: 'Library', exact: true }).click()
     await p.locator('.screen .title', { hasText: 'Library' }).waitFor({ timeout: 4000 })
+    await p.locator('.lib-switch .seg button').first().waitFor({ timeout: 5000 }).catch(() => {})
     const pressed = async () => p.evaluate(() => [...document.querySelectorAll('.lib-switch .seg button')].map(b => `${b.textContent}:${b.getAttribute('aria-pressed')}`).join(' '))
     check((await pressed()) === 'Canvases:true Files:false Projects:false', `Library: three parts, Canvases first the first time (${await pressed()})`)
     check((await p.getByPlaceholder('Search titles and text…').count()) === 1, 'Library: Canvases shows the gallery')

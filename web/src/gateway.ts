@@ -2,6 +2,7 @@ import { btwDone, openBtw } from './btw'
 import { bootMark } from './boot'
 import { isAppAway, onAppAway } from './motion'
 import { appendStreamTail, clearStreamTail, getStreamTail, setStreamTps, takeStreamTail } from './stream-tail'
+import { noteThoughtStart } from './turnfold'
 import { PANEL_VALUES_TTL_MS } from './panelvalues'
 import { fmtDuration } from './text'
 import { markSeen, noteSessions, touchSession } from './unread'
@@ -2492,7 +2493,10 @@ function queueDelta(kind: 'text' | 'reasoning', t: string, opts?: { away?: boole
     pending = { id, text: '', reasoning: '' }
   }
   if (kind === 'text') pending.text += t
-  else pending.reasoning += t
+  else {
+    if (!opts?.replayed && t.trim()) noteThoughtStart(id)
+    pending.reasoning += t
+  }
   countStream(t)
   if (!flushTimer) {
     const items = getState().active?.items
@@ -3181,25 +3185,18 @@ const CTX_KEY = 'hm.ctx.v1'
 const STATS_KEY = 'hm.stats.v1'
 
 let ctxCache: Record<string, Ctx> | null = null
+let ctxCacheRaw: string | null = null
 let statsCache: Record<string, string> | null = null
+let statsCacheRaw: string | null = null
 let ctxDirty = false
 let statsDirty = false
-let storageFlushTimer: ReturnType<typeof setTimeout> | null = null
-let storageIdleId: number | null = null
-
 function flushStorageCache(): void {
-  if (storageFlushTimer) {
-    clearTimeout(storageFlushTimer)
-    storageFlushTimer = null
-  }
-  if (storageIdleId != null && typeof cancelIdleCallback === 'function') {
-    cancelIdleCallback(storageIdleId)
-    storageIdleId = null
-  }
   if (ctxDirty && ctxCache) {
     ctxDirty = false
     try {
-      localStorage.setItem(CTX_KEY, JSON.stringify(ctxCache))
+      const raw = JSON.stringify(ctxCache)
+      localStorage.setItem(CTX_KEY, raw)
+      ctxCacheRaw = raw
     } catch {
       /* storage full / unavailable */
     }
@@ -3207,37 +3204,25 @@ function flushStorageCache(): void {
   if (statsDirty && statsCache) {
     statsDirty = false
     try {
-      localStorage.setItem(STATS_KEY, JSON.stringify(statsCache))
+      const raw = JSON.stringify(statsCache)
+      localStorage.setItem(STATS_KEY, raw)
+      statsCacheRaw = raw
     } catch {
       /* storage full / unavailable */
     }
   }
 }
 
-function scheduleStorageFlush(): void {
-  if (storageFlushTimer || storageIdleId != null) return
-  if (typeof requestIdleCallback === 'function') {
-    storageIdleId = requestIdleCallback(
-      () => {
-        storageIdleId = null
-        flushStorageCache()
-      },
-      { timeout: 1500 }
-    )
-    return
-  }
-  storageFlushTimer = setTimeout(() => {
-    storageFlushTimer = null
-    flushStorageCache()
-  }, 500)
-}
-
 function loadCtxs(): Record<string, Ctx> {
-  if (ctxCache) return ctxCache
+  if (ctxDirty && ctxCache) return ctxCache
   try {
-    ctxCache = JSON.parse(localStorage.getItem(CTX_KEY) || '{}') as Record<string, Ctx>
+    const raw = localStorage.getItem(CTX_KEY) || ''
+    if (ctxCache && raw === ctxCacheRaw) return ctxCache
+    ctxCache = JSON.parse(raw || '{}') as Record<string, Ctx>
+    ctxCacheRaw = raw
   } catch {
     ctxCache = {}
+    ctxCacheRaw = null
   }
   return ctxCache
 }
@@ -3250,7 +3235,7 @@ function saveCtx(storedId: string, ctx: Ctx): void {
   const keys = Object.keys(all)
   for (const k of keys.slice(0, Math.max(0, keys.length - 500))) delete all[k]
   ctxDirty = true
-  scheduleStorageFlush()
+  flushStorageCache()
 }
 
 /** The chat's last saved context fill; for chats from before it was saved, the one in its newest reply stats. */
@@ -3356,11 +3341,15 @@ async function finishTurnStats(itemId: string | null, usage?: Usage | null, secs
 }
 
 function loadStats(): Record<string, string> {
-  if (statsCache) return statsCache
+  if (statsDirty && statsCache) return statsCache
   try {
-    statsCache = JSON.parse(localStorage.getItem(STATS_KEY) || '{}') as Record<string, string>
+    const raw = localStorage.getItem(STATS_KEY) || ''
+    if (statsCache && raw === statsCacheRaw) return statsCache
+    statsCache = JSON.parse(raw || '{}') as Record<string, string>
+    statsCacheRaw = raw
   } catch {
     statsCache = {}
+    statsCacheRaw = null
   }
   return statsCache
 }
@@ -3372,7 +3361,7 @@ function saveStat(storedId: string, rowId: number, meta: string): void {
   const keys = Object.keys(all)
   for (const k of keys.slice(0, Math.max(0, keys.length - 2000))) delete all[k]
   statsDirty = true
-  scheduleStorageFlush()
+  flushStorageCache()
 }
 
 /** Put saved turn stats back on the last reply of each turn. */

@@ -186,6 +186,7 @@ module.exports = async t => {
     check(last === 'Advanced settings' && (await p.getByText('is under Settings → Advanced settings').count()) === 0, `behaviour: the last line is a row to Advanced settings (${last})`)
     await p.getByRole('button', { name: /^See what Hermux remembers/ }).click()
     await p.locator('.screen .title', { hasText: 'Memory' }).waitFor({ timeout: 5000 })
+    await p.locator('.screen').getByRole('button', { name: 'Add', exact: true }).waitFor({ timeout: 5000 }).catch(() => {})
     check((await p.locator('.screen').getByRole('button', { name: 'Add', exact: true }).count()) === 1, 'memory from Behaviour: the page has its Add button in the top bar')
     await p.evaluate(() => window.hermesBack())
     await p.locator('.screen .title', { hasText: 'Behaviour' }).waitFor({ timeout: 3000 })
