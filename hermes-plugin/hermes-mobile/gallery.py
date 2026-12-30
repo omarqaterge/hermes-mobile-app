@@ -11,19 +11,33 @@ Pure stdlib on purpose: the plugin must load anywhere Hermes does.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import json
+import os
 import re
 import sqlite3
 import sys
+import threading
+import time
+from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 
 # The gallery's categories: what a document is.
 KIND = {"html": "HTML", "markdown": "Markdown", "code": "Code", "text": "Text", "json": "JSON", "csv": "CSV",
         "svg": "SVG", "mermaid": "Mermaid"}
+
+_DIR_MTIME_GUARD_NS = 2_000_000_000  # 2s coarse filesystem mtime-granularity guard
+_CACHE_LOCK = threading.Lock()
+_SESSION_COLS_CACHE: Dict[Tuple[str, int], frozenset] = {}
+_ITEM_CACHE: OrderedDict[str, Tuple[Tuple[int, int, int], Dict[str, Any]]] = OrderedDict()
+_ITEM_CACHE_MAX = 512
+_CHATS_CACHE: Optional[Tuple[Tuple, Dict[str, Dict[str, Any]]]] = None
+_DEFAULT_LIST_CACHE: Optional[Tuple[Tuple, Dict[str, Any], bytes, str]] = None
+_WANT_SESSION_COLS = ("id", "title", "last_activity_at", "started_at", "archived", "hidden")
 
 
 def _mod(name: str, file: str):
@@ -45,26 +59,82 @@ def _library():
     return _mod("hm_library", "library.py")
 
 
+def _session_cols(con: sqlite3.Connection, db_path: str) -> frozenset:
+    try:
+        ino = os.stat(db_path).st_ino
+    except OSError:
+        ino = 0
+    key = (db_path, ino)
+    with _CACHE_LOCK:
+        cols = _SESSION_COLS_CACHE.get(key)
+    if cols is not None:
+        return cols
+    cols = frozenset(r[1] for r in con.execute("PRAGMA table_info(sessions)").fetchall())
+    with _CACHE_LOCK:
+        if len(_SESSION_COLS_CACHE) >= 32:
+            _SESSION_COLS_CACHE.clear()
+        _SESSION_COLS_CACHE[key] = cols
+    return cols
+
+
+def _path_stamp(p: Path):
+    try:
+        st = os.stat(p)
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _chats_stamp_and_dbs():
+    profs = _mod("hm_chat_search", "chat_search.py").profiles()
+    dbs = sorted(profs.items())
+    stamps = tuple((prof, str(db), _path_stamp(Path(db)), _path_stamp(Path(f"{db}-wal"))) for prof, db in dbs)
+    return stamps, dbs
+
+
 def _chats() -> Dict[str, Dict[str, Any]]:
-    """{chat id: {profile, title, last_active, archived}} over every profile's state.db."""
+    """{chat id: {profile, title, last_active, archived}} over every profile's state.db (stamp-cached)."""
+    global _CHATS_CACHE
+    stamps, dbs = _chats_stamp_and_dbs()
+    with _CACHE_LOCK:
+        hit = _CHATS_CACHE
+        if hit is not None and hit[0] == stamps:
+            return hit[1]
     out: Dict[str, Dict[str, Any]] = {}
-    for prof, db in _mod("hm_chat_search", "chat_search.py").profiles().items():
+    for prof, db in dbs:
         try:
             con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
         except sqlite3.Error:
             continue
         try:
-            con.row_factory = sqlite3.Row
-            for r in con.execute("SELECT * FROM sessions"):
-                keys = r.keys()
-                hidden = any(k in keys and r[k] for k in ("archived", "hidden"))
-                out[r["id"]] = {"profile": prof, "title": (r["title"] if "title" in keys else "") or "",
-                                "last_active": (r["last_activity_at"] if "last_activity_at" in keys else None) or r["started_at"],
-                                "archived": bool(hidden)}
+            cols = _session_cols(con, str(db))
+            select_cols = [c for c in _WANT_SESSION_COLS if c in cols]
+            if "id" not in select_cols:
+                continue
+            idx = {c: i for i, c in enumerate(select_cols)}
+            i_id = idx["id"]
+            i_title = idx.get("title")
+            i_last = idx.get("last_activity_at")
+            i_start = idx.get("started_at")
+            i_arch = idx.get("archived")
+            i_hid = idx.get("hidden")
+            for r in con.execute(f"SELECT {', '.join(select_cols)} FROM sessions"):
+                hidden = (bool(r[i_arch]) if i_arch is not None else False) or (
+                    bool(r[i_hid]) if i_hid is not None else False
+                )
+                last_active = (r[i_last] if i_last is not None else None) or (r[i_start] if i_start is not None else None)
+                out[r[i_id]] = {
+                    "profile": prof,
+                    "title": (r[i_title] if i_title is not None else "") or "",
+                    "last_active": last_active,
+                    "archived": hidden,
+                }
         except sqlite3.Error:
             pass
         finally:
             con.close()
+    with _CACHE_LOCK:
+        _CHATS_CACHE = (stamps, out)
     return out
 
 
@@ -104,6 +174,41 @@ def snippet(doc_type: str, content: str, title: str = "", n: int = 140, words: L
     return text[:n] + ("…" if len(text) > n else "")
 
 
+def _snippet_from_plain(text: str, title: str = "", n: int = 140, words: List[str] = ()) -> str:
+    if words:
+        low = text.lower()
+        at = min((i for i in (low.find(w) for w in words) if i >= 0), default=-1)
+        if at > 40:
+            text = "…" + text[at - 30:].lstrip()
+    elif title and text.lower().startswith(title.strip().lower()):
+        text = text[len(title.strip()):].lstrip(" :-–")
+    return text[:n] + ("…" if len(text) > n else "")
+
+
+def _cached_entry(cache_key: str, stamp: Tuple[int, int, int], loader) -> Dict[str, Any] | None:
+    with _CACHE_LOCK:
+        hit = _ITEM_CACHE.get(cache_key)
+        if hit is not None and hit[0] == stamp:
+            _ITEM_CACHE.move_to_end(cache_key)
+            return hit[1]
+    val = loader()
+    if val is None:
+        return None
+    with _CACHE_LOCK:
+        _ITEM_CACHE[cache_key] = (stamp, val)
+        _ITEM_CACHE.move_to_end(cache_key)
+        while len(_ITEM_CACHE) > _ITEM_CACHE_MAX:
+            _ITEM_CACHE.popitem(last=False)
+    return val
+
+
+def _build_search_fields(t: str, title: str, content: str) -> Tuple[str, str, str]:
+    pt = plain_text(t, content)
+    hay = f"{title} {pt}".lower()
+    snip_src = plain_text(t, re.sub(r"\A\s*#{1,6} [^\n]*\n", "", content or "")) if t in ("markdown", "text") else pt
+    return hay, snip_src, _snippet_from_plain(snip_src, title)
+
+
 def list_all(q: str = "") -> Dict[str, Any]:
     """{items, categories}: newest first; categories = {type label: count}, in KIND order. `q`: every word must be in
     the title or the text (case-insensitive)."""
@@ -112,47 +217,190 @@ def list_all(q: str = "") -> Dict[str, Any]:
     words = [w for w in (q or "").lower().split() if w]
     items: List[Dict[str, Any]] = []
     root = cv.ROOT
-    for p in root.glob("*/*.json") if root.exists() else []:
+    if root.exists():
         try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        sid = p.parent.name
-        t = d.get("type") or "markdown"
-        title = d.get("title") or "Untitled"
-        content = d.get("content") or ""
-        if words:
-            hay = f"{title} {plain_text(t, content)}".lower()
-            if not all(w in hay for w in words):
+            chat_dirs = list(os.scandir(root))
+        except OSError:
+            chat_dirs = []
+        for cd in chat_dirs:
+            if not cd.is_dir():
                 continue
-        versions = d.get("versions") or []
-        items.append({
-            "key": f"{sid}/{d.get('id')}", "session": sid, "doc": d.get("id"), "title": title,
-            "type": t, "lang": d.get("lang", ""), "category": KIND.get(t, "Text"), "created": d.get("created", 0),
-            "updated": d.get("updated", 0), "by": versions[-1].get("by", "") if versions else "",
-            "chars": len(content), "snippet": snippet(t, content, title, words=words), "chat": chats.get(sid),
-        })
+            sid = cd.name
+            try:
+                files = list(os.scandir(cd.path))
+            except OSError:
+                continue
+            for fe in files:
+                if not fe.name.endswith(".json"):
+                    continue
+                try:
+                    st = fe.stat()
+                    stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+                except OSError:
+                    continue
+                p_str = fe.path
+
+                def _load_canvas(path=p_str, session_id=sid):
+                    try:
+                        d = json.loads(Path(path).read_text(encoding="utf-8"))
+                    except Exception:
+                        return None
+                    t = d.get("type") or "markdown"
+                    title = d.get("title") or "Untitled"
+                    content = d.get("content") or ""
+                    versions = d.get("versions") or []
+                    hay, snip_src, def_snip = _build_search_fields(t, title, content)
+                    return {
+                        "meta": {
+                            "key": f"{session_id}/{d.get('id')}", "session": session_id, "doc": d.get("id"),
+                            "title": title, "type": t, "lang": d.get("lang", ""),
+                            "category": KIND.get(t, "Text"), "created": d.get("created", 0),
+                            "updated": d.get("updated", 0), "by": versions[-1].get("by", "") if versions else "",
+                            "chars": len(content),
+                        },
+                        "hay": hay, "snip_src": snip_src, "def_snip": def_snip,
+                    }
+
+                rec = _cached_entry(f"c:{p_str}", stamp, _load_canvas)
+                if rec is None:
+                    continue
+                if words and not all(w in rec["hay"] for w in words):
+                    continue
+                snip = _snippet_from_plain(rec["snip_src"], rec["meta"]["title"], words=words) if words else rec["def_snip"]
+                items.append({**rec["meta"], "snippet": snip, "chat": chats.get(sid)})
     with contextlib.suppress(Exception):
         lib = _library()
-        for m in lib.list_items():
-            t = m.get("type") or "markdown"
-            body = ""
-            with contextlib.suppress(Exception):
-                body = lib.get(m["id"]).get("content", "") or ""
-            if words:
-                hay = f"{m.get('title', '')} {plain_text(t, body)}".lower()
-                if not all(w in hay for w in words):
+        lib_root = lib.ROOT
+        if lib_root.exists():
+            for fe in os.scandir(lib_root):
+                if not fe.name.endswith(".json"):
                     continue
-            sid = (m.get("source") or {}).get("session") or ""
-            items.append({
-                "key": f"lib:{m['id']}", "session": sid, "doc": "", "lib": m["id"], "saved": True, "title": m.get("title") or "Untitled",
-                "type": t, "lang": m.get("lang", ""), "category": KIND.get(t, "Text"), "created": m.get("saved", 0),
-                "updated": m.get("saved", 0), "by": "", "chars": m.get("chars", 0),
-                "snippet": snippet(t, body, m.get("title") or "", words=words),
-                "chat": chats.get(sid) if sid else None,
-            })
+                try:
+                    st = fe.stat()
+                    stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+                except OSError:
+                    continue
+                p_str = fe.path
+
+                def _load_lib(path=p_str):
+                    try:
+                        item = json.loads(Path(path).read_text(encoding="utf-8"))
+                    except Exception:
+                        return None
+                    iid = item.get("id")
+                    if not iid:
+                        return None
+                    t = item.get("type") or "markdown"
+                    title = item.get("title") or "Untitled"
+                    body = item.get("content") or ""
+                    sid = (item.get("source") or {}).get("session") or ""
+                    hay, snip_src, def_snip = _build_search_fields(t, title, body)
+                    return {
+                        "meta": {
+                            "key": f"lib:{iid}", "session": sid, "doc": "", "lib": iid, "saved": True,
+                            "title": title, "type": t, "lang": item.get("lang", ""),
+                            "category": KIND.get(t, "Text"), "created": item.get("saved", 0),
+                            "updated": item.get("saved", 0), "by": "", "chars": item.get("chars", len(body)),
+                        },
+                        "hay": hay, "snip_src": snip_src, "def_snip": def_snip,
+                    }
+
+                rec = _cached_entry(f"l:{p_str}", stamp, _load_lib)
+                if rec is None:
+                    continue
+                if words and not all(w in rec["hay"] for w in words):
+                    continue
+                sid = rec["meta"]["session"]
+                snip = _snippet_from_plain(rec["snip_src"], rec["meta"]["title"], words=words) if words else rec["def_snip"]
+                items.append({**rec["meta"], "snippet": snip, "chat": chats.get(sid) if sid else None})
     items.sort(key=lambda i: i.get("updated") or 0, reverse=True)
     counts = {label: 0 for label in dict.fromkeys(KIND.values())}
     for i in items:
         counts[i["category"]] = counts.get(i["category"], 0) + 1
     return {"items": items, "categories": {k: v for k, v in counts.items() if v}}
+
+
+def _dir_fast_stamp(d: Path, now_ns: int):
+    """Dir-mtime fast stamp (with 2 s granularity guard that includes .json file stamps on recent writes)."""
+    dst = _path_stamp(d)
+    if dst is None:
+        return None
+    if (now_ns - dst[1]) >= _DIR_MTIME_GUARD_NS:
+        return (dst, None)
+    entries = []
+    try:
+        with os.scandir(d) as it:
+            for fe in it:
+                if not fe.name.endswith(".json"):
+                    continue
+                try:
+                    st = fe.stat()
+                    entries.append((fe.name, st.st_ino, st.st_mtime_ns, st.st_size))
+                except OSError:
+                    continue
+    except OSError:
+        return (dst, ())
+    entries.sort(key=lambda x: x[0])
+    return (dst, tuple(entries))
+
+
+def _gallery_stamp() -> Tuple:
+    now_ns = time.time_ns()
+    cv = canvas()
+    cv_root = cv.ROOT
+    cv_root_stamp = _path_stamp(cv_root)
+    chat_stamps = []
+    if cv_root_stamp is not None:
+        try:
+            with os.scandir(cv_root) as it:
+                for cd in it:
+                    if cd.is_dir():
+                        chat_stamps.append((cd.name, _dir_fast_stamp(Path(cd.path), now_ns)))
+        except OSError:
+            pass
+    chat_stamps.sort(key=lambda x: x[0])
+    lib_root_str = ""
+    lib_stamp = None
+    with contextlib.suppress(Exception):
+        lib = _library()
+        lib_root_str = str(lib.ROOT)
+        lib_stamp = _dir_fast_stamp(lib.ROOT, now_ns)
+    db_stamps, _ = _chats_stamp_and_dbs()
+    return (str(cv_root), cv_root_stamp, tuple(chat_stamps), lib_root_str, lib_stamp, db_stamps)
+
+
+def _bytes_etag(raw: bytes) -> str:
+    return f'"{hashlib.blake2b(raw, digest_size=12).hexdigest()}"'
+
+
+def peek_list_all_bytes(q: str = "") -> Optional[Tuple[bytes, str]]:
+    """Fast dir-mtime stamp check for default GET /gallery (q=='') -> (utf8_json_bytes, etag) or None."""
+    if (q or "").strip():
+        return None
+    stamp = _gallery_stamp()
+    with _CACHE_LOCK:
+        hit = _DEFAULT_LIST_CACHE
+        if hit is not None and hit[0] == stamp:
+            return hit[2], hit[3]
+    return None
+
+
+def list_all_bytes(q: str = "") -> Tuple[bytes, str]:
+    """Return pre-serialized (utf8_json_bytes, etag) for GET /gallery."""
+    global _DEFAULT_LIST_CACHE
+    q_clean = (q or "").strip()
+    if not q_clean:
+        stamp = _gallery_stamp()
+        with _CACHE_LOCK:
+            hit = _DEFAULT_LIST_CACHE
+            if hit is not None and hit[0] == stamp:
+                return hit[2], hit[3]
+        data = list_all("")
+        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = _bytes_etag(raw)
+        with _CACHE_LOCK:
+            _DEFAULT_LIST_CACHE = (stamp, data, raw, etag)
+        return raw, etag
+    data = list_all(q)
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return raw, _bytes_etag(raw)

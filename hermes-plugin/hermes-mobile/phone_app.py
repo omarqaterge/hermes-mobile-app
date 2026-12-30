@@ -14,6 +14,7 @@ screen (or says nothing changed).
 from __future__ import annotations
 
 import base64
+import functools
 import importlib.util
 import json
 import os
@@ -101,8 +102,20 @@ def is_sensitive(pkg: str, label: str = "") -> bool:
 MIN_SDK = 34  # VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED: without it every tap would pull focus off the user's screen
 
 
+@functools.lru_cache(maxsize=1)
 def android_sdk() -> int:
-    """The phone's API level (0 = unknown). getprop works from Termux and from the Debian container."""
+    """The phone's API level (0 = unknown). Checks ANDROID_SDK env and /system/build.prop before getprop."""
+    env_sdk = (os.environ.get("ANDROID_SDK") or "").strip()
+    if env_sdk.isdigit():
+        return int(env_sdk)
+    try:
+        for line in Path("/system/build.prop").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("ro.build.version.sdk="):
+                val = line.partition("=")[2].strip()
+                if val.isdigit():
+                    return int(val)
+    except OSError:
+        pass
     for exe in ("/system/bin/getprop", "getprop"):
         try:
             out = subprocess.run([exe, "ro.build.version.sdk"], capture_output=True, text=True, timeout=3).stdout.strip()

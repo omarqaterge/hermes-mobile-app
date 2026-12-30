@@ -11,13 +11,22 @@ What counts as media, per chat:
 cleanup() removes uploads and canvas folders that no existing chat uses; the app calls it after deleting a
 chat (POST /api/plugins/hermes-mobile/cleanup).
 """
+from collections import OrderedDict
 import glob
+import hashlib
 import json
 import os
 import re
 import sqlite3
+import threading
+import time
 import urllib.parse
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
+
+_DIR_MTIME_GUARD_NS = 2_000_000_000
+_LIST_FILES_LOCK = threading.Lock()
+_LIST_FILES_CACHE: OrderedDict = OrderedDict()  # (kind, limit) -> (stamp, raw_bytes, etag)
+_LIST_FILES_CACHE_MAX = 16
 
 HOME = os.environ.get("HERMES_HOME_ROOT", "/root")
 HERMES = os.path.join(HOME, ".hermes")
@@ -396,7 +405,6 @@ def list_files(q: str = "", kind: str = "", limit: int = 120) -> Dict[str, Any]:
                         "path": path,
                         "kind": it["kind"],
                         "direction": it["direction"],
-                        "exists": _exists(path),
                         "session": sid,
                         "timestamp": ts,
                         "_mid": r["id"],
@@ -420,8 +428,99 @@ def list_files(q: str = "", kind: str = "", limit: int = 120) -> Dict[str, Any]:
         items = [it for it in items if it["kind"] in ("image", "video", "audio")]
     elif want_kind in ("image", "video", "audio", "file"):
         items = [it for it in items if it["kind"] == want_kind]
-    out_items = [{k: v for k, v in it.items() if k != "_mid"} for it in items[:limit]]
+    out_items = [
+        {**{k: v for k, v in it.items() if k != "_mid"}, "exists": _exists(it["path"])}
+        for it in items[:limit]
+    ]
     return {"items": out_items, "total": len(items), "kinds": {k: v for k, v in counts.items() if v}}
+
+
+def _stat_stamp(p: str) -> Optional[Tuple[int, int, int]]:
+    try:
+        st = os.stat(p)
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _uploads_stamp(now_ns: int):
+    up = os.path.join(HERMES, "mobile", "uploads")
+    dst = _stat_stamp(up)
+    if dst is None:
+        return None
+    if (now_ns - dst[1]) >= _DIR_MTIME_GUARD_NS:
+        return dst
+    entries = []
+    try:
+        with os.scandir(up) as it:
+            for e in it:
+                try:
+                    st = e.stat()
+                    entries.append((e.name, st.st_ino, st.st_mtime_ns, st.st_size))
+                except OSError:
+                    continue
+    except OSError:
+        return dst
+    entries.sort(key=lambda x: x[0])
+    return (dst, tuple(entries))
+
+
+def _chat_files_stamp() -> Tuple:
+    now_ns = time.time_ns()
+    profs = profiles()
+    profs_dir = os.path.join(HERMES, "profiles")
+    db_stamps = tuple(
+        (prof, db, _stat_stamp(db), _stat_stamp(db + "-wal"))
+        for prof, db in sorted(profs.items())
+    )
+    return (HERMES, _stat_stamp(profs_dir), db_stamps, _uploads_stamp(now_ns))
+
+
+def _bytes_etag(raw: bytes) -> str:
+    return f'"{hashlib.blake2b(raw, digest_size=12).hexdigest()}"'
+
+
+def peek_list_files_bytes(q: str = "", kind: str = "", limit: int = 120) -> Optional[Tuple[bytes, str]]:
+    """Fast stamp-checked cache hit for default GET /chat-files (q==''), returning (utf8_json_bytes, etag)."""
+    if (q or "").strip():
+        return None
+    want_kind = (kind or "").strip().lower()
+    lim = max(1, min(int(limit or 120), 500))
+    stamp = _chat_files_stamp()
+    key = (want_kind, lim)
+    with _LIST_FILES_LOCK:
+        hit = _LIST_FILES_CACHE.get(key)
+        if hit is not None and hit[0] == stamp:
+            _LIST_FILES_CACHE.move_to_end(key)
+            return hit[1], hit[2]
+    return None
+
+
+def list_files_bytes(q: str = "", kind: str = "", limit: int = 120) -> Tuple[bytes, str]:
+    """Return pre-serialized (utf8_json_bytes, etag) for GET /chat-files, caching default q=='' by db/wal + uploads stamps."""
+    q_clean = (q or "").strip()
+    want_kind = (kind or "").strip().lower()
+    lim = max(1, min(int(limit or 120), 500))
+    if not q_clean:
+        stamp = _chat_files_stamp()
+        key = (want_kind, lim)
+        with _LIST_FILES_LOCK:
+            hit = _LIST_FILES_CACHE.get(key)
+            if hit is not None and hit[0] == stamp:
+                _LIST_FILES_CACHE.move_to_end(key)
+                return hit[1], hit[2]
+        res = list_files(q="", kind=want_kind, limit=lim)
+        raw = json.dumps(res, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = _bytes_etag(raw)
+        with _LIST_FILES_LOCK:
+            _LIST_FILES_CACHE[key] = (stamp, raw, etag)
+            _LIST_FILES_CACHE.move_to_end(key)
+            while len(_LIST_FILES_CACHE) > _LIST_FILES_CACHE_MAX:
+                _LIST_FILES_CACHE.popitem(last=False)
+        return raw, etag
+    res = list_files(q=q, kind=kind, limit=lim)
+    raw = json.dumps(res, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return raw, _bytes_etag(raw)
 
 
 KEEP_NEW_S = 15 * 60  # never touch fresh uploads: another client may have one attached but not sent yet
@@ -461,18 +560,39 @@ def leftovers(now: float = 0.0, keep=()) -> Dict[str, List[str]]:
     canvas_blob = "\n".join(canvas_text)
     cons = [sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5) for db in dbs.values()]
     try:
-        def used(name: str) -> bool:
-            if name in canvas_blob:
-                return True
-            return any(c.execute("SELECT 1 FROM messages WHERE role IN ('user','assistant') AND instr(content, ?) > 0 "
-                                 "LIMIT 1", (name,)).fetchone() for c in cons)
-
-        files = []
+        candidates: List[tuple[str, str]] = []
         for folder in ("images", "attachments"):
             for f in sorted(glob.glob(os.path.join(HERMES, folder, "*"))):
                 name = os.path.basename(f)
-                if os.path.isfile(f) and name not in keep and now - os.path.getmtime(f) > KEEP_NEW_S and not used(name):
-                    files.append(f)
+                if os.path.isfile(f) and name not in keep and now - os.path.getmtime(f) > KEEP_NEW_S and name not in canvas_blob:
+                    candidates.append((f, name))
+        referenced: set[str] = set()
+        if candidates:
+            remaining = {name for _, name in candidates}
+            # Single pass over user/assistant messages per DB instead of O(N_uploads * N_messages) queries.
+            names_list = sorted(remaining)
+            pats = [re.compile("|".join(re.escape(n) for n in names_list[i:i + 200])) for i in range(0, len(names_list), 200)]
+            for c in cons:
+                if not remaining:
+                    break
+                for (content,) in c.execute(
+                    "SELECT content FROM messages "
+                    "WHERE role IN ('user','assistant') AND content IS NOT NULL AND content != '' "
+                    "AND (instr(content, 'images/') > 0 OR instr(content, 'attachments/') > 0 "
+                    "OR instr(content, '@image:') > 0 OR instr(content, '@file:') > 0 "
+                    "OR instr(content, 'MEDIA:') > 0)"
+                ):
+                    if not isinstance(content, str):
+                        continue
+                    for pat in pats:
+                        for m in pat.finditer(content):
+                            hit = m.group(0)
+                            if hit in remaining:
+                                referenced.add(hit)
+                                remaining.discard(hit)
+                    if not remaining:
+                        break
+        files = [f for f, name in candidates if name not in referenced]
         alive = set()
         for c in cons:
             alive.update(r[0] for r in c.execute("SELECT id FROM sessions"))

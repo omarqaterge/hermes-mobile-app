@@ -11,12 +11,14 @@ The dashboard serves it as POST /api/plugins/hermes-mobile/openui/call.
 """
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE / "openui_tools.json"
+_TOOLS_CACHE: tuple = (None, None, None)  # (path_str, (ino, mtime_ns, size), tools_dict)
 
 # Card calls run under their own task id, apart from any chat's (Hermes keeps per-task state such as read trackers).
 # Hermes maps the id to its shared terminal environment (terminal_tool._resolve_container_task_id): no extra shell.
@@ -29,9 +31,18 @@ NEVER = frozenset({"read_file", "search_files", "write_file", "patch", "terminal
 def query_tools() -> Dict[str, Dict[str, Any]]:
     """Tools a card's Query() may call: the readOnlyHint entries of openui_tools.json, minus NEVER. A broken file
     allows nothing."""
+    global _TOOLS_CACHE
     try:
-        return {t["name"]: t for t in json.loads(TOOLS.read_text())
+        p_str = str(TOOLS)
+        st = os.stat(p_str)
+        stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+        c_path, c_stamp, c_data = _TOOLS_CACHE
+        if c_path == p_str and c_stamp == stamp and c_data is not None:
+            return dict(c_data)
+        data = {t["name"]: t for t in json.loads(TOOLS.read_text())
                 if t.get("annotations", {}).get("readOnlyHint") and t.get("name") not in NEVER}
+        _TOOLS_CACHE = (p_str, stamp, data)
+        return dict(data)
     except Exception:
         return {}
 

@@ -19,8 +19,10 @@ import re
 import secrets
 import stat
 import tempfile
+import threading
 import time
 import unicodedata
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -29,6 +31,14 @@ MAX_CHARS = 400_000  # one document
 MAX_VERSIONS = 40  # kept per document
 MAX_DOCS = 30  # per chat
 MAX_FILE_BYTES = 1_500_000  # opening a phone file
+_CACHE_MAX_CHATS = 64
+_CACHE_MAX_DOCS = 256
+_DIR_MTIME_GUARD_NS = 2_000_000_000  # 2s coarse filesystem mtime-granularity guard
+_EMPTY_ETAG = '"empty"'
+_EMPTY_LIST_BYTES = b'{"docs":[]}'
+_CACHE_LOCK = threading.Lock()
+_DOC_META_CACHE: OrderedDict[str, Tuple[Tuple[int, int, int], Dict[str, Any]]] = OrderedDict()
+_CHAT_LIST_CACHE: OrderedDict[str, Tuple[Tuple[int, int, int], Tuple[Tuple[str, int, int, int], ...], List[Dict[str, Any]], str, bytes]] = OrderedDict()
 
 TYPES = ("markdown", "html", "code", "text", "json", "csv", "svg", "mermaid")
 _EXT = {
@@ -122,6 +132,56 @@ def _load(d: Path, doc_id: str) -> Dict[str, Any]:
     return _read(p)
 
 
+def _invalidate_cache(d: Path, doc_path: Optional[Path] = None) -> None:
+    d_str = str(d)
+    p_str = str(doc_path) if doc_path is not None else None
+    with _CACHE_LOCK:
+        _CHAT_LIST_CACHE.pop(d_str, None)
+        if p_str is not None:
+            _DOC_META_CACHE.pop(p_str, None)
+        else:
+            prefix = d_str + os.sep
+            for k in [k for k in _DOC_META_CACHE if k.startswith(prefix)]:
+                _DOC_META_CACHE.pop(k, None)
+
+
+def _dir_stat(d: Path) -> Optional[Tuple[int, int, int]]:
+    try:
+        st = os.stat(d)
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _scan_dir(d: Path, dir_stamp: Optional[Tuple[int, int, int]] = None):
+    """Return (dir_stamp, sorted_entry_stamps) or (None, ()) if directory does not exist."""
+    try:
+        if dir_stamp is None:
+            dst = os.stat(d)
+            dir_stamp = (dst.st_ino, dst.st_mtime_ns, dst.st_size)
+        entries = []
+        with os.scandir(d) as it:
+            for e in it:
+                if not e.name.endswith(".json"):
+                    continue
+                try:
+                    st = e.stat()
+                    entries.append((e.name, st.st_ino, st.st_mtime_ns, st.st_size))
+                except OSError:
+                    continue
+        entries.sort(key=lambda x: x[0])
+        return dir_stamp, tuple(entries)
+    except OSError:
+        return None, ()
+
+
+def _make_etag(dir_stamp, entries) -> str:
+    if not entries:
+        return _EMPTY_ETAG
+    h = hashlib.blake2b(repr((dir_stamp, entries)).encode("utf-8"), digest_size=12).hexdigest()
+    return f'"{h}"'
+
+
 def _commit(d: Path, doc: Dict[str, Any], content: str, by: str, note: str = "") -> Dict[str, Any]:
     if len(content) > MAX_CHARS:
         raise CanvasError(f"too large ({len(content):,} characters, limit {MAX_CHARS:,})")
@@ -130,24 +190,135 @@ def _commit(d: Path, doc: Dict[str, Any], content: str, by: str, note: str = "")
     doc["updated"] = _now()
     doc.setdefault("versions", []).append({"rev": doc["rev"], "at": doc["updated"], "by": by, "note": (note or "")[:120], "content": content})
     doc["versions"] = doc["versions"][-MAX_VERSIONS:]
-    _write(d / f"{doc['id']}.json", doc)
+    target = d / f"{doc['id']}.json"
+    _write(target, doc)
+    _invalidate_cache(d, target)
     return doc
 
 
 # ── public API ───────────────────────────────────────────────
 
-def list_docs(session: str) -> List[Dict[str, Any]]:
+def _peek_cached_entry(session: str):
+    """1-stat dir-mtime fast-path (with 2 s granularity guard) -> (docs_list, etag, raw_bytes) or None."""
     d = _dir(session)
-    if not d.exists():
-        return []
-    out = []
-    for p in sorted(d.glob("*.json")):
-        try:
-            out.append(_meta(_read(p)))
-        except Exception:
-            continue
+    dir_stamp = _dir_stat(d)
+    if dir_stamp is None:
+        return [], _EMPTY_ETAG, _EMPTY_LIST_BYTES
+    d_str = str(d)
+    now_ns = time.time_ns()
+    with _CACHE_LOCK:
+        hit = _CHAT_LIST_CACHE.get(d_str)
+        if hit is not None and hit[0] == dir_stamp and (now_ns - dir_stamp[1]) >= _DIR_MTIME_GUARD_NS:
+            _CHAT_LIST_CACHE.move_to_end(d_str)
+            return hit[2], hit[3], hit[4]
+    dir_stamp, entries = _scan_dir(d, dir_stamp)
+    if dir_stamp is None:
+        return [], _EMPTY_ETAG, _EMPTY_LIST_BYTES
+    if not entries:
+        with _CACHE_LOCK:
+            _CHAT_LIST_CACHE[d_str] = (dir_stamp, (), [], _EMPTY_ETAG, _EMPTY_LIST_BYTES)
+            _CHAT_LIST_CACHE.move_to_end(d_str)
+            while len(_CHAT_LIST_CACHE) > _CACHE_MAX_CHATS:
+                _CHAT_LIST_CACHE.popitem(last=False)
+        return [], _EMPTY_ETAG, _EMPTY_LIST_BYTES
+    with _CACHE_LOCK:
+        hit = _CHAT_LIST_CACHE.get(d_str)
+        if hit is not None and hit[0] == dir_stamp and hit[1] == entries:
+            _CHAT_LIST_CACHE.move_to_end(d_str)
+            return hit[2], hit[3], hit[4]
+    return None
+
+
+def peek_list_docs(session: str) -> Optional[Tuple[List[Dict[str, Any]], str]]:
+    """Fast non-reading check for GET /canvas: returns (docs, etag) on cache hit or missing dir, else None."""
+    hit = _peek_cached_entry(session)
+    if hit is None:
+        return None
+    return [dict(m) for m in hit[0]], hit[1]
+
+
+def peek_list_docs_bytes(session: str) -> Optional[Tuple[bytes, str]]:
+    """Fast non-reading check returning pre-serialized (utf8_json_bytes, etag) on cache hit or missing dir."""
+    hit = _peek_cached_entry(session)
+    if hit is None:
+        return None
+    return hit[2], hit[1]
+
+
+def _load_list_entry(session: str) -> Tuple[List[Dict[str, Any]], str, bytes]:
+    """Build or fetch (docs_meta_list, etag, raw_utf8_json_bytes) using the two-level bounded LRU cache."""
+    d = _dir(session)
+    dir_stamp = _dir_stat(d)
+    if dir_stamp is None:
+        return [], _EMPTY_ETAG, _EMPTY_LIST_BYTES
+    d_str = str(d)
+    now_ns = time.time_ns()
+    with _CACHE_LOCK:
+        hit = _CHAT_LIST_CACHE.get(d_str)
+        if hit is not None and hit[0] == dir_stamp and (now_ns - dir_stamp[1]) >= _DIR_MTIME_GUARD_NS:
+            _CHAT_LIST_CACHE.move_to_end(d_str)
+            return hit[2], hit[3], hit[4]
+    dir_stamp, entries = _scan_dir(d, dir_stamp)
+    if dir_stamp is None or not entries:
+        if dir_stamp is not None:
+            with _CACHE_LOCK:
+                _CHAT_LIST_CACHE[d_str] = (dir_stamp, (), [], _EMPTY_ETAG, _EMPTY_LIST_BYTES)
+                _CHAT_LIST_CACHE.move_to_end(d_str)
+                while len(_CHAT_LIST_CACHE) > _CACHE_MAX_CHATS:
+                    _CHAT_LIST_CACHE.popitem(last=False)
+        return [], _EMPTY_ETAG, _EMPTY_LIST_BYTES
+    with _CACHE_LOCK:
+        hit = _CHAT_LIST_CACHE.get(d_str)
+        if hit is not None and hit[0] == dir_stamp and hit[1] == entries:
+            _CHAT_LIST_CACHE.move_to_end(d_str)
+            return hit[2], hit[3], hit[4]
+    out: List[Dict[str, Any]] = []
+    for name, ino, mtime_ns, size in entries:
+        p = d / name
+        p_str = str(p)
+        f_stamp = (ino, mtime_ns, size)
+        meta = None
+        with _CACHE_LOCK:
+            dhit = _DOC_META_CACHE.get(p_str)
+            if dhit is not None and dhit[0] == f_stamp:
+                _DOC_META_CACHE.move_to_end(p_str)
+                meta = dhit[1]
+        if meta is None:
+            try:
+                meta = _meta(_read(p))
+            except Exception:
+                continue
+            with _CACHE_LOCK:
+                _DOC_META_CACHE[p_str] = (f_stamp, meta)
+                _DOC_META_CACHE.move_to_end(p_str)
+                while len(_DOC_META_CACHE) > _CACHE_MAX_DOCS:
+                    _DOC_META_CACHE.popitem(last=False)
+        out.append(meta)
     out.sort(key=lambda m: m.get("created", 0))
-    return out
+    etag = _make_etag(dir_stamp, entries)
+    raw_bytes = json.dumps({"docs": out}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    with _CACHE_LOCK:
+        _CHAT_LIST_CACHE[d_str] = (dir_stamp, entries, out, etag, raw_bytes)
+        _CHAT_LIST_CACHE.move_to_end(d_str)
+        while len(_CHAT_LIST_CACHE) > _CACHE_MAX_CHATS:
+            _CHAT_LIST_CACHE.popitem(last=False)
+    return out, etag, raw_bytes
+
+
+def list_docs_with_stamp(session: str) -> Tuple[List[Dict[str, Any]], str]:
+    """Return (docs_meta_list, etag), using the two-level bounded LRU cache."""
+    out, etag, _ = _load_list_entry(session)
+    return [dict(m) for m in out], etag
+
+
+def list_docs_bytes(session: str) -> Tuple[bytes, str]:
+    """Return pre-serialized (utf8_json_bytes, etag) for GET /canvas."""
+    _, etag, raw_bytes = _load_list_entry(session)
+    return raw_bytes, etag
+
+
+def list_docs(session: str) -> List[Dict[str, Any]]:
+    return list_docs_with_stamp(session)[0]
 
 
 def get(session: str, doc_id: str, with_versions: bool = True) -> Dict[str, Any]:
@@ -239,7 +410,9 @@ def rename(session: str, doc_id: str, title: str) -> Dict[str, Any]:
         doc = _load(d, doc_id)
         doc["title"] = (title or "").strip()[:120] or doc["title"]
         doc["updated"] = _now()
-        _write(d / f"{doc['id']}.json", doc)
+        target = d / f"{doc['id']}.json"
+        _write(target, doc)
+        _invalidate_cache(d, target)
         return get(session, doc_id, with_versions=False)
 
 
@@ -248,6 +421,7 @@ def delete(session: str, doc_id: str) -> None:
         p = d / f"{_safe(doc_id)}.json"
         if p.exists():
             p.unlink()
+        _invalidate_cache(d, p)
 
 
 def clear_session(session: str) -> None:
@@ -258,6 +432,7 @@ def clear_session(session: str) -> None:
                 p.unlink()
         with contextlib.suppress(OSError):
             d.rmdir()
+    _invalidate_cache(d)
 
 
 _SHELL_INIT_FILES = frozenset({

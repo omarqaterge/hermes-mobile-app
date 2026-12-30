@@ -248,8 +248,11 @@ def keep() -> None:
 
 def _keeper_pids() -> list:
     """PIDs of running `bots.py keep` loops (exact argv match), never this process."""
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return []
     out = []
-    for d in Path("/proc").iterdir():
+    for d in proc.iterdir():
         if not d.name.isdigit() or int(d.name) == os.getpid():
             continue
         try:

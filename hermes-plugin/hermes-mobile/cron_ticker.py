@@ -58,7 +58,7 @@ KEY_FILE = TERMUX_HOME / ".hermes-mobile" / "key"
 ENFORCED = TERMUX_HOME / ".hermes-mobile" / "enforced"  # once there, the raw key no longer pokes
 LOOP_EVENTS = TERMUX_HOME / "logs" / "loop-events.log"  # the supervisor's file of fixed lines (diag.py reads it)
 DIAG_OFF = TERMUX_HOME / ".hermes-mobile" / "diag-off"
-WAKE_CHECK = 60  # seconds between looks at the job stores (only while the phone is awake anyway)
+WAKE_CHECK = 600  # seconds between fallback looks at the job stores (Ticker on_tick / POKE also report immediately)
 WAKE_RESEND = 1200  # re-send an unchanged wake time now and then (alarms are lost on reboot/app update)
 POKE_PORT = 9122  # the app connects here when its cron alarm fires
 JOB_CHECK = 2.0  # while a job runs, look this often whether it is done (only while a job runs)
@@ -92,36 +92,76 @@ def _runnable(job: dict) -> bool:
     return str(job.get("state") or "").strip() not in ("paused", "completed", "error")
 
 
+_JOBS_CACHE: dict = {}  # str(jobs_path) -> ((ino, mtime_ns, size), list[float])
+_HOMES_CACHE: tuple = (None, None)  # (profiles_dir_stamp, list[Path])
+IDLE_TICK_MAX = 3600.0  # upper bound on dynamic idle sleep between ticks (poke_listener :9122 & due alarms still wake immediately)
+
+
+def _dir_stamp(p: Path):
+    try:
+        st = os.stat(p)
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def next_wake(homes, now: float):
     """Earliest future next_run_at (epoch seconds) over the profiles' cron stores, or 0 when none is due."""
     best = 0.0
     for home in homes:
+        jp = Path(home) / "cron" / "jobs.json"
+        key = str(jp)
         try:
-            data = json.loads((Path(home) / "cron" / "jobs.json").read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
+            st = os.stat(jp)
+            stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            _JOBS_CACHE.pop(key, None)
             continue
-        jobs = data.get("jobs", []) if isinstance(data, dict) else data
-        if isinstance(jobs, dict):
-            jobs = list(jobs.values())
-        for job in jobs if isinstance(jobs, list) else []:
-            if not isinstance(job, dict) or not _runnable(job) or not job.get("next_run_at"):
-                continue
+        hit = _JOBS_CACHE.get(key)
+        if hit is not None and hit[0] == stamp:
+            times = hit[1]
+        else:
             try:
-                at = datetime.fromisoformat(str(job["next_run_at"]).replace("Z", "+00:00")).timestamp()
-            except ValueError:
+                data = json.loads(jp.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                _JOBS_CACHE.pop(key, None)
                 continue
+            jobs = data.get("jobs", []) if isinstance(data, dict) else data
+            if isinstance(jobs, dict):
+                jobs = list(jobs.values())
+            times = []
+            for job in jobs if isinstance(jobs, list) else []:
+                if not isinstance(job, dict) or not _runnable(job) or not job.get("next_run_at"):
+                    continue
+                try:
+                    times.append(datetime.fromisoformat(str(job["next_run_at"]).replace("Z", "+00:00")).timestamp())
+                except ValueError:
+                    continue
+            if len(_JOBS_CACHE) >= 64:
+                _JOBS_CACHE.clear()
+            _JOBS_CACHE[key] = (stamp, times)
+        for at in times:
             if at > now and (not best or at < best):
                 best = at
     return best
 
 
 def _homes():
+    global _HOMES_CACHE
+    root = Path(os.environ.get("HERMES_HOME") or "/root/.hermes")
+    if root.parent.name == "profiles":
+        root = root.parent.parent
+    p_stamp = (str(root), _dir_stamp(root / "profiles"))
+    if _HOMES_CACHE[0] == p_stamp and _HOMES_CACHE[1] is not None:
+        return list(_HOMES_CACHE[1])
     try:
         from hermes_cli.profiles import profiles_to_serve
-        return [home for _name, home in profiles_to_serve(multiplex=True)]  # the set the ticker ticks
+        res = [home for _name, home in profiles_to_serve(multiplex=True)]  # the set the ticker ticks
     except Exception:
-        root = Path("/root/.hermes")
-        return [root, *sorted(p for p in (root / "profiles").glob("*") if (p / "config.yaml").exists())]
+        fallback_root = Path("/root/.hermes")
+        res = [fallback_root, *sorted(p for p in (fallback_root / "profiles").glob("*") if (p / "config.yaml").exists())]
+    _HOMES_CACHE = (p_stamp, res)
+    return list(res)
 
 
 _key_file = None
@@ -211,11 +251,13 @@ class Ticker(threading.Event):
     `cron_idle` with the cycle's start time; the app then lets the phone sleep. poke() ends one wait early
     (the loop ticks as if the interval had passed); set() still stops the loop."""
 
-    def __init__(self, running=None, idle=None):
+    def __init__(self, running=None, idle=None, on_tick=None, next_wake_fn=None):
         super().__init__()
         self._poke = threading.Event()
         self._running = running or (lambda: False)
         self._idle = idle or (lambda since: None)
+        self._on_tick = on_tick
+        self._next_wake_fn = next_wake_fn
         self._cycle = time.time()  # when the current cycle began
         self._owed = False  # report cron_idle at the end of this cycle (after a poke or a running job)
 
@@ -226,8 +268,20 @@ class Ticker(threading.Event):
         super().set()
         self._poke.set()
 
+    def _effective_timeout(self, timeout):
+        if timeout is None or timeout <= 0 or self._next_wake_fn is None:
+            return timeout
+        nw = self._safe(self._next_wake_fn, 0.0) or 0.0
+        if nw > 0:
+            gap = nw - time.time() - 5.0
+            return min(max(timeout, gap), IDLE_TICK_MAX)
+        return max(timeout, IDLE_TICK_MAX)
+
     def wait(self, timeout=None) -> bool:
-        end = None if timeout is None else time.monotonic() + timeout
+        if self._on_tick is not None and not self.is_set():
+            self._safe(self._on_tick)
+        eff = self._effective_timeout(timeout)
+        end = None if eff is None else time.monotonic() + eff
         while not self.is_set():
             busy = self._safe(self._running, False)
             if busy:
@@ -438,9 +492,7 @@ if __name__ == "__main__":
         note_port(state)
         _post({"kind": "local_port", "port": "ticker", "state": "taken" if state == "taken" else "ok"})
 
-    stop = Ticker(running=running_jobs, idle=idle)
+    stop = Ticker(running=running_jobs, idle=idle, on_tick=wake.report, next_wake_fn=lambda: wake.sent or 0.0)
     threading.Thread(target=poke_listener, args=(stop,), kwargs={"note": note}, daemon=True, name="cron-poke").start()
     threading.Thread(target=_start_desktop_cron_ticker, args=(stop,), daemon=True, name="cron-ticker").start()
-    reporter_stop = threading.Event()
-    threading.Thread(target=wake.loop, args=(reporter_stop,), daemon=True, name="wake-reporter").start()
     threading.Event.wait(stop)  # the main thread just parks (a plain wait: it must not run the cycle logic)

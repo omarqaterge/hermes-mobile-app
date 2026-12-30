@@ -776,37 +776,64 @@ class KeyFile:
     """The shared key's file, read again only when it changes: by inode, modification time (ns) and size, so a file
     replaced by a rename, or rewritten in place with another length or time, is read again. An empty or unreadable file
     is never cached (the next call looks again) and reads as ``""``. ``path`` is a path or a function giving one (None:
-    no file)."""
+    no file). When ``stat_ttl > 0``, ``os.stat()`` checks are throttled to once per ``stat_ttl`` monotonic seconds
+    while a non-empty key is cached (unless ``force=True``)."""
 
-    def __init__(self, path):
+    def __init__(self, path, stat_ttl: float = 0.0):
         self._path = path
-        self._cache = None  # (path, signature, key)
+        self._stat_ttl = float(stat_ttl or 0.0)
+        self._cache = None  # (path, signature, key, key_id, checked_mono)
 
     @staticmethod
     def _sig(st) -> tuple:
         return st.st_ino, st.st_mtime_ns, st.st_size
 
-    def read(self) -> str:
+    @staticmethod
+    def _safe_kid(key: str) -> str:
+        try:
+            return kid(key)
+        except ValueError:
+            return ""
+
+    def read_with_kid(self, force: bool = False) -> tuple[str, str]:
         path = self._path() if callable(self._path) else self._path
         if path is None:
-            return ""
+            return "", ""
         path = str(path)
+        cached = self._cache
+        now = time.monotonic()
+        if (
+            not force
+            and self._stat_ttl > 0.0
+            and cached is not None
+            and cached[0] == path
+            and now - cached[4] < self._stat_ttl
+        ):
+            return cached[2], cached[3]
         try:
             sig = self._sig(os.stat(path))
         except OSError:
-            return ""
-        cached = self._cache
+            self._cache = None
+            return "", ""
         if cached is not None and cached[0] == path and cached[1] == sig:
-            return cached[2]
+            self._cache = (path, sig, cached[2], cached[3], now)
+            return cached[2], cached[3]
         try:
             with open(path, "rb") as f:
                 sig = self._sig(os.fstat(f.fileno()))  # the signature of the file actually read
                 data = f.read(4096)
         except OSError:
-            return ""
+            return "", ""
         key = data.decode("utf-8", "replace").strip()
-        self._cache = (path, sig, key) if key else None  # one assignment: a reader on another thread sees old or new
-        return key
+        if not key:
+            self._cache = None
+            return "", ""
+        k_id = self._safe_kid(key)
+        self._cache = (path, sig, key, k_id, now)  # one assignment: a reader on another thread sees old or new
+        return key, k_id
+
+    def read(self, force: bool = False) -> str:
+        return self.read_with_kid(force=force)[0]
 
 
 class _Lines:

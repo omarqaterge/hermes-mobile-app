@@ -22,6 +22,7 @@ import errno
 import json
 import math
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -77,6 +78,7 @@ REVIEW_STALE = 60  # background work that stops reporting for this long is over 
 _btw_turns: set = set()  # turn ids of /btw side questions (a fork on the same session, like the review)
 _status_dirty = threading.Event()
 _status_changed = False  # guarded by _lock so a hook between wait() and clear() is never lost
+_activity_dirty = False  # coalesced activity.json writes inside _status_loop
 _key_cache: dict = {}  # _key(): its local_auth.KeyFile reader
 _PROC_ID = f"{os.getpid()}-{secrets.token_hex(4)}"  # unique per plugin process (survives pid reuse across restarts)
 _turn_seq = 0  # monotonic per-process turn counter under _lock
@@ -146,8 +148,29 @@ def _key() -> str:
     return reader.read()
 
 
+_dbg_marker_checked: float = 0.0
+_dbg_marker_on: bool = False
+_DBG_MARKER_TTL = 30.0
+
+
+def _dbg_enabled() -> bool:
+    global _dbg_marker_checked, _dbg_marker_on
+    if os.environ.get("HERMES_MOBILE_DEBUG") == "1":
+        return True
+    now = time.monotonic()
+    if now - _dbg_marker_checked >= _DBG_MARKER_TTL:
+        _dbg_marker_checked = now
+        try:
+            _dbg_marker_on = os.path.exists(os.path.join(os.path.expanduser("~"), ".hermes", "mobile", "debug"))
+        except OSError:
+            _dbg_marker_on = False
+    return _dbg_marker_on
+
+
 def _dbg(msg: str) -> None:
     """Status-chip trace, for diagnosing a chip stuck on "Thinking": ~/.hermes/logs/mobile-status.log."""
+    if not _dbg_enabled():
+        return
     try:
         path = os.path.join(os.path.expanduser("~"), ".hermes", "logs", "mobile-status.log")
         if os.path.exists(path) and os.path.getsize(path) > 200_000:
@@ -317,21 +340,49 @@ def _unverified_fallback() -> None:
     _termux_fallback({"kind": "local", "title": title, "body": body, "session": ""})
 
 
+_send_q: queue.Queue = queue.Queue(maxsize=256)
+_send_worker_started = False
+_send_worker_lock = threading.Lock()
+
+
+def _send_loop() -> None:
+    while True:
+        event, urgent = _send_q.get()  # blocks with timeout=None (0 idle wakeups)
+        try:
+            _last_post.result = "none"
+            if _post(event) or not urgent:
+                continue
+            if getattr(_last_post, "result", "none") == "unverified":
+                _unverified_fallback()  # something answered without the proof: plain words only, at most once an hour
+            else:
+                _termux_fallback(event)  # the app isn't running (or turned it down): the request as a Termux notification
+        except Exception:
+            pass
+
+
+def _ensure_send_worker() -> None:
+    global _send_worker_started
+    if _send_worker_started:
+        return
+    with _send_worker_lock:
+        if not _send_worker_started:
+            threading.Thread(target=_send_loop, daemon=True, name="hermes-mobile-send").start()
+            _send_worker_started = True
+
+
 def _send(kind: str, title: str = "Hermux", body: str = "", session: str = "", urgent: bool = False, **extra) -> None:
     """Fire-and-forget: never block a turn on notification delivery."""
     event = {"kind": kind, "title": title, "body": " ".join((body or "").split())[:500], "session": session or "",
              "profile": _profile(), **extra}
-
-    def run():
-        _last_post.result = "none"
-        if _post(event) or not urgent:
-            return
-        if getattr(_last_post, "result", "none") == "unverified":
-            _unverified_fallback()  # something answered without the proof: plain words only, at most once an hour
-        else:
-            _termux_fallback(event)  # the app isn't running (or turned it down): the request as a Termux notification
-
-    threading.Thread(target=run, daemon=True).start()
+    _ensure_send_worker()
+    try:
+        _send_q.put_nowait((event, bool(urgent)))
+    except queue.Full:
+        if urgent:
+            with contextlib.suppress(queue.Empty):
+                _send_q.get_nowait()
+            with contextlib.suppress(queue.Full):
+                _send_q.put_nowait((event, True))
 
 
 # ── pinned status line ──────────────────────────────────────
@@ -696,7 +747,7 @@ def _set_status(session_id: str, text: str, short: str = "Working", review: bool
                 step: bool = False, unless_live: bool = False, turn_id=None) -> None:
     """unless_live: do nothing when a real (non-review) turn of this chat has a status; the check and the change
     happen under one hold of the lock, so a real turn that starts meanwhile is never replaced."""
-    global _turn_seq, _status_changed
+    global _turn_seq, _status_changed, _activity_dirty
     if not session_id or session_id in _subagents:
         return
     if not review and short not in ("Approve?", "Asking"):
@@ -724,8 +775,8 @@ def _set_status(session_id: str, text: str, short: str = "Working", review: bool
         _active[session_id] = {"text": text, "short": short, "ts": now, "profile": _profile(), "review": review,
                                "tool": tool, "turn": turn}
         _status_changed = True
+        _activity_dirty = True
         _status_dirty.set()
-    _publish_activity()
 
 
 def _phone_app_short(session_id: str) -> str:
@@ -740,7 +791,7 @@ def _phone_app_short(session_id: str) -> str:
 
 def _clear_status(session_id: str, only_review: bool = False) -> None:
     """only_review: clear only a background-work label; a real turn's status stays (checked under the lock)."""
-    global _status_changed
+    global _status_changed, _activity_dirty
     _dbg(f"clear {session_id}")
     with _lock:
         cur = _active.get(session_id)
@@ -748,6 +799,7 @@ def _clear_status(session_id: str, only_review: bool = False) -> None:
             return
         _active.pop(session_id, None)
         _status_changed = True
+        _activity_dirty = False
         _status_dirty.set()
     _publish_activity()
 
@@ -797,17 +849,19 @@ def _title_for(session_id: str) -> str:
 
 
 def _status_loop() -> None:
-    global _status_changed
+    global _status_changed, _activity_dirty
     last_sent = 0.0
     while True:
         # Battery: beat only while something is active; an idle process sleeps until a hook marks a change.
         with _lock:
-            idle = not _active and not _status_changed
+            idle = not _active and not _status_changed and not _activity_dirty
         changed = _status_dirty.wait(timeout=None if idle else HEARTBEAT)
         now = time.time()
         with _lock:
             changed = changed or _status_changed
+            pub_needed = _activity_dirty
             _status_changed = False
+            _activity_dirty = False
             _status_dirty.clear()
             stale = [s for s, v in _active.items() if now - v["ts"] > _stale_after(v)]
             for sid in stale:
@@ -817,13 +871,13 @@ def _status_loop() -> None:
             # Only report changes: several Hermes processes load this plugin, and an idle one
             # must never overwrite another process's "working" status with a periodic "Ready".
             beat = bool(_active)
-        if stale or beat:
-            _publish_activity()  # keeps this process's entry fresh for the app banner
-        if not changed and not stale and not beat:
+        if not changed and not stale and not beat and not pub_needed:
             continue  # heartbeat: while working, re-send so the app can tell we are alive
         wait = STATUS_MIN_INTERVAL - (time.time() - last_sent)
         if wait > 0:
             time.sleep(wait)
+        if stale or beat or pub_needed:
+            _publish_activity()  # coalesced to at most once per STATUS_MIN_INTERVAL
         with _lock:
             # Oldest turn first, so the chip doesn't hop between chats that run at the same time.
             items = sorted(_active.items(), key=lambda kv: (kv[1].get("turn") or {}).get("since", kv[1]["ts"]))
@@ -865,6 +919,55 @@ threading.Thread(target=_status_loop, daemon=True, name="hermes-mobile-status").
 def _short(v, n=70) -> str:
     s = " ".join(str(v or "").split())
     return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _short_md(v, n=2400) -> str:
+    """Trim Markdown to at most n chars while preserving line breaks, formatting, and closing any open code fence."""
+    s = str(v or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if len(s) <= n:
+        return s
+
+    def _open_fence(text: str) -> str:
+        fence = ""
+        for line in text.split("\n"):
+            stripped = line.lstrip(" ")
+            if len(line) - len(stripped) > 3:
+                continue
+            if not fence:
+                if stripped.startswith("```"):
+                    ticks = 0
+                    while ticks < len(stripped) and stripped[ticks] == "`":
+                        ticks += 1
+                    if "`" not in stripped[ticks:]:
+                        fence = "`" * ticks
+            else:
+                if stripped.startswith(fence) and stripped.strip("`").strip() == "":
+                    fence = ""
+        return fence
+
+    def _trim(limit: int) -> str:
+        if limit <= 0:
+            return ""
+        if len(s) <= limit:
+            return s
+        floor = max(1, (limit * 3) // 4)
+        nl = s.rfind("\n", floor, limit + 1)
+        if nl >= floor:
+            return s[:nl].rstrip()
+        sp = s.rfind(" ", floor, limit + 1)
+        if sp >= floor:
+            return s[:sp].rstrip()
+        return s[:limit].rstrip()
+
+    part = _trim(n - 1)
+    fence = _open_fence(part)
+    if fence:
+        suffix = "\n" + fence + "\n…"
+        part = _trim(n - len(suffix))
+        fence = _open_fence(part)
+        if fence:
+            return (part + "\n" + fence + "\n…").lstrip("\n")
+    return part + "…"
 
 
 def _peel_bridge(tool_name, args):
@@ -1551,6 +1654,53 @@ def _end_phone_app(session_id):
 _bgapp_enders: list = []
 
 
+_reclaim_lock = threading.Lock()
+_last_reclaim_mono = 0.0
+_RECLAIM_MIN_INTERVAL_S = 15.0
+_malloc_trim_fn = None
+_malloc_trim_init = False
+
+
+def _reclaim_memory_now() -> None:
+    global _malloc_trim_fn, _malloc_trim_init
+    import gc
+    import sys
+
+    try:
+        gc.collect()
+    except Exception:
+        pass
+    if not _malloc_trim_init:
+        _malloc_trim_init = True
+        if sys.platform.startswith("linux"):
+            try:
+                import ctypes
+
+                libc = ctypes.CDLL("libc.so.6")
+                fn = getattr(libc, "malloc_trim", None)
+                if fn is not None:
+                    fn.argtypes = [ctypes.c_size_t]
+                    fn.restype = ctypes.c_int
+                    _malloc_trim_fn = fn
+            except Exception:
+                _malloc_trim_fn = None
+    if _malloc_trim_fn is not None:
+        try:
+            _malloc_trim_fn(0)
+        except Exception:
+            pass
+
+
+def _maybe_reclaim_memory_async() -> None:
+    global _last_reclaim_mono
+    now = time.monotonic()
+    with _reclaim_lock:
+        if _last_reclaim_mono and (now - _last_reclaim_mono) < _RECLAIM_MIN_INTERVAL_S:
+            return
+        _last_reclaim_mono = now
+    threading.Thread(target=_reclaim_memory_now, name="hm-mem-reclaim", daemon=True).start()
+
+
 def _on_session_end(session_id=None, turn_id=None, completed=None, failed=None, interrupted=None,
                     turn_exit_reason=None, platform=None, **_):
     _dbg(f"session_end {session_id} turn={turn_id} completed={completed} interrupted={interrupted}")
@@ -1572,6 +1722,10 @@ def _on_session_end(session_id=None, turn_id=None, completed=None, failed=None, 
         return
     try:
         _checkpoints().maybe_maintain_async()  # daily gc of the checkpoint store, in a thread
+    except Exception:
+        pass
+    try:
+        _maybe_reclaim_memory_async()
     except Exception:
         pass
     text = text[:MAX_REPLY_TEXT]
@@ -1609,7 +1763,7 @@ def _on_session_end(session_id=None, turn_id=None, completed=None, failed=None, 
             # speak_text: the full reply for read-aloud mode in the app's service (notification bodies are trimmed)
             _send("reply", title, text or "Done", session_id, platform=platform or "", speak_text=(text or "")[:20000])
             _send("flash", title, "Done · " + _short(text or "", 120), session_id, short="Done", color="#2E9E5B", done=True,
-                  reply=_short(text or "", 300), steps=turn.get("steps", 0),
+                  reply=_short(text or "", 300), reply_md=_short_md(text or "", 2400), steps=turn.get("steps", 0),
                   secs=round(time.time() - turn["since"]) if turn.get("since") else 0,
                   turn_id=turn.get("id", ""), proc=_PROC_ID)
 
