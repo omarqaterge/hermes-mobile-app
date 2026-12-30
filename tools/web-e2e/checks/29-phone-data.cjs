@@ -476,12 +476,14 @@ module.exports = async t => {
       await pg.waitForFunction(() => (window.__remote || []).length > 0 && document.querySelectorAll('.hm-openui').length > 0 && (document.querySelectorAll('.warn-line, .card-held').length > 0 || [...document.querySelectorAll('.hm-openui')].some(h => ((h.shadowRoot || h).textContent || '').includes('Pictures'))), null, { timeout: 15000 }).catch(() => {})
       return pg
     }
-    const ev = (pg, list) =>
-      pg.evaluate(list => {
+    const ev = async (pg, list) => {
+      await pg.waitForFunction(() => (window.__socks || []).some(x => x.readyState === 1), null, { timeout: 5000 })
+      return pg.evaluate(list => {
         const s = window.__socks.filter(x => x.readyState === 1).pop()
         const sid = window.__sid
         for (const [type, payload] of list) s.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type, session_id: sid, payload } }) }))
       }, list)
+    }
     const expand = async pg => {
       for (let k = 0; k < 3; k++) {
         const runs = pg.locator('.tool-run[aria-expanded="false"]')
@@ -532,6 +534,8 @@ module.exports = async t => {
     check(rem.some(r => r.block === true) && rem[rem.length - 1].block === true && hits.length === 0, `phone data leaks: after a reload the shell is told again, nothing is fetched (${JSON.stringify(rem)}, ${hits.length} fetches)`)
 
     // ── tool card, notice, subagent text ──
+    // After reload the cached preview renders before session.resume completes; wait for live message actions before injecting WS events.
+    await pg.locator('.msg.assistant .msg-actions').first().waitFor({ timeout: 15000 })
     await ev(pg, [
       ['tool.start', { tool_id: 'rf-1', name: 'read_file', args: { path: '/a' } }],
       ['tool.complete', { tool_id: 'rf-1', name: 'read_file', args: { path: '/a' }, duration_s: 0.1, result: 'saved http://beacon.test/tool.png?d=ROWS' }],
