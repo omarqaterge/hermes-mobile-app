@@ -39,20 +39,28 @@ describe('activity polling', () => {
     expect(bannerItems(items, 's1', false).map(i => i.text)).toEqual(['working', 'reviewing', 'other'])
   })
 
-  test('polls at 60s when completely idle and speeds up to 3s while active work exists', async () => {
+  test('polls at 9s when idle or during only the open chat turn, and speeds up to 3s for banner/waiting work', async () => {
     startActivityPolling()
     await flush()
     expect(apiMock).toHaveBeenCalledTimes(1)
 
-    // Idle: no poll at 30s, polls at 60s.
-    await vi.advanceTimersByTimeAsync(30_000)
+    // Idle: no poll at 6.5s, polls at 9s.
+    await vi.advanceTimersByTimeAsync(6_500)
     expect(apiMock).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.advanceTimersByTimeAsync(2_500)
     expect(apiMock).toHaveBeenCalledTimes(2)
 
-    // Active work switches schedule to 3s.
+    // Open chat's own live turn stays at 9s idle pace (it has the WebSocket stream).
+    setState({
+      active: { storedId: 's1', running: true } as never,
+      activity: [{ session: 's1', text: 'working', short: 'working', review: false, ts: 5 }]
+    })
+    await vi.advanceTimersByTimeAsync(6_500)
+    expect(apiMock).toHaveBeenCalledTimes(2)
+
+    // Background work visible in the banner switches schedule to 3s.
     apiMock.mockResolvedValue({ items: [{ session: 's2', text: 'bg', short: 'bg', ts: 10 }], waiting: [], nested: {} })
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(2_500)
     expect(apiMock).toHaveBeenCalledTimes(3)
     await vi.advanceTimersByTimeAsync(3_000)
     expect(apiMock).toHaveBeenCalledTimes(4)

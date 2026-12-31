@@ -9,7 +9,7 @@ import { cleanNestedFeed, setNestedFeed } from './subagents'
 import { cleanActivity, cleanWaiting, forgetEnded, noteEnded, visibleWaiting, type EndedChat } from './waiting'
 
 const ACTIVE_POLL_MS = 3000
-const IDLE_POLL_MS = 60_000
+const IDLE_POLL_MS = 9000
 const WAKE_DEDUPE_MS = 1000
 
 let timer: ReturnType<typeof setTimeout> | null = null
@@ -54,10 +54,8 @@ function hasActiveWork(): boolean {
   const s = getState()
   return (
     bannerVisible(s.activity, s.active?.storedId, Boolean(s.active?.running)) ||
-    s.activity.length > 0 ||
     s.waiting.length > 0 ||
-    s.requests.length > 0 ||
-    Boolean(s.active?.running)
+    s.requests.length > 0
   )
 }
 
@@ -143,9 +141,9 @@ export function startActivityPolling(): void {
     return
   }
   started = true
-  // Every 3 s while background work, waiting badges, pending requests, or an active turn is running; once right after
-  // a turn ends (its review starts then); low-frequency (60 s) while completely idle with an open WebSocket so an idle
-  // foreground app avoids redundant polling. Cleared while hidden/away/offline.
+  // Every 3 s while the banner shows background work/review, waiting badges, or pending requests; once right after
+  // a turn ends (its review starts then); 9 s single-shot timer otherwise (including while only the open chat runs,
+  // which already has its WebSocket stream) so idle foreground avoids 3 s timer wakeups. Cleared while hidden/away/offline.
   syncTimer()
   if (canPoll()) void poll()
   // The post-turn poll follows the turn's end itself (up to one 3 s tick late before, which made the review show late).

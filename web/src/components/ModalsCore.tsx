@@ -170,7 +170,12 @@ function SheetFallback({
   const failed = state === 'error'
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" role="dialog" onClick={e => e.stopPropagation()}>
+      <div
+        className="sheet"
+        role={failed ? 'dialog' : 'status'}
+        aria-busy={failed ? undefined : true}
+        onClick={e => e.stopPropagation()}
+      >
         <div className="sheet-grip" />
         <div className="sheet-title">{title}</div>
         {failed ? (
