@@ -69,3 +69,30 @@ test('external script tag uses hm-asset.invalid on native Android and ./lazy/ in
     document.head.append = origAppend
   }
 })
+
+test('external script load failure clears inflight promise so a later retry succeeds', async () => {
+  let attempt = 0
+  const origAppend = document.head.append.bind(document.head)
+  document.head.append = ((...nodes: (Node | string)[]) => {
+    for (const n of nodes) {
+      if (n instanceof HTMLScriptElement) {
+        attempt++
+        setTimeout(() => {
+          if (attempt === 1) n.onerror?.(new Event('error'))
+          else {
+            ;(window as unknown as { __hmRetryOk?: { ok: boolean } }).__hmRetryOk = { ok: true }
+            n.onload?.(new Event('load'))
+          }
+        }, 0)
+      }
+    }
+  }) as typeof document.head.append
+  try {
+    await expect(runLazy('hm-retry-ext', '__hmRetryOk')).rejects.toThrow(/not bundled/)
+    await expect(runLazy<{ ok: boolean }>('hm-retry-ext', '__hmRetryOk')).resolves.toEqual({ ok: true })
+    expect(attempt).toBe(2)
+  } finally {
+    document.head.append = origAppend
+    delete (window as unknown as { __hmRetryOk?: unknown }).__hmRetryOk
+  }
+})

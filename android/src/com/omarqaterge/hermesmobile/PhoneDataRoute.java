@@ -52,23 +52,24 @@ final class PhoneDataRoute {
 
     private static PhoneDataChats chats;
 
-    /** The app's record of chats that asked to read phone data (ids only, in app-private preferences). */
+    /** The app's record of chats that asked to read phone data (ids only, atomically persisted in app-private storage). */
     static synchronized PhoneDataChats chats(Context c) {
         if (chats == null) {
             final Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
-            chats = new PhoneDataChats(new PhoneDataChats.Store() {
+            PhoneDataChats.Store legacyPrefs = new PhoneDataChats.Store() {
                 @Override public String load() {
                     return app.getSharedPreferences("hm_phone_chats", Context.MODE_PRIVATE).getString("ids", null);
                 }
                 @Override public void save(String text) {
-                    app.getSharedPreferences("hm_phone_chats", Context.MODE_PRIVATE).edit().putString("ids", text).apply();
+                    // write path uses FileStore directly
                 }
-            });
+            };
+            chats = new PhoneDataChats(new PhoneDataChats.FileStore(new java.io.File(app.getNoBackupFilesDir(), "phone_data_chats.txt"), legacyPrefs));
         }
         return chats;
     }
 
-    /** Write the record now if saves are waiting (they are batched to one a second); the app calls it when it pauses. */
+    /** Retries a pending save if an earlier write threw; normal mutations persist atomically on write. */
     static void flushChats() {
         try {
             PhoneDataChats c;
@@ -79,6 +80,12 @@ final class PhoneDataRoute {
         }
     }
 
+    /** Engages RemoteGuard immediately on the native side if the currently visible chat is now tainted. */
+    private static void guardOpenChat(PhoneDataChats store) {
+        String open = HermesService.openChat;
+        if (open != null && store.contains(open)) RemoteGuard.setBlocked(true);
+    }
+
     /** Remember the chat of a read request before anything else decides its outcome: refused, off, locked or failed all count. */
     private static void remember(Context c, JSONObject req) {
         try {
@@ -86,7 +93,9 @@ final class PhoneDataRoute {
             java.util.List<Object> extra = new java.util.ArrayList<>();
             org.json.JSONArray a = req.optJSONArray("chats");
             if (a != null) for (int i = 0; i < a.length() && i < PhoneDataChats.MAX_LIST; i++) extra.add(a.opt(i));
-            chats(c).record(req.opt("session"), extra);
+            PhoneDataChats store = chats(c);
+            store.record(req.opt("session"), extra);
+            guardOpenChat(store);
         } catch (Throwable ignored) {
             // never changes the answer
         }
@@ -104,7 +113,10 @@ final class PhoneDataRoute {
             if (a == null) return fail("bad_request");
             java.util.List<Object> list = new java.util.ArrayList<>();
             for (int i = 0; i < a.length() && i < PhoneDataChats.MAX_LIST; i++) list.add(a.opt(i));
-            return chats(c).taint(list) ? "{\"ok\":true}" : fail("bad_request");
+            PhoneDataChats store = chats(c);
+            boolean ok = store.taint(list);
+            if (ok) guardOpenChat(store);
+            return ok ? "{\"ok\":true}" : fail("bad_request");
         } catch (Throwable t) {
             return fail("failed");
         }

@@ -26,7 +26,7 @@ final class RemoteGuard {
     static final int MAX_URL = 4096;
 
     interface Clock { long now(); }
-    static Clock clock = System::currentTimeMillis;
+    static volatile Clock clock = System::currentTimeMillis;
 
     private static final Object LOCK = new Object();
     private static volatile boolean blocked = true;
@@ -35,16 +35,16 @@ final class RemoteGuard {
     /** A new page: blocked until it says otherwise, and no allowance outlives the page that asked. */
     static void reset() {
         synchronized (LOCK) {
-            blocked = true;
             allowed.clear();
+            blocked = true;
         }
     }
 
     /** The page's report of the active chat: true when it has read phone data. */
     static void setBlocked(boolean on) {
         synchronized (LOCK) {
+            if (on) allowed.clear(); // clear earlier allowances before flipping blocked on
             blocked = on;
-            if (on) allowed.clear(); // an allowance from an earlier state is not carried into a new block
         }
     }
 

@@ -27,6 +27,7 @@ import {
 import { getState, setState, subscribe, toast, useStore, type AppState } from '../store'
 import { parseSnippet } from '../jump'
 import { haptic } from '../bridge'
+import { useBackHandler } from '../backstack'
 import { choiceDialog, confirmDialog, promptDialog } from '../dialog'
 import { Title, plainTitle } from './Title'
 import { ago, lastActive } from '../unread'
@@ -3185,6 +3186,8 @@ export function SessionList({ query = '' }: { query?: string }) {
       dropFx.cancelAll()
     }
   }, [dropFx])
+
+  useBackHandler(() => setFilterOpen(false), filterOpen)
 
   useEffect(() => {
     if (!filterOpen) return

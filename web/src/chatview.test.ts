@@ -82,4 +82,14 @@ describe('one chat opening over another', () => {
     expect(viewKind(s)).toBe('open')
     expect(shownItems(s)).toBe(A.items)
   })
+
+  test('shownTitle derives from session list resolved_id or first user message when active.title is empty', () => {
+    const untitled = { storedId: 'res-a', title: '', items: [msg('First prompt in direct session')] } as ActiveSession
+    const resolvedRows = [{ id: 'orig-a', resolved_id: 'res-a', title: 'Work Sprint' }] as unknown as AppState['sessions']
+    expect(shownTitle({ opening: null, preview: null, active: untitled, sessions: resolvedRows })).toBe('Work Sprint')
+    expect(shownTitle({ opening: null, preview: null, active: untitled, sessions: [] })).toBe('First prompt in direct session')
+    const longPrompt = 'A'.repeat(80)
+    const untitledLong = { storedId: 'u2', title: '', items: [{ kind: 'user', id: 'u', text: longPrompt }] } as ActiveSession
+    expect(shownTitle({ opening: null, preview: null, active: untitledLong, sessions: [] })).toBe(`${'A'.repeat(59)}…`)
+  })
 })

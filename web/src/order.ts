@@ -292,16 +292,47 @@ function stripChatsFromFoldersWhere(
   shouldStrip: (f: ChatFolder) => boolean,
   keepFolderIds?: ReadonlySet<string>
 ): ChatFolder[] {
-  const out: ChatFolder[] = []
+  const affected = new Set<string>()
+  let cur: ChatFolder[] = []
   for (const f of folders) {
     if (!shouldStrip(f) || !f.chatIds.some(x => chatIds.has(x))) {
-      out.push(f)
+      cur.push(f)
       continue
     }
     const rest = f.chatIds.filter(x => !chatIds.has(x))
-    if (rest.length > 0 || hasChildFolders(folders, f.id) || keepFolderIds?.has(f.id)) out.push({ ...f, chatIds: rest })
+    if (rest.length > 0) {
+      cur.push({ ...f, chatIds: rest })
+    } else if (keepFolderIds?.has(f.id)) {
+      cur.push({ ...f, chatIds: rest })
+    } else if (hasChildFolders(folders, f.id)) {
+      affected.add(f.id)
+      cur.push({ ...f, chatIds: rest })
+    } else if (f.parentId) {
+      affected.add(f.parentId)
+    }
   }
-  return out
+  // Iteratively prune emptied ancestor folders bottom-up once their last child folder is removed.
+  let pruned = affected.size > 0
+  while (pruned) {
+    pruned = false
+    const next: ChatFolder[] = []
+    for (const f of cur) {
+      if (
+        affected.has(f.id) &&
+        shouldStrip(f) &&
+        f.chatIds.length === 0 &&
+        !hasChildFolders(cur, f.id) &&
+        !keepFolderIds?.has(f.id)
+      ) {
+        if (f.parentId) affected.add(f.parentId)
+        pruned = true
+        continue
+      }
+      next.push(f)
+    }
+    cur = next
+  }
+  return cur
 }
 
 /** Remove a set of chat ids from folders, automatically deleting any leaf folder that loses its last chat. */

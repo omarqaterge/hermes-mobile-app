@@ -67,6 +67,8 @@ const nativeShell = () => {
       // Setup check: the test sets window.__setup; fixes are recorded in window.__fixes.
       setupState: key => (k(key, 'setupState'), JSON.stringify(window.__setup || { termux: true, runCommand: true, notifications: true, batteryApp: true, batteryTermux: true, startError: '' })),
       openExternal: (key, u) => (k(key, 'openExternal'), (window.__opened ||= []).push(String(u))),
+      copyText: (key, text) => (k(key, 'copyText'), (window.__copiedText ||= []).push(String(text ?? ''))),
+      copyRich: (key, text, html) => (k(key, 'copyRich'), (window.__copiedRich ||= []).push([String(text ?? ''), String(html ?? '')])),
       setupFix: (key, what) => (k(key, 'setupFix'), (window.__fixes ||= []).push(what)),
       signInTermux: (key, provider, profile) => (k(key, 'signInTermux'), (window.__signins ||= []).push([provider, profile]), true),
       // App-first setup: installs "succeed" after a moment and flip the app to installed in window.__setup; the probe

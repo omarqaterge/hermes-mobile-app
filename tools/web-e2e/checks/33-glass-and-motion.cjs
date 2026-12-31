@@ -181,10 +181,10 @@ module.exports = async t => {
   // ── the chat scrolls under the bars; the first and the last message stay clear of them ──
   {
     const p = await open({ width: 360, height: 740 }, 's-visit')
-    await p.getByText('visit question 1', { exact: true }).waitFor({ timeout: 8000 })
+    await p.locator('.msg .bubble', { hasText: /^visit question 1$/ }).waitFor({ timeout: 8000 })
     await settled(p)
     const r = await p.evaluate(() => {
-      const first = [...document.querySelectorAll('*')].find(e => !e.children.length && e.textContent === 'visit question 1')
+      const first = [...document.querySelectorAll('.msg .bubble')].find(e => e.textContent === 'visit question 1')
       let sc = first
       while (sc && !/(auto|scroll)/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement
       const head = document.querySelector('header').getBoundingClientRect()

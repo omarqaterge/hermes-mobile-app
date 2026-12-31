@@ -173,6 +173,7 @@ def _dbg(msg: str) -> None:
         return
     try:
         path = os.path.join(os.path.expanduser("~"), ".hermes", "logs", "mobile-status.log")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         if os.path.exists(path) and os.path.getsize(path) > 200_000:
             os.replace(path, path + ".1")
         with open(path, "a") as f:

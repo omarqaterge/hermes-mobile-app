@@ -137,11 +137,12 @@ module.exports = async t => {
     await mp.goto(WEB + '/')
     await mp.getByText('answer 30', { exact: true }).waitFor({ timeout: 8000 })
     // s-scrub has 30 turns (60 messages); scroll up so dynamic paging loads its earlier page and in-chat search spans all 30 turns.
-    for (let k = 0; k < 4 && (await mp.getByText('question 1', { exact: true }).count()) === 0; k++) {
+    const q1 = mp.locator('.msg .bubble', { hasText: /^question 1$/ })
+    for (let k = 0; k < 4 && (await q1.count()) === 0; k++) {
       await mp.locator('.chat').evaluate(el => (el.scrollTop = 0))
       await mp.waitForTimeout(250)
     }
-    await mp.getByText('question 1', { exact: true }).waitFor({ timeout: 5000 })
+    await q1.waitFor({ timeout: 5000 })
     const header = mp.getByRole('banner')
     const menu = async () => {
       await header.getByRole('button', { name: 'Chat options' }).click()
@@ -240,7 +241,7 @@ module.exports = async t => {
     }
     const toastSays = (p, text) => p.getByText(text, { exact: true }).first().waitFor({ timeout: 3000 }).then(() => true, () => false)
 
-    // The header: the title, the model, and the bot when there are several; the strip of four quick actions.
+    // The header: the title, and the bot when there are several (no model name); the strip of four quick actions.
     await mock({ bots: true })
     const hb = await at('s-46')
     let d = await menuOf(hb)
@@ -259,13 +260,13 @@ module.exports = async t => {
     const head = await d.evaluate(readHead)
     const shareOrCopy = (await hb.evaluate(() => typeof navigator.share === 'function')) ? 'Share chat' : 'Copy chat'
     const tiles = await Promise.all(['Search in chat', 'Pin to top', shareOrCopy, 'Export transcript'].map(n => d.getByRole('button', { name: n, exact: true }).count()))
-    check(head[0] === 'Chat 46' && head[1] === 'mock-model · default' && tiles.every(n => n === 1), `chat menu: the header names the chat, its model and, with several bots, its bot; Search, Pin, ${shareOrCopy} and Export are its quick actions (${JSON.stringify(head)}, ${tiles})`)
+    check(head[0] === 'Chat 46' && head[1] === 'default' && tiles.every(n => n === 1), `chat menu: the header names the chat and, with several bots, its bot; Search, Pin, ${shareOrCopy} and Export are its quick actions (${JSON.stringify(head)}, ${tiles})`)
     await hb.close()
     await mock({ bots: false })
     const hp = await at('s-46')
     d = await menuOf(hp)
     const head1 = await d.evaluate(readHead)
-    check(head1[1] === 'mock-model', `chat menu: with one bot the line under the title is the model alone (${JSON.stringify(head1)})`)
+    check(head1[1] === '', `chat menu: with one bot there is no line under the title (${JSON.stringify(head1)})`)
 
     // Export from the header: in a browser downloads the Markdown file and toasts "Transcript saved";
     // inside the Android shell saves to Downloads/Hermux via saveDownload, stays quiet on cancel, and toasts errors.

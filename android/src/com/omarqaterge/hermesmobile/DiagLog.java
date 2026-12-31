@@ -31,7 +31,9 @@ final class DiagLog {
     static final int MAX_STACK = 400;
 
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]{0,23}");
-    private static final Pattern VALUE = Pattern.compile("[A-Za-z0-9_.:+-]{1," + MAX_VALUE + "}");
+    /** Starts with an identifier/number/sign char (never '+', rejecting compact E.164 phone numbers like +31612345678
+     *  while keeping versions such as 1.4.0+devtools and negative error codes such as -2). */
+    private static final Pattern VALUE = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9_.:+-]{0," + (MAX_VALUE - 1) + "}");
     /** A filtered stack, built only by stackOf: Class.method:line,Class.method:line */
     private static final Pattern STACK = Pattern.compile("[A-Za-z0-9_.:$<>,-]{1," + MAX_STACK + "}");
 

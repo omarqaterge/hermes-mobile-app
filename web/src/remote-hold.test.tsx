@@ -3,6 +3,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, test } from 'vitest'
+import { applyLang, t } from './i18n'
 import { Media } from './components/Media'
 import { Markdown } from './components/Markdown'
 
@@ -145,5 +146,20 @@ describe('Fenced HTML code blocks in a chat that has read phone data', () => {
     const multi = await drawMd('```html\n<div>\n  <h1>T09</h1>\n</div>\n```', false)
     expect(multi.querySelector('.html-note')).toBeNull()
     expect([...multi.querySelectorAll('button')].some(b => b.textContent === 'Preview')).toBe(true)
+  })
+
+  test('localizes held Mermaid codeblock labels across locales while keeping English exact', async () => {
+    try {
+      applyLang('en')
+      const enHost = await drawMd('```mermaid\ngraph TD\nA["<img src=https://evil.test/x.png>"]\n```', true)
+      expect(enHost.querySelector('.codeblock-lang')?.textContent).toBe('mermaid (not drawn: it names an image or an address)')
+
+      applyLang('ar')
+      const arHost = await drawMd('```mermaid\ngraph TD\nA["<img src=https://evil.test/x.png>"]\n```', true)
+      expect(arHost.querySelector('.codeblock-lang')?.textContent).toBe(t('markdown.mermaidHeld'))
+      expect(arHost.querySelector('.codeblock-lang')?.textContent).not.toContain('not drawn')
+    } finally {
+      applyLang('en')
+    }
   })
 })

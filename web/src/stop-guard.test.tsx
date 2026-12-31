@@ -8,6 +8,7 @@ vi.mock('./api', () => ({
 }))
 
 import { Composer } from './components/Composer'
+import { applyLang, t } from './i18n'
 import { client, interrupt, stopSubAgent } from './gateway'
 import { setState, type ActiveSession } from './store'
 import { nestedOf, noteEvent, noteRoster, resetSubAgents } from './subagents'
@@ -139,5 +140,65 @@ describe('Composer Stop, interrupt() guards, and roster grace after Stop', () =>
     await stopSubAgent('rt-chat-a', 'sa-2')
     await new Promise(r => setTimeout(r, 20))
     expect(nestedOf('chat-a').live).toBe(0)
+  })
+
+  test('Composer disables textarea during cached preview (!viewSettled) and enables it when settled or on New Chat', async () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    // Cached preview: opening chat-b while preview matches chat-b -> viewSettled is false
+    setState({
+      active: makeChat('chat-a', false),
+      opening: 'chat-b',
+      preview: { storedId: 'chat-b', title: 'Chat B', items: [] },
+      conn: 'open',
+      profile: 'default'
+    })
+    await act(async () => root.render(<Composer injected={null} onInjected={() => {}} />))
+    const ta = () => host.querySelector('textarea') as HTMLTextAreaElement
+    expect(ta().disabled).toBe(true)
+
+    // Settled chat: opening is null -> viewSettled is true
+    await act(async () => {
+      setState({ active: makeChat('chat-b', false), opening: null, preview: null })
+    })
+    expect(ta().disabled).toBe(false)
+
+    // New Chat (home): active is null, opening is null -> viewSettled is true
+    await act(async () => {
+      setState({ active: null, opening: null, preview: null })
+    })
+    expect(ta().disabled).toBe(false)
+    await act(async () => root.unmount())
+  })
+
+  test('Composer localizes model-chip, auto-btn, and ctx-ring aria-labels in Arabic and German', async () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    try {
+      setState({
+        active: makeChat('chat-a', false),
+        opening: null,
+        preview: null,
+        conn: 'open',
+        profile: 'default'
+      })
+      applyLang('ar')
+      await act(async () => root.render(<Composer injected={null} onInjected={() => {}} />))
+      const modelChip = host.querySelector('button.model-chip') as HTMLButtonElement | null
+      const autoBtn = host.querySelector('button.auto-btn') as HTMLButtonElement | null
+      const ctxRing = host.querySelector('button.ctx-ring') as HTMLButtonElement | null
+      expect(modelChip?.getAttribute('aria-label')).toBe(t('composer.modelAria', { model: 'm' }))
+      expect(autoBtn?.getAttribute('aria-label')).toBe(t('composer.autoAria', { status: t('composer.autoStatusOff') }))
+      expect(ctxRing?.getAttribute('aria-label')).toBe(t('composer.contextUnknownAria'))
+      expect(ctxRing?.getAttribute('aria-label')).not.toMatch(/[a-zA-Z]/)
+
+      await act(async () => applyLang('de'))
+      expect(modelChip?.getAttribute('aria-label')).toBe(t('composer.modelAria', { model: 'm' }))
+      expect(autoBtn?.getAttribute('aria-label')).toBe(t('composer.autoAria', { status: t('composer.autoStatusOff') }))
+      expect(ctxRing?.getAttribute('aria-label')).toBe(t('composer.contextUnknownAria'))
+    } finally {
+      applyLang('en')
+      await act(async () => root.unmount())
+    }
   })
 })

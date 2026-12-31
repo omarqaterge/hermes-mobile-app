@@ -369,15 +369,26 @@ public class IslandPanel extends Activity {
         return outline;
     }
 
+    private float lastGeoW = Float.NaN, lastGeoH = Float.NaN, lastGeoTop = Float.NaN, lastGeoR = Float.NaN, lastGeoDy = Float.NaN;
+
     /** Puts the outline where gW, gH, gTop, gR, gDy say; the content rides with its top. */
     void applyGeo() {
-        card.invalidateOutline();
-        card.invalidate();
+        if (gW != lastGeoW || gH != lastGeoH || gTop != lastGeoTop || gR != lastGeoR || gDy != lastGeoDy) {
+            lastGeoW = gW;
+            lastGeoH = gH;
+            lastGeoTop = gTop;
+            lastGeoR = gR;
+            lastGeoDy = gDy;
+            card.invalidateOutline();
+            card.invalidate();
+        }
         float y = gTop + gDy - fTop;
+        boolean hasLeaving = !leavingDy.isEmpty();
         for (int i = 0; i < card.getChildCount(); i++) {
             View c = card.getChildAt(i);
-            Float leaving = leavingDy.get(c);
-            c.setTranslationY(y + (c == inner ? innerDy : leaving != null ? leaving : 0));
+            Float leaving = hasLeaving ? leavingDy.get(c) : null;
+            float ny = y + (c == inner ? innerDy : leaving != null ? leaving : 0);
+            if (c.getTranslationY() != ny) c.setTranslationY(ny);
         }
     }
 
@@ -394,10 +405,9 @@ public class IslandPanel extends Activity {
         final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Paint ambient = new Paint(Paint.ANTI_ALIAS_FLAG);
         final android.graphics.Matrix gradAt = new android.graphics.Matrix();
-        final float halfDp;
+        final float halfDp, ambientH;
         LinearGradient grad, ambientGrad;
         int ambientColor = IslandViews.GOLD, ambientGradColor;
-        float ambientGradW = -1;
         boolean outsideDown, dragging;
         float downY;
         VelocityTracker vt;
@@ -405,6 +415,7 @@ public class IslandPanel extends Activity {
         Card() {
             super(IslandPanel.this);
             halfDp = dp(0.5f);
+            ambientH = dp(2);
             setWillNotDraw(false);
             edge.setStyle(Paint.Style.STROKE);
             edge.setStrokeWidth(dp(1));
@@ -490,18 +501,19 @@ public class IslandPanel extends Activity {
             RectF r = outlineRect();
             float gw = r.width();
             if (gw > 1f && ambientColor != 0) {
-                if (ambientGrad == null || Math.abs(gw - ambientGradW) > 0.5f || ambientGradColor != ambientColor) {
+                if (ambientGrad == null || ambientGradColor != ambientColor) {
                     int mid = (ambientColor & 0x00FFFFFF) | 0xD9000000;
                     int trans = ambientColor & 0x00FFFFFF;
-                    ambientGrad = new LinearGradient(0, 0, gw, 0, new int[]{trans, mid, trans},
+                    // Unit-width shader scaled via local matrix so width springs allocate zero shaders per frame.
+                    ambientGrad = new LinearGradient(0, 0, 1f, 0, new int[]{trans, mid, trans},
                             new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
-                    ambientGradW = gw;
                     ambientGradColor = ambientColor;
                     ambient.setShader(ambientGrad);
                 }
-                gradAt.setTranslate(r.left, r.top);
+                gradAt.setScale(gw, 1f);
+                gradAt.postTranslate(r.left, r.top);
                 ambientGrad.setLocalMatrix(gradAt);
-                c.drawRect(r.left, r.top, r.right, r.top + dp(2), ambient);
+                c.drawRect(r.left, r.top, r.right, r.top + ambientH, ambient);
             }
             float h = halfDp;
             r.inset(h, h);

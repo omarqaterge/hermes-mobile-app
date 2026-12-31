@@ -182,7 +182,7 @@ module.exports = async t => {
       listBottom: document.querySelector('.drawer-list').getBoundingClientRect().bottom
     }))
     check(JSON.stringify(dim.b) === JSON.stringify(['Settings', 'Bot: default', 'New chat']), `side panel: the balanced bottom trio holds Settings, the bot switcher, and New chat (${JSON.stringify(dim.b)})`)
-    check(!dim.hasBotSub && /blur/.test(dim.topBlur) && Math.abs(dim.topTop - dim.listTop) <= 2 && /blur/.test(dim.barBlur) && Math.abs(dim.barBottom - dim.listBottom) <= 2, `side panel: top bar and bottom bar float as frosted glass over the scrolling list with no model subtitle on the bot button (${JSON.stringify(dim)})`)
+    check(!dim.hasBotSub && dim.topBlur === 'none' && Math.abs(dim.topTop - dim.listTop) <= 2 && dim.barBlur === 'none' && Math.abs(dim.barBottom - dim.listBottom) <= 2, `side panel: top bar and bottom bar float over the scrolling list with translucent veil (no nested blur inside .drawer::before) and no model subtitle on the bot button (${JSON.stringify(dim)})`)
     const bar = await p.evaluate(() => [...document.querySelectorAll('.drawer-bar button')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.top)] }))
     check(bar.every(([w, h]) => w >= 44 && h >= 44) && bar.every(([, , y]) => Math.abs(y - bar[0][2]) <= 2), `side panel: each button in the compact single-row bar is at least 44 px and aligned on one row (${JSON.stringify(bar)})`)
 
@@ -462,8 +462,8 @@ module.exports = async t => {
   {
     const p = await open({ width: 840, height: 800 })
     const b = await panel(p).boundingBox()
-    const docked = await p.evaluate(() => ({ backdrop: getComputedStyle(document.querySelector('.drawer-backdrop')).display, radius: getComputedStyle(document.querySelector('.drawer')).borderTopLeftRadius, blur: getComputedStyle(document.querySelector('.drawer'), '::before').backdropFilter, hide: !!document.querySelector('.side-hide') && getComputedStyle(document.querySelector('.side-hide')).display !== 'none' }))
-    check(b && b.x === 0 && b.y === 0 && b.width === 360 && b.height === 800 && docked.backdrop === 'none' && docked.radius === '0px' && docked.blur === 'none', `wide screen: the docked column is 360 px from the corner, no backdrop, not a sheet (${JSON.stringify(b)}, ${JSON.stringify(docked)})`)
+    const docked = await p.evaluate(() => ({ backdrop: getComputedStyle(document.querySelector('.drawer-backdrop')).display, radius: getComputedStyle(document.querySelector('.drawer')).borderTopLeftRadius, blur: getComputedStyle(document.querySelector('.drawer'), '::before').backdropFilter, topBlur: getComputedStyle(document.querySelector('.drawer-top'), '::before').backdropFilter, barBlur: getComputedStyle(document.querySelector('.drawer-bar'), '::before').backdropFilter, hide: !!document.querySelector('.side-hide') && getComputedStyle(document.querySelector('.side-hide')).display !== 'none' }))
+    check(b && b.x === 0 && b.y === 0 && b.width === 360 && b.height === 800 && docked.backdrop === 'none' && docked.radius === '0px' && docked.blur === 'none' && /blur/.test(docked.topBlur) && /blur/.test(docked.barBlur), `wide screen: the docked column is 360 px from the corner, no backdrop, solid panel with frosted bars (${JSON.stringify(b)}, ${JSON.stringify(docked)})`)
     check(docked.hide && (await p.getByRole('button', { name: 'Hide the chat list' }).boundingBox()).y < 80, 'wide screen: the hide button sits beside the search field at the top')
     await p.getByRole('button', { name: 'Hide the chat list' }).click()
     await p.waitForFunction(() => document.documentElement.dataset.side === 'hidden', null, { timeout: 3000 })

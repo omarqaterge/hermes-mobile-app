@@ -21,8 +21,12 @@ check "bash -n tools/setup-phone.sh && bash -n phone/phone-access.sh" "scripts p
 
 # The app download: hermux.apk first, hermes-mobile.apk if the latest release doesn't have it yet. The download parts of
 # the phone scripts run with a fake curl that answers 404 for what isn't in $SERVED (no network, no phone).
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# Bypass user PATH rm shims (e.g. Trash wrappers that print to stderr) for both the harness and tested snippets.
+REAL_RM=rm
+for _p in /bin/rm /usr/bin/rm; do [ -x "$_p" ] && { REAL_RM=$_p; break; }; done
+T=$(mktemp -d); trap '"$REAL_RM" -rf "$T"' EXIT
 mkdir -p "$T/bin"
+[ "$REAL_RM" != rm ] && ln -sf "$REAL_RM" "$T/bin/rm"
 cat > "$T/bin/curl" <<'SH'
 #!/bin/bash
 out=""; url=""
@@ -37,7 +41,7 @@ sed -n '/^apk="\$HOME\/hermes-mobile.apk"/,/^fi$/p' phone/install.sh > "$T/insta
 { echo 'WORK="$HOME"; set -e'; grep -E '^APK_URL(_OLD)?=' tools/setup-phone.sh; grep -E '^curl .*APK_URL' tools/setup-phone.sh; } > "$T/setup-part.sh"
 check "grep -q curl '$T/install-part.sh' && grep -q curl '$T/bootstrap-part.sh' && grep -q curl '$T/setup-part.sh'" "the download parts of the scripts were found"
 apk_run() { # script, what the release serves -> $saved (the address downloaded), $asked (the files asked for, in order), $rc
-  local h="$T/h"; rm -rf "$h" "$T/calls" "$T/opened"; mkdir -p "$h"; touch "$T/calls"
+  local h="$T/h"; "$REAL_RM" -rf "$h" "$T/calls" "$T/opened"; mkdir -p "$h"; touch "$T/calls"
   env HOME="$h" PATH="$T/bin:$PATH" CALLS="$T/calls" OPENED="$T/opened" SERVED="$2" REPO=https://github.com/x/y bash "$T/$1" >"$T/out" 2>&1; rc=$?
   saved=$(cat "$h/hermes-mobile.apk" 2>/dev/null); asked=$(tr '\n' ' ' < "$T/calls")
 }
@@ -61,6 +65,7 @@ check "grep -A1 'download/hermux.apk' AGENT_INSTALL.md | grep -q 'download/herme
 # and the rish block are cut out and run, with a fake curl (serves $T/shizuku-served as the APK) and a fake unzip.
 check "grep -qE '^SHIZUKU_APK_SHA256=\"[0-9a-f]{64}\"\$' phone/phone-access.sh" "phone-access.sh: SHIZUKU_APK_SHA256 is a 64-character hex checksum"
 mkdir -p "$T/rb"
+[ "$REAL_RM" != rm ] && ln -sf "$REAL_RM" "$T/rb/rm"
 cat > "$T/rb/curl" <<'SH'
 #!/bin/bash
 out=""; url=""
@@ -86,7 +91,7 @@ printf 'a stand-in for the Shizuku APK\n' > "$T/apk-ok"; printf 'another file, n
 apk_sum=$( (sha256sum "$T/apk-ok" 2>/dev/null || shasum -a 256 "$T/apk-ok") | cut -c1-64)
 rish_run() { # served file, then VAR=value ... -> $rc, $out, $asked, $unzipped; the home is $T/rh
   local served=$1; shift
-  rm -rf "$T/rh" "$T/rcalls"; mkdir -p "$T/rh/bin"; : > "$T/rcalls"
+  "$REAL_RM" -rf "$T/rh" "$T/rcalls"; mkdir -p "$T/rh/bin"; : > "$T/rcalls"
   out=$(env -i HOME="$T/rh" PATH="$T/rb:$PATH" CALLS="$T/rcalls" SERVED_APK="$served" TMPDIR="$T" "$@" bash "$T/rish-part.sh" 2>&1); rc=$?
   asked=$(grep -c . "$T/rcalls" 2>/dev/null); unzipped=$(grep -c '^unzip$' "$T/rcalls")
 }

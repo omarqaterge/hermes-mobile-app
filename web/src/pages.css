@@ -72,10 +72,15 @@
 .compress-x,
 .canvas-tool,
 .canvas-x,
-.msg-actions button {
+.msg-actions button,
+.composer .icon-btn,
+.model-chip,
+.auto-btn,
+.ctx-ring {
   position: relative;
 }
-.attach-thumb .attach-x {
+.attach-thumb .attach-x,
+.composer .icon-btn.composer-expand {
   position: absolute;
 }
 .screen .icon-btn::after,
@@ -87,10 +92,25 @@
 .compress-x::after,
 .canvas-tool::after,
 .canvas-x::after,
-.msg-actions button::after {
+.msg-actions button::after,
+.composer .icon-btn::after,
+.model-chip::after,
+.auto-btn::after,
+.ctx-ring::after {
   content: '';
   position: absolute;
   inset: -2px;
+}
+.composer .icon-btn::after {
+  inset: -3px;
+}
+.composer .icon-btn.composer-expand::after {
+  inset: -5px;
+}
+.model-chip::after,
+.auto-btn::after,
+.ctx-ring::after {
+  inset: -7px 0;
 }
 .screen .back-btn::after {
   inset: -3px; /* its 1 px border: the layer is placed from inside it */

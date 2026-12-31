@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { applyLang, t } from './i18n'
+import { getState, setState } from './store'
 import { autoReadFor, autoReadOn, hasChatOverride, reloadAutoRead, setAutoRead, setAutoReadFor } from './voice'
 
 const readStoredChats = (): Record<string, boolean> => JSON.parse(localStorage.getItem('hm.autoread.chats') || '{}')
@@ -80,5 +82,28 @@ describe('per-chat read-aloud mode', () => {
     reloadAutoRead()
     expect(autoReadFor('chat-a')).toBe(true)
     expect(autoReadFor('chat-b')).toBe(false)
+  })
+})
+
+describe('stt-fallback toast localization', () => {
+  beforeEach(() => {
+    setState({ toasts: [] })
+  })
+
+  afterEach(() => {
+    applyLang('en')
+    setState({ toasts: [] })
+  })
+
+  test('uses localized voice.sttFallback string in English and Arabic', () => {
+    applyLang('en')
+    window.__hmVoice?.('stt-fallback', 'stt-model-load')
+    expect(getState().toasts.at(-1)?.text).toBe(t('voice.sttFallback'))
+    expect(getState().toasts.at(-1)?.text).toContain('The on-device speech model couldn’t start')
+
+    applyLang('ar')
+    window.__hmVoice?.('stt-fallback', 'stt-model-load')
+    expect(getState().toasts.at(-1)?.text).toBe(t('voice.sttFallback'))
+    expect(getState().toasts.at(-1)?.text).toContain('تعذّر تشغيل نموذج الكلام على الجهاز')
   })
 })

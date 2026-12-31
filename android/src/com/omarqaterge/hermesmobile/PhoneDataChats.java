@@ -1,5 +1,11 @@
 package com.omarqaterge.hermesmobile;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -45,6 +51,60 @@ final class PhoneDataChats {
         void save(String text);
     }
 
+    /**
+     * Atomic file-backed {@link Store}: writes UTF-8 to a sibling temp file, fsyncs, and atomically replaces the target
+     * file so a sudden SIGKILL leaves either the previous complete record or the new one (never half-written or deferred).
+     * An optional {@code fallback} store is read once when the file does not exist yet (migrating legacy preferences).
+     */
+    static final class FileStore implements Store {
+        private final File file;
+        private final Store fallback;
+
+        FileStore(File file) {
+            this(file, null);
+        }
+
+        FileStore(File file, Store fallback) {
+            this.file = file;
+            this.fallback = fallback;
+        }
+
+        @Override
+        public String load() {
+            try {
+                if (file.isFile()) {
+                    return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                }
+                if (fallback != null) return fallback.load();
+            } catch (Throwable ignored) {
+                // unreadable: start empty or retry on next save
+            }
+            return null;
+        }
+
+        @Override
+        public void save(String text) {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            File tmp = new File(parent, file.getName() + ".tmp");
+            try {
+                try (FileOutputStream out = new FileOutputStream(tmp, false)) {
+                    out.write((text == null ? "" : text).getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    out.getFD().sync();
+                }
+                try {
+                    Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (Exception e) {
+                try { tmp.delete(); } catch (Throwable ignored) {}
+                throw new RuntimeException(e);
+            }
+        }
+    }
+
     private final Store store;
     private final LinkedHashSet<String> ids = new LinkedHashSet<>();
     private int cap = START_CAP;
@@ -52,20 +112,15 @@ final class PhoneDataChats {
     /** Some id was dropped for lack of room: it may be a real chat, so every chat counts as having read. Only Forget clears it. */
     private boolean lost;
     private boolean loaded;
-    /** The most often the record is written: a flood would otherwise rewrite up to about 2.6 MB per change. */
-    static final long SAVE_EVERY_MS = 1000;
-    private final LongSupplier clock;
     private boolean dirty;
-    private long lastSave = Long.MIN_VALUE / 2;
 
     PhoneDataChats(Store store) {
         this(store, () -> System.nanoTime() / 1_000_000L);
     }
 
-    /** The clock (milliseconds, any origin) is a parameter so a test can move time. */
+    /** Kept for call-site and test compatibility; persistence is immediate on every state change. */
     PhoneDataChats(Store store, LongSupplier clock) {
         this.store = store;
-        this.clock = clock;
     }
 
     /** A usable id: a non-empty string of at most 128 characters with no control characters or spaces (it is stored one per line). */
@@ -115,25 +170,18 @@ final class PhoneDataChats {
 
     /** Write the whole record now (one text, so a crash leaves the old text or the new one, never half). */
     private void save() {
-        dirty = false;
-        lastSave = clock.getAsLong();
         StringBuilder b = new StringBuilder(HEADER).append(overflow ? "overflow " : "ok ").append(cap);
         if (lost) b.append(" lost");
         for (String id : ids) b.append('\n').append(id);
         try {
             store.save(b.toString());
+            dirty = false;
         } catch (Throwable ignored) {
-            // best effort: the in-memory record stays
+            dirty = true; // best effort: the in-memory record stays and flush() retries
         }
     }
 
-    /** A change from a read or a taint: write now unless one was written less than a second ago, else leave it for {@link #flush}. */
-    private void saveSoon() {
-        if (clock.getAsLong() - lastSave >= SAVE_EVERY_MS) save();
-        else dirty = true;
-    }
-
-    /** Write what is waiting (the app pauses, or the page reads the record). A crash can lose only the last second of ids; the plugin re-reports them at its next tool call. */
+    /** Retries a save if an earlier write threw; normal mutations persist immediately in {@link #save}. */
     synchronized void flush() {
         if (dirty) save();
     }
@@ -171,7 +219,7 @@ final class PhoneDataChats {
                 ids.add(id);
                 changed = true;
             }
-            if (changed) saveSoon();
+            if (changed) save();
         } catch (Throwable ignored) {
             // the record is best effort; a failed save leaves the in-memory set
         }

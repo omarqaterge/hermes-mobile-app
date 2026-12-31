@@ -42,6 +42,7 @@ import { DOCK, claimEdge, dividerStart, dragCancel, dragEnd, dragTo, dragging, n
 import { openChatCanvas } from '../swipe'
 import { openLibrary } from '../library'
 import { lessMotion, motionLevel } from '../motion'
+import { t as tr, useLang } from '../i18n'
 import { Icon, type IconName } from './icons'
 import { Sheetish, TYPE_ICON } from './Shell'
 
@@ -104,7 +105,15 @@ const UTF8 = new TextEncoder()
 
 const ago = (t: number) => {
   const s = Math.max(0, Math.round(Date.now() / 1000 - t))
-  return s < 10 ? 'just now' : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`
+  return s < 10
+    ? tr('canvas.justNow')
+    : s < 60
+      ? tr('canvas.secsAgo', { n: s })
+      : s < 3600
+        ? tr('canvas.minsAgo', { n: Math.round(s / 60) })
+        : s < 86400
+          ? tr('canvas.hoursAgo', { n: Math.round(s / 3600) })
+          : tr('canvas.daysAgo', { n: Math.round(s / 86400) })
 }
 
 // ── content renderers ────────────────────────────────────────
@@ -624,6 +633,7 @@ export function CanvasPanel() {
 }
 
 export function CanvasPanelInner() {
+  const { t } = useLang()
   const open = useCanvas(s => s.open)
   const openSeq = useCanvas(s => s.openSeq)
   useAgoTick(open)
@@ -910,7 +920,7 @@ export function CanvasPanelInner() {
 
   return (
     <>
-      <div ref={panel} className={`canvas-panel size-${size}`} role="dialog" aria-label="Canvas">
+      <div ref={panel} className={`canvas-panel size-${size}`} role="dialog" aria-label={t('canvas.label')}>
         {size === 'side' && <SplitHandle />}
         <div className="canvas-head" {...swipeProps}>
           <div className="canvas-tabs" ref={tabsRef}>
@@ -920,11 +930,11 @@ export function CanvasPanelInner() {
                 <span className="canvas-tab-title">{d.title}</span>
               </button>
             ))}
-            <button className="canvas-tab add" aria-label="New document" onClick={() => setMenu('new')}>
+            <button className="canvas-tab add" aria-label={t('canvas.newDoc')} onClick={() => setMenu('new')}>
               <Icon n="plus" />
             </button>
           </div>
-          <button className="canvas-x" aria-label="Close canvas" onClick={() => slideClose()}>
+          <button className="canvas-x" aria-label={t('canvas.close')} onClick={() => slideClose()}>
             <Icon n="close" />
           </button>
         </div>
@@ -934,15 +944,15 @@ export function CanvasPanelInner() {
         ) : !meta && listLoading ? (
           <div className="canvas-empty" aria-busy="true">
             <Spinner small />
-            <div className="dim">Loading the canvas…</div>
+            <div className="dim">{t('canvas.loading')}</div>
           </div>
         ) : !meta ? (
           <div className="canvas-empty">
             <div className="canvas-empty-icon"><Icon n="canvas" size={36} /></div>
-            <div className="canvas-empty-title">Your canvas is empty</div>
-            <div className="dim">Ask Hermux to write something here, or start your own.</div>
+            <div className="canvas-empty-title">{t('canvas.emptyTitle')}</div>
+            <div className="dim">{t('canvas.emptySub')}</div>
             <button className="btn primary" onClick={() => setMenu('new')}>
-              New document
+              {t('canvas.newDoc')}
             </button>
           </div>
         ) : (
@@ -956,38 +966,38 @@ export function CanvasPanelInner() {
                     setMode(meta.id, 'view')
                   }}
                 >
-                  {meta.type === 'html' ? 'Run' : 'View'}
+                  {meta.type === 'html' ? t('canvas.run') : t('canvas.view')}
                 </button>
                 <button className={mode === 'edit' ? 'on' : ''} onClick={() => setMode(meta.id, 'edit')}>
-                  Edit
+                  {t('canvas.edit')}
                 </button>
               </div>
               <span className={`save-state s-${save}`}>
                 {save === 'saving' ? (
-                  'Saving…'
+                  t('canvas.saving')
                 ) : save === 'dirty' ? (
-                  'Unsaved'
+                  t('canvas.unsaved')
                 ) : save === 'saved' ? (
-                  <>Saved<span style={{ marginLeft: '0.25em' }}><Icon n="check" /></span></>
+                  <>{t('canvas.saved')}<span style={{ marginInlineStart: '0.25em' }}><Icon n="check" /></span></>
                 ) : save === 'conflict' ? (
-                  'Conflict'
+                  t('canvas.conflict')
                 ) : save === 'error' ? (
-                  'Not saved'
+                  t('canvas.notSaved')
                 ) : doc ? (
-                  `${ago(doc.updated)}${doc.by === 'agent' ? ' · Hermux' : doc.by === 'user' ? ' · You' : ''}`
+                  `${ago(doc.updated)}${doc.by === 'agent' ? ' · Hermux' : doc.by === 'user' ? ` · ${t('canvas.byYou')}` : ''}`
                 ) : (
                   ''
                 )}
               </span>
               {meta.type === 'html' && mode === 'view' && (
-                <button className={`canvas-tool${net[meta.id] ? ' on' : ''}`} title="Allow the page to use the network" onClick={() => setNet(n => ({ ...n, [meta.id]: !n[meta.id] }))}>
-                  {net[meta.id] ? <><Icon n="globe" /> Online</> : <><Icon n="off" /> Offline</>}
+                <button className={`canvas-tool${net[meta.id] ? ' on' : ''}`} title={t('canvas.allowNetwork')} onClick={() => setNet(n => ({ ...n, [meta.id]: !n[meta.id] }))}>
+                  {net[meta.id] ? <><Icon n="globe" /> {t('canvas.online')}</> : <><Icon n="off" /> {t('canvas.offline')}</>}
                 </button>
               )}
-              <button className="canvas-tool" aria-label="Fill the whole screen" onClick={() => setCanvasSize('max')}>
+              <button className="canvas-tool" aria-label={t('canvas.fullScreen')} onClick={() => setCanvasSize('max')}>
                 <Icon n="expand" />
               </button>
-              <button className="canvas-tool" aria-label="More" onClick={() => setMenu('doc')}>
+              <button className="canvas-tool" aria-label={t('canvas.more')} onClick={() => setMenu('doc')}>
                 <Icon n="dots" />
               </button>
             </div>
@@ -995,15 +1005,15 @@ export function CanvasPanelInner() {
             {writing && writing.docId === meta.id && <WritingBanner since={writing.since} />}
             {remote === meta.id && (
               <div className="canvas-banner">
-                <span>Hermux changed this document while you were editing.</span>
-                <button onClick={() => void takeTheirs(meta.id)}>Use Hermux’s</button>
-                <button onClick={() => void keepMine(meta.id)}>Keep mine</button>
+                <span>{t('canvas.remoteChanged')}</span>
+                <button onClick={() => void takeTheirs(meta.id)}>{t('canvas.useTheirs')}</button>
+                <button onClick={() => void keepMine(meta.id)}>{t('canvas.keepMine')}</button>
               </div>
             )}
 
             <div className="canvas-body" ref={body}>
               {!doc ? (
-                <div className="dim pad">Loading…</div>
+                <div className="dim pad">{t('canvas.loadingShort')}</div>
               ) : mode === 'edit' ? (
                 doc.type === 'code' || doc.type === 'json' || doc.type === 'html' || doc.type === 'svg' || doc.type === 'mermaid' ? (
                   <CodeEditor key={doc.id} doc={doc} onChange={t => editDoc(doc.id, t)} onSelect={setSel} />
@@ -1017,7 +1027,7 @@ export function CanvasPanelInner() {
 
             {sel && (
               <div className="canvas-sel">
-                <span className="canvas-sel-label">Ask Hermux about the selection</span>
+                <span className="canvas-sel-label">{t('canvas.askSelection')}</span>
                 <div className="canvas-chips">
                   {ACTIONS.map(([label, instr]) => (
                     <button key={label} onClick={() => send(instr, sel)}>
@@ -1026,10 +1036,10 @@ export function CanvasPanelInner() {
                   ))}
                   <button
                     onClick={() =>
-                      void promptDialog({ title: 'What should Hermux do with it?', placeholder: 'e.g. make it more formal', confirmLabel: 'Send' }).then(t => t && send(t, sel))
+                      void promptDialog({ title: 'What should Hermux do with it?', placeholder: 'e.g. make it more formal', confirmLabel: t('composer.send') }).then(v => v && send(v, sel))
                     }
                   >
-                    Other…
+                    {t('canvas.other')}
                   </button>
                 </div>
               </div>
@@ -1045,8 +1055,8 @@ export function CanvasPanelInner() {
                 setAsk('')
               }}
             >
-              <input value={ask} onChange={e => setAsk(e.target.value)} placeholder={`Ask Hermux to change “${meta.title}”…`} enterKeyHint="send" />
-              <button type="submit" className="canvas-send" aria-label="Send" disabled={!ask.trim()}>
+              <input dir="auto" value={ask} onChange={e => setAsk(e.target.value)} placeholder={t('canvas.askPlaceholder', { title: `\u2068${meta.title}\u2069` })} enterKeyHint="send" />
+              <button type="submit" className="canvas-send" aria-label={t('composer.send')} disabled={!ask.trim()}>
                 <Icon n="send" size={20} />
               </button>
             </form>
@@ -1055,7 +1065,7 @@ export function CanvasPanelInner() {
         )}
       </div>
       {size === 'max' && (
-        <button className="canvas-exit" aria-label="Exit full screen" onClick={() => setCanvasSize('side')}>
+        <button className="canvas-exit" aria-label={t('canvas.exitFullScreen')} onClick={() => setCanvasSize('side')}>
           <Icon n="shrink" />
         </button>
       )}

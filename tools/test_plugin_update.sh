@@ -581,10 +581,11 @@ fp=$(fake_ticker plugins/hermes-mobile/cron_ticker.py); kill "$fp" 2>/dev/null  
 bash -c 'while :; do bash -c "$1"; sleep 0.2; done' cron-ticker-loop "$inner" >/dev/null 2>&1 & loop=$!
 sleep 0.8
 ticker_pids() {  # the python3 processes running the plugin's ticker file (not the loop's wrappers)
-  local p a
+  local p a cmd
   for p in $(pgrep -f "$HM_TICKER_HOME/plugins/hermes-mobile/[c]ron_ticker.py"); do
-    a=$(ps -o args= -p "$p")
-    [ "${a%% *}" = python3 ] && echo "$p"
+    a=$(ps -o args= -p "$p" 2>/dev/null) || continue
+    cmd=${a%% *}
+    case "${cmd##*/}" in [Pp]ython*) echo "$p" ;; esac
   done
   return 0
 }

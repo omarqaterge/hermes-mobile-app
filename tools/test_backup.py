@@ -348,5 +348,38 @@ with tempfile.TemporaryDirectory() as td:
         backup_mod.MAX_UPLOAD_BYTES = orig_upload
         backup_mod.MAX_UNPACKED_BYTES = orig_unpacked
 
+    # 6g. Decompression-ratio / zip-bomb guard under default limits (50 MiB upload, 200 MiB unpacked)
+    check("MAX_DECOMPRESS_RATIO default is 100", backup_mod.MAX_DECOMPRESS_RATIO == 100)
+    check("MIN_RATIO_CHECK_BYTES default is 1 MiB", backup_mod.MIN_RATIO_CHECK_BYTES == 1 * 1024 * 1024)
+    ratio_bomb = make_tar_gz([("memories/zeros.md", b"\x00" * (4 * 1024 * 1024), "reg")])
+    check("ratio bomb fits well under upload limit with >100x ratio", len(ratio_bomb) < 16 * 1024)
+    ratio_err_i = None
+    try:
+        backup_mod.inspect_backup(ratio_bomb)
+    except backup_mod.BackupError as exc:
+        ratio_err_i = exc
+    check(
+        "high-ratio zero-filled tar.gz rejected by inspect_backup with BackupError(413)",
+        ratio_err_i is not None and ratio_err_i.status_code == 413 and "ratio" in str(ratio_err_i).lower(),
+        str(ratio_err_i),
+    )
+    ratio_err_imp = None
+    try:
+        backup_mod.import_backup(root / "ratio_home", ratio_bomb)
+    except backup_mod.BackupError as exc:
+        ratio_err_imp = exc
+    check(
+        "high-ratio zero-filled tar.gz rejected by import_backup with BackupError(413)",
+        ratio_err_imp is not None and ratio_err_imp.status_code == 413 and "ratio" in str(ratio_err_imp).lower(),
+        str(ratio_err_imp),
+    )
+    r_rb1 = client.post(f"{BASE}/inspect", content=ratio_bomb, headers={"Content-Type": "application/gzip"})
+    r_rb2 = client.post(f"{BASE}/import", content=ratio_bomb, headers={"Content-Type": "application/gzip"})
+    check("ratio bomb rejected with HTTP 413 on /inspect & /import", r_rb1.status_code == 413 and r_rb2.status_code == 413)
+    # Small compressible archives under 1 MiB unpacked threshold remain allowed
+    small_zeros = make_tar_gz([("memories/small.md", b"\x00" * (512 * 1024), "reg")])
+    r_sz = client.post(f"{BASE}/inspect", content=small_zeros, headers={"Content-Type": "application/gzip"})
+    check("compressible backup under 1 MiB unpacked threshold still passes", r_sz.status_code == 200 and r_sz.json().get("valid") is True)
+
 print(f"\n{'PASS' if not fails else 'FAIL'} ({fails} failed)")
 sys.exit(1 if fails else 0)

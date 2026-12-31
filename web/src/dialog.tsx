@@ -1,6 +1,6 @@
 // In-app confirmation / text-entry dialogs, styled like the rest of the app (bottom sheets).
 // They replace the browser's confirm()/prompt(), which show a foreign "The page at file:// says" box.
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { haptic } from './bridge'
 import { useBackHandler } from './backstack'
 import { useSheetDrag } from './components/useSheetDrag'
@@ -191,6 +191,18 @@ export function DialogHost() {
     cb => (subs.add(cb), () => subs.delete(cb)),
     () => queue[0] ?? null
   )
+  useLayoutEffect(() => {
+    if (req) {
+      document.documentElement.dataset.sheetOpen = '1'
+    } else if (!document.querySelector('.sheet-backdrop:not(.leaving), .dialog-backdrop:not(.leaving)')) {
+      delete document.documentElement.dataset.sheetOpen
+    }
+    return () => {
+      if (req && !document.querySelector('.sheet-backdrop:not(.leaving), .dialog-backdrop:not(.leaving)')) {
+        delete document.documentElement.dataset.sheetOpen
+      }
+    }
+  }, [req])
   return req ? <Dialog key={queue.length + req.title} req={req} /> : null
 }
 

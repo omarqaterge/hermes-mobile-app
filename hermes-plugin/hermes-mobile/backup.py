@@ -7,7 +7,8 @@ Security invariants:
 - Export never follows symlinks outside ~/.hermes (only regular files inside home) and
   excludes API keys/credentials by default unless include_keys=True.
 - Inspect and import enforce strict upload size (50 MiB), decompressed size (200 MiB),
-  and entry count (10,000) limits to prevent gzip bombs and resource exhaustion.
+  decompression ratio (100x once > 1 MiB unpacked), and entry count (10,000) limits to
+  prevent gzip bombs and resource exhaustion.
 - Inspect and import reject path traversal, absolute paths, control characters, symlinks,
   hardlinks, devices, and FIFOs.
 - Import extracts ONLY an explicit allowlist of Hermes data files/directories and never
@@ -37,6 +38,8 @@ from typing import Any, Callable, Optional
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MiB compressed upload cap
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024  # 200 MiB total decompressed cap
 MAX_ENTRIES = 10_000
+MAX_DECOMPRESS_RATIO = 100  # reject archives expanding > 100x once unpacked > MIN_RATIO_CHECK_BYTES
+MIN_RATIO_CHECK_BYTES = 1 * 1024 * 1024  # 1 MiB threshold before decompression ratio guard triggers
 MAX_EXPORT_BYTES = MAX_UPLOAD_BYTES
 _CHUNK_SIZE = 64 * 1024
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -268,8 +271,28 @@ def _parse_app_settings_bytes(raw: bytes) -> Optional[dict[str, str]]:
         return None
 
 
-def _read_bounded_member(tf: tarfile.TarFile, member: tarfile.TarInfo, remaining: int) -> bytes:
-    """Read a regular tar member while enforcing the remaining unpacked byte budget."""
+def _max_ratio_unpacked_bytes(compressed_bytes: int) -> int:
+    """Maximum unpacked bytes allowed for an archive of `compressed_bytes` compressed bytes."""
+    return max(MIN_RATIO_CHECK_BYTES, compressed_bytes * MAX_DECOMPRESS_RATIO)
+
+
+def _check_unpacked_budget(next_unpacked: int, max_ratio_bytes: int) -> None:
+    if next_unpacked > MAX_UNPACKED_BYTES:
+        raise BackupError("backup archive exceeds 200 MiB unpacked limit", status_code=413)
+    if next_unpacked > max_ratio_bytes:
+        raise BackupError(
+            f"backup archive exceeds maximum decompression ratio ({MAX_DECOMPRESS_RATIO}x)",
+            status_code=413,
+        )
+
+
+def _read_bounded_member(
+    tf: tarfile.TarFile,
+    member: tarfile.TarInfo,
+    unpacked_so_far: int,
+    max_ratio_bytes: int,
+) -> bytes:
+    """Read a regular tar member while enforcing unpacked size and decompression-ratio budgets."""
     fobj = tf.extractfile(member)
     if fobj is None:
         raise BackupError("unreadable entry in backup archive")
@@ -281,8 +304,7 @@ def _read_bounded_member(tf: tarfile.TarFile, member: tarfile.TarInfo, remaining
             if not chunk:
                 break
             read_total += len(chunk)
-            if read_total > remaining:
-                raise BackupError("backup archive exceeds maximum unpacked size", status_code=413)
+            _check_unpacked_budget(unpacked_so_far + read_total, max_ratio_bytes)
             chunks.append(chunk)
     finally:
         fobj.close()
@@ -444,6 +466,7 @@ def inspect_backup(raw_bytes: bytes) -> dict[str, Any]:
     skipped = 0
     entry_count = 0
     unpacked_bytes = 0
+    max_ratio_bytes = _max_ratio_unpacked_bytes(len(raw_bytes))
 
     try:
         with tarfile.open(fileobj=io.BytesIO(raw_bytes), mode="r:gz") as tf:
@@ -467,12 +490,10 @@ def inspect_backup(raw_bytes: bytes) -> dict[str, Any]:
 
                 if member.size < 0:
                     raise BackupError("invalid entry size in backup archive", status_code=400)
-                if unpacked_bytes + member.size > MAX_UNPACKED_BYTES:
-                    raise BackupError("backup archive exceeds 200 MiB unpacked limit", status_code=413)
+                _check_unpacked_budget(unpacked_bytes + member.size, max_ratio_bytes)
 
                 # Stream-read to verify actual decompressed size (catches spoofed sizes / gzip bombs).
-                remaining = MAX_UNPACKED_BYTES - unpacked_bytes
-                data = _read_bounded_member(tf, member, remaining)
+                data = _read_bounded_member(tf, member, unpacked_bytes, max_ratio_bytes)
                 unpacked_bytes += len(data)
 
                 kind, prof = _classify_path(norm_path)
@@ -578,6 +599,7 @@ def import_backup(
     parsed_app_settings: Optional[dict[str, str]] = None
     entry_count = 0
     unpacked_bytes = 0
+    max_ratio_bytes = _max_ratio_unpacked_bytes(len(raw_bytes))
 
     try:
         try:
@@ -602,11 +624,9 @@ def import_backup(
 
                     if member.size < 0:
                         raise BackupError("invalid entry size in backup archive", status_code=400)
-                    if unpacked_bytes + member.size > MAX_UNPACKED_BYTES:
-                        raise BackupError("backup archive exceeds 200 MiB unpacked limit", status_code=413)
+                    _check_unpacked_budget(unpacked_bytes + member.size, max_ratio_bytes)
 
-                    remaining = MAX_UNPACKED_BYTES - unpacked_bytes
-                    data = _read_bounded_member(tf, member, remaining)
+                    data = _read_bounded_member(tf, member, unpacked_bytes, max_ratio_bytes)
                     unpacked_bytes += len(data)
 
                     kind, prof = _classify_path(norm_path)

@@ -122,8 +122,24 @@ test('a held card draws no web picture, joined or in Markdown, and reports their
   expect(sites.sort()).toEqual(['cdn.test', 'join.test', 'md.test', 'pics.test'])
   await act(async () => button(root, 'Visit').click())
   expect(seen.map(e => e.params?.url)).toEqual(['https://visit.test/page']) // a link still opens (through the page's checks)
+  expect(root.querySelectorAll('img').length).toBe(0) // pure image components collapse cleanly without broken empty boxes
   await act(async () => h.update(props({ code: PICS, holdImages: false })))
   await settle()
   expect(imgSrcs(root).filter(s => /\.test/.test(s)).length).toBeGreaterThan(0) // Load images: drawn as written
+  await act(async () => h.unmount())
+})
+
+test('applies Hermux amber/gold accent, OLED surface, and bidi isolation in shadow root', async () => {
+  const { host, h, root } = await mount(props({ mode: 'dark', oled: true }))
+  const inner = root.querySelector('.hm-openui-inner') as HTMLElement | null
+  expect(inner?.getAttribute('dir')).toBe('auto')
+  const docStyles = [...document.head.querySelectorAll('style'), ...root.querySelectorAll('style')].map(s => s.textContent || '').join('\n')
+  expect(docStyles).toContain('#d18f2c')
+  expect(docStyles).toContain('#000000')
+  await act(async () => h.update(props({ mode: 'light', oled: false })))
+  await settle()
+  const lightStyles = [...document.head.querySelectorAll('style'), ...root.querySelectorAll('style')].map(s => s.textContent || '').join('\n')
+  expect(lightStyles).toContain('#b57a10')
+  expect(host.dataset.holdImages).toBeUndefined()
   await act(async () => h.unmount())
 })

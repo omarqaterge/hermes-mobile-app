@@ -153,6 +153,35 @@ export function installApps(ids: HelperApp[]) {
   setQueue(order([...installs.queue, ...ids]))
   installNext()
 }
+/** Cancel any queued or prompted helper installs (used when Back is pressed on the helper-apps step). */
+export function cancelPendingInstalls(): boolean {
+  const hadActive =
+    installs.queue.length > 0 ||
+    waitingPermission ||
+    HELPERS.some(h => {
+      const st = installs.apps[h.id].state
+      return st === 'downloading' || st === 'installing' || st === 'prompt' || st === 'permission'
+    })
+  stopped = true
+  waitingPermission = false
+  const nextApps = { ...installs.apps }
+  for (const h of HELPERS) {
+    const st = nextApps[h.id].state
+    if (st === 'downloading' || st === 'installing' || st === 'prompt' || st === 'permission') {
+      nextApps[h.id] = IDLE
+    }
+  }
+  installs = { apps: nextApps, queue: [] }
+  emitInstalls()
+  return hadActive
+}
+/** Test helper: reset in-memory helper install queue and statuses. */
+export function resetInstallsForTest(): void {
+  stopped = false
+  waitingPermission = false
+  installs = { apps: { termux: IDLE, 'termux-api': IDLE, 'termux-boot': IDLE, shizuku: IDLE }, queue: [] }
+  emitInstalls()
+}
 /** Back in the app (or a setup re-check): go by what is really installed and what the shell still has in flight, never by
  *  events alone. Android can drop the next prompt while the app is in the background, and an answer can miss the page. */
 function syncInstalls() {
@@ -581,7 +610,7 @@ export function useSetupState(opts: { poll?: boolean; model?: boolean } = {}) {
       // at most one probe per 2 s (the return to the app fires both visibilitychange and hermesSetupChanged); none while
       // the app's first connection attempt is still under way (the flow is on screen from the start on a fresh install,
       // and a Hermes that answers needs no probe)
-      if (probe !== false && (firstTryOver || (c !== 'idle' && c !== 'connecting')) && nat?.probe && nat.termux && Date.now() - lastProbe > 2000) {
+      if (probe !== false && (firstTryOver || (c !== 'idle' && c !== 'connecting')) && nat?.probe && nat.termux && nat.runCommand !== false && Date.now() - lastProbe > 2000) {
         lastProbe = Date.now()
         probeTermux()
       }
@@ -819,7 +848,25 @@ export function SetupFlow() {
       setView(nav.next)
     }
   }
-  useBackHandler(goPrev, !loading && nav.prev !== null && !langOpen)
+  const installsState = useInstalls()
+  const installActive =
+    !loading &&
+    nav.page === 'apps' &&
+    (installsState.queue.length > 0 ||
+      Boolean(n?.installing) ||
+      HELPERS.some(h => {
+        const st = installsState.apps[h.id].state
+        return st === 'downloading' || st === 'installing' || st === 'prompt' || st === 'permission'
+      }))
+  const cancelInstallOnBack = () => {
+    haptic()
+    const canceled = cancelPendingInstalls()
+    toast(canceled ? 'Install cancelled — stay here to finish setup' : 'Finish or cancel the active install to continue')
+  }
+  useBackHandler(() => {
+    if (installActive) cancelInstallOnBack()
+    else goPrev()
+  }, !loading && !langOpen && (nav.prev !== null || installActive))
   // The page promises to move on by itself, but nothing tells it when e.g. Shizuku was started or allowed Termux: re-check
   // every 4 s while such a step is current and visible (bounded: flowWatchActive).
   const watchId = !loading && nav.atCurrent && cur ? cur.id : null
@@ -858,6 +905,7 @@ export function SetupFlow() {
   }
   const back = () => {
     if (!loading && nav.prev) return goPrev()
+    if (installActive) return cancelInstallOnBack()
     if (cur) {
       setFlowDismissed(true)
       if (cur.id === 'model') markWelcomeDone() // as the old welcome's back arrow did: never ask again
@@ -1031,6 +1079,18 @@ const STATUS_TEXT = (a: AppStatus, t: typeof tr) =>
         : a.state === 'error' ? a.msg || t('setup.install.failed')
           : ''
 
+/** Isolate `F-Droid` in a `<bdi>` with `white-space: nowrap` so Arabic RTL never splits `-F / Droid`. */
+function isolateFdroid(text: string): ReactNode {
+  const parts = text.split('F-Droid')
+  if (parts.length === 1) return text
+  return parts.map((part, i) => (
+    <span key={i}>
+      {part}
+      {i < parts.length - 1 ? <bdi style={{ whiteSpace: 'nowrap' }}>F-Droid</bdi> : null}
+    </span>
+  ))
+}
+
 /** Step 1: the four helper apps, each ✓ or Install, plus Install all. */
 function AppsStep({ n }: { n: NativeSetup }) {
   const { t } = useLang()
@@ -1066,7 +1126,7 @@ function AppsStep({ n }: { n: NativeSetup }) {
                 <div className="dim small">{has ? what : unsupportedTermux ? t('setup.apps.noRunCmd') : !canFix(h) ? t('setup.apps.cantJoin') : STATUS_TEXT(a, t) || what}</div>
                 {!has && (
                   <button className="app-own-link" onClick={() => { haptic(); openExternal(h.url) }}>
-                    {h.id === 'shizuku' ? t('setup.apps.ownGithub') : t('setup.apps.ownFdroid')}
+                    {h.id === 'shizuku' ? t('setup.apps.ownGithub') : isolateFdroid(t('setup.apps.ownFdroid'))}
                   </button>
                 )}
               </div>

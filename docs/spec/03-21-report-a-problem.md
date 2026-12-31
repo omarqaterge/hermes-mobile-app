@@ -55,7 +55,7 @@ only trim old events), **# App events** (`DiagLog`), **# Phone**
 versions, whether Shizuku runs, battery exemptions, notifications allowed, total memory rounded to a GB, free storage as a
 range). Only this sheet reads it (Settings asks the shell only whether it is on, `diagEnabled`), and nothing leaves until Submit. **The rule on every layer:** an event is an area, a
 name and short fields, each checked against a fixed shape when written (`logEvent` in `web/src/diaglog.ts`, `DiagLog.java`,
-`diag.py`; a value is letters, digits and `_.:+-`, 32 characters at most, or it is written as `?`; only the `at` field may hold
+`diag.py`; a value starts with a letter, digit, `_` or `-` (never `+`, rejecting compact E.164 phone numbers while keeping versions like `1.4.0+devtools` and negative codes like `-2`) followed by letters, digits and `_.:+-`, 32 characters at most, or it is written as `?`; only the `at` field may hold
 a stack), so a message, a path or an error's words can't get in; `scrubLog` is the second layer. What is logged:
 
 | Layer | Events |

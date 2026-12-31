@@ -1,4 +1,4 @@
-import { setState } from './store'
+import { getState, setState } from './store'
 import { motionLevel } from './motion'
 import { panelOpenGestureEnded, panelOpenGestureStarted } from './chatsnapshot'
 
@@ -28,7 +28,15 @@ type Drag = {
 let drag: Drag | null = null
 let clearTimer = 0
 let settling: Els | null = null
+let moving = false
 const startSubs = new Set<() => void>()
+
+/** Keeps `data-drawer-active="1"` on `<html>` whenever the drawer is open or sliding/settling. */
+export function syncDrawerActive(open = getState().drawer): void {
+  if (typeof document === 'undefined') return
+  if (open || moving) document.documentElement.dataset.drawerActive = '1'
+  else delete document.documentElement.dataset.drawerActive
+}
 
 /** Notified when a swipe-to-open gesture begins on a closed mobile drawer (so lazy drawer contents can mount). */
 export function onDrawerDragStart(fn: () => void): () => void {
@@ -56,10 +64,12 @@ function paint(e: Els, p: number, off: number, rtl: boolean) {
 }
 
 function clearInline(e: Els) {
+  moving = false
   e.drawer.classList.remove('drawer-moving')
   e.drawer.style.transform = ''
   e.drawer.style.willChange = ''
   e.backdrop.style.opacity = ''
+  syncDrawerActive()
 }
 
 /** Whether the drawer can slide over the chat (phones, or a hidden chat list on wide screens). */
@@ -95,7 +105,9 @@ export function drawerDragStart(x: number, open: boolean): void {
     startSubs.forEach(fn => fn())
     panelOpenGestureStarted() // the chats are put in order before the panel comes into view (chatsnapshot.ts)
   }
+  moving = true
   e.drawer.classList.add('drawer-moving')
+  syncDrawerActive()
   e.drawer.style.transition = 'none'
   e.drawer.style.willChange = 'transform'
   e.backdrop.style.transition = 'none'

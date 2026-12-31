@@ -407,9 +407,9 @@ html[data-glass='off'] .bar-bottom .quote-chip > .ico {
   position: absolute;
   inset: 0;
   padding-top: calc(6px + var(--bar-top, 0px));
-  padding-bottom: max(7rem + env(safe-area-inset-bottom, 0px), var(--bar-bottom, 0px));
+  padding-bottom: max(7rem + env(safe-area-inset-bottom, 0px), calc(var(--bar-bottom, 0px) + 16px));
   scroll-padding-top: var(--bar-top, 0px);
-  scroll-padding-bottom: calc(12px + var(--bar-bottom, 0px));
+  scroll-padding-bottom: calc(16px + var(--bar-bottom, 0px));
 }
 .chat-wrap > .chat {
   position: absolute;
@@ -571,12 +571,10 @@ html[data-glass='off'] :is(.sheet, .slash-menu) .proj-textarea {
   }
 }
 
-/* While a sheet or dialog covers the chat, its bars stop blurring (the scrim hides them): never more than three
-   blurred surfaces. While the scrubber's label shows (components/Scrubber.tsx sets <html data-scrubbing>), a toast is
-   solid for the same reason. Only `:has(> …)` on the app: a `:has()` that looks at every descendant is re-checked at
-   each word a streamed reply adds, which doubled the restyles while a reply arrived. A sheet opened inside a bar or
-   the chat leaves the bars blurring: three surfaces, still within the budget. */
-.app:has(> .sheet-backdrop) > .stage .glass::before,
+/* While a sheet or dialog covers the chat (html[data-sheet-open='1']), its bars stop blurring (the scrim hides them):
+   never more than three blurred surfaces, and zero :has() ancestor checks during streaming restyles. While the
+   scrubber's label shows (components/Scrubber.tsx sets <html data-scrubbing>), a toast is solid for the same reason. */
+html[data-sheet-open='1'] .app > .stage .glass::before,
 .app[data-screen='1'] > .stage .glass::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

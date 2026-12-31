@@ -42,10 +42,32 @@ export const shownItems = (s: View): ChatItem[] | null => previewed(s)?.items ??
 /** The id the list's scroll position and per-chat marks are kept under: the previewed chat, else the live one. */
 export const shownKey = (s: View): string | undefined => (previewed(s) ? s.opening! : s.active?.storedId)
 
+function sessionListTitle(sessions: AppState['sessions'], id: string | null | undefined): string {
+  if (!id) return ''
+  const row = sessions.find(x => x.id === id || (x as { resolved_id?: string }).resolved_id === id)
+  return row?.title || ''
+}
+
+function firstUserTitle(items: readonly ChatItem[] | null | undefined): string {
+  if (!items) return ''
+  for (const it of items) {
+    if (it.kind === 'user') {
+      const line = it.text.trim().replace(/\s+/g, ' ')
+      if (line) return line.length > 60 ? `${line.slice(0, 59)}…` : line
+    }
+  }
+  return ''
+}
+
 /** The title in the header: always the chat on screen's, never the one being left ('' when it has none yet). */
 export function shownTitle(s: View & Pick<AppState, 'sessions'>): string {
   const k = viewKind(s)
-  if (k === 'preview') return s.preview!.title
-  if (k === 'loading') return s.sessions.find(x => x.id === s.opening)?.title || ''
-  return s.active?.title || ''
+  if (k === 'preview') {
+    return s.preview!.title || sessionListTitle(s.sessions, s.preview!.storedId) || firstUserTitle(s.preview!.items)
+  }
+  if (k === 'loading') return sessionListTitle(s.sessions, s.opening)
+  if (k === 'open' && s.active) {
+    return s.active.title || sessionListTitle(s.sessions, s.active.storedId) || firstUserTitle(s.active.items)
+  }
+  return ''
 }

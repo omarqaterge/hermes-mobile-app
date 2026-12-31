@@ -2,7 +2,7 @@ import { build, defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 import { fileURLToPath } from 'node:url'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
 
@@ -252,6 +252,16 @@ export default defineConfig({
   ],
   resolve: {
     alias: sharedAlias
+  },
+  server: {
+    fs: {
+      allow: [
+        fileURLToPath(new URL('.', import.meta.url)),
+        ...(existsSync(fileURLToPath(new URL('./node_modules', import.meta.url)))
+          ? [realpathSync(fileURLToPath(new URL('./node_modules', import.meta.url)))]
+          : [])
+      ]
+    }
   },
   build: { target: 'es2022', outDir: 'dist', assetsInlineLimit: 100_000_000, chunkSizeWarningLimit: 5000 }
 })

@@ -169,3 +169,72 @@ describe('nativeTainted failing closed', () => {
     setBridge(undefined)
   })
 })
+
+describe('switch hold, cached preview fail-closed, and lineage cache invalidation', () => {
+  const setBridge = (b: unknown) => ((window as unknown as { HermesAndroid?: unknown }).HermesAndroid = b)
+
+  it('engageRemoteHoldForSwitch immediately engages shell remoteBlock(true) before chat switch renders', async () => {
+    const { engageRemoteHoldForSwitch, resetTaintForTest } = await import('./phone-data-taint')
+    resetTaintForTest()
+    const calls: boolean[] = []
+    setBridge({ remoteBlock: (on: boolean) => calls.push(on), phoneDataTainted: () => false })
+    engageRemoteHoldForSwitch('tainted-next')
+    expect(calls).toEqual([true])
+    resetTaintForTest()
+    setBridge(undefined)
+  })
+
+  it('fails closed while opening another chat or showing an unverified cached preview, then clears once resumed clean', async () => {
+    const { isTaintedNow, resetTaintForTest } = await import('./phone-data-taint')
+    const { getState, setState } = await import('./store')
+    resetTaintForTest()
+    const before = { active: getState().active, opening: getState().opening, preview: getState().preview, sessions: getState().sessions }
+    setBridge({ phoneDataTainted: () => false })
+    const cleanActive = { storedId: 'clean-1', runtimeId: 'rt-1', items: [said('hello')] } as unknown as ReturnType<typeof getState>['active']
+    setState({ active: cleanActive, opening: null, preview: null, sessions: [] })
+    expect(isTaintedNow()).toBe(false)
+
+    // Switching to another chat with a clean-looking cached preview fails closed until session.resume lands.
+    setState({ opening: 'other-2', preview: { storedId: 'other-2', title: 'Other', items: [said('cached')] } })
+    expect(isTaintedNow()).toBe(true)
+
+    // Once resumed clean with opening cleared, taint is false again.
+    const cleanNext = { storedId: 'other-2', runtimeId: 'rt-2', items: [said('resumed')] } as unknown as ReturnType<typeof getState>['active']
+    setState({ active: cleanNext, opening: null, preview: null })
+    expect(isTaintedNow()).toBe(false)
+
+    setState(before)
+    resetTaintForTest()
+    setBridge(undefined)
+  })
+
+  it('checks compression parent_session_id from session list and re-queries immediately after recheckRemoteBlock', async () => {
+    const { isTaintedNow, recheckRemoteBlock, resetTaintForTest } = await import('./phone-data-taint')
+    const { getState, setState } = await import('./store')
+    resetTaintForTest()
+    const before = { active: getState().active, opening: getState().opening, preview: getState().preview, sessions: getState().sessions }
+    let parentTainted = false
+    const blocks: boolean[] = []
+    setBridge({
+      phoneDataTainted: (id: string) => id === 'parent-seg' && parentTainted,
+      remoteBlock: (on: boolean) => blocks.push(on)
+    })
+    const tip = { storedId: 'tip-seg', runtimeId: 'rt-tip', items: [said('summary')] } as unknown as ReturnType<typeof getState>['active']
+    setState({
+      active: tip,
+      opening: null,
+      preview: null,
+      sessions: [{ id: 'tip-seg', title: 'Tip', parent_session_id: 'parent-seg' } as unknown as ReturnType<typeof getState>['sessions'][number]]
+    })
+    expect(isTaintedNow()).toBe(false)
+    parentTainted = true
+    // Without waiting for RECHECK_MS, recheckRemoteBlock clears unknown cache and immediately reports true.
+    recheckRemoteBlock()
+    expect(isTaintedNow()).toBe(true)
+    expect(blocks[blocks.length - 1]).toBe(true)
+
+    setState(before)
+    resetTaintForTest()
+    setBridge(undefined)
+  })
+})

@@ -7,6 +7,9 @@
    - A card arrives with the shared row arrival (motion.css `motion-row`, its length a motion token, so Reduced is a
      short fade and Off is instant); it leaves at once. */
 
+.set-main .set-row {
+  gap: 10px;
+}
 .set-main .set-title,
 .set-main .set-sub {
   white-space: nowrap;
@@ -14,8 +17,11 @@
   text-overflow: ellipsis;
   overflow-wrap: normal;
 }
+.set-main .set-sub {
+  font-size: 0.78rem;
+}
 .set-main .set-value {
-  max-width: 46%;
+  max-width: 56%;
 }
 
 .attn-list {

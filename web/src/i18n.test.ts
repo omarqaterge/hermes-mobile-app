@@ -264,6 +264,37 @@ describe('i18n', () => {
     expect(t('settings.appearance.scrubOff')).not.toMatch(/[a-zA-Z]/)
   })
 
+  it('translates Notifications, Access & privacy, Composer aria-labels, Voice, Canvas, and Markdown hold keys', () => {
+    applyLang('en')
+    expect(t('settings.notifications.sectionTitle')).toBe('Tell me')
+    expect(t('settings.notifications.finishes')).toBe('When a task finishes')
+    expect(t('settings.notifications.needsMe')).toBe('When Hermux needs me')
+    expect(t('settings.notifications.soundRow')).toBe('Sound, vibration and the lock screen')
+    expect(t('settings.access.approvalsMode')).toBe('Approvals mode')
+    expect(t('settings.access.approvalsSmart')).toBe('Smart')
+    expect(t('composer.modelAriaWithEffort', { model: 'gpt-5', effort: 'medium' })).toBe('Model: gpt-5, reasoning medium. Change model')
+    expect(t('composer.contextUnknownAria')).toBe('Context not known yet. Show details')
+    expect(t('composer.autoAria', { status: t('composer.autoStatusAuto') })).toBe('Auto access is on. Change how much Hermux may do without asking')
+    expect(t('markdown.mermaidHeld')).toBe('mermaid (not drawn: it names an image or an address)')
+    expect(t('markdown.mermaidFailed')).toBe('mermaid (not rendered)')
+    expect(t('markdown.openuiHeld')).toBe('openui-lang (not shown)')
+
+    applyLang('ar')
+    expect(t('settings.notifications.sectionTitle')).not.toMatch(/[a-zA-Z]/)
+    expect(t('settings.notifications.finishes')).not.toMatch(/[a-zA-Z]/)
+    expect(t('settings.notifications.soundRow')).not.toMatch(/[a-zA-Z]/)
+    expect(t('settings.access.approvalsMode')).not.toMatch(/[a-zA-Z]/)
+    expect(t('settings.access.approvalsSmart')).not.toMatch(/[a-zA-Z]/)
+    expect(t('composer.contextUnknownAria')).not.toMatch(/[a-zA-Z]/)
+    expect(t('canvas.view')).not.toMatch(/[a-zA-Z]/)
+    expect(t('canvas.edit')).not.toMatch(/[a-zA-Z]/)
+    expect(t('canvas.askPlaceholder', { title: '\u2068Side\u2069' })).toContain('\u2068Side\u2069')
+
+    for (const code of ['en', ...NON_EN_LOCALES] as LocaleCode[]) {
+      expect(LOCALES[code]['composer.offlinePlaceholder'].length, `${code} offlinePlaceholder should stay concise`).toBeLessThanOrEqual(36)
+    }
+  })
+
   it('ensureLocale loads a missing locale lazily and restores translations', async () => {
     const savedAr = LOCALES.ar
     delete (LOCALES as Partial<typeof LOCALES>).ar

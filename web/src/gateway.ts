@@ -52,7 +52,7 @@ import { askUnlock, lockView } from './lockview'
 import type { SubagentInterruptResult, SubagentListResult, SubagentSteerResult, SubagentTailResult } from '@hermes/shared/gateway-contract.generated'
 import { findSubAgentByChild, forgetChat as forgetNestedChat, getSubAgent, isLive, itemChanged, itemFields, keyOfEvent, loadStored, moveChat, nestedOf, noteEvent, noteItems, noteOpenedSubAgent, noteRoster, onNestedChange, resolveChat, storedParentChain, subAgentsOf, subSheetChat, withSubItems, type SubAgent } from './subagents'
 import { noteArrived } from './waiting'
-import { chatReadState, idsReadState, isTaintedItems } from './phone-data-taint'
+import { chatReadState, clearUnknownTaintCache, engageRemoteHoldForSwitch, idsReadState, isTaintedItems, recheckRemoteBlock } from './phone-data-taint'
 import { onChatOpen, runChatOpen } from './chatopen'
 import { viewSettled } from './chatview'
 import { HISTORY_PAGE_SIZE, MAX_SCRUB_PAGE_SIZE, MAX_SCRUB_PAGES, mergePrependedItems, mergeReconnectTail, messagesEndpoint, parseHistoryPage, scrubPageSize, type HistoryPageResponse, type ParsedHistoryPage } from './history-paging'
@@ -281,8 +281,13 @@ async function checkSocket(): Promise<void> {
 }
 
 /** Keep a message for `chat` in the outbox and reconnect; afterConnect's flushOutbox sends it. */
-export function queueAndReconnect(chat: string, text: string): void {
-  saveOutbox({ chat, text })
+export function queueAndReconnect(chat: string, text: string, opts?: { atts?: Attachment[]; runtime?: string }): void {
+  const s = getState()
+  const a = s.active && s.active.storedId === chat ? s.active : null
+  const prev = s.queued && s.queued.chat === chat ? s.queued : null
+  const atts = (opts?.atts ?? (a?.attachments.length ? a.attachments : prev?.atts) ?? []).map(({ preview: _p, ...x }) => x)
+  const runtime = opts?.runtime ?? (a?.runtimeId || prev?.runtime)
+  saveOutbox({ chat, text, ...(atts.length ? { atts } : {}), ...(runtime ? { runtime } : {}) })
   reconnectNow(false)
 }
 
@@ -491,7 +496,7 @@ function writeSessionsCache(profile: string, rows: SessionListRow[]): void {
   }
 }
 
-function flushSessionsCache(): void {
+export function flushSessionsCache(): void {
   if (sessionsCacheTimer) {
     clearTimeout(sessionsCacheTimer)
     sessionsCacheTimer = null
@@ -589,16 +594,27 @@ export async function loadSessions(showLoading = false): Promise<void> {
     sessionsPageFull = rows.length >= sessionLimit
     sessionsListStale = false
     const unchanged = sameSessionRows(getState().sessions, rows)
+    for (const row of rows) noteListRow(row) // the chat's other ids, for the phone-data record (lineage.ts)
+    const curActive = getState().active
+    const matchedRow = curActive && !curActive.title ? rows.find(x => x.id === curActive.storedId || x.resolved_id === curActive.storedId) : null
     if (!unchanged) {
-      setState({ sessions: rows, sessionsLoading: false })
-      for (const row of rows) noteListRow(row) // the chat's other ids, for the phone-data record (lineage.ts)
+      setState({
+        sessions: rows,
+        sessionsLoading: false,
+        ...(matchedRow?.title && curActive ? { active: { ...curActive, title: matchedRow.title } } : {})
+      })
       noteSessions(rows)
       scheduleSessionsCacheWrite(profile, rows)
     } else {
-      if (getState().sessionsLoading) setState({ sessionsLoading: false })
-      for (const row of rows) noteListRow(row)
+      if (getState().sessionsLoading || (matchedRow?.title && curActive)) {
+        setState({
+          sessionsLoading: false,
+          ...(matchedRow?.title && curActive ? { active: { ...curActive, title: matchedRow.title } } : {})
+        })
+      }
       noteSessions(rows)
     }
+    recheckRemoteBlock()
   } catch {
     /* keep old list */
   } finally {
@@ -928,6 +944,8 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   // Opening another chat ends live mode: it would keep listening and send to the new chat.
   if (liveBridge.active && prev?.storedId !== storedId) liveBridge.stop()
   keepPreview(prev)
+  // Engage remote-hold BEFORE switching state so cached previews and untainted->tainted transitions cannot leak.
+  if (prev?.storedId !== storedId) engageRemoteHoldForSwitch(storedId)
   // Draw the chat as it was last seen right away; the resume below replaces it.
   const preview = prev?.storedId === storedId ? null : cachedChat(getState().profile, storedId)
   setState({ opening: storedId, preview, drawer: false, ...closeSubSheetIf(storedId) })
@@ -959,10 +977,15 @@ export async function resumeSession(storedId: string, opts: { keepItemsIfSame?: 
   }
   const next = baseActive(r, storedId, page, scrubMarks)
   // the id asked for, the one Hermes resumed and the stored one are the same chat; its live id joins them (lineage.ts)
-  noteLineage([storedId, r.resumed, r.stored_session_id, r.info?.stored_session_id], next.runtimeId)
+  const lineageIds = [storedId, r.resumed, r.stored_session_id, r.info?.stored_session_id]
+  noteLineage(lineageIds, next.runtimeId)
+  clearUnknownTaintCache([...lineageIds.filter((x): x is string => typeof x === 'string' && Boolean(x)), next.runtimeId])
   next.items = applySavedStats(next.items, next.storedId)
   const subMeta = findSubAgentByChild(next.storedId) ?? findSubAgentByChild(storedId)
-  const title = next.title || getState().sessions.find(s => s.id === storedId)?.title || (subMeta ? subMeta.goal || 'Sub-agent' : '')
+  const title =
+    next.title ||
+    getState().sessions.find(s => s.id === storedId || s.resolved_id === storedId || s.id === next.storedId)?.title ||
+    (subMeta ? subMeta.goal || 'Sub-agent' : '')
   // Photos/files waiting in the composer stay with the chat across a reconnect.
   const attSrc = getState().active
   if (attSrc && attSrc.storedId === next.storedId && attSrc.attachments.length) {
@@ -1389,6 +1412,10 @@ export async function sendPrompt(text: string): Promise<boolean> {
   const before = pendingNew ? null : getState().active
   const why = lockWhy(before) || (lockView() ? await catalogWhy(before) : '')
   if (why) lockedOut(why)
+  if (isSlash && (name.toLowerCase() === 'context' || name.toLowerCase() === 'ctx') && !before) {
+    toast('No active chat yet — send a message first to see context.')
+    return true
+  }
   const judged = lockView()
   rememberPrompt(trimmed)
   const a = await targetChat()
