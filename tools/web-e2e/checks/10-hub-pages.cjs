@@ -291,18 +291,23 @@ module.exports = async t => {
         const disTomorrow = await dlg.getByRole('button', { name: 'Schedule', exact: true }).isDisabled()
         check(disWhenever && disTomorrow && cronPosts().length === 0, 'cron validation: "whenever" and "tomorrow 9am" show an error, disable Schedule and send nothing')
 
-        // 2. Valid yearly cron "0 3 1 1 *" shows a Jan 1 preview and enables Schedule; if the server returns a mismatched
-        // interval (every 30m), the app cancels/deletes it immediately and shows an error instead of "Scheduled".
+        // 2. Pick a yearly cron ~6 months out so it is never "today"/"tomorrow" and always well outside the 27h
+        // timezone tolerance on every day of the year (including Dec 31).
+        const far = new Date(Date.now() + 180 * 86400_000)
+        const farMonth = far.getUTCMonth() + 1
+        const farMonthName = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][farMonth - 1]
+        const yearlyCron = `0 3 15 ${farMonth} *`
+        const futureIso = `${far.getUTCFullYear()}-${String(farMonth).padStart(2, '0')}-15T09:00:00Z`
         const badInterval = { schedule: { kind: 'interval', minutes: 30, display: 'every 30m' }, next_run_at: new Date(Date.now() + 30 * 60_000).toISOString() }
         await mock({ cronMode: { jobs: [], postOverride: badInterval } })
-        await dlg.getByLabel('Schedule').fill('0 3 1 1 *')
+        await dlg.getByLabel('Schedule').fill(yearlyCron)
         const preview = await dlg.getByRole('status').textContent()
-        const enabledJan1 = !(await dlg.getByRole('button', { name: 'Schedule', exact: true }).isDisabled())
-        check(enabledJan1 && /Will run:.*Jan.*03:00/i.test(preview || ''), `cron validation: "0 3 1 1 *" shows a Jan 1 03:00 preview (${preview})`)
+        const enabledYearly = !(await dlg.getByRole('button', { name: 'Schedule', exact: true }).isDisabled())
+        check(enabledYearly && new RegExp(`Will run:.*${farMonthName}.*03:00`, 'i').test(preview || ''), `cron validation: "${yearlyCron}" shows a ${farMonthName} 15 03:00 preview (${preview})`)
         await dlg.getByRole('button', { name: 'Schedule', exact: true }).click()
         await p.locator('.toast', { hasText: /Job was not kept/ }).waitFor({ timeout: 5000 }).then(
-          () => check(true, 'cron mismatch: server returning every 30m for 0 3 1 1 * is rejected with an error'),
-          () => check(false, 'cron mismatch: server returning every 30m for 0 3 1 1 * is rejected with an error')
+          () => check(true, `cron mismatch: server returning every 30m for ${yearlyCron} is rejected with an error`),
+          () => check(false, `cron mismatch: server returning every 30m for ${yearlyCron} is rejected with an error`)
         )
         check(cronDels().some(c => c.path === '/api/cron/jobs/cj-1'), 'cron mismatch: the mis-scheduled job is deleted immediately')
 
@@ -320,7 +325,7 @@ module.exports = async t => {
         await p.getByRole('button', { name: 'New job' }).click()
         const dlgNoId = p.getByRole('dialog')
         await dlgNoId.getByLabel('Name').fill('No-id job')
-        await dlgNoId.getByLabel('Schedule').fill('0 3 1 1 *')
+        await dlgNoId.getByLabel('Schedule').fill(yearlyCron)
         await dlgNoId.getByLabel('What should Hermux do?').fill('Reply hi')
         await dlgNoId.getByRole('button', { name: 'Schedule', exact: true }).click()
         await p.locator('.toast', { hasText: /returned no id/ }).waitFor({ timeout: 5000 }).then(
@@ -334,15 +339,15 @@ module.exports = async t => {
         const oneShot = {
           id: 'j-once',
           name: 'One-shot job',
-          schedule: { kind: 'once', display: 'once in 30m', run_at: '2027-01-01T09:00:00Z' },
+          schedule: { kind: 'once', display: 'once in 30m', run_at: futureIso },
           prompt: 'Remind me',
           last_run_at: new Date(Date.now() - 3600_000).toISOString(),
-          next_run_at: '2027-01-01T09:00:00Z'
+          next_run_at: futureIso
         }
         await mock({
           cronMode: {
             jobs: [oneShot],
-            putOverride: { schedule: { kind: 'cron', expr: '0 3 1 1 *' }, next_run_at: new Date(Date.now() + 30 * 60_000).toISOString() }
+            putOverride: { schedule: { kind: 'cron', expr: yearlyCron }, next_run_at: new Date(Date.now() + 30 * 60_000).toISOString() }
           }
         })
         await back(p)
@@ -352,8 +357,8 @@ module.exports = async t => {
         const editDlg = p.getByRole('dialog')
         const prefilled = await editDlg.getByLabel('Schedule').inputValue()
         const saveReady = !(await editDlg.getByRole('button', { name: 'Save', exact: true }).isDisabled())
-        check(prefilled === '2027-01-01T09:00:00Z' && saveReady, `cron edit: one-shot job pre-fills run_at and keeps Save enabled (${prefilled})`)
-        await editDlg.getByLabel('Schedule').fill('0 3 1 1 *')
+        check(prefilled === futureIso && saveReady, `cron edit: one-shot job pre-fills run_at and keeps Save enabled (${prefilled})`)
+        await editDlg.getByLabel('Schedule').fill(yearlyCron)
         await editDlg.getByRole('button', { name: 'Save', exact: true }).click()
         await p.locator('.toast', { hasText: /paused so it won’t run at the wrong time/ }).waitFor({ timeout: 5000 }).then(
           () => check(true, 'cron edit mismatch: pauses the job when PUT returns a wrong next_run_at'),
@@ -370,7 +375,7 @@ module.exports = async t => {
         await p.getByText('Plain job', { exact: true }).waitFor({ timeout: 5000 })
         await p.getByRole('button', { name: 'Edit', exact: true }).click()
         const minDlg = p.getByRole('dialog')
-        await minDlg.getByLabel('Schedule').fill('0 3 1 1 *')
+        await minDlg.getByLabel('Schedule').fill(yearlyCron)
         await minDlg.getByRole('button', { name: 'Save', exact: true }).click()
         // (2c's toast may still be up: match this case's own reason)
         await p.locator('.toast', { hasText: /interval schedule instead of cron[\s\S]*was paused so it won’t run at the wrong time/ }).waitFor({ timeout: 5000 }).then(
@@ -388,7 +393,7 @@ module.exports = async t => {
         await p.getByText('Paused job', { exact: true }).waitFor({ timeout: 5000 })
         await p.getByRole('button', { name: 'Edit', exact: true }).click()
         const pausedDlg = p.getByRole('dialog')
-        await pausedDlg.getByLabel('Schedule').fill('0 3 1 1 *')
+        await pausedDlg.getByLabel('Schedule').fill(yearlyCron)
         await pausedDlg.getByRole('button', { name: 'Save', exact: true }).click()
         await p.locator('.toast', { hasText: /stays paused so it won’t run at the wrong time/ }).waitFor({ timeout: 5000 }).then(
           () => check(true, 'cron edit mismatch: an already-paused job is confirmed paused and the toast says it stays paused'),
