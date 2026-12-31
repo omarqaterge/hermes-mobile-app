@@ -10,13 +10,12 @@ import { cleanActivity, cleanWaiting, forgetEnded, noteEnded, visibleWaiting, ty
 
 const ACTIVE_POLL_MS = 3000
 const IDLE_POLL_MS = 9000
-const WAKE_DEDUPE_MS = 1000
 
 let timer: ReturnType<typeof setTimeout> | null = null
 let timerDelay = 0
 let started = false
 let inflight = false
-let lastPollAt = 0
+let pendingPoll = false
 
 // Requests this page saw end (answered here, or `request.cancel`), which the plugin may not have heard of yet (waiting.ts).
 const ended = new Map<string, EndedChat>()
@@ -85,14 +84,12 @@ function syncTimer(reset = false): void {
 }
 
 async function poll(force = false): Promise<void> {
-  if (!canPoll() || inflight) return
-  const now = Date.now()
-  if (!force && lastPollAt > 0 && now - lastPollAt < WAKE_DEDUPE_MS) {
-    syncTimer()
+  if (!canPoll()) return
+  if (inflight) {
+    if (force) pendingPoll = true
     return
   }
   inflight = true
-  lastPollAt = now
   try {
     const r = await api<{ items?: unknown; waiting?: unknown; nested?: unknown }>('GET', '/api/plugins/hermes-mobile/activity')
     setNestedFeed(cleanNestedFeed(r.nested)) // how many sub-agents run per chat: numbers only
@@ -111,7 +108,13 @@ async function poll(force = false): Promise<void> {
     /* keep the last value; the connection banner covers outages */
   } finally {
     inflight = false
-    syncTimer(true)
+    if (pendingPoll && canPoll()) {
+      pendingPoll = false
+      void poll(true)
+    } else {
+      pendingPoll = false
+      syncTimer(true)
+    }
   }
 }
 
@@ -183,18 +186,20 @@ export function startActivityPolling(): void {
     }
     syncTimer()
   })
-  const onWake = () => {
+  document.addEventListener('visibilitychange', () => {
     syncTimer()
-    if (canPoll()) void poll()
-  }
-  document.addEventListener('visibilitychange', onWake)
-  onAppAway(onWake)
+    if (canPoll()) void poll(true)
+  })
+  onAppAway(() => {
+    syncTimer()
+    if (canPoll()) void poll(false)
+  })
 }
 
 /** Test hook: reset polling timers and state between unit tests. */
 export function resetActivityForTest(): void {
   stopTimer()
   inflight = false
-  lastPollAt = 0
+  pendingPoll = false
   ended.clear()
 }

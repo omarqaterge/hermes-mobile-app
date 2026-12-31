@@ -137,11 +137,12 @@ module.exports = async t => {
     await mp.goto(WEB + '/')
     await mp.getByText('answer 30', { exact: true }).waitFor({ timeout: 8000 })
     // s-scrub has 30 turns (60 messages); scroll up so dynamic paging loads its earlier page and in-chat search spans all 30 turns.
-    for (let k = 0; k < 4 && (await mp.getByText('question 1', { exact: true }).count()) === 0; k++) {
+    const q1 = mp.locator('.msg .bubble', { hasText: /^question 1$/ })
+    for (let k = 0; k < 4 && (await q1.count()) === 0; k++) {
       await mp.locator('.chat').evaluate(el => (el.scrollTop = 0))
       await mp.waitForTimeout(250)
     }
-    await mp.getByText('question 1', { exact: true }).waitFor({ timeout: 5000 })
+    await q1.waitFor({ timeout: 5000 })
     const header = mp.getByRole('banner')
     const menu = async () => {
       await header.getByRole('button', { name: 'Chat options' }).click()

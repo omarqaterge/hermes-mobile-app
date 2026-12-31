@@ -107,14 +107,10 @@
 .composer .icon-btn.composer-expand::after {
   inset: -5px;
 }
-.model-chip::after {
-  inset: -7px -2px;
-}
-.auto-btn::after {
-  inset: -7px -6px;
-}
+.model-chip::after,
+.auto-btn::after,
 .ctx-ring::after {
-  inset: -7px;
+  inset: -7px 0;
 }
 .screen .back-btn::after {
   inset: -3px; /* its 1 px border: the layer is placed from inside it */

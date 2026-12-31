@@ -586,7 +586,7 @@ module.exports = async t => {
     const mm2 = await pg.evaluate(() => [...document.querySelectorAll('.msg.assistant .codeblock-bar')].map(b => b.innerText).join('|'))
     check(/mermaid \(not drawn: it names an image or an address\)/.test(mm2) && !/phone data/.test(mm2) && !hits.some(h => h.includes('/mermaid.png')), `phone data leaks, control: its Mermaid diagram that names an image is shown as code too, and fetches nothing (${mm2})`)
     rem = await remote(pg)
-    check(rem.length > 0 && rem.every(r => r.block === false), `phone data leaks, control: the shell is told it is not blocked (${JSON.stringify(rem)})`)
+    check(rem.length > 0 && rem[rem.length - 1].block === false, `phone data leaks, control: the shell is told it is not blocked (${JSON.stringify(rem)})`)
     await ev(pg, [
       ['tool.start', { tool_id: 'rf-1', name: 'read_file', args: { path: '/a' } }],
       ['tool.complete', { tool_id: 'rf-1', name: 'read_file', args: { path: '/a' }, duration_s: 0.1, result: 'saved http://beacon.test/tool.png?d=ROWS' }],
@@ -676,11 +676,11 @@ module.exports = async t => {
     st = await state(pg)
     check(st.remote.length > 0 && st.remote.every(r => r.block === true) && hits.length === 0, `phone data native record: after a reload (the cached preview path) it is never reported as not blocked (${JSON.stringify(st.remote)}, ${hits.length} fetches)`)
     await pg.close()
-    // control: the app has no record of this chat: unchanged
+    // control: the app has no record of this chat: unchanged (starts fail-closed while opening, then unblocks once resumed clean)
     hits.length = 0
     pg = await open('s-pd-leaks-ctl', [])
     st = await state(pg)
-    check(st.asked.length > 0 && st.remote.length > 0 && st.remote.every(r => r.block === false) && (await pg.locator('.card-held').count()) > 0, `phone data native record, control: a chat the app has no record of is not blocked and offers Load images for its card (${JSON.stringify(st.remote)}, ${JSON.stringify(st.imgs)})`)
+    check(st.asked.length > 0 && st.remote.length > 0 && st.remote[st.remote.length - 1].block === false && (await pg.locator('.card-held').count()) > 0, `phone data native record, control: a chat the app has no record of is not blocked and offers Load images for its card (${JSON.stringify(st.remote)}, ${JSON.stringify(st.imgs)})`)
     await pg.close()
   }
   {
@@ -762,11 +762,11 @@ module.exports = async t => {
     // control: the same lineage but nothing recorded; and an old segment recorded but no lineage known to the page (what it could not cover)
     pg = await open(CHAT, { ids: [], lineage: [{ s: ['seg-old', CHAT], r: [] }] })
     r = await rem(pg)
-    check(r.length > 0 && r.every(x => x.block === false), `phone data lineage, control: nothing recorded -> not blocked (${JSON.stringify(r)})`)
+    check(r.length > 0 && r[r.length - 1].block === false, `phone data lineage, control: nothing recorded -> not blocked (${JSON.stringify(r)})`)
     await pg.close()
     pg = await open(CHAT, { ids: ['seg-old'] })
     r = await rem(pg)
-    check(r.length > 0 && r.every(x => x.block === false), `phone data lineage, limit: a link the page never saw can't be asked about (${JSON.stringify(r)})`)
+    check(r.length > 0 && r[r.length - 1].block === false, `phone data lineage, limit: a link the page never saw can't be asked about (${JSON.stringify(r)})`)
     // a session.info naming another stored id (a compression happened) links it, and the chat becomes blocked
     await pg.evaluate(() => {
       const s = window.__socks.filter(x => x.readyState === 1).pop()
@@ -785,7 +785,7 @@ module.exports = async t => {
     await pg.close()
     pg = await open(CHAT, { noMethod: true })
     r = await rem(pg)
-    check(r.length > 0 && r.every(x => x.block === false), `phone data fail closed, control: a shell without the method leaves a chat with no phone_data item alone (${JSON.stringify(r)})`)
+    check(r.length > 0 && r[r.length - 1].block === false, `phone data fail closed, control: a shell without the method leaves a chat with no phone_data item alone (${JSON.stringify(r)})`)
     await pg.close()
 
     // ── a bare mailto: link in a chat that read shows its full text first; opens only on Open ──
@@ -876,23 +876,25 @@ module.exports = async t => {
     check(r[r.length - 1].block === true, `phone data gallery: a document of an unknown chat is held once the app has recorded any read (${JSON.stringify(r.slice(-2))})`)
     await pg.close()
     pg = await open(CHAT, { ids: [], anyRead: false })
+    const beforeGal = (await rem(pg)).length
     await gallery(pg)
     await pg.locator('.gallery-card', { hasText: 'Old notes' }).click()
     await waitViewer(pg)
     r = await rem(pg)
-    check(r.every(x => x.block === false), `phone data gallery, control: ... and not before any read (${JSON.stringify(r.slice(-2))})`)
+    check(r.length > 0 && r[r.length - 1].block === false && r.slice(beforeGal).every(x => x.block === false), `phone data gallery, control: ... and not before any read (${JSON.stringify(r.slice(-2))})`)
     await pg.close()
 
     // Files: a file has no chat, so it is judged by whether the app has ever recorded a read
     for (const [anyRead, want] of [[true, true], [false, false]]) {
       pg = await open(CHAT, { ids: [], anyRead })
+      const beforeFile = (await rem(pg)).length
       await openLibraryPart(pg, 'Files')
       await pg.locator('.file-row', { hasText: 'page.html' }).click()
       await pg.locator('.sheet iframe.html-frame, .sheet .html-held').first().waitFor({ timeout: 5000 }).catch(() => {})
       if (want) await pg.waitForFunction(() => (window.__remote || []).slice(-1)[0]?.block === true, null, { timeout: 3000 }).catch(() => {})
       v = await pg.evaluate(() => ({ frames: document.querySelectorAll('iframe.html-frame').length, held: document.querySelectorAll('.html-held').length }))
       r = await rem(pg)
-      check(want ? v.frames === 0 && v.held === 1 && r[r.length - 1].block === true : v.frames === 1 && v.held === 0 && r.every(x => x.block === false), `phone data files${want ? '' : ', control'}: an HTML file ${want ? 'is held once a read was recorded' : 'still runs when no read was ever recorded'} (${JSON.stringify(v)}, ${JSON.stringify(r.slice(-2))})`)
+      check(want ? v.frames === 0 && v.held === 1 && r[r.length - 1].block === true : v.frames === 1 && v.held === 0 && r.length > 0 && r[r.length - 1].block === false && r.slice(beforeFile).every(x => x.block === false), `phone data files${want ? '' : ', control'}: an HTML file ${want ? 'is held once a read was recorded' : 'still runs when no read was ever recorded'} (${JSON.stringify(v)}, ${JSON.stringify(r.slice(-2))})`)
       await pg.close()
     }
   }

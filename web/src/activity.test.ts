@@ -79,4 +79,18 @@ describe('activity polling', () => {
     await flush()
     expect(apiMock).toHaveBeenCalledTimes(2)
   })
+
+  test('visibilitychange always polls immediately even right after an earlier poll', async () => {
+    startActivityPolling()
+    await flush()
+    expect(apiMock).toHaveBeenCalledTimes(1)
+
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    expect(apiMock).toHaveBeenCalledTimes(2)
+
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    expect(apiMock).toHaveBeenCalledTimes(3)
+  })
 })
