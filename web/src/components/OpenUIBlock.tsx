@@ -29,15 +29,18 @@ export const siteList = (sites: string[]): string =>
 /** Parser results that mean "nothing to draw": show the code instead. */
 const FATAL = new Set(['parse-failed', 'parse-exception', 'no-root'])
 
-const themeMode = (): 'light' | 'dark' => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')
-function useThemeMode() {
-  const [mode, setMode] = useState(themeMode)
+const themeKind = (): 'light' | 'dark' | 'oled' => {
+  const t = document.documentElement.dataset.theme
+  return t === 'light' ? 'light' : t === 'oled' ? 'oled' : 'dark'
+}
+function useThemeKind() {
+  const [kind, setKind] = useState(themeKind)
   useEffect(() => {
-    const o = new MutationObserver(() => setMode(themeMode()))
+    const o = new MutationObserver(() => setKind(themeKind()))
     o.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     return () => o.disconnect()
   }, [])
-  return mode
+  return kind
 }
 
 const chatId = () => screenChat(getState()) // while a chat opens, the screen shows IT (active is still the previous chat)
@@ -56,7 +59,9 @@ export function OpenUIBlock({ code, fallback }: { code: string; fallback: ReactN
   const [heldSites, setHeldSites] = useState<string[]>([])
   const holdImages = guarded || !loadPics
   const heldImages = shown !== code || (guarded && heldSites.length > 0)
-  const mode = useThemeMode()
+  const kind = useThemeKind()
+  const mode = kind === 'light' ? 'light' : 'dark'
+  const oled = kind === 'oled'
   const host = useRef<HTMLDivElement>(null)
   const handle = useRef<BlockHandle | null>(null)
   const [ready, setReady] = useState(false)
@@ -100,6 +105,7 @@ export function OpenUIBlock({ code, fallback }: { code: string; fallback: ReactN
     code: shown,
     streaming,
     mode,
+    oled,
     initialState: initial.current,
     toolProvider: tools.current,
     holdImages,
@@ -141,7 +147,7 @@ export function OpenUIBlock({ code, fallback }: { code: string; fallback: ReactN
   }, [])
   useEffect(() => {
     handle.current?.update(props())
-  }, [shown, streaming, mode, interactive, holdImages])
+  }, [shown, streaming, mode, oled, interactive, holdImages])
 
   return (
     <>

@@ -187,32 +187,60 @@ public class PhoneDataChatsTest {
         PhoneDataChats l4 = mk(ol);
         check(l4.size() == 20000 && l4.lost() && l4.contains("anything"), "a stored record with more ids than the bound loads with the lost flag");
 
-        // ── batched saves: at most one a second, flushed on demand, whole text each time ──
+        // ── immediate atomic persistence: no 1 s SIGKILL taint-loss window ──
         long[] now = {1_000_000};
         Mem bm = new Mem();
         PhoneDataChats b = new PhoneDataChats(bm, () -> now[0]);
-        b.record("b-0", null);
-        check(bm.saves == 1, "the first change is written at once");
-        for (int i = 1; i <= 500; i++) { now[0] += 1; b.record("b-" + i, null); }
-        check(bm.saves == 1 && b.size() == 501, "500 more changes within a second write nothing more (they wait in memory)");
-        check(b.contains("b-500") && bm.saves == 2 && bm.text.contains("b-500"), "the page reading the record writes what waits");
-        now[0] += 10; b.record("b-501", null);
-        check(bm.saves == 2, "a change right after is held back");
+        b.record("b-0", Arrays.asList("parent-0"));
+        check(bm.saves == 1, "the first record is written immediately");
+        now[0] += 200;
+        b.record("b-1", Arrays.asList("parent-1"));
+        check(bm.saves == 2, "a second record 200 ms later is also written immediately without flush()");
+        // Simulated SIGKILL right after the second record (no flush() call): a fresh instance sees both chats and ancestors
+        PhoneDataChats afterKill = new PhoneDataChats(bm);
+        check(afterKill.contains("b-0") && afterKill.contains("parent-0") && afterKill.contains("b-1") && afterKill.contains("parent-1"),
+                "both consecutive records 200 ms apart survive SIGKILL without calling flush()");
         b.flush();
-        check(bm.saves == 3 && mk(bm).contains("b-501"), "flush (the app pausing) writes it");
-        b.flush();
-        check(bm.saves == 3, "flush with nothing waiting writes nothing");
-        now[0] += 1500; b.record("b-502", null);
-        check(bm.saves == 4, "after a second the next change is written at once");
-        now[0] += 10; b.record("b-503", null);
-        // a crash now: the file holds everything up to the last write, only the held-back id (the last second) is missing
-        check(mk(bm).size() == 503 && mk(bm).contains("b-502"), "after a crash the file holds everything up to the last write");
-        b.allowMore();
-        check(mk(bm).contains("b-503"), "allowMore writes at once and so includes what waited");
+        check(bm.saves == 2, "flush with nothing dirty writes nothing");
+        // Retry on transient write failure: flush() persists once the store recovers
+        final boolean[] failSave = {true};
+        Mem flaky = new Mem() {
+            @Override public void save(String t) {
+                if (failSave[0]) throw new RuntimeException("disk busy");
+                super.save(t);
+            }
+        };
+        PhoneDataChats fl = new PhoneDataChats(flaky);
+        fl.record("retry-chat", null);
+        check(fl.contains("retry-chat") && flaky.saves == 0, "failed save keeps id in memory and marks dirty");
+        failSave[0] = false;
+        fl.flush();
+        check(flaky.saves == 1 && new PhoneDataChats(flaky).contains("retry-chat"), "flush retries a previously failed save");
+
+        // Real FileStore atomic persistence (temp + fsync + atomic rename, no leftover .tmp, legacy fallback migration)
+        java.io.File dir = new java.io.File(a[0]);
+        java.io.File target = new java.io.File(dir, "phone_data_chats.txt");
+        Mem legacy = new Mem();
+        legacy.text = "v3 ok 2000\nlegacy-chat";
+        PhoneDataChats fs1 = new PhoneDataChats(new PhoneDataChats.FileStore(target, legacy));
+        check(fs1.contains("legacy-chat"), "FileStore falls back to legacy store before first file write");
+        fs1.record("chat-A", Arrays.asList("parent-A"));
+        try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+        fs1.record("chat-B", Arrays.asList("parent-B"));
+        // Re-open directly from disk without calling flush() (simulates immediate SIGKILL)
+        PhoneDataChats fs2 = new PhoneDataChats(new PhoneDataChats.FileStore(target, legacy));
+        check(fs2.contains("legacy-chat") && fs2.contains("chat-A") && fs2.contains("parent-A")
+                && fs2.contains("chat-B") && fs2.contains("parent-B"),
+                "FileStore persists legacy + 2 consecutive records separated by 200 ms without flush()");
+        check(!new java.io.File(dir, "phone_data_chats.txt.tmp").exists(), "FileStore leaves no .tmp file behind");
+        fs2.forgetAll();
+        PhoneDataChats fs3 = new PhoneDataChats(new PhoneDataChats.FileStore(target, legacy));
+        check(!fs3.contains("legacy-chat") && !fs3.contains("chat-A") && fs3.size() == 0,
+                "FileStore forgetAll shadows legacy store permanently");
         System.out.println(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }
 }
 JAVA
 javac -encoding UTF-8 -d "$T/out" "$T/src/com/omarqaterge/hermesmobile/"*.java
-java -cp "$T/out" com.omarqaterge.hermesmobile.PhoneDataChatsTest
+java -cp "$T/out" com.omarqaterge.hermesmobile.PhoneDataChatsTest "$T/data"

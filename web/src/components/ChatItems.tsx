@@ -533,7 +533,11 @@ function UserMsg({ item, actions, busy }: { item: Extract<ChatItem, { kind: 'use
           <div className="attach-row edit-images">
             {keep.map(im => (
               <div key={im.path} className="attach-thumb">
-                {im.url ? <img src={im.url} alt={im.name} /> : <Media src={im.path} alt={im.name} />}
+                {im.url && /^(?:blob:|data:image\/)/i.test(im.url.trim()) ? (
+                  <img src={im.url} alt={im.name} />
+                ) : (
+                  <Media src={im.path || im.url || ''} alt={im.name} />
+                )}
                 <button className="attach-x" aria-label={`Remove ${im.name}`} onClick={() => setKeep(k => k.filter(x => x.path !== im.path))}>
                   <Icon n="close" />
                 </button>

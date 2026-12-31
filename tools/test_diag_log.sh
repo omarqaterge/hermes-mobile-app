@@ -23,13 +23,14 @@ public class DiagLogTest {
         String[] canaries = {
             "call my doctor about the results", "/sdcard/Documents/private.pdf", "/data/data/com.termux/files/home/notes.md",
             "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "me@example.org",
-            "https://example.org/a?token=x", "a b", "line\nbreak", "x=1", "\"quoted\""
+            "https://example.org/a?token=x", "a b", "line\nbreak", "x=1", "\"quoted\"",
+            "+31612345678", "+15551234567", "+316****5678"
         };
         for (String c : canaries) {
             String l = DiagLog.line("area", "event", "field", c);
             check(l.equals("area event field=?"), "a value of the wrong shape becomes ?: " + c.replace("\n", "\\n"));
         }
-        check(DiagLog.line("area", "event", "code", "401", "type", "TimeoutError", "v", "1.4.0+devtools").equals("area event code=401 type=TimeoutError v=1.4.0+devtools"), "short codes, names and versions are kept");
+        check(DiagLog.line("area", "event", "code", "401", "err", "-2", "type", "TimeoutError", "v", "1.4.0+devtools").equals("area event code=401 err=-2 type=TimeoutError v=1.4.0+devtools"), "short codes, negative errors, names and versions are kept");
         check(DiagLog.line("Bad Area", "e vent", "a key", "1").equals("unknown unknown unknown=1"), "names of the wrong shape become unknown");
         check(DiagLog.line("a", "b", "odd").equals("a b"), "a field without a value is dropped");
         check(DiagLog.line("a", "b", (String[]) null).equals("a b"), "no fields at all");

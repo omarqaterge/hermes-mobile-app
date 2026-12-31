@@ -20,26 +20,28 @@ import {
   type SttList,
   type SttModel
 } from '../stt'
+import { useLang } from '../i18n'
 import { Row, Section, SelectRow } from './ui'
 import { Icon } from './icons'
 import { AboutThis } from './AboutThis'
 
 export function SttSettings() {
+  const { t } = useLang()
   const list = useSttModels()
   useEffect(loadSttModels, [])
-  if (!list) return <Section footer="On-device speech recognition is available in the Android app."><Row title="Speech recognition" value="Not available here" /></Section>
+  if (!list) return <Section footer={t('settings.voice.sttAndroidOnly')}><Row title={t('settings.voice.speechRecognition')} value={t('settings.notifications.notAvailable')} /></Section>
   const builtIn = list.models.filter(m => !m.custom)
   const own = list.models.filter(m => m.custom)
   const phone = list.chosen === '' || !list.models.some(m => m.id === list.chosen && m.state === 'ready')
   const hasCohere = list.models.some(m => m.kind === 'cohere-transcribe')
   return (
     <>
-      <Section footer="The phone’s own recogniser may send your voice to its maker’s servers and needs internet unless it has an offline language pack.">
-        <Row icon="phone" tone="blue" title="Phone’s speech recognition" sub="Android’s recogniser (usually Google’s)" value={phone ? <><Icon n="check" /> In use</> : undefined} onClick={phone ? undefined : () => chooseSttModel('')} />
+      <Section footer={t('settings.voice.phoneSpeechFooter')}>
+        <Row icon="phone" tone="blue" title={t('settings.voice.phoneSpeech')} sub={t('settings.voice.phoneSpeechSub')} value={phone ? <><Icon n="check" /> {t('settings.voice.inUse')}</> : undefined} onClick={phone ? undefined : () => chooseSttModel('')} />
       </Section>
       <Section
-        title="On-device model"
-        footer="Your voice never leaves the phone and it works offline; download over Wi-Fi (~480 MB)."
+        title={t('settings.voice.onDeviceModel')}
+        footer={t('settings.voice.onDeviceFooter')}
       >
         <div className="stt-cards" style={{ display: 'grid', gap: 8, padding: 8 }}>
           {builtIn.map(m => (
@@ -50,7 +52,7 @@ export function SttSettings() {
           <SelectRow
             icon="globe"
             tone="blue"
-            title="Dictation language"
+            title={t('settings.voice.dictationLang')}
             options={COHERE_LANGUAGES}
             value={list.language || 'en'}
             placeholder="English"
@@ -59,8 +61,8 @@ export function SttSettings() {
         )}
       </Section>
       <Section
-        title="Your own model"
-        footer="Any sherpa-onnx speech model, in any language: the app tries it on a test recording before using it."
+        title={t('settings.voice.yourOwnModel')}
+        footer={t('settings.voice.yourOwnFooter')}
       >
         {own.length > 0 && (
           <div className="stt-cards" style={{ display: 'grid', gap: 8, padding: 8 }}>
@@ -71,8 +73,8 @@ export function SttSettings() {
         )}
         {list.importing && <div className="notice">Adding the model{list.importing === 'files' ? ' from your files' : ` from huggingface.co/${list.importing}`}…</div>}
         {list.importError && <div className="notice notice-error">{list.importError}</div>}
-        <Row icon="getModel" tone="gold" title="Add from Hugging Face" sub="Paste the model’s link" chevron disabled={Boolean(list.importing)} onClick={() => void addLink()} />
-        <Row icon="folder" tone="teal" title="Add files from this phone" sub="The model’s .onnx files and tokens.txt, or a .zip" chevron disabled={Boolean(list.importing)} onClick={pickSttModelFiles} />
+        <Row icon="getModel" tone="gold" title={t('settings.voice.addFromHf')} sub={t('settings.voice.addFromHfSub')} chevron disabled={Boolean(list.importing)} onClick={() => void addLink()} />
+        <Row icon="folder" tone="teal" title={t('settings.voice.addFromPhone')} sub={t('settings.voice.addFromPhoneSub')} chevron disabled={Boolean(list.importing)} onClick={pickSttModelFiles} />
         <AboutThis title="Speech models">
           <p>On-device models run on this phone: your voice never leaves it and they work offline. They use the processor only while the microphone is on.</p>
           <p>Your own model can be any sherpa-onnx speech model: Cohere Transcribe, Moonshine, Whisper, SenseVoice, or a Zipformer, NeMo or Parakeet transducer, in any language. The app recognises the files and tries them on a test recording before using them.</p>

@@ -1198,25 +1198,29 @@ final class IslandViews {
      */
     static final class ButtonRow extends ViewGroup {
         static final int LEFT = 0, RIGHT = 1, FULL = 2;
+        private final float splitGapHalf, bounceMargin;
+        private final int rowHeight;
+        private final int[] spanBuf = new int[2];
 
         ButtonRow(Context c) {
             super(c);
+            splitGapHalf = dp(c, IslandMotion.SPLIT_GAP) / 2f;
+            bounceMargin = dp(c, IslandMotion.PAD - 4);
+            rowHeight = Math.round(dp(c, 50));
             setClipChildren(false);
         }
 
         float left(int span, float w) {
-            float gap = dp(getContext(), IslandMotion.SPLIT_GAP) / 2f;
-            return span == RIGHT ? w * IslandMotion.SPLIT + gap : 0;
+            return span == RIGHT ? w * IslandMotion.SPLIT + splitGapHalf : 0;
         }
 
         float right(int span, float w) {
-            float gap = dp(getContext(), IslandMotion.SPLIT_GAP) / 2f;
-            return span == LEFT ? w * IslandMotion.SPLIT - gap : w;
+            return span == LEFT ? w * IslandMotion.SPLIT - splitGapHalf : w;
         }
 
         @Override
         protected void onMeasure(int ws, int hs) {
-            int w = MeasureSpec.getSize(ws), h = Math.round(dp(getContext(), 50));
+            int w = MeasureSpec.getSize(ws), h = rowHeight;
             setMeasuredDimension(w, h);
             for (int i = 0; i < getChildCount(); i++) measureAt(getChildAt(i), w, h);
         }
@@ -1229,7 +1233,7 @@ final class IslandViews {
         /** How far a growing button may bounce past the row: the card's side padding less 4 dp, so the overshoot of
          *  the back curve stays inside the card's edge. */
         float bounceRoom() {
-            return dp(getContext(), IslandMotion.PAD - 4);
+            return bounceMargin;
         }
 
         private int[] span(Pill p, float w) {
@@ -1237,7 +1241,9 @@ final class IslandViews {
             float m = bounceRoom();
             l = Math.max(-m, l);
             r = Math.min(w + m, r);
-            return new int[]{(int) Math.round(l), (int) Math.round(Math.max(l + 1, r))};
+            spanBuf[0] = (int) Math.round(l);
+            spanBuf[1] = (int) Math.round(Math.max(l + 1, r));
+            return spanBuf;
         }
 
         private void measureAt(View v, int w, int h) {
@@ -1248,9 +1254,12 @@ final class IslandViews {
 
         void place(View v) {
             if (!(v instanceof Pill) || getWidth() == 0) return;
-            measureAt(v, getWidth(), getHeight());
-            int[] s = span((Pill) v, getWidth());
-            v.layout(s[0], 0, s[1], getHeight());
+            int w = getWidth(), h = getHeight();
+            int[] s = span((Pill) v, w);
+            int l = s[0], r = s[1];
+            if (v.getLeft() == l && v.getRight() == r && v.getTop() == 0 && v.getBottom() == h) return;
+            v.measure(MeasureSpec.makeMeasureSpec(r - l, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+            v.layout(l, 0, r, h);
         }
 
         /** Moves {@code p} to {@code span} over {@code ms} on {@code curve} (at once with reduced motion). */

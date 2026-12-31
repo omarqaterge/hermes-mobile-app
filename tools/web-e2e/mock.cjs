@@ -410,6 +410,10 @@ const server = http.createServer((req, res) => {
       // MOCK-HERMES: test.cjs refuses to run unless it sees this (9119 may be forwarded to the real phone).
       return res.end('<!-- MOCK-HERMES --><script>window.__HERMES_SESSION_TOKEN__ = "tok"</script>')
     }
+    if (url.pathname === '/favicon.ico') {
+      res.writeHead(204, { 'Content-Length': 0 })
+      return res.end()
+    }
     const p = url.pathname
     if (routeFail[`${req.method} ${p}`]) return send({ detail: `Mock failure (${routeFail[`${req.method} ${p}`]})` }, routeFail[`${req.method} ${p}`])
     if (connectorsRoute(p, req.method, url, body, send)) return // Settings → Connectors (defined at the end)

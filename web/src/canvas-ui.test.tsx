@@ -31,6 +31,7 @@ vi.mock('./lockview', async () => {
 
 import { ApiError } from './api'
 import { backTop } from './backstack'
+import { applyLang, t } from './i18n'
 import {
   canvasState,
   closeCanvas,
@@ -991,6 +992,22 @@ describe('CanvasPanel slide-out close', () => {
       else delete (DOCK as { matches?: boolean }).matches
     }
   })
+
+  it('localizes canvas toolbar labels and isolates ask placeholder title in Arabic RTL', async () => {
+    try {
+      applyLang('ar')
+      await mountOpen()
+      const input = host.querySelector('.canvas-ask input') as HTMLInputElement | null
+      expect(input).toBeTruthy()
+      expect(input?.getAttribute('dir')).toBe('auto')
+      expect(input?.placeholder).toBe(t('canvas.askPlaceholder', { title: '\u2068Slide note\u2069' }))
+      expect(input?.placeholder).toContain('\u2068Slide note\u2069')
+      const segBtns = [...host.querySelectorAll('.canvas-toolbar .seg button')].map(b => b.textContent)
+      expect(segBtns).toEqual([t('canvas.view'), t('canvas.edit')])
+    } finally {
+      applyLang('en')
+    }
+  })
 })
 
 describe('CanvasPanel full-screen and wide split-view CSS', () => {
@@ -1010,7 +1027,7 @@ describe('CanvasPanel full-screen and wide split-view CSS', () => {
     expect(base).toMatch(/width:\s*100%\s*;/)
     expect(base).toMatch(/border-left:\s*0\s*;/)
     expect(base).toMatch(/box-shadow:\s*none\s*;/)
-    expect(base).toContain('calc(env(safe-area-inset-top) + 10px)')
+    expect(base).toContain('calc(env(safe-area-inset-top) + var(--devtools-h) + 10px)')
 
     const maxMatch = css.match(/\n\.canvas-panel\.size-max\s*\{([^}]*)\}/)
     expect(maxMatch).toBeTruthy()
@@ -1018,7 +1035,7 @@ describe('CanvasPanel full-screen and wide split-view CSS', () => {
     expect(max).toMatch(/top:\s*0\s*;/)
     expect(max).toMatch(/left:\s*0\s*;/)
     expect(max).toMatch(/border-left:\s*0\s*;/)
-    expect(max).toMatch(/padding-top:\s*env\(safe-area-inset-top\)\s*;/)
+    expect(max).toContain('calc(env(safe-area-inset-top) + var(--devtools-h))')
 
     const sideMatch = css.match(/html\[data-canvas='side'\]\s+\.canvas-panel\s*\{([^}]*)\}/)
     expect(sideMatch).toBeTruthy()

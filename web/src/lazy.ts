@@ -19,6 +19,10 @@ export function loadLazy(id: string): Promise<void> {
   let p = loaded.get(id)
   if (!p) {
     p = new Promise<void>((resolve, reject) => {
+      const fail = (err: unknown) => {
+        if (loaded.get(id) === p) loaded.delete(id)
+        reject(err)
+      }
       const inline = document.getElementById(id)?.textContent
       if (inline) {
         setTimeout(() => {
@@ -26,7 +30,7 @@ export function loadLazy(id: string): Promise<void> {
             new Function(inline)()
             resolve()
           } catch (e) {
-            reject(e)
+            fail(e)
           }
         })
         return
@@ -38,12 +42,14 @@ export function loadLazy(id: string): Promise<void> {
       script.onload = () => resolve()
       script.onerror = () => {
         script.remove()
-        reject(new Error(`${id} is not bundled (failed to load ${url})`))
+        fail(new Error(`${id} is not bundled (failed to load ${url})`))
       }
       ;(document.head || document.body || document.documentElement).append(script)
     })
     loaded.set(id, p)
-    p.catch(() => loaded.delete(id)) // a failed load can be retried
+    p.catch(() => {
+      if (loaded.get(id) === p) loaded.delete(id)
+    }) // a failed load can be retried
   }
   return p
 }

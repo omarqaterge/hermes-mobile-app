@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // turn.ts: the steps of one turn, and what gateway.ts does with them (the status line's fields, the queue of follow-ups).
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { client, flushOutbox, resendFrom, sendPrompt } from './gateway'
+import { client, flushOutbox, queueAndReconnect, resendFrom, sendPrompt } from './gateway'
 import { clearQueue, enqueue, isPaused, queuedFor, setPaused } from './queue'
 import { getState, setState, type ActiveSession } from './store'
 import { noteTurnEnd, queueGoesOn, takeTurnEnd, turnOver, turnSent, turnStarted } from './turn'
@@ -137,5 +137,28 @@ describe('in the gateway', () => {
     await sendPrompt('hello')
     expect(getState().active).toMatchObject({ runtimeId: 'rt-other', running: true, turnStart: 5, status: 'Reading' })
     expect(takeTurnEnd()).toBe('done')
+  })
+
+  test('queueAndReconnect preserves attachments (without preview) and runtime metadata in the outbox', () => {
+    open({
+      attachments: [
+        { kind: 'file', name: 'notes.txt', path: '/tmp/notes.txt', ref: '@file:notes.txt', preview: 'blob:1' }
+      ]
+    })
+    queueAndReconnect(STORED, 'send when back')
+    expect(getState().queued).toEqual({
+      chat: STORED,
+      text: 'send when back',
+      atts: [{ kind: 'file', name: 'notes.txt', path: '/tmp/notes.txt', ref: '@file:notes.txt' }],
+      runtime: RT
+    })
+  })
+
+  test('/context and /ctx on an empty New Chat show a notice instead of starting a session', async () => {
+    setState({ active: null, toasts: [] })
+    await expect(sendPrompt('/context')).resolves.toBe(true)
+    await expect(sendPrompt('/ctx')).resolves.toBe(true)
+    expect(submits).toEqual([])
+    expect(getState().toasts.some(t => /No active chat yet/.test(t.text))).toBe(true)
   })
 })

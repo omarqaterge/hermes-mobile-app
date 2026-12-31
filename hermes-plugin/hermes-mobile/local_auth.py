@@ -777,7 +777,8 @@ class KeyFile:
     replaced by a rename, or rewritten in place with another length or time, is read again. An empty or unreadable file
     is never cached (the next call looks again) and reads as ``""``. ``path`` is a path or a function giving one (None:
     no file). When ``stat_ttl > 0``, ``os.stat()`` checks are throttled to once per ``stat_ttl`` monotonic seconds
-    while a non-empty key is cached (unless ``force=True``)."""
+    while a non-empty key is cached. Passing ``force=True`` bypasses both ``stat_ttl`` and the cached signature check,
+    always re-reading the file from disk."""
 
     def __init__(self, path, stat_ttl: float = 0.0):
         self._path = path
@@ -802,27 +803,28 @@ class KeyFile:
         path = str(path)
         cached = self._cache
         now = time.monotonic()
-        if (
-            not force
-            and self._stat_ttl > 0.0
-            and cached is not None
-            and cached[0] == path
-            and now - cached[4] < self._stat_ttl
-        ):
-            return cached[2], cached[3]
-        try:
-            sig = self._sig(os.stat(path))
-        except OSError:
-            self._cache = None
-            return "", ""
-        if cached is not None and cached[0] == path and cached[1] == sig:
-            self._cache = (path, sig, cached[2], cached[3], now)
-            return cached[2], cached[3]
+        if not force:
+            if (
+                self._stat_ttl > 0.0
+                and cached is not None
+                and cached[0] == path
+                and now - cached[4] < self._stat_ttl
+            ):
+                return cached[2], cached[3]
+            try:
+                sig = self._sig(os.stat(path))
+            except OSError:
+                self._cache = None
+                return "", ""
+            if cached is not None and cached[0] == path and cached[1] == sig:
+                self._cache = (path, sig, cached[2], cached[3], now)
+                return cached[2], cached[3]
         try:
             with open(path, "rb") as f:
                 sig = self._sig(os.fstat(f.fileno()))  # the signature of the file actually read
                 data = f.read(4096)
         except OSError:
+            self._cache = None
             return "", ""
         key = data.decode("utf-8", "replace").strip()
         if not key:

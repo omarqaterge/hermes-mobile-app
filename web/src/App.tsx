@@ -6,7 +6,8 @@ import { appVersion, haptic, isDevtoolsBuild } from './bridge'
 import { remoteDebugStrip, useRemoteDebug } from './remotedebug'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { onStreamTailChange } from './stream-tail'
-import { afterChatOpens, compressChat, connect, errText, loadEarlierMessages, loadEarlierToMark, openSessionFromNotification, reconnectNow, requestChat, switchProfile } from './gateway'
+import { flushDrafts } from './drafts'
+import { afterChatOpens, compressChat, connect, errText, flushSessionsCache, loadEarlierMessages, loadEarlierToMark, openSessionFromNotification, reconnectNow, requestChat, switchProfile } from './gateway'
 import { MAX_JUMP_PAGES } from './history-paging'
 import { closeScreen, getState, setState, toast, useStore, type ChatItem, type Toast, type Todo } from './store'
 import { ItemView, ToolRunHead, TurnWorkHead } from './components/ChatItems'
@@ -44,6 +45,7 @@ import {
   StatsCard,
   StatusSheet,
   useCompress,
+  useSheetOpenSync,
   WhatsNewAfterUpdate
 } from './components/ModalsCore'
 import { bannerItems, startActivityPolling } from './activity'
@@ -131,8 +133,9 @@ window.hermesBack = () => {
   if (backTop()) return true // dialogs, pickers, sheets and settings sub-pages first
   const s = getState()
   if (s.sheet) {
+    const visible = Boolean(document.querySelector('.sheet-backdrop:not(.leaving)'))
     setState({ sheet: null })
-    return true
+    return visible
   }
   if (s.drawer) {
     setState({ drawer: false })
@@ -162,6 +165,8 @@ window.hermesResume = () => {
 // Called by the shell when the app leaves the foreground (Home, another app, screen off): the open chat was seen until
 // now (visit.ts). The page's own visibilitychange may come later or not at all in a WebView.
 window.hermesPause = () => {
+  flushDrafts()
+  flushSessionsCache()
   setAppAway(true) // repeating animations stand still while the app is away (motion.ts)
   const a = getState().active
   noteAway(a?.storedId, a ? latestItemAt(a.items) : 0)
@@ -1799,7 +1804,18 @@ export const Chat = memo(function Chat({ onPick }: { onPick: (t: string) => void
 function DevtoolsStrip() {
   const live = remoteDebugStrip(useRemoteDebug()) // remote debugging switched on in Settings → About (plan 14)
   const testBuild = isDevtoolsBuild(appVersion())
-  if (!testBuild && !live) return null
+  const shown = Boolean(testBuild || live)
+  const kind = testBuild ? 'test' : 'live'
+  useLayoutEffect(() => {
+    if (typeof document === 'undefined' || !shown) return
+    document.documentElement.dataset.devtools = '1'
+    document.documentElement.dataset.devtoolsKind = kind
+    return () => {
+      delete document.documentElement.dataset.devtools
+      delete document.documentElement.dataset.devtoolsKind
+    }
+  }, [shown, kind])
+  if (!shown) return null
   return (
     <>
       <div className="devtools-strip" role="status">
@@ -1817,6 +1833,7 @@ export function App() {
   const screen = useStore(s => s.screen)
   const screenKey = useStore(s => s.screenProfile) || '-'
   const request = useStore(currentRequest)
+  useSheetOpenSync(Boolean(sheet || request))
   const scale = useStore(s => s.textScale)
   const [injected, setInjected] = useState<string | null>(null)
   const onPick = useCallback((t: string) => setInjected(t), [])

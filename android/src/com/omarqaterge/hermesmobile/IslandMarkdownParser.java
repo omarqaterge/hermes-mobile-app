@@ -458,20 +458,41 @@ final class IslandMarkdownParser {
         }
         List<String> cells = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
-        boolean inCode = false;
-        for (int i = start; i < end; i++) {
+        int i = start;
+        while (i < end) {
             char c = s.charAt(i);
             if (c == '\\' && i + 1 < end && s.charAt(i + 1) == '|') {
                 cur.append('|');
-                i++;
+                i += 2;
+            } else if (c == '\\' && i + 1 < end && s.charAt(i + 1) == '`') {
+                cur.append('\\').append('`');
+                i += 2;
             } else if (c == '`') {
-                inCode = !inCode;
-                cur.append(c);
-            } else if (c == '|' && !inCode) {
+                int ticks = countRun(s, i, end, '`');
+                int close = findClosingTicks(s, i + ticks, end, ticks);
+                if (close >= 0) {
+                    int spanEnd = close + ticks;
+                    for (int k = i; k < spanEnd; k++) {
+                        char sc = s.charAt(k);
+                        if (sc == '\\' && k + 1 < spanEnd && s.charAt(k + 1) == '|') {
+                            cur.append('|');
+                            k++;
+                        } else {
+                            cur.append(sc);
+                        }
+                    }
+                    i = spanEnd;
+                } else {
+                    cur.append(s, i, i + ticks);
+                    i += ticks;
+                }
+            } else if (c == '|') {
                 cells.add(cur.toString().trim());
                 cur.setLength(0);
+                i++;
             } else {
                 cur.append(c);
+                i++;
             }
         }
         cells.add(cur.toString().trim());

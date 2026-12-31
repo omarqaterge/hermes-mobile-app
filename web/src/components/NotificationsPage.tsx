@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { confirmDialog } from '../dialog'
 import { NOTIFY_CHANGED, notifyChoicesAvailable, openNotificationSettings, readNotifyState, setNotifyChoice, turnOnNotifications, type NotifyKind, type NotifyState } from '../notifychoice'
 import { haptic } from '../bridge'
+import { useLang } from '../i18n'
 import { toast } from '../store'
 import { IconChip, Row, Section, ToggleRow } from './ui'
 
@@ -27,52 +28,52 @@ export function useNotifyState(): NotifyState {
 }
 
 export const NEEDS_ME_OFF = 'Hermux will wait silently until you open the app.'
-const FOOTER = 'The working notification that keeps Hermux running always shows, and Android’s own settings still apply.'
 
 export function NotificationsPage() {
+  const { t } = useLang()
   const read = useNotifyState()
   const [s, setS] = useState(read)
   useEffect(() => setS(read), [read])
   if (!notifyChoicesAvailable()) {
     return (
-      <Section footer="Notifications are set in the Android app.">
-        <Row title="Notifications" value="Not available here" />
+      <Section footer={t('settings.notifications.androidOnly')}>
+        <Row title={t('settings.page.notifications')} value={t('settings.notifications.notAvailable')} />
       </Section>
     )
   }
   const set = (which: NotifyKind, on: boolean) => {
     if (!setNotifyChoice(which, on)) {
-      toast('Couldn’t change it')
+      toast(t('settings.notifications.cantChange'))
       return
     }
     setS(readNotifyState())
   }
   const needsMe = async (on: boolean) => {
-    if (!on && !(await confirmDialog({ title: 'Turn off “When Hermux needs me”?', message: NEEDS_ME_OFF, icon: 'bell', confirmLabel: 'Turn off' }))) return
+    if (!on && !(await confirmDialog({ title: t('settings.notifications.needsMeConfirmTitle'), message: t('settings.notifications.needsMeOff'), icon: 'bell', confirmLabel: t('settings.notifications.turnOff') }))) return
     set('needsMe', on)
   }
   return (
     <>
       {!s.allowed && (
         <div className="attn-list">
-          <div className="attn-card attn-gold" role="group" aria-label="Notifications are off">
+          <div className="attn-card attn-gold" role="group" aria-label={t('settings.notifications.offTitle')}>
             <IconChip tone="gold">bell</IconChip>
             <div className="attn-text">
-              <div className="attn-title">Notifications are off</div>
-              <div className="attn-line">Android isn’t showing Hermux’s notifications, so neither choice below reaches you.</div>
+              <div className="attn-title">{t('settings.notifications.offTitle')}</div>
+              <div className="attn-line">{t('settings.notifications.offBody')}</div>
               <button className="btn attn-btn primary" onClick={() => { haptic(); turnOnNotifications() }}>
-                {s.canAsk ? 'Turn on notifications' : 'Open Android settings'}
+                {s.canAsk ? t('settings.notifications.turnOn') : t('settings.notifications.openAndroid')}
               </button>
             </div>
           </div>
         </div>
       )}
-      <Section title="Tell me" footer={FOOTER}>
-        <ToggleRow icon="done" tone="green" title="When a task finishes" sub="A reply, a scheduled job or a background task is done." on={s.finishes} onChange={on => set('finishes', on)} />
-        <ToggleRow icon="hand" tone="purple" title="When Hermux needs me" sub="An approval or a question is waiting." on={s.needsMe} onChange={on => void needsMe(on)} />
+      <Section title={t('settings.notifications.sectionTitle')} footer={t('settings.notifications.footer')}>
+        <ToggleRow icon="done" tone="green" title={t('settings.notifications.finishes')} sub={t('settings.notifications.finishesSub')} on={s.finishes} onChange={on => set('finishes', on)} />
+        <ToggleRow icon="hand" tone="purple" title={t('settings.notifications.needsMe')} sub={t('settings.notifications.needsMeSub')} on={s.needsMe} onChange={on => void needsMe(on)} />
       </Section>
       <Section>
-        <Row icon="phone" tone="gray" title="Sound, vibration and the lock screen" chevron onClick={() => openNotificationSettings()} />
+        <Row icon="phone" tone="gray" title={t('settings.notifications.soundRow')} chevron onClick={() => openNotificationSettings()} />
       </Section>
     </>
   )

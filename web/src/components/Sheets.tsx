@@ -26,7 +26,7 @@ import { ModelLogo, ProviderLogo } from './BrandLogo'
 import { ProfileAvatarBadge } from './ProfileAvatar'
 import { Row as SetRow, Section } from './ui'
 import { LoadError } from './Shell'
-import { useCompress } from './ModalsCore'
+import { bare, usableInApp, useCompress } from './ModalsCore'
 
 export { useCompress }
 import { LOAD_LIMIT_MS, timeLimit } from '../timelimit'
@@ -292,7 +292,10 @@ export function CommandsSheet({ onPick }: { onPick: (cmd: string) => void }) {
   const needle = q.trim().toLowerCase()
   const cats = (data?.categories || []).map(c => ({
     name: c.name,
-    pairs: (c.pairs || []).filter(([cmd, desc]) => !needle || cmd.toLowerCase().includes(needle) || (desc || '').toLowerCase().includes(needle))
+    pairs: (c.pairs || []).filter(([cmd, desc]) => {
+      if (!usableInApp({ name: bare(cmd), desc: desc || '', kind: 'command' })) return false
+      return !needle || cmd.toLowerCase().includes(needle) || (desc || '').toLowerCase().includes(needle)
+    })
   }))
   const skills = Object.entries(data?.skills || {}).filter(([n]) => !needle || n.toLowerCase().includes(needle))
   return (

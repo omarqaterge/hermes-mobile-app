@@ -10,7 +10,6 @@ import { chatMarkdown, exportChatTranscript } from '../export'
 import { archiveChat, deleteChat, pinChat } from '../chatactions'
 import { useOrder } from '../order'
 import { Icon } from './icons'
-import { ModelLogo } from './BrandLogo'
 import { ProfileAvatarBadge } from './ProfileAvatar'
 import { useLang } from '../i18n'
 import { MenuAction, MenuActions, MenuGroup, MenuHeader, MenuNote, MenuRow, MenuSheet } from './ui'
@@ -27,8 +26,6 @@ export function ChatMenuSheet() {
   const hasActive = useStore(s => Boolean(s.active))
   const id = useStore(s => s.active?.storedId ?? '')
   const title = useStore(s => s.active?.title ?? '')
-  const model = useStore(s => s.active?.info.model ?? '')
-  const provider = useStore(s => s.active?.info.provider ?? '')
   const running = useStore(s => s.active?.running ?? false)
   const profiles = useStore(s => s.profiles)
   const activeProfile = useStore(s => s.active?.profile ?? s.profile)
@@ -42,26 +39,14 @@ export function ChatMenuSheet() {
     close()
     fn()
   }
-  // The model, and the bot when there are several.
+  // The bot when there are several.
   const bot = profiles.length > 1 ? botName(profiles.find(p => p.name === profile), profile) : ''
-  const sub =
-    model || bot ? (
-      <span className="inline-brand">
-        {model && (
-          <>
-            <ModelLogo model={model} provider={provider} size={13} fallback="none" />
-            <span className="inline-brand-text">{model}</span>
-          </>
-        )}
-        {model && bot ? <span>·</span> : null}
-        {bot && (
-          <>
-            <ProfileAvatarBadge profile={profile} label={bot} size="xs" />
-            <span className="inline-brand-text">{bot}</span>
-          </>
-        )}
-      </span>
-    ) : undefined
+  const sub = bot ? (
+    <span className="inline-brand">
+      <ProfileAvatarBadge profile={profile} label={bot} size="xs" />
+      <span className="inline-brand-text">{bot}</span>
+    </span>
+  ) : undefined
   const label = plainTitle(title)
   const shareable = canShare()
   return (

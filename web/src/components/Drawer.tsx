@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { startDraft, switchProfile } from '../gateway'
 import { getState, setState, useStore, type Screen } from '../store'
 import { SessionList } from './SessionList'
@@ -15,7 +15,7 @@ import { Sheet } from './Shell'
 import { Row, Section } from './ui'
 import { openLibrary } from '../library'
 import { useLang } from '../i18n'
-import { drawerDragging, onDrawerDragStart } from '../drawerdrag'
+import { drawerDragging, onDrawerDragStart, syncDrawerActive } from '../drawerdrag'
 import { installOverscrollBounce, type OverscrollOptions } from './useOverscrollBounce'
 
 // The side panel: a glass sheet that lies over the chat (8 px in from the left, top and bottom edges), or, on a wide
@@ -73,6 +73,10 @@ export const Drawer = memo(function Drawer() {
   // once mounted, keep SessionList alive so repeat drawer opens stay instant.
   const [listMounted, setListMounted] = useState(() => open || docked)
   if (!listMounted && (open || docked)) setListMounted(true)
+  useLayoutEffect(() => {
+    syncDrawerActive(open)
+    return () => syncDrawerActive(false)
+  }, [open])
   useEffect(() => {
     if (listMounted) return
     return onDrawerDragStart(() => setListMounted(true))

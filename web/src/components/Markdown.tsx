@@ -22,6 +22,7 @@ import { REMARK, splitStream, type Split } from '../mdsplit'
 import { VideoEmbedTag } from './VideoEmbed'
 import { MAX_VIDEOS, embedOf, frameEmbed } from '../videoembed'
 import { Icon } from './icons'
+import { useLang } from '../i18n'
 import { lessMotion } from '../motion'
 
 /** True while the reply being rendered is still arriving (a context, so code blocks aren't rebuilt per stream batch). */
@@ -76,6 +77,7 @@ export function mermaidSvgHasRemote(svg: string): boolean {
 }
 
 function Mermaid({ code }: { code: string }) {
+  const { t } = useLang()
   const guarded = useGuard()
   const held = mermaidHeld(code, guarded)
   const id = `mmd-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
@@ -121,7 +123,7 @@ function Mermaid({ code }: { code: string }) {
     return (
       <div className="codeblock">
         <div className="codeblock-bar">
-          <span className="codeblock-lang">mermaid (not drawn: it names an image or an address)</span>
+          <span className="codeblock-lang">{t('markdown.mermaidHeld')}</span>
         </div>
         <pre>{code}</pre>
       </div>
@@ -129,14 +131,14 @@ function Mermaid({ code }: { code: string }) {
   if (svg && !failed)
     return (
       <>
-        <div className="mermaid-box tappable" role="button" aria-label="Open diagram full screen" onClick={() => setFull(true)} dangerouslySetInnerHTML={{ __html: svg }} />
+        <div className="mermaid-box tappable" role="button" aria-label={t('markdown.openDiagram')} onClick={() => setFull(true)} dangerouslySetInnerHTML={{ __html: svg }} />
         {full && <DiagramViewer svg={svg} source={code} onClose={() => setFull(false)} />}
       </>
     )
   return (
     <div className="codeblock">
       <div className="codeblock-bar">
-        <span className="codeblock-lang">mermaid{failed ? ' (not rendered)' : ''}</span>
+        <span className="codeblock-lang">{failed ? t('markdown.mermaidFailed') : 'mermaid'}</span>
       </div>
       <pre>{code}</pre>
     </div>
@@ -145,6 +147,7 @@ function Mermaid({ code }: { code: string }) {
 
 /** Full-screen diagram: pinch or use +/− to zoom, drag to pan, copy the source. */
 function DiagramViewer({ svg, source, onClose }: { svg: string; source: string; onClose: () => void }) {
+  const { t } = useLang()
   const [zoom, setZoom] = useState(1)
   const innerRef = useRef<HTMLDivElement>(null)
   const pts = useRef(new Map<number, { x: number; y: number }>())
@@ -169,12 +172,12 @@ function DiagramViewer({ svg, source, onClose }: { svg: string; source: string; 
   const viewer = (
     <div className="diagram-view" onClick={onClose}>
       <div className="diagram-bar" onClick={e => e.stopPropagation()}>
-        <button onClick={() => setZoom(z => Math.max(0.5, z / 1.35))} aria-label="Zoom out"><Icon n="minus" /></button>
+        <button onClick={() => setZoom(z => Math.max(0.5, z / 1.35))} aria-label={t('markdown.zoomOut')}><Icon n="minus" /></button>
         <span>{Math.round(zoom * 100)}%</span>
-        <button onClick={() => setZoom(z => Math.min(6, z * 1.35))} aria-label="Zoom in"><Icon n="plus" /></button>
-        <button onClick={() => setZoom(1)}>Fit</button>
-        <button onClick={() => { void copyText(source); toast('Diagram source copied') }}>Copy</button>
-        <button className="close" onClick={onClose} aria-label="Close"><Icon n="close" /></button>
+        <button onClick={() => setZoom(z => Math.min(6, z * 1.35))} aria-label={t('markdown.zoomIn')}><Icon n="plus" /></button>
+        <button onClick={() => setZoom(1)}>{t('markdown.fit')}</button>
+        <button onClick={() => { void copyText(source); toast(t('markdown.diagramCopied')) }}>{t('chatMenu.copy')}</button>
+        <button className="close" onClick={onClose} aria-label={t('common.close')}><Icon n="close" /></button>
       </div>
       <div
         className="diagram-scroll"
@@ -228,6 +231,7 @@ function HtmlViewer({ html, onClose }: { html: string; onClose: () => void }) {
 }
 
 function CodeBlock({ children }: { children?: ReactNode }) {
+  const { t } = useLang()
   const streaming = useContext(StreamingCtx)
   const guarded = useGuard()
   const allowCanvas = useContext(CanvasBtnCtx)
@@ -250,7 +254,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
         code={src}
         fallback={
           <div className="codeblock">
-            <div className="codeblock-bar"><span className="codeblock-lang">openui-lang (not shown)</span></div>
+            <div className="codeblock-bar"><span className="codeblock-lang">{t('markdown.openuiHeld')}</span></div>
             <pre>{src}</pre>
           </div>
         }

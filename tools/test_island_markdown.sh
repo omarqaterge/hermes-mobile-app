@@ -86,6 +86,24 @@ public class IslandMarkdownTest {
         check("`a|b`".equals(tb.get(0).rows.get(1).get(0)) && "1".equals(tb.get(0).rows.get(1).get(1)), "pipe inside inline code does not split table cell");
         check("c|d".equals(tb.get(0).rows.get(2).get(0)) && tb.get(0).rows.get(2).size() == 2, "escaped pipe kept and extra columns trimmed");
 
+        // Multi-backtick inline code spans, unclosed backticks, and escaped pipes in splitTableRow
+        List<String> r1 = IslandMarkdownParser.splitTableRow("| `a|b` | ok |");
+        check(r1.size() == 2 && "`a|b`".equals(r1.get(0)) && "ok".equals(r1.get(1)), "1-backtick code span with pipe keeps 2 columns");
+        List<String> r2 = IslandMarkdownParser.splitTableRow("| ``a|b`` | ok |");
+        check(r2.size() == 2 && "``a|b``".equals(r2.get(0)) && "ok".equals(r2.get(1)), "2-backtick code span with pipe keeps 2 columns");
+        List<String> r2s = IslandMarkdownParser.splitTableRow("| ``a | b`` | ok |");
+        check(r2s.size() == 2 && "``a | b``".equals(r2s.get(0)) && "ok".equals(r2s.get(1)), "2-backtick code span with spaced pipe keeps 2 columns");
+        List<String> r2inner = IslandMarkdownParser.splitTableRow("| ``a `|` b`` | ok |");
+        check(r2inner.size() == 2 && "``a `|` b``".equals(r2inner.get(0)) && "ok".equals(r2inner.get(1)), "2-backtick code span containing single backticks and pipe keeps 2 columns");
+        List<String> r3 = IslandMarkdownParser.splitTableRow("| ```a|b``` | ok |");
+        check(r3.size() == 2 && "```a|b```".equals(r3.get(0)) && "ok".equals(r3.get(1)), "3-backtick code span with pipe keeps 2 columns");
+        List<String> rUnclosed = IslandMarkdownParser.splitTableRow("| `unclosed | second |");
+        check(rUnclosed.size() == 2 && "`unclosed".equals(rUnclosed.get(0)) && "second".equals(rUnclosed.get(1)), "unclosed single backtick does not swallow column separator");
+        List<String> rUnclosed2 = IslandMarkdownParser.splitTableRow("| ``unclosed | second |");
+        check(rUnclosed2.size() == 2 && "``unclosed".equals(rUnclosed2.get(0)) && "second".equals(rUnclosed2.get(1)), "unclosed double backticks do not swallow column separator");
+        List<String> rEsc = IslandMarkdownParser.splitTableRow("| a\\|b | ``c\\|d`` | e |");
+        check(rEsc.size() == 3 && "a|b".equals(rEsc.get(0)) && "``c|d``".equals(rEsc.get(1)) && "e".equals(rEsc.get(2)), "escaped pipes work outside and inside multi-backtick code spans");
+
         // ── Inline spans ──
         List<IslandMarkdownParser.Span> s1 = IslandMarkdownParser.parseInline("Hello **bold** and __also__");
         check(s1.size() == 4 && s1.get(1).isBold() && "bold".equals(s1.get(1).text) && s1.get(3).isBold() && "also".equals(s1.get(3).text), "**bold** and __bold__");

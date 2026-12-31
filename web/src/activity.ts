@@ -8,9 +8,15 @@ import { getState, setState, subscribe, type ActivityItem, type WaitingItem } fr
 import { cleanNestedFeed, setNestedFeed } from './subagents'
 import { cleanActivity, cleanWaiting, forgetEnded, noteEnded, visibleWaiting, type EndedChat } from './waiting'
 
-let timer: ReturnType<typeof setInterval> | null = null
+const ACTIVE_POLL_MS = 3000
+const IDLE_POLL_MS = 60_000
+const WAKE_DEDUPE_MS = 1000
+
+let timer: ReturnType<typeof setTimeout> | null = null
+let timerDelay = 0
 let started = false
-let tick = 0
+let inflight = false
+let lastPollAt = 0
 
 // Requests this page saw end (answered here, or `request.cancel`), which the plugin may not have heard of yet (waiting.ts).
 const ended = new Map<string, EndedChat>()
@@ -44,32 +50,51 @@ function canPoll(): boolean {
   return !document.hidden && !isAppAway() && getState().conn === 'open'
 }
 
+function hasActiveWork(): boolean {
+  const s = getState()
+  return (
+    bannerVisible(s.activity, s.active?.storedId, Boolean(s.active?.running)) ||
+    s.activity.length > 0 ||
+    s.waiting.length > 0 ||
+    s.requests.length > 0 ||
+    Boolean(s.active?.running)
+  )
+}
+
 function stopTimer(): void {
   if (timer) {
-    clearInterval(timer)
+    clearTimeout(timer)
     timer = null
+    timerDelay = 0
   }
 }
 
-function syncTimer(): void {
+function syncTimer(reset = false): void {
   if (!started || !canPoll()) {
     stopTimer()
     return
   }
-  if (timer) return
-  timer = setInterval(() => {
-    if (!canPoll()) {
-      stopTimer()
-      return
-    }
-    tick++
-    const s = getState()
-    if (bannerVisible(s.activity, s.active?.storedId, Boolean(s.active?.running)) || tick % 3 === 0) void poll()
-  }, 3000)
+  const delay = hasActiveWork() ? ACTIVE_POLL_MS : IDLE_POLL_MS
+  if (timer && !reset && timerDelay === delay) return
+  stopTimer()
+  timerDelay = delay
+  timer = setTimeout(() => {
+    timer = null
+    timerDelay = 0
+    if (!canPoll()) return
+    void poll(true)
+  }, delay)
 }
 
-async function poll(): Promise<void> {
-  if (!canPoll()) return
+async function poll(force = false): Promise<void> {
+  if (!canPoll() || inflight) return
+  const now = Date.now()
+  if (!force && lastPollAt > 0 && now - lastPollAt < WAKE_DEDUPE_MS) {
+    syncTimer()
+    return
+  }
+  inflight = true
+  lastPollAt = now
   try {
     const r = await api<{ items?: unknown; waiting?: unknown; nested?: unknown }>('GET', '/api/plugins/hermes-mobile/activity')
     setNestedFeed(cleanNestedFeed(r.nested)) // how many sub-agents run per chat: numbers only
@@ -86,6 +111,9 @@ async function poll(): Promise<void> {
     }
   } catch {
     /* keep the last value; the connection banner covers outages */
+  } finally {
+    inflight = false
+    syncTimer(true)
   }
 }
 
@@ -101,7 +129,7 @@ function requestsEnded(gone: ReturnType<typeof getState>['requests']): void {
   for (const id of chats) noteEnded(ended, id, listed, nowS())
   if (!listed.some(w => chats.includes(w.session))) return
   queueMicrotask(() => setState(s => ({ waiting: visibleWaiting(s.waiting, ended, nowS()) })))
-  setTimeout(() => void poll(), 300)
+  setTimeout(() => void poll(true), 300)
 }
 
 function bannerVisible(items: ActivityItem[], activeId: string | undefined, running: boolean): boolean {
@@ -115,15 +143,16 @@ export function startActivityPolling(): void {
     return
   }
   started = true
-  // Every 3 s while the banner shows something (another chat working, the review after a reply), once right after
-  // the open chat's turn ends (its review starts then), every 9 s otherwise: the open chat's own turn is not in
-  // the banner, and each poll also wakes Hermes's dashboard (battery). Cleared while hidden/away/offline.
+  // Every 3 s while background work, waiting badges, pending requests, or an active turn is running; once right after
+  // a turn ends (its review starts then); low-frequency (60 s) while completely idle with an open WebSocket so an idle
+  // foreground app avoids redundant polling. Cleared while hidden/away/offline.
   syncTimer()
   if (canPoll()) void poll()
   // The post-turn poll follows the turn's end itself (up to one 3 s tick late before, which made the review show late).
   let wasRunning = false
   let requests = getState().requests
   let lastActivity = getState().activity
+  let lastWaiting = getState().waiting
   let lastStoredId = getState().active?.storedId
   let lastConn = getState().conn
   subscribe(() => {
@@ -131,21 +160,30 @@ export function startActivityPolling(): void {
     if (s.conn !== lastConn) {
       lastConn = s.conn
       syncTimer()
+      if (s.conn === 'open' && canPoll()) void poll()
     }
     const running = Boolean(s.active?.running)
     const storedId = s.active?.storedId
-    if (s.activity === lastActivity && storedId === lastStoredId && running === wasRunning && s.requests === requests) return
+    if (
+      s.activity === lastActivity &&
+      s.waiting === lastWaiting &&
+      storedId === lastStoredId &&
+      running === wasRunning &&
+      s.requests === requests
+    ) return
     lastActivity = s.activity
+    lastWaiting = s.waiting
     lastStoredId = storedId
-    if (wasRunning && !running && canPoll()) setTimeout(() => void poll(), 300)
+    if (wasRunning && !running && canPoll()) setTimeout(() => void poll(true), 300)
     wasRunning = running
     if (s.requests !== requests) {
       const gone = requests.filter(r => !s.requests.some(n => n.id === r.id))
       const fresh = s.requests.some(r => !requests.some(n => n.id === r.id))
       requests = s.requests
       if (gone.length) requestsEnded(gone)
-      if (fresh && canPoll()) setTimeout(() => void poll(), 300) // who asks: the sheet says it once the feed has it
+      if (fresh && canPoll()) setTimeout(() => void poll(true), 300) // who asks: the sheet says it once the feed has it
     }
+    syncTimer()
   })
   const onWake = () => {
     syncTimer()
@@ -153,4 +191,12 @@ export function startActivityPolling(): void {
   }
   document.addEventListener('visibilitychange', onWake)
   onAppAway(onWake)
+}
+
+/** Test hook: reset polling timers and state between unit tests. */
+export function resetActivityForTest(): void {
+  stopTimer()
+  inflight = false
+  lastPollAt = 0
+  ended.clear()
 }

@@ -587,4 +587,33 @@ describe('project chats and cross-project folder moves', () => {
     expect(cross.folders.find(f => f.id === 'f-other')).toBeUndefined()
     expect(cross.folders.find(f => f.id === sub2Id)).toMatchObject({ parentId: 'f-parent', chatIds: ['c-1', 'c-3'] })
   })
+
+  test('prunes 3-level emptied folder chains bottom-up (child -> parent -> grandparent) while keeping populated ancestors', () => {
+    const chain: Order = {
+      pinned: [],
+      manual: null,
+      folders: [
+        { id: 'gp', name: 'Grandparent', chatIds: [], collapsed: false },
+        { id: 'p', name: 'Parent', parentId: 'gp', chatIds: [], collapsed: false },
+        { id: 'c', name: 'Child', parentId: 'p', chatIds: ['chat-1'], collapsed: false },
+        { id: 'keep', name: 'Keep', chatIds: ['chat-2'], collapsed: false }
+      ]
+    }
+    const after = removeChatFromFolder(chain, 'chat-1')
+    expect(after.folders.map(f => f.id)).toEqual(['keep'])
+
+    // When grandparent still has a direct chat, only child and parent are pruned.
+    const withGpChat: Order = {
+      pinned: [],
+      manual: null,
+      folders: [
+        { id: 'gp', name: 'Grandparent', chatIds: ['chat-gp'], collapsed: false },
+        { id: 'p', name: 'Parent', parentId: 'gp', chatIds: [], collapsed: false },
+        { id: 'c', name: 'Child', parentId: 'p', chatIds: ['chat-1'], collapsed: false }
+      ]
+    }
+    const partial = removeChatFromFolder(withGpChat, 'chat-1')
+    expect(partial.folders.map(f => f.id)).toEqual(['gp'])
+    expect(partial.folders[0].chatIds).toEqual(['chat-gp'])
+  })
 })

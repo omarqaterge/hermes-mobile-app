@@ -180,7 +180,8 @@ These files carry the plumbing every screen uses. Screens are in 3.
 - `CanvasCore.tsx` (in `components/`) — main-bundle 1-selector gates (`CanvasPull`, `CanvasPanel`) that load `hm-canvas`
   only when the Canvas panel opens.
 - `ModalsCore.tsx` (in `components/`) — main-bundle 1-selector gates and lazy loaders for `hm-modals` (`BtwSheet`,
-  `StatsCard`, `WhatsNewAfterUpdate`, `StarCard`, `ReportHost`, and chat sheets) with zero chunk load while closed.
+  `StatsCard`, `WhatsNewAfterUpdate`, `StarCard`, `ReportHost`, and chat sheets) with zero chunk load while closed,
+  load/error fallback sheets (`RequestFallback`, `SheetFallback`), `useSheetOpenSync` (`html[data-sheet-open='1']`), and `bare`/`usableInApp` re-exports.
 - `LazyScreens.tsx` (in `components/`) — zero-flicker lazy loaders for `hm-settings`, `hm-screens`, and `hm-setup`,
   rendering a matching `ScreenShell` on frame 0 while the local script runs.
 - `Shell.tsx` (in `components/`) — shared screen, sheet, and loader chrome (`ScreenShell`, `Sheet`, `TYPE_ICON`)

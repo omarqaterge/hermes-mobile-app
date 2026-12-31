@@ -3,8 +3,11 @@ import { askUnlock, lockView } from '../lockview'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { bargeInAvailable, fmtPause, getLivePause, interruptLive, liveAvailable, setLiveMute, startLive, stopLive } from '../live'
 import { startListening, stopListening, useVoice, voiceErrorText, voiceInputAvailable } from '../voice'
-import { afterChatOpens, attachFile, clearAttachments, composerPrefill, detachAttachment, errText, interrupt, queueMessage, sendPrompt, unqueueMessage } from '../gateway'
+import { accessOf, afterChatOpens, attachFile, clearAttachments, composerPrefill, defaultAccess, detachAttachment, errText, interrupt, queueMessage, sendPrompt, unqueueMessage } from '../gateway'
 import { getState, setState, toast, useStore, type Attachment } from '../store'
+import { viewSettled } from '../chatview'
+import { useApprovalsMode } from '../approvals-mode'
+import { useLockView } from '../needsyou'
 import { haptic } from '../bridge'
 import { matchCommands, refreshCommands, useCommandCatalog, type CommandEntry } from '../commands'
 import { PickerSheet, type PickerQuickAction } from './ui'
@@ -39,7 +42,8 @@ const EFFORT_SHORT: Record<string, string> = { medium: 'med', minimal: 'min', no
 const useSubAgentsRun = (): boolean => useNested(useStore(s => s.active?.storedId ?? '')).live > 0
 
 export function Composer({ injected, onInjected }: { injected: string | null; onInjected: () => void }) {
-  const { t } = useLang()
+  const { locale, t } = useLang()
+  const wrapRef = useRef<HTMLDivElement>(null)
   const attachActions: PickerQuickAction[] = [
     { value: 'camera', label: t('composer.camera'), icon: 'camera' },
     { value: 'photo', label: t('composer.photo'), icon: 'image' },
@@ -103,6 +107,11 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
   const attachments = useStore(s => s.active?.attachments ?? EMPTY)
   const conn = useStore(s => s.conn)
   const opening = useStore(s => s.opening)
+  const settled = useStore(viewSettled)
+  const autoMode = useStore(s => (!viewSettled(s) ? 'off' : s.active ? accessOf(s.active) : defaultAccess()))
+  const autoLocked = useLockView()
+  const hermesMode = useApprovalsMode()
+  const shownHermesMode = autoLocked ? null : hermesMode
   const profile = useStore(s => s.profile)
   const catalog = useCommandCatalog()
   const quotes = useQuotes()
@@ -247,6 +256,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
 
   /** Send `typed` (with the quotes in front of it, unless it is a slash command); the text box is cleared only when `fromBox`. */
   const send = async (over?: { quotes: string[]; typed: string }, mode: 'send' | 'queue' = 'send') => {
+    if (!viewSettled(getState())) return
     const fromBox = !over
     const t = over ? over.typed : text
     const slash = fromBox && t.trimStart().startsWith('/')
@@ -294,7 +304,28 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
     }
   }
 
-  const offline = conn !== 'open' || !!opening
+  const offline = conn !== 'open' || !!opening || !settled
+  const modelAria =
+    effort && model
+      ? t('composer.modelAriaWithEffort', { model, effort: effort === 'none' ? t('composer.reasoningOff') : effort })
+      : t('composer.modelAria', { model: model || t('composer.modelNone') })
+  useLayoutEffect(() => {
+    const status =
+      autoMode === 'auto'
+        ? t('composer.autoStatusAuto')
+        : autoMode === 'full'
+          ? t('composer.autoStatusFull')
+          : shownHermesMode === 'smart'
+            ? t('composer.autoStatusSmart')
+            : shownHermesMode === 'off'
+              ? t('composer.autoStatusApprovalsOff')
+              : t('composer.autoStatusOff')
+    const aria = t('composer.autoAria', { status })
+    wrapRef.current?.querySelectorAll('.auto-btn').forEach(btn => {
+      btn.setAttribute('aria-label', aria)
+      btn.setAttribute('title', status)
+    })
+  }, [locale, autoMode, shownHermesMode, live, tray.open, showMenu, t])
   const placeholder = opening
     ? t('composer.opening')
     : quotes.length && !text
@@ -361,7 +392,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
   }
 
   return (
-    <div className={`composer-wrap${tray.mode === 'tucked' && !tray.open && live === 'off' ? ' tray-closed' : ''}`}>
+    <div ref={wrapRef} className={`composer-wrap${tray.mode === 'tucked' && !tray.open && live === 'off' ? ' tray-closed' : ''}`}>
       {queued && (
         <div className="queued-chip">
           <span className="queued-text"><Icon n="hourglass" /> Sends when Hermux is back: {queued.text.length > 80 ? queued.text.slice(0, 78) + '…' : queued.text}{queued.atts?.length ? ` (${queued.atts.length} attached)` : ''}</span>
@@ -489,7 +520,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
           <StatusLine />
           {!showMenu && (
             <div className="model-row">
-              <button className="model-chip" aria-label={`Model: ${model || 'none'}${effort && model ? `, reasoning ${effort === 'none' ? 'off' : effort}` : ''}. Change model`} onClick={() => { haptic(); setState({ sheet: 'model' }) }} disabled={offline}>
+              <button className="model-chip" aria-label={modelAria} onClick={() => { haptic(); setState({ sheet: 'model' }) }} disabled={offline}>
                 <ModelLogo model={model} provider={provider} size={13} />
                 {/* Keyed by their values: a new model or level arrives softly (agent-motion.css). */}
                 <span className="model-chip-name" key={model || ''}>{model ? model.replace(/^.*\//, '') : t('composer.chooseModel')}</span>
@@ -622,6 +653,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
           rows={1}
           value={text}
           placeholder={placeholder}
+          disabled={!settled}
           onChange={e => {
             const next = e.target.value
             const pos = e.target.selectionStart
@@ -694,8 +726,8 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
             <span className="stop-square" />
           </button>
         ) : (running || subAgentsRun) && !text.trim() && !quotes.length ? (
-          <button key="stop" className="send stop" aria-label={t('composer.stop')} disabled={!!opening} onClick={() => {
-            if (getState().opening) return
+          <button key="stop" className="send stop" aria-label={t('composer.stop')} disabled={!settled || !!opening} onClick={() => {
+            if (!viewSettled(getState()) || getState().opening) return
             haptic()
             // Stopping work that goes on without a reply is an action: over the lock screen it waits for an unlock.
             if (!running && lockView()) return askUnlock('Unlock the phone to stop this')
@@ -705,7 +737,7 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
           </button>
         ) : running ? (
           <Fragment key="run">
-            <button className="send steer" aria-label={t('composer.steer')} title="Send into the running task now" onClick={() => void send()} disabled={busy || !!opening}>
+            <button className="send steer" aria-label={t('composer.steer')} title="Send into the running task now" onClick={() => void send()} disabled={busy || !settled || !!opening}>
               {t('composer.steer')}
             </button>
             <button
@@ -713,14 +745,14 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
               aria-label={queue.items.length >= QUEUE_MAX ? 'Queue (full)' : attachments.length ? 'Queue (remove attachments first)' : t('composer.queue')}
               title="Send after the running reply ends"
               onClick={() => void send(undefined, 'queue')}
-              disabled={busy || !!opening || !chatId || text.trimStart().startsWith('/') || attachments.length > 0 || queue.items.length >= QUEUE_MAX}
+              disabled={busy || !settled || !!opening || !chatId || text.trimStart().startsWith('/') || attachments.length > 0 || queue.items.length >= QUEUE_MAX}
             >
               <Icon n="clock" size={14} />
               <span>{t('composer.queue')}</span>
             </button>
           </Fragment>
         ) : (
-          <button key="send" className="send" aria-label={conn !== 'open' ? t('composer.sendOffline') : t('composer.send')} onClick={() => void send()} disabled={(!text.trim() && !quotes.length) || busy || !!opening}>
+          <button key="send" className="send" aria-label={conn !== 'open' ? t('composer.sendOffline') : t('composer.send')} onClick={() => void send()} disabled={(!text.trim() && !quotes.length) || busy || !settled || !!opening}>
             <Icon n="send" size={20} />
           </button>
         )}
@@ -741,13 +773,14 @@ export function Composer({ injected, onInjected }: { injected: string | null; on
 
 /** Small ring at the right end of the model row: how full the chat's context window is. Tap for the details sheet. */
 function ContextRing() {
+  const { t } = useLang()
   const ctx = useStore(s => s.active?.ctx)
   // Always there: an empty ring until the fill is known (a new chat, or Hermes has not reported it yet).
   const pct = ctx ? Math.min(100, Math.max(0, ctx.percent)) : 0
   const { dasharray, dashoffset } = ringDash(pct, 7)
   const label = pct > 0 && pct < 1 ? '<1' : String(Math.round(pct))
   return (
-    <button className={`ctx-ring ${ctxLevel(pct)}`} aria-label={ctx ? `Context ${label}% used. Show details` : 'Context not known yet. Show details'} onClick={() => { haptic(); setState({ sheet: 'context' }) }}>
+    <button className={`ctx-ring ${ctxLevel(pct)}`} aria-label={ctx ? t('composer.contextUsedAria', { pct: label }) : t('composer.contextUnknownAria')} onClick={() => { haptic(); setState({ sheet: 'context' }) }}>
       <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true" fill="none" strokeWidth="2.5">
         <circle className="ctx-ring-track" cx="9" cy="9" r="7" />
         <circle className="ctx-ring-fill" cx="9" cy="9" r="7" strokeLinecap="round" strokeDasharray={dasharray} strokeDashoffset={dashoffset} transform="rotate(-90 9 9)" />

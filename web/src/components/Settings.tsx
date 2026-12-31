@@ -2,7 +2,7 @@
 // twin of Desktop's Models / Keys / Config pages. All writes go through the dashboard REST API,
 // scoped with ?profile=, so Hermes validates and stores them exactly as Desktop would.
 import { savedTheme, setTheme, type Theme } from '../theme'
-import { LANG_OPTIONS, langNativeName, resolveLang, setLang, useLang, type LangChoice } from '../i18n'
+import { LANG_OPTIONS, langNativeName, resolveLang, setLang, useLang, type LangChoice, type MessageKey } from '../i18n'
 import { autoReadOn, loadVoices, saveTtsConfig, setAutoRead, testVoice, ttsAvailable, ttsConfig, useVoice, type TtsConfig } from '../voice'
 import { confirmDialog } from '../dialog'
 import { confirmLooseApprovals } from '../access-confirm'
@@ -52,7 +52,7 @@ import { getLiveBargeIn, getLivePause, setLiveBargeIn, setLivePause } from '../l
 import { askUnlock, lockAssist, lockAssistAvailable, lockView, setLockAssist } from '../lockview'
 import { Collapse, IconChip, Row, Section, SelectRow, Segmented, SliderRow, ToggleRow, type Option } from './ui'
 import { DefaultAccessRow } from './AutoAccess'
-import { accessSummary, approvalsModeNote, configApprovalsUpdate, isLooseApprovals, recheckApprovalsMode, useApprovalsMode } from '../approvals-mode'
+import { accessSummary, configApprovalsUpdate, isLooseApprovals, recheckApprovalsMode, useApprovalsMode } from '../approvals-mode'
 import { pageName, searchSettings, type SettingsEntry, type SettingsPageId } from '../settings-search'
 import { loadLiveSettings } from '../settings-live'
 import { setGlass, setMotionLevel, useGlass, useMotionLevel, type MotionLevel } from '../motion'
@@ -532,6 +532,7 @@ function ConfigSheet({ k, field, value, scope, onClose, onSave }: { k: string; f
 
 /** Read-aloud voice: engine, voice, speed and pitch (Android TextToSpeech). */
 function VoiceSettings({ openStt }: { openStt: () => void }) {
+  const { t } = useLang()
   const catalog = useVoice(v => v.catalog)
   const [cfg, setCfg] = useState<TtsConfig>(ttsConfig)
   const [autoRead, setAutoReadState] = useState(autoReadOn)
@@ -611,8 +612,15 @@ function VoiceSettings({ openStt }: { openStt: () => void }) {
         <SliderRow icon="sliders" tone="green" title="Pitch" value={cfg.pitch} min={0.5} max={2} step={0.05} format={v => v.toFixed(2)} onChange={v => update({ pitch: v })} />
       </Section>
       {sttAvailable() && (
-        <Section title="Dictation">
-          <Row icon="mic" tone="teal" title="Speech recognition" value={chosenSttName(stt)} chevron onClick={openStt} />
+        <Section title={t('settings.voice.dictation')}>
+          <Row
+            icon="mic"
+            tone="teal"
+            title={t('settings.voice.speechRecognition')}
+            sub={stt?.models.some(x => x.id === stt.chosen && x.state === 'ready') ? chosenSttName(stt) : t('settings.voice.phoneSpeech')}
+            chevron
+            onClick={openStt}
+          />
         </Section>
       )}
       <Section title="Live mode">
@@ -1351,19 +1359,19 @@ function AddProviderPage({ scope, setScope, go, bump }: { scope: string; setScop
 function AccessPage({ openApprovalsMode }: { openApprovalsMode: () => void }) {
   const { t } = useLang()
   const hermesMode = useApprovalsMode({ fresh: true })
-  const note = isLooseApprovals(hermesMode) ? approvalsModeNote(hermesMode) : null
+  const looseApprovals = isLooseApprovals(hermesMode)
   return (
     <>
       <Section title={t('settings.section.approvals')}>
         <DefaultAccessRow hermesMode={hermesMode} openApprovalsMode={openApprovalsMode} />
-        {note && (
+        {looseApprovals && (
           <Row
             icon="sliders"
             tone={hermesMode === 'off' ? 'red' : 'gold'}
             iconState
-            title={note.title}
-            sub={note.sub}
-            value={note.value}
+            title={t('settings.access.approvalsMode')}
+            sub={hermesMode === 'off' ? t('settings.access.approvalsOffSub') : t('settings.access.approvalsSmartSub')}
+            value={hermesMode === 'off' ? t('common.off') : t('settings.access.approvalsSmart')}
             chevron
             onClick={openApprovalsMode}
           />
@@ -1436,13 +1444,13 @@ function RemoteDebugRow() {
 /** Phone data for the agent (docs/decisions/phone-data-read-only.md): one master switch and one per kind. Turning one on is
  *  decided in the shell (screen lock, then Android's permission); this only asks and shows the answer. Hidden outside the
  *  app, in an older shell, and until the feature is switched on in the build. */
-const PHONE_KINDS: { kind: string; icon: string; tone: 'blue' | 'green' | 'gold' | 'teal' | 'purple' | 'gray'; title: string; sub: string }[] = [
-  { kind: 'contacts', icon: 'users', tone: 'blue', title: 'Contacts', sub: 'Names, phone numbers and email addresses' },
-  { kind: 'calendar', icon: 'calendar', tone: 'green', title: 'Calendar', sub: 'Event titles, times, places and short notes' },
-  { kind: 'calls', icon: 'phoneCall', tone: 'teal', title: 'Call log', sub: 'Who called, when, for how long, and whether you answered' },
-  { kind: 'sms', icon: 'chat', tone: 'purple', title: 'Messages (SMS)', sub: 'Text messages: who, when and what they say' },
-  { kind: 'location', icon: 'mapPin', tone: 'gold', title: 'Location (approximate)', sub: 'Roughly where the phone is (a city block or so)' },
-  { kind: 'photos', icon: 'image', tone: 'gray', title: 'Latest photos', sub: 'Date, size and dimensions only. Never the pictures' }
+const PHONE_KINDS: { kind: string; icon: string; tone: 'blue' | 'green' | 'gold' | 'teal' | 'purple' | 'gray'; titleKey: MessageKey; subKey: MessageKey }[] = [
+  { kind: 'contacts', icon: 'users', tone: 'blue', titleKey: 'settings.phoneData.contacts', subKey: 'settings.phoneData.contactsSub' },
+  { kind: 'calendar', icon: 'calendar', tone: 'green', titleKey: 'settings.phoneData.calendar', subKey: 'settings.phoneData.calendarSub' },
+  { kind: 'calls', icon: 'phoneCall', tone: 'teal', titleKey: 'settings.phoneData.calls', subKey: 'settings.phoneData.callsSub' },
+  { kind: 'sms', icon: 'chat', tone: 'purple', titleKey: 'settings.phoneData.sms', subKey: 'settings.phoneData.smsSub' },
+  { kind: 'location', icon: 'mapPin', tone: 'gold', titleKey: 'settings.phoneData.location', subKey: 'settings.phoneData.locationSub' },
+  { kind: 'photos', icon: 'image', tone: 'gray', titleKey: 'settings.phoneData.photos', subKey: 'settings.phoneData.photosSub' }
 ]
 function PhoneDataSection() {
   const { t } = useLang()
@@ -1471,16 +1479,16 @@ function PhoneDataSection() {
     setBusy(false)
     setSt(phoneDataState())
     if (r === 'ok') setBlocked(null)
-    else if (r === 'cancel') toast('Not changed: confirm it’s you to change this')
-    else if (r === 'nolock') toast('Set a screen lock first')
-    else if (r === 'denied') toast('Android refused the permission')
+    else if (r === 'cancel') toast(t('settings.phoneData.toastCancel'))
+    else if (r === 'nolock') toast(t('settings.phoneData.toastNoLock'))
+    else if (r === 'denied') toast(t('settings.phoneData.toastDenied'))
     else if (r === 'blocked') setBlocked(kind)
   }
   const master = st.switches.master === true
   return (
     <Section
       title={t('settings.section.phoneData')}
-      footer="Results go to your chosen model provider. Hermux only reads: it can’t change or send anything. Each read asks you first, except in Full access, where reads happen without asking. Messages and events can contain text from strangers. Applies to new chats."
+      footer={t('settings.phoneData.footer')}
     >
       <ToggleRow icon="lock" tone="purple" title={t('settings.phoneData.master')} on={master} onChange={v => void set('master', v)} />
       <Collapse open={master}>
@@ -1492,47 +1500,47 @@ function PhoneDataSection() {
               key={k.kind}
               icon={k.icon}
               tone={k.tone}
-              title={k.title}
-              sub={st.removed[k.kind] === true ? 'Android removed this permission' : k.sub}
+              title={t(k.titleKey)}
+              sub={st.removed[k.kind] === true ? t('settings.phoneData.removedPerm') : t(k.subKey)}
               on={stored && held}
               onChange={v => void set(k.kind, v)}
             />
           )
         })}
         {blocked && (
-          <Row icon="settings" tone="gray" title="Allow it in Android settings" sub="Android won’t show the question. Open app info and allow it under Permissions. For Call log and Messages, if the phone offers “Allow restricted settings” there, allow that first" chevron onClick={() => phoneDataOpenSettings()} />
+          <Row icon="settings" tone="gray" title={t('settings.phoneData.blockedTitle')} sub={t('settings.phoneData.blockedSub')} chevron onClick={() => phoneDataOpenSettings()} />
         )}
       </Collapse>
       {(overflowed || lost) && (
         <>
-          {lost && <Row icon="warning" tone="gold" iconState title="Some chats may not be remembered" sub="Everything stays protected until you Forget." />}
+          {lost && <Row icon="warning" tone="gold" iconState title={t('settings.phoneData.lostTitle')} sub={t('settings.phoneData.lostSub')} />}
           {!lost && (
           <Row
             icon="warning"
             tone="gold"
             iconState
-            title="Allow more chats"
-            sub="The record of chats that read phone data is full, so Hermux treats every chat as having read it: images wait for a tap and links ask first. This makes room for 2000 more, keeps every chat it knows and turns that off"
+            title={t('settings.phoneData.allowMoreTitle')}
+            sub={t('settings.phoneData.allowMoreSub')}
             onClick={async () => {
               const r = await phoneDataAllowMore()
               if (r === 'ok') setOverflowed(phoneDataOverflowed())
-              else if (r === 'full') toast('The limit is reached: 20000 chats')
-              else toast(r === 'nolock' ? 'Set a screen lock first' : 'Not changed: confirm it’s you to change this')
+              else if (r === 'full') toast(t('settings.phoneData.limitReached'))
+              else toast(r === 'nolock' ? t('settings.phoneData.toastNoLock') : t('settings.phoneData.toastCancel'))
             }}
           />
           )}
           <Row
             icon="trash"
             tone="gray"
-            title="Forget which chats have read phone data"
-            sub="Clears the whole record. Chats that read phone data lose their protection"
+            title={t('settings.phoneData.forgetTitle')}
+            sub={t('settings.phoneData.forgetSub')}
             onClick={async () => {
-              if (!(await confirmDialog({ title: 'Forget which chats have read phone data?', message: 'Chats that have read phone data will lose their protection: images will load and links will open without asking, even if the chat holds phone data. Only do this if you are sure.', confirmLabel: 'Forget', danger: true }))) return
+              if (!(await confirmDialog({ title: t('settings.phoneData.forgetConfirmTitle'), message: t('settings.phoneData.forgetConfirmBody'), confirmLabel: t('settings.phoneData.forgetConfirmBtn'), danger: true }))) return
               const r = await phoneDataForget()
               if (r === 'ok') {
                 setOverflowed(phoneDataOverflowed())
                 setLost(phoneDataLost())
-              } else toast(r === 'nolock' ? 'Set a screen lock first' : 'Not changed: confirm it’s you to change this')
+              } else toast(r === 'nolock' ? t('settings.phoneData.toastNoLock') : t('settings.phoneData.toastCancel'))
             }}
           />
         </>

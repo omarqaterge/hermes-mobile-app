@@ -145,6 +145,7 @@ public class MainActivity extends Activity {
 
         root = new FrameLayout(this);
         root.setBackgroundColor(bg);
+        root.setFilterTouchesWhenObscured(true); // drop obscured touches (tapjacking protection for approvals and phone-data switches)
         if (devtoolsBuild()) WebView.setWebContentsDebuggingEnabled(true); // test builds only (HM_DEVTOOLS=1)
         web = new WebView(this) {
             @Override
@@ -158,6 +159,7 @@ public class MainActivity extends Activity {
             }
         };
         web.setBackgroundColor(bg);
+        web.setFilterTouchesWhenObscured(true);
         // Keep the renderer at the app's priority while hidden, so it is still alive when a notification
         // answer needs the page (see wakePage).
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
@@ -1915,6 +1917,8 @@ public class MainActivity extends Activity {
     /** Links we hand to other apps: web pages, mail and phone numbers only (no intent:, file:, content:, market:…). */
     static boolean safeLink(Uri u) {
         String sc = u == null ? null : u.getScheme();
+        if (sc == null) return false;
+        sc = sc.toLowerCase(java.util.Locale.ROOT);
         return "http".equals(sc) || "https".equals(sc) || "mailto".equals(sc) || "tel".equals(sc);
     }
 
@@ -4263,6 +4267,8 @@ public class MainActivity extends Activity {
                 return;
             }
             if (id.length() > 200 || !id.matches("[A-Za-z0-9_.:-]*")) return;
+            // Engage RemoteGuard synchronously on the native side as soon as a tainted chat opens.
+            if (PhoneDataRoute.chats(MainActivity.this).contains(id)) RemoteGuard.setBlocked(true);
             HermesService.openChat = id;
             HermesService.lastShownChat = id;
             HermesService.seen(id);

@@ -63,4 +63,16 @@ describe('drafts', () => {
     expect(stored.k0).toBeUndefined()
     expect(stored.k104).toBe('v104')
   })
+
+  test('synchronous flushDrafts cancels pending debounce write so backgrounding does not lose or double-write drafts', () => {
+    vi.useFakeTimers()
+    const setSpy = vi.spyOn(localStorage, 'setItem')
+    setDraft('c-pause', 'unsaved before pause')
+    expect(localStorage.getItem('hm.drafts.v1')).toBeNull()
+    flushDrafts()
+    expect(JSON.parse(localStorage.getItem('hm.drafts.v1') || '{}')).toEqual({ 'c-pause': 'unsaved before pause' })
+    const callsAfterFlush = setSpy.mock.calls.length
+    vi.advanceTimersByTime(1000)
+    expect(setSpy.mock.calls.length).toBe(callsAfterFlush)
+  })
 })

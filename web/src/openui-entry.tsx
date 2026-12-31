@@ -15,11 +15,24 @@ import { holdProps } from './openui-hold'
 /** While a card's web pictures are held back: `hold`, and where each component reports the sites it left out. */
 const HoldCtx = createContext<{ hold: boolean; held: (sites: string[]) => void }>({ hold: false, held: () => {} })
 
+const PURE_IMAGE_COMPONENTS = new Set(['Image', 'ImageBlock', 'ImageGallery'])
+
+function hasEmptyHeldMedia(name: string, props: Record<string, unknown>): boolean {
+  if (!PURE_IMAGE_COMPONENTS.has(name)) return false
+  if (name === 'ImageGallery') {
+    const imgs = props.images
+    if (!Array.isArray(imgs) || imgs.length === 0) return true
+    return imgs.every(x => !x || typeof x !== 'object' || !String((x as { src?: unknown }).src || '').trim())
+  }
+  return !String(props.src || '').trim()
+}
+
 /** A component's renderer that, while the card is held, gets its props with every web address emptied (openui-hold.ts).
  *  It runs on the props the card's expressions produced, so an address joined from pieces or taken from a Query answer
- *  is caught as well as a literal one, whichever component would draw it. */
+ *  is caught as well as a literal one, whichever component would draw it. Pure image components whose src was emptied
+ *  collapse cleanly instead of drawing an empty bordered broken <img> box. */
 type Render = ComponentRenderer<Record<string, unknown>>
-function holding(Inner: Render): Render {
+function holding(Inner: Render, name: string): Render {
   const Held: Render = p => {
     const { hold, held } = useContext(HoldCtx)
     const [props, sites] = useMemo(() => {
@@ -31,6 +44,7 @@ function holding(Inner: Render): Render {
     useEffect(() => {
       if (key) held(sites)
     }, [key, held])
+    if (hold && hasEmptyHeldMedia(name, props)) return null
     return <Inner {...p} props={props} />
   }
   Held.displayName = `Held(${Inner.displayName || Inner.name || 'Component'})`
@@ -41,13 +55,15 @@ function holding(Inner: Render): Render {
 // component's renderer wrapped by `holding` (same name and schema, so the prompt and the parser are unchanged).
 const dated = base.extend!({ components: { override: [DatePicker] } })
 const library = dated.extend!({
-  components: { override: Object.values(dated.components).map(c => ({ ...c, component: holding(c.component) })) }
+  components: { override: Object.values(dated.components).map(c => ({ ...c, component: holding(c.component, c.name) })) }
 })
 
 // A field bound to a $variable, Select("role", items, null, rules, $role), keeps its value in the card's variables
 // ($role), not under the form's field names, so the form's values would reach Hermes without it. Before a button's
 // action goes out, copy each such variable into its form's state under the field's name.
-const parser = createParser(library.toJSONSchema())
+// Lazily compiled on first form action so card mount avoids walking every component's Zod schema eagerly.
+let parser: ReturnType<typeof createParser> | null = null
+const getParser = () => (parser ??= createParser(library.toJSONSchema()))
 type Node = { type?: string; typeName?: string; props?: Record<string, unknown> }
 function boundFields(code: string, formName: string): [string, string][] {
   const out: [string, string][] = []
@@ -62,7 +78,7 @@ function boundFields(code: string, formName: string): [string, string][] {
     for (const c of Object.values(el.props)) walk(c, here)
   }
   try {
-    walk(parser.parse(code).root, false)
+    walk(getParser().parse(code).root, false)
   } catch {
     /* unparsable code: nothing to add */
   }
@@ -87,6 +103,8 @@ export interface BlockProps {
   code: string
   streaming: boolean
   mode: 'light' | 'dark'
+  /** True when the app is in pure-black OLED theme so OpenUI card surfaces harmonize cleanly. */
+  oled?: boolean
   initialState?: Record<string, unknown>
   onAction: (e: ActionEvent) => void
   onState: (state: Record<string, unknown>) => void
@@ -106,21 +124,109 @@ export interface OpenUIApi {
   mount(host: HTMLElement, p: BlockProps): BlockHandle
 }
 
+// Hermux palette overrides for OpenUI: amber/gold primary accent (#d18f2c dark/OLED, #b57a10 light) instead of
+// default bright blue, plus pure-black OLED card surfaces.
+const HM_LIGHT_THEME = {
+  background: '#f6f5f1',
+  foreground: '#ffffff',
+  popoverBackground: '#ffffff',
+  textBrand: '#b57a10',
+  textAccentPrimary: '#ffffff',
+  interactiveAccentDefault: '#b57a10',
+  interactiveAccentHover: '#a16b0d',
+  interactiveAccentPressed: '#8f5f0b',
+  interactiveAccentDisabled: 'rgba(181, 122, 16, 0.4)',
+  borderAccent: 'rgba(181, 122, 16, 0.25)',
+  borderAccentEmphasis: 'rgba(181, 122, 16, 0.5)'
+}
+const HM_DARK_THEME = {
+  background: '#161a20',
+  foreground: '#1c2129',
+  popoverBackground: '#1e232c',
+  textBrand: '#d18f2c',
+  textAccentPrimary: '#141008',
+  interactiveAccentDefault: '#d18f2c',
+  interactiveAccentHover: '#e09e3a',
+  interactiveAccentPressed: '#be7f22',
+  interactiveAccentDisabled: 'rgba(209, 143, 44, 0.4)',
+  borderAccent: 'rgba(209, 143, 44, 0.35)',
+  borderAccentEmphasis: 'rgba(209, 143, 44, 0.6)'
+}
+const HM_OLED_THEME = {
+  ...HM_DARK_THEME,
+  background: '#000000',
+  foreground: '#0b0c0e',
+  popoverBackground: '#101215',
+  borderDefault: 'rgba(255, 255, 255, 0.08)',
+  borderInteractive: 'rgba(255, 255, 255, 0.14)'
+}
+
+// Shadow-only overrides: isolate bidi so English labels in Arabic RTL never flip punctuation (:Live, *Name),
+// and collapse empty broken <img> containers when images are held back.
+const HM_SHADOW_CSS = `
+:host {
+  unicode-bidi: isolate;
+}
+.hm-openui-inner {
+  unicode-bidi: isolate;
+}
+.hm-openui-inner label,
+.hm-openui-inner p,
+.hm-openui-inner h1,
+.hm-openui-inner h2,
+.hm-openui-inner h3,
+.hm-openui-inner h4,
+.hm-openui-inner span,
+.hm-openui-inner button,
+.hm-openui-inner th,
+.hm-openui-inner td,
+.hm-openui-inner li,
+.hm-openui-inner input,
+.hm-openui-inner textarea {
+  unicode-bidi: plaintext;
+}
+:host([data-hold-images="1"]) img[src=""],
+:host([data-hold-images="1"]) img:not([src]) {
+  display: none !important;
+}
+:host([data-hold-images="1"]) .openui-image-text__image-container:has(> img[src=""]),
+:host([data-hold-images="1"]) .openui-image-text-large__image-wrap:has(> img[src=""]),
+:host([data-hold-images="1"]) .openui-image-block-wrapper:has(> img[src=""]),
+:host([data-hold-images="1"]) [data-radix-aspect-ratio-wrapper]:has(img[src=""]) {
+  display: none !important;
+}
+`
+
 // One parsed stylesheet shared by the document (for Radix popups, which portal to <body>) and every block's shadow root.
 let sheet: CSSStyleSheet | null = null
-function adoptCss(root: Document | ShadowRoot) {
-  if (!css) return // vitest doesn't load CSS
-  if ('adoptedStyleSheets' in root && typeof CSSStyleSheet !== 'undefined' && 'replaceSync' in CSSStyleSheet.prototype) {
-    if (!sheet) {
-      sheet = new CSSStyleSheet()
-      sheet.replaceSync(css)
+let hmSheet: CSSStyleSheet | null = null
+function adoptCss(root: Document | ShadowRoot, withShadowOverrides = false) {
+  const canAdopt = 'adoptedStyleSheets' in root && typeof CSSStyleSheet !== 'undefined' && 'replaceSync' in CSSStyleSheet.prototype
+  if (css) {
+    if (canAdopt) {
+      if (!sheet) {
+        sheet = new CSSStyleSheet()
+        sheet.replaceSync(css)
+      }
+      if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]
+    } else {
+      const el = document.createElement('style') // very old WebViews
+      el.textContent = css
+      ;(root instanceof Document ? root.head : root).appendChild(el)
     }
-    if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]
-    return
   }
-  const el = document.createElement('style') // very old WebViews
-  el.textContent = css
-  ;(root instanceof Document ? root.head : root).appendChild(el)
+  if (!withShadowOverrides) return
+  if (canAdopt) {
+    if (!hmSheet) {
+      hmSheet = new CSSStyleSheet()
+      hmSheet.replaceSync(HM_SHADOW_CSS)
+    }
+    if (!root.adoptedStyleSheets.includes(hmSheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, hmSheet]
+  } else {
+    const el = document.createElement('style')
+    el.textContent = HM_SHADOW_CSS
+    ;(root instanceof Document ? root.head : root).appendChild(el)
+  }
 }
 
 class Boundary extends Component<{ onCrash: (e: unknown) => void; children: ReactNode }, { bad: boolean }> {
@@ -140,7 +246,12 @@ function view(p: BlockProps, scope: string, hold: { hold: boolean; held: (sites:
   return (
     <Boundary onCrash={e => p.onErrors([{ source: 'runtime', code: 'render-error', message: String(e) }])}>
       <HoldCtx.Provider value={hold}>
-        <ThemeProvider mode={p.mode} cssSelector={`.${scope}`}>
+        <ThemeProvider
+          mode={p.mode}
+          lightTheme={HM_LIGHT_THEME}
+          darkTheme={p.oled ? HM_OLED_THEME : HM_DARK_THEME}
+          cssSelector={`.${scope}`}
+        >
           <Renderer
             response={p.code}
             library={library}
@@ -164,8 +275,10 @@ const api: OpenUIApi = {
     const scope = `hm-oui-${++seq}`
     host.classList.add(scope) // ThemeProvider's --openui-* vars land on the host and inherit into the shadow tree
     const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
-    adoptCss(shadow)
+    adoptCss(shadow, true)
     const inner = document.createElement('div')
+    inner.className = 'hm-openui-inner'
+    inner.dir = 'auto'
     shadow.appendChild(inner)
     const root = createRoot(inner)
     // One list of held sites per block, reported whole; `held` keeps its identity so components don't re-run effects.
@@ -180,6 +293,8 @@ const api: OpenUIApi = {
     const holdOff = { hold: false, held }
     const draw = (q: BlockProps) => {
       cur = q
+      if (q.holdImages) host.dataset.holdImages = '1'
+      else delete host.dataset.holdImages
       root.render(view(q, scope, q.holdImages ? holdOn : holdOff))
     }
     draw(p)

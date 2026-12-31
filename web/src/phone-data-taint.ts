@@ -62,32 +62,76 @@ export function isTaintedItems(items: readonly ChatItem[] | null | undefined): b
 const shownItems = (s: AppState): readonly ChatItem[] | null =>
   s.opening && s.preview?.storedId === s.opening ? s.preview.items : s.active?.items ?? null
 
+type SessionLineageRow = { id?: unknown; resolved_id?: unknown; parent_session_id?: unknown; _lineage_ids?: unknown }
+
+/** Extra lineage ids already present in `s.sessions` for `id` (available immediately before `session.resume` lands). */
+function sessionRowLineage(s: AppState, id: string): string[] {
+  const out: string[] = []
+  for (const raw of s.sessions) {
+    const r = raw as SessionLineageRow
+    if (r.id !== id && r.resolved_id !== id) continue
+    if (typeof r.id === 'string' && r.id) out.push(r.id)
+    if (typeof r.resolved_id === 'string' && r.resolved_id) out.push(r.resolved_id)
+    if (typeof r.parent_session_id === 'string' && r.parent_session_id) out.push(r.parent_session_id)
+    if (Array.isArray(r._lineage_ids)) {
+      for (const x of r._lineage_ids.slice(0, 24)) if (typeof x === 'string' && x) out.push(x)
+    }
+  }
+  return out
+}
+
 /** The chat ids of what is on screen: the preview's stored id, or the active chat's stored and live ids, and every other id the
  *  page knows for the same chat (lineage.ts: the segments before a context compression, earlier live ids). A chat that read in an
  *  earlier segment has no phone_data item in the tip segment and a new live id after a restart, so its own two ids know nothing. */
 const shownIds = (s: AppState): string[] => {
   const own = s.opening && s.preview?.storedId === s.opening ? [s.opening] : s.active ? [s.active.storedId, s.active.runtimeId] : s.opening ? [s.opening] : []
-  return [...new Set(own.flatMap(id => [id, ...lineageOf(id)]))]
+  const expanded = own.flatMap(id => {
+    const to = resolveChat(id)
+    const rowIds = sessionRowLineage(s, id)
+    return [id, to, ...rowIds, ...lineageOf(id), ...lineageOf(to), ...rowIds.flatMap(r => lineageOf(r))]
+  })
+  return [...new Set(expanded.filter(Boolean))]
 }
+
+/** Switching to another chat or drawing a cached preview before `session.resume` confirms its full items and lineage:
+ *  fail closed until the live session lands so a 60-item preview or switch race can never leak remote loads. */
+const isUnverifiedSwitch = (s: AppState): boolean =>
+  Boolean(s.opening && (s.preview?.storedId === s.opening || s.active?.storedId !== s.opening))
 
 // The app's own record (PhoneDataChats.java): the items can't tell when the phone_data call is older than the 60 cached items
 // of a preview, outside the tip segment Hermes resumes, or in a subagent whose parent this is. The shell answers at once.
-// A yes is kept for good (a chat never becomes unread); a no is asked again after a second, because a read can arrive later.
+// A yes is kept for good (a chat never becomes unread); a no is cached only briefly within a render burst and cleared on
+// chat switches / lineage changes so a freshly recorded read is never missed.
 const known = new Set<string>()
 const unknown = new Map<string, number>()
-const RECHECK_MS = 1000
+const RECHECK_MS = 50
+
+/** Drop cached negative native-taint answers (e.g. on chat switch or new compression lineage). */
+export function clearUnknownTaintCache(ids?: readonly string[]): void {
+  if (!ids) {
+    unknown.clear()
+    return
+  }
+  for (const id of ids) {
+    if (!id) continue
+    unknown.delete(id)
+    for (const rel of lineageOf(id)) unknown.delete(rel)
+  }
+}
 
 /** Did a phone_data read request for this chat id ever reach the app? Fails closed: a bridge call that throws means yes. Without
  *  a shell (a browser run) the answer is no. With a shell that lacks the method (it ships with the page, so this is a broken
  *  install) it is `strict`: yes for a document or a chat whose items can't be judged, no for a chat the page can see. */
-export function nativeTainted(id: string | null | undefined, strict = false): boolean {
+export function nativeTainted(id: string | null | undefined, strict = false, fresh = false): boolean {
   if (!id) return false
   if (known.has(id)) return true
   const b = remoteBridge()
   if (!b) return false
   const t = Date.now()
-  const last = unknown.get(id)
-  if (last !== undefined && t - last < RECHECK_MS) return false
+  if (!fresh) {
+    const last = unknown.get(id)
+    if (last !== undefined && t - last < RECHECK_MS) return false
+  }
   let yes = false
   try {
     if (typeof b.phoneDataTainted !== 'function') return strict
@@ -136,7 +180,8 @@ export function chatReadState(chat: { storedId: string; runtimeId: string; items
   return idsReadState([chat.storedId, chat.runtimeId])
 }
 
-const taintedState = (s: AppState): boolean => isTaintedItems(shownItems(s)) || shownIds(s).some(id => nativeTainted(id))
+const taintedState = (s: AppState): boolean =>
+  isUnverifiedSwitch(s) || isTaintedItems(shownItems(s)) || shownIds(s).some(id => nativeTainted(id))
 
 export const useTainted = (): boolean => useStore(taintedState)
 
@@ -315,20 +360,56 @@ type RemoteBridge = { phoneDataTainted?: (id: string) => boolean; remoteBlock?: 
 const remoteBridge = () => window.HermesAndroid as unknown as RemoteBridge | undefined
 
 let lastReport = ''
+let lastChatKey = ''
+
+function sendRemoteBlock(on: boolean): void {
+  try {
+    remoteBridge()?.remoteBlock?.(on)
+  } catch {
+    // no shell, or an older one: the page's own guards still hold
+  }
+}
+
+/** Engage remote-hold BEFORE switching to another chat so there is zero untainted->tainted async window while
+ *  React renders a cached preview or `session.resume` fetches the full transcript and lineage. */
+export function engageRemoteHoldForSwitch(storedId: string): void {
+  unknown.clear()
+  const key = `${storedId}|true`
+  if (key === lastReport) return
+  lastChatKey = storedId
+  lastReport = key
+  sendRemoteBlock(true)
+}
+
+/** Re-evaluate remote-block state immediately (e.g. after session.list adds compression parent lineage). */
+export function recheckRemoteBlock(): void {
+  unknown.clear()
+  lastReport = ''
+  reportRemoteBlock()
+}
+
+/** Test helper: reset taint caches and remoteBlock report deduplication. */
+export function resetTaintForTest(): void {
+  known.clear()
+  unknown.clear()
+  lastReport = ''
+  lastChatKey = ''
+}
 
 /** Tell the shell whether the chat on screen has read phone data. On every change of chat or of the answer, and once at
  *  start (a reload): a new page load starts blocked in the shell and is only opened by this. */
 function reportRemoteBlock(): void {
   const s = getState()
+  const chatKey = s.opening || s.active?.runtimeId || ''
+  if (chatKey !== lastChatKey) {
+    lastChatKey = chatKey
+    unknown.clear()
+  }
   const tainted = isTaintedNow() || heldDocs > 0
-  const key = `${s.opening || s.active?.runtimeId || ''}|${tainted}`
+  const key = `${chatKey}|${tainted}`
   if (key === lastReport) return
   lastReport = key
-  try {
-    remoteBridge()?.remoteBlock?.(tainted)
-  } catch {
-    // no shell, or an older one: the page's own guards still hold
-  }
+  sendRemoteBlock(tainted)
 }
 
 /** Start reporting (main.tsx). It subscribes to the store, so the moment the first phone_data item appears the shell is

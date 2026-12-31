@@ -31,7 +31,7 @@
   position: fixed;
   z-index: 21;
   left: 8px;
-  top: calc(8px + env(safe-area-inset-top));
+  top: calc(8px + env(safe-area-inset-top) + var(--devtools-h));
   bottom: calc(8px + env(safe-area-inset-bottom));
   width: min(88vw, 380px);
   box-sizing: border-box;
@@ -91,9 +91,8 @@ html[data-glass='off'] .drawer::before {
 }
 
 /* The chat behind it stays full size and dims (the scrim) while the panel slides over it. While the panel is open
-   the bars behind it stop blurring, so it is the one blurred surface being drawn fresh. */
-.app:has(> .drawer.open) > .stage .glass::before,
-.app:has(> .drawer.drawer-moving) > .stage .glass::before {
+   or moving (html[data-drawer-active='1']), the stage bars behind it stop blurring so the drawer is the sole blur. */
+html[data-drawer-active='1'] .app > .stage .glass::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background: var(--surface);
@@ -114,20 +113,20 @@ html[data-glass='off'] .drawer::before {
   border-bottom: 1px solid transparent;
   box-shadow: var(--glass-bar-shadow);
 }
-/* Exact LC-2 frosted glass while the panel is open or sliding (.drawer-moving); stage bars behind it are already paused
-   so total active blurs stay <= 3 (.drawer::before + .drawer-top::before + .drawer-bar::before) without flashing clear on drag. */
+/* Floating drawer already blurs via .drawer::before: use a translucent surface veil without a second nested
+   backdrop-filter (zero nested glass-on-glass). Docked wide-screen drawer blurs here since its .drawer::before is solid. */
 .drawer-top::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: var(--drawer-bar-tint);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
 }
 html:not([data-glass='off']) .drawer.open .drawer-top::before,
 html:not([data-glass='off']) .drawer.drawer-moving .drawer-top::before {
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 html[data-glass='off'] .drawer-top {
   border-bottom-color: var(--border);
@@ -302,6 +301,7 @@ html:not([data-motion='off']) .drawer-list.is-dragging [data-drag-shifting='1'] 
   max-width: calc(100% - 40px);
 }
 .drawer-filter-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -317,6 +317,11 @@ html:not([data-motion='off']) .drawer-list.is-dragging [data-drag-shifting='1'] 
   font-weight: 600;
   text-align: left;
   transition: background var(--motion-quick) var(--ease-fade), border-color var(--motion-quick) var(--ease-fade);
+}
+.drawer-filter-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
 }
 .drawer-filter-btn:hover,
 .drawer-filter-btn:active {
@@ -475,6 +480,7 @@ html[data-glass='off'] .drawer-filter-opt-check {
   min-height: 32px;
 }
 .projects-head-toggle {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 32px;
@@ -489,6 +495,11 @@ html[data-glass='off'] .drawer-filter-opt-check {
   letter-spacing: 0.02em;
   text-transform: uppercase;
   text-align: left;
+}
+.projects-head-toggle::after {
+  content: '';
+  position: absolute;
+  inset: -5px 0;
 }
 .projects-head-toggle:hover,
 .projects-head-toggle:active {
@@ -509,6 +520,7 @@ html[data-glass='off'] .drawer-filter-opt-check {
   font-variant-numeric: tabular-nums;
 }
 .projects-add-btn {
+  position: relative;
   flex: none;
   width: 30px;
   height: 30px;
@@ -516,6 +528,11 @@ html[data-glass='off'] .drawer-filter-opt-check {
   place-items: center;
   border-radius: 10px;
   color: var(--p-dim);
+}
+.projects-add-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
 }
 .projects-add-btn:hover,
 .projects-add-btn:active {
@@ -671,6 +688,7 @@ html[data-glass='off'] .drawer-filter-opt-check {
   opacity: 0.8;
 }
 .drawer-new-folder-btn {
+  position: relative;
   flex: none;
   width: 30px;
   height: 30px;
@@ -678,6 +696,11 @@ html[data-glass='off'] .drawer-filter-opt-check {
   place-items: center;
   border-radius: 10px;
   color: var(--p-dim);
+}
+.drawer-new-folder-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
 }
 .drawer-new-folder-btn:hover,
 .drawer-new-folder-btn:active {
@@ -1393,20 +1416,20 @@ html:not([data-motion='off']):not([data-motion='reduced']) .fx-odometer-in {
   border-top: 1px solid transparent;
   box-shadow: var(--glass-bar-bottom-shadow);
 }
-/* Exact LC-2 frosted glass while the panel is open or sliding (.drawer-moving); stage bars behind it are already paused
-   so total active blurs stay <= 3 without flashing transparent during swipe-to-close or swipe-to-open. */
+/* Floating drawer already blurs via .drawer::before: use a translucent surface veil without a second nested
+   backdrop-filter (zero nested glass-on-glass). Docked wide-screen drawer blurs here since its .drawer::before is solid. */
 .drawer-bar::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: var(--drawer-bar-tint);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
 }
 html:not([data-glass='off']) .drawer.open .drawer-bar::before,
 html:not([data-glass='off']) .drawer.drawer-moving .drawer-bar::before {
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 html[data-glass='off'] .drawer-bar {
   border-top-color: var(--border);
@@ -1426,21 +1449,19 @@ html[data-glass='off'] .drawer-bar::before {
     background: var(--surface);
   }
 }
-/* While the filter popover or a sheet/menu covers the open drawer, pause the drawer bar blurs so total active
-   blurred surfaces stay <= 3 (.drawer::before + popover/sheet) and switch to solid --surface so rows don't bleed through.
-   Direct-child :has(> …) avoids descendant scans. */
+/* While the filter popover covers the open drawer, pause .drawer::before blur too so .drawer-filter-menu is the sole
+   blurred glass surface over the drawer with zero nested backdrop-filter pairs. While a sheet/menu is open
+   (html[data-sheet-open='1']), switch drawer bars to solid --surface without any :has() ancestor scans. */
+html[data-drawer-popover] .drawer.open::before,
+html[data-drawer-popover] .drawer.drawer-moving::before,
 html[data-drawer-popover] .drawer.open .drawer-top::before,
 html[data-drawer-popover] .drawer.open .drawer-bar::before,
 html[data-drawer-popover] .drawer.drawer-moving .drawer-top::before,
 html[data-drawer-popover] .drawer.drawer-moving .drawer-bar::before,
-body:has(> .sheet-backdrop) .drawer.open .drawer-top::before,
-body:has(> .sheet-backdrop) .drawer.open .drawer-bar::before,
-body:has(> .sheet-backdrop) .drawer.drawer-moving .drawer-top::before,
-body:has(> .sheet-backdrop) .drawer.drawer-moving .drawer-bar::before,
-.app:has(> .sheet-backdrop) .drawer.open .drawer-top::before,
-.app:has(> .sheet-backdrop) .drawer.open .drawer-bar::before,
-.app:has(> .sheet-backdrop) .drawer.drawer-moving .drawer-top::before,
-.app:has(> .sheet-backdrop) .drawer.drawer-moving .drawer-bar::before {
+html[data-sheet-open='1'] .drawer.open .drawer-top::before,
+html[data-sheet-open='1'] .drawer.open .drawer-bar::before,
+html[data-sheet-open='1'] .drawer.drawer-moving .drawer-top::before,
+html[data-sheet-open='1'] .drawer.drawer-moving .drawer-bar::before {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background: var(--surface);
@@ -1577,7 +1598,7 @@ html[data-glass='off'] .drawer-bar .new-chat {
     --p-group: var(--surface-2);
     --p-field: var(--bg);
     left: 0;
-    top: 0;
+    top: var(--devtools-h);
     bottom: 0;
     width: var(--side);
     border: 0;
@@ -1595,14 +1616,16 @@ html[data-glass='off'] .drawer-bar .new-chat {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
-  html:not([data-side='hidden']):not([data-glass='off']):not([data-drawer-popover]) .drawer-top::before,
-  html:not([data-side='hidden']):not([data-glass='off']):not([data-drawer-popover]) .drawer-bar::before {
+  html:not([data-side='hidden']):not([data-glass='off']):not([data-drawer-popover]):not([data-sheet-open='1']) .drawer-top::before,
+  html:not([data-side='hidden']):not([data-glass='off']):not([data-drawer-popover]):not([data-sheet-open='1']) .drawer-bar::before {
     background: var(--drawer-bar-tint);
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
   }
   html:not([data-side='hidden'])[data-drawer-popover] .drawer-top::before,
-  html:not([data-side='hidden'])[data-drawer-popover] .drawer-bar::before {
+  html:not([data-side='hidden'])[data-drawer-popover] .drawer-bar::before,
+  html:not([data-side='hidden'])[data-sheet-open='1'] .drawer-top::before,
+  html:not([data-side='hidden'])[data-sheet-open='1'] .drawer-bar::before {
     background: var(--surface);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

@@ -68,7 +68,22 @@ APP = "com.omarqaterge.hermesmobile"
 
 
 def app_in_front():
-    return f"{APP}/" in sh("adb shell dumpsys window | grep mCurrentFocus")
+    # Check both activity top-resumed state (Android 10+/15/16) and window focus so MainActivity.visible is never missed.
+    act = sh("adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity|ResumedActivity'")
+    if f"{APP}/" in act:
+        return True
+    win = sh("adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'")
+    return f"{APP}/" in win
+
+
+def ensure_backgrounded():
+    """Send Hermux to background via KEYCODE_HOME when it is in the foreground so approval popups are not suppressed."""
+    if not app_in_front():
+        return False
+    sh("adb shell input keyevent KEYCODE_HOME")
+    wait_until(lambda: not app_in_front(), 5, 0.5)
+    time.sleep(0.5)  # allow MainActivity.onPause() to clear MainActivity.visible
+    return True
 
 
 def check(name, ok, detail=""):
@@ -207,20 +222,27 @@ print('BADPATCH', c(action='patch', edits=[{'find':'zzz','replace':'y'}])['ok'])
 
 def t_approval():
     print("approval notification")
-    event({"kind": "approval", "title": "Hermux", "body": "e2e approval (ignore)", "what": "e2e", "command": "echo hi",
-           "session": "e2e-appr", "timeout": 60})
-    time.sleep(3)
-    n = notifications()
-    check("approval notification posted", "tag=approval:e2e-appr" in n)
-    m = re.search(r"tag=approval:e2e-appr.*?when=(\d+)", n, re.S)
-    first = m.group(1) if m else None
-    time.sleep(19)
-    m2 = re.search(r"tag=approval:e2e-appr.*?when=(\d+)", notifications(), re.S)
-    check("popped up again at ~20 s while unanswered", bool(first and m2 and m2.group(1) != first))
-    event({"kind": "clear", "what": "approval", "session": "e2e-appr"})
-    time.sleep(1)
-    check("cleared when answered", "tag=approval:e2e-appr" not in notifications())
-    event({"kind": "status", "working": False, "body": "Ready"})
+    # HermesService intentionally suppresses approval popups while MainActivity.visible is true.
+    backgrounded_here = ensure_backgrounded()
+    try:
+        event({"kind": "approval", "title": "Hermux", "body": "e2e approval (ignore)", "what": "e2e", "command": "echo hi",
+               "session": "e2e-appr", "timeout": 60})
+        time.sleep(3)
+        n = notifications()
+        check("approval notification posted", "tag=approval:e2e-appr" in n,
+              "app still in front or 'When Hermux needs me' disabled")
+        m = re.search(r"tag=approval:e2e-appr.*?when=(\d+)", n, re.S)
+        first = m.group(1) if m else None
+        time.sleep(19)
+        m2 = re.search(r"tag=approval:e2e-appr.*?when=(\d+)", notifications(), re.S)
+        check("popped up again at ~20 s while unanswered", bool(first and m2 and m2.group(1) != first))
+        event({"kind": "clear", "what": "approval", "session": "e2e-appr"})
+        time.sleep(1)
+        check("cleared when answered", "tag=approval:e2e-appr" not in notifications())
+        event({"kind": "status", "working": False, "body": "Ready"})
+    finally:
+        if backgrounded_here:
+            sh(f"adb shell monkey -p {APP} -c android.intent.category.LAUNCHER 1")
 
 
 def t_live():
@@ -254,10 +276,7 @@ asyncio.run(main())
 def main():
     quick = "--quick" in sys.argv
     pick_device()
-    was_in_front = app_in_front()
-    if was_in_front:
-        sh("adb shell input keyevent KEYCODE_HOME")
-        wait_until(lambda: not app_in_front(), 5, 1)
+    was_in_front = ensure_backgrounded()
     try:
         run(quick)
     finally:
