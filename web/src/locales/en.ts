@@ -962,7 +962,62 @@ export const en = {
   'markdown.zoomOut': 'Zoom out',
   'markdown.zoomIn': 'Zoom in',
   'markdown.fit': 'Fit',
-  'markdown.diagramCopied': 'Diagram source copied'
+  'markdown.diagramCopied': 'Diagram source copied',
+
+  // Auto-access popover & approvals mode
+  'approvals.pickerTitle': 'Auto: run without asking',
+  'approvals.unlockToChange': 'Unlock the phone to change Auto',
+  'approvals.doneAuto': 'Auto access on for this chat: dangerous commands are blocked, everything else runs',
+  'approvals.doneFull': 'Full access on for this chat: Hermux runs commands without asking',
+  'approvals.offSubSmart': 'Hermux approves low-risk commands by itself and asks for the rest',
+  'approvals.offSubOff': 'Hermux approves every command without asking',
+  'approvals.offSubUnknown': 'Follows the approvals setting',
+  'approvals.doneOffManual': 'Auto off: Hermux asks before risky commands again',
+  'approvals.doneOffSmart': 'Auto off: Hermux still approves low-risk commands by itself',
+  'approvals.doneOffOff': 'Auto off: Hermux still approves every command without asking',
+  'approvals.doneOffUnknown': 'Auto off for this chat (follows the approvals setting)',
+  'approvals.defaultSubSmart': 'Off · Hermux approves low-risk commands by itself',
+  'approvals.defaultSubOff': 'Off · Hermux approves every command without asking',
+  'approvals.defaultSubUnknown': 'Off · follows the approvals setting',
+
+  // Composer tray
+  'tray.handleOpenAria': 'Model and status, open. Close',
+  'tray.handleClosedAria': 'Model and status, closed. Open',
+  'tray.hint': 'Model and context are here',
+
+  // Settings -> Voice & Phone assistant
+  'settings.voice.androidOnly': 'Voice options are available in the Android app.',
+  'settings.voice.readAloudSection': 'Read aloud',
+  'settings.voice.readAloudAllSub': 'In all chats. Turn it on for a single chat from its options menu.',
+  'settings.voice.speechEngine': 'Speech engine',
+  'settings.voice.defaultForLang': 'Default for my language',
+  'settings.voice.thisEngine': 'this engine',
+  'settings.voice.voiceItem': 'Voice {n} · {where}',
+  'settings.voice.onDevice': 'on-device',
+  'settings.voice.online': 'online',
+  'settings.voice.openEngine': 'Open {engine} to change its voice',
+  'settings.voice.engineSingleFooter': '{engine} offers Android only the voice chosen in its own app, so pick the voice there.',
+  'settings.voice.engineVoicesFooter': 'Voices come from {engine}.',
+  'settings.voice.sound': 'Sound',
+  'settings.voice.speed': 'Speed',
+  'settings.voice.pitch': 'Pitch',
+  'settings.voice.liveMode': 'Live mode',
+  'settings.voice.pauseBeforeSending': 'Pause before sending',
+  'settings.voice.interruptByTalking': 'Interrupt by talking',
+  'settings.voice.liveAbout1': 'Pause before sending is how long you stay silent before Live mode sends what you said.',
+  'settings.voice.liveAbout2': 'Interrupt by talking keeps the microphone on while Hermux speaks and stops it when you say something. Turn it off if your surroundings cut Hermux off by mistake.',
+  'settings.voice.phoneAssistant': 'Phone assistant',
+  'settings.voice.useAsAssistant': 'Use Hermux as phone assistant',
+  'settings.voice.assistantSubOn': 'Long-press the power button for Live mode',
+  'settings.voice.assistantSubOff': 'Choose Hermux under “Digital assistant app”',
+  'settings.voice.talkOnLockScreen': 'Talk to Hermux on the lock screen',
+  'settings.voice.lockFooterOn': 'On the lock screen Live mode is for talking only: allowing a command, answering a question or opening your chats asks you to unlock.',
+  'settings.voice.lockFooterOff': 'On the lock screen, the phone asks you to unlock first.',
+  'settings.voice.assistantAbout1': 'Choose Hermux under “Digital assistant app”. Then long-pressing the power button (or swiping in from a bottom corner) opens Hermux in Live mode, from any app.',
+  'settings.voice.assistantAbout2': 'If it still opens another assistant, set the power-button shortcut to the assistant in the phone’s settings.',
+  'settings.voice.assistantAbout3': 'With “Talk to Hermux on the lock screen” on, Live mode opens without unlocking, for talking only: allowing a command, answering a question or opening your chats asks you to unlock. Off, the phone asks you to unlock first.',
+  'settings.voice.testVoice': 'Test voice',
+  'settings.voice.resetVoice': 'Reset voice settings'
 } as const
 
 export type MessageKey = keyof typeof en

@@ -182,27 +182,27 @@ export function autoButtonText(mode: Access, hermesMode: ApprovalsMode | null): 
 
 /** Accessible label prefix on the composer's Auto button (always followed by ". Change how much Hermux may do without asking"). */
 export function autoButtonLabel(mode: Access, hermesMode: ApprovalsMode | null): string {
-  if (mode === 'auto') return 'Auto access is on'
-  if (mode === 'full') return 'Full access is on'
-  if (hermesMode === 'smart') return 'Auto is off. Hermux approves low-risk commands by itself'
-  if (hermesMode === 'off') return 'Auto is off. Hermux approves every command without asking'
-  return 'Auto is off'
+  if (mode === 'auto') return t('composer.autoStatusAuto')
+  if (mode === 'full') return t('composer.autoStatusFull')
+  if (hermesMode === 'smart') return t('composer.autoStatusSmart')
+  if (hermesMode === 'off') return t('composer.autoStatusApprovalsOff')
+  return t('composer.autoStatusOff')
 }
 
 /** Subtitle of the Off option in the Auto picker. Unknown (`null`) stays neutral and never implies Hermes asks. */
 export function offOptionSub(hermesMode: ApprovalsMode | null): string {
-  if (hermesMode === 'manual') return 'Hermux asks before risky commands'
-  if (hermesMode === 'smart') return 'Hermux approves low-risk commands by itself and asks for the rest'
-  if (hermesMode === 'off') return 'Hermux approves every command without asking'
-  return 'Follows the approvals setting'
+  if (hermesMode === 'manual') return t('settings.permissions.autoOffSub')
+  if (hermesMode === 'smart') return t('approvals.offSubSmart')
+  if (hermesMode === 'off') return t('approvals.offSubOff')
+  return t('approvals.offSubUnknown')
 }
 
 /** Toast / notice shown after switching a chat's Auto to Off. Unknown (`null`) stays neutral. */
 export function doneOffToast(hermesMode: ApprovalsMode | null): string {
-  if (hermesMode === 'manual') return 'Auto off: Hermux asks before risky commands again'
-  if (hermesMode === 'smart') return 'Auto off: Hermux still approves low-risk commands by itself'
-  if (hermesMode === 'off') return 'Auto off: Hermux still approves every command without asking'
-  return 'Auto off for this chat (follows the approvals setting)'
+  if (hermesMode === 'manual') return t('approvals.doneOffManual')
+  if (hermesMode === 'smart') return t('approvals.doneOffSmart')
+  if (hermesMode === 'off') return t('approvals.doneOffOff')
+  return t('approvals.doneOffUnknown')
 }
 
 function offModeTail(hermesMode: ApprovalsMode | null): string {
@@ -236,24 +236,24 @@ export function accessSummary(access: Access, hermesMode: ApprovalsMode | null):
 export function defaultAccessSub(access: Access, hermesMode: ApprovalsMode | null): string {
   if (access === 'auto') return t('settings.permissions.autoAccess')
   if (access === 'full') return t('settings.permissions.fullAccess')
-  if (hermesMode === 'smart') return 'Off · Hermux approves low-risk commands by itself'
-  if (hermesMode === 'off') return 'Off · Hermux approves every command without asking'
+  if (hermesMode === 'smart') return t('approvals.defaultSubSmart')
+  if (hermesMode === 'off') return t('approvals.defaultSubOff')
   if (hermesMode === 'manual') return t('common.off')
-  return 'Off · follows the approvals setting'
+  return t('approvals.defaultSubUnknown')
 }
 
 /** Title and body for the calm note shown where Auto is chosen while Hermes is in smart or off mode. */
 export function approvalsModeNote(hermesMode: 'smart' | 'off'): { title: string; sub: string; value: string } {
   if (hermesMode === 'smart') {
     return {
-      title: 'Approvals mode',
-      value: 'Smart',
-      sub: 'Hermux approves low-risk commands by itself, even when Auto is off. Open approvals.mode in Advanced settings.'
+      title: t('settings.access.approvalsMode'),
+      value: t('settings.access.approvalsSmart'),
+      sub: t('settings.access.approvalsSmartSub')
     }
   }
   return {
-    title: 'Approvals mode',
-    value: 'Off',
-    sub: 'Hermux approves every command without asking, even when Auto is off. Open approvals.mode in Advanced settings.'
+    title: t('settings.access.approvalsMode'),
+    value: t('common.off'),
+    sub: t('settings.access.approvalsOffSub')
   }
 }
