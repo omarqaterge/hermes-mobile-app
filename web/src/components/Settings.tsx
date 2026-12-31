@@ -531,7 +531,7 @@ function ConfigSheet({ k, field, value, scope, onClose, onSave }: { k: string; f
 // ── App ──────────────────────────────────────────────────────
 
 /** Read-aloud voice: engine, voice, speed and pitch (Android TextToSpeech). */
-function VoiceSettings({ openStt }: { openStt: () => void }) {
+export function VoiceSettings({ openStt }: { openStt: () => void }) {
   const { t } = useLang()
   const catalog = useVoice(v => v.catalog)
   const [cfg, setCfg] = useState<TtsConfig>(ttsConfig)
@@ -546,7 +546,7 @@ function VoiceSettings({ openStt }: { openStt: () => void }) {
   useEffect(() => {
     if (sttAvailable()) loadSttModels()
   }, [])
-  if (!ttsAvailable()) return <Section footer="Voice options are available in the Android app."><Row title="Voice" value="Not available here" /></Section>
+  if (!ttsAvailable()) return <Section footer={t('settings.voice.androidOnly')}><Row title={t('settings.section.voice')} value={t('settings.notifications.notAvailable')} /></Section>
 
   const update = (patch: Partial<TtsConfig>, reload = false) => {
     const next = { ...cfg, ...patch }
@@ -575,41 +575,44 @@ function VoiceSettings({ openStt }: { openStt: () => void }) {
       const brand = v.name.includes(':') ? v.name.split(':')[0].replace(/[-_]/g, ' ') : ''
       const nice = brand.toLowerCase() === 'elevenlabs' ? 'ElevenLabs' : `${brand.charAt(0).toUpperCase()}${brand.slice(1)}`
       const pretty = brand ? `${nice} voice · …${id.slice(-5)}` : v.name.replace(/[-_]/g, ' ')
-      return pretty + (v.online ? ' · online' : '')
+      return pretty + (v.online ? ` · ${t('settings.voice.online')}` : '')
     }
     const ids = [...new Set(list.map(x => x.name.match(/-x-([a-z0-9]+)-/i)?.[1]))].sort()
-    return `Voice ${ids.indexOf(m[1]) + 1} · ${m[2].toLowerCase() === 'local' ? 'on-device' : 'online'}`
+    return t('settings.voice.voiceItem', {
+      n: ids.indexOf(m[1]) + 1,
+      where: m[2].toLowerCase() === 'local' ? t('settings.voice.onDevice') : t('settings.voice.online')
+    })
   }
 
   const engineOptions: Option[] = (catalog?.engines ?? []).map(e => ({ value: e.name, label: e.label }))
   const voiceOptions: Option[] = [
-    { value: '', label: 'Default for my language' },
+    { value: '', label: t('settings.voice.defaultForLang') },
     ...langs.flatMap(lang => byLang.get(lang)!.map(v => ({ value: v.name, label: label(byLang.get(lang)!, v), group: lang })))
   ]
-  const engineLabel = catalog?.engines.find(e => e.name === engine)?.label || 'this engine'
+  const engineLabel = catalog?.engines.find(e => e.name === engine)?.label || t('settings.voice.thisEngine')
   const opener = (window.HermesAndroid as unknown as { openTtsEngineApp?: (p: string) => void } | undefined)?.openTtsEngineApp
   return (
     <>
-      <Section title="Read aloud">
-        <ToggleRow icon="speaker" tone="gold" title="Read every reply aloud" sub="In all chats. Turn it on for a single chat from its options menu." on={autoRead} onChange={v => { setAutoReadState(v); setAutoRead(v) }} />
+      <Section title={t('settings.voice.readAloudSection')}>
+        <ToggleRow icon="speaker" tone="gold" title={t('settings.voice.readAloud')} sub={t('settings.voice.readAloudAllSub')} on={autoRead} onChange={v => { setAutoReadState(v); setAutoRead(v) }} />
       </Section>
       <Section
-        title="Voice"
+        title={t('settings.section.voice')}
         footer={
           engine && engine !== 'com.google.android.tts'
             ? real.length <= 1
-              ? `${engineLabel} offers Android only the voice chosen in its own app, so pick the voice there.`
-              : `Voices come from ${engineLabel}.`
+              ? t('settings.voice.engineSingleFooter', { engine: engineLabel })
+              : t('settings.voice.engineVoicesFooter', { engine: engineLabel })
             : undefined
         }
       >
-        <SelectRow icon="chat" tone="teal" title="Speech engine" options={engineOptions} value={engine} placeholder="Phone default" onChange={v => update({ engine: v, voice: '' }, true)} />
-        <SelectRow icon="mic" tone="purple" title="Voice" options={voiceOptions} value={cfg.voice} placeholder="Default for my language" onChange={v => update({ voice: v })} />
-        {engine && engine !== 'com.google.android.tts' && opener && <Row icon="external" tone="blue" title={`Open ${engineLabel} to change its voice`} chevron onClick={() => opener(engine)} />}
+        <SelectRow icon="chat" tone="teal" title={t('settings.voice.speechEngine')} options={engineOptions} value={engine} placeholder={t('settings.appearance.phoneDefault')} onChange={v => update({ engine: v, voice: '' }, true)} />
+        <SelectRow icon="mic" tone="purple" title={t('settings.section.voice')} options={voiceOptions} value={cfg.voice} placeholder={t('settings.voice.defaultForLang')} onChange={v => update({ voice: v })} />
+        {engine && engine !== 'com.google.android.tts' && opener && <Row icon="external" tone="blue" title={t('settings.voice.openEngine', { engine: engineLabel })} chevron onClick={() => opener(engine)} />}
       </Section>
-      <Section title="Sound">
-        <SliderRow icon="fast" tone="blue" title="Speed" value={cfg.rate} min={0.5} max={2} step={0.05} format={v => `${v.toFixed(2)}×`} onChange={v => update({ rate: v })} />
-        <SliderRow icon="sliders" tone="green" title="Pitch" value={cfg.pitch} min={0.5} max={2} step={0.05} format={v => v.toFixed(2)} onChange={v => update({ pitch: v })} />
+      <Section title={t('settings.voice.sound')}>
+        <SliderRow icon="fast" tone="blue" title={t('settings.voice.speed')} value={cfg.rate} min={0.5} max={2} step={0.05} format={v => `${v.toFixed(2)}×`} onChange={v => update({ rate: v })} />
+        <SliderRow icon="sliders" tone="green" title={t('settings.voice.pitch')} value={cfg.pitch} min={0.5} max={2} step={0.05} format={v => `${v.toFixed(2)}×`} onChange={v => update({ pitch: v })} />
       </Section>
       {sttAvailable() && (
         <Section title={t('settings.voice.dictation')}>
@@ -623,18 +626,18 @@ function VoiceSettings({ openStt }: { openStt: () => void }) {
           />
         </Section>
       )}
-      <Section title="Live mode">
-        <SliderRow icon="clock" tone="purple" title="Pause before sending" value={livePause} min={0.5} max={6} step={0.5} format={v => `${v.toFixed(1)} s`} onChange={v => { setLivePauseState(v); setLivePause(v) }} />
-        <ToggleRow icon="hand" tone="blue" title="Interrupt by talking" on={bargeIn} onChange={v => { setBargeInState(v); setLiveBargeIn(v) }} />
-        <AboutThis title="Live mode">
-          <p>Pause before sending is how long you stay silent before Live mode sends what you said.</p>
-          <p>Interrupt by talking keeps the microphone on while Hermux speaks and stops it when you say something. Turn it off if your surroundings cut Hermux off by mistake.</p>
+      <Section title={t('settings.voice.liveMode')}>
+        <SliderRow icon="clock" tone="purple" title={t('settings.voice.pauseBeforeSending')} value={livePause} min={0.5} max={6} step={0.5} format={v => `${v.toFixed(1)} s`} onChange={v => { setLivePauseState(v); setLivePause(v) }} />
+        <ToggleRow icon="hand" tone="blue" title={t('settings.voice.interruptByTalking')} on={bargeIn} onChange={v => { setBargeInState(v); setLiveBargeIn(v) }} />
+        <AboutThis title={t('settings.voice.liveMode')}>
+          <p>{t('settings.voice.liveAbout1')}</p>
+          <p>{t('settings.voice.liveAbout2')}</p>
         </AboutThis>
       </Section>
       <AssistantSection />
       <Section>
-        <Row icon="play" tone="gold" title="Test voice" onClick={() => testVoice()} />
-        <Row icon="reset" tone="gray" title="Reset voice settings" onClick={() => update({ engine: '', voice: '', rate: 1, pitch: 1 }, true)} />
+        <Row icon="play" tone="gold" title={t('settings.voice.testVoice')} onClick={() => testVoice()} />
+        <Row icon="reset" tone="gray" title={t('settings.voice.resetVoice')} onClick={() => update({ engine: '', voice: '', rate: 1, pitch: 1 }, true)} />
       </Section>
     </>
   )
@@ -642,7 +645,7 @@ function VoiceSettings({ openStt }: { openStt: () => void }) {
 
 /** Hermes as the phone's digital assistant: the assist gesture (long-press power, corner swipe) opens Live mode.
  *  Android doesn't let an app take that role itself, so the row opens the system picker and re-checks on return. */
-function AssistantSection() {
+export function AssistantSection() {
   const { t } = useLang()
   const bridge = window.HermesAndroid
   const check = () => Boolean(bridge?.isAssistant?.())
@@ -658,31 +661,31 @@ function AssistantSection() {
   if (!bridge?.openAssistantSettings) return null
   return (
     <Section
-      title="Phone assistant"
+      title={t('settings.voice.phoneAssistant')}
       footer={
         lockAssistAvailable()
           ? onLock
-            ? 'On the lock screen Live mode is for talking only: allowing a command, answering a question or opening your chats asks you to unlock.'
-            : 'On the lock screen, the phone asks you to unlock first.'
+            ? t('settings.voice.lockFooterOn')
+            : t('settings.voice.lockFooterOff')
           : undefined
       }
     >
       <Row
         icon="sparkles"
         tone="gold"
-        title="Use Hermux as phone assistant"
-        sub={on ? 'Long-press the power button for Live mode' : 'Choose Hermux under “Digital assistant app”'}
+        title={t('settings.voice.useAsAssistant')}
+        sub={on ? t('settings.voice.assistantSubOn') : t('settings.voice.assistantSubOff')}
         value={on ? t('common.on') : t('common.off')}
         chevron
         onClick={() => bridge.openAssistantSettings?.()}
       />
       {lockAssistAvailable() && (
-        <ToggleRow icon="lock" tone="purple" title="Talk to Hermux on the lock screen" on={onLock} onChange={v => { setOnLock(v); setLockAssist(v) }} />
+        <ToggleRow icon="lock" tone="purple" title={t('settings.voice.talkOnLockScreen')} on={onLock} onChange={v => { setOnLock(v); setLockAssist(v) }} />
       )}
-      <AboutThis title="Phone assistant">
-        <p>Choose Hermux under “Digital assistant app”. Then long-pressing the power button (or swiping in from a bottom corner) opens Hermux in Live mode, from any app.</p>
-        <p>If it still opens another assistant, set the power-button shortcut to the assistant in the phone’s settings.</p>
-        {lockAssistAvailable() && <p>With “Talk to Hermux on the lock screen” on, Live mode opens without unlocking, for talking only: allowing a command, answering a question or opening your chats asks you to unlock. Off, the phone asks you to unlock first.</p>}
+      <AboutThis title={t('settings.voice.phoneAssistant')}>
+        <p>{t('settings.voice.assistantAbout1')}</p>
+        <p>{t('settings.voice.assistantAbout2')}</p>
+        {lockAssistAvailable() && <p>{t('settings.voice.assistantAbout3')}</p>}
       </AboutThis>
     </Section>
   )
@@ -1192,7 +1195,7 @@ function Hub({ go, pick }: { go: (p: Page) => void; pick: (e: SettingsEntry) => 
   const [liveN, setLiveN] = useState(0)
   const searching = q.trim() !== ''
   useEffect(() => (searching ? loadLiveSettings(() => setLiveN(n => n + 1)) : undefined), [searching])
-  const hits = useMemo(() => searchSettings(q), [q, liveN, locale])
+  const hits = useMemo(() => searchSettings(q), [q, liveN, locale, t])
   const activeProf = useStore(s => s.profiles.find(p => p.name === s.profile))
   const model = useStore(s => s.defaultModel) || activeProf?.model || ''
   const modelProvider = (activeProf?.provider || '').replace(/^custom:/, '')

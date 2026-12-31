@@ -196,7 +196,7 @@ function subscribe(f: () => void) {
 }
 
 export function usePanelValues(): PanelValues {
-  const { locale } = useLang()
+  const { locale, t } = useLang()
   const profile = useStore(s => s.profile)
   const v = useSyncExternalStore(subscribe, () => ver)
   return useMemo(() => {
@@ -204,7 +204,7 @@ export function usePanelValues(): PanelValues {
     return {
       scheduled: raw !== undefined ? scheduledValue(raw) : undefined
     }
-  }, [v, locale, profile])
+  }, [v, locale, t, profile])
 }
 
 /** The name of a scheduled job, once the jobs list has been read (the panel reads it when it opens). */

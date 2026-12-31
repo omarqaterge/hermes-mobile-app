@@ -23,7 +23,7 @@ import { t as tr, useLang } from '../i18n'
 import { IconChip, PickerSheet, SelectRow, type Option } from './ui'
 import { Icon, type IconName } from './icons'
 
-const autoOptions = (hermesMode: ApprovalsMode | null): Option[] => [
+export const autoOptions = (hermesMode: ApprovalsMode | null): Option[] => [
   { value: 'off', label: tr('common.off'), sub: offOptionSub(hermesMode), icon: 'hand', tone: 'gray' },
   {
     value: 'auto',
@@ -35,10 +35,8 @@ const autoOptions = (hermesMode: ApprovalsMode | null): Option[] => [
   { value: 'full', label: tr('settings.permissions.fullAccess'), sub: tr('settings.permissions.fullAccessSub'), icon: 'zap', tone: 'red' }
 ]
 
-const DONE: Record<Exclude<Access, 'off'>, string> = {
-  auto: 'Auto access on for this chat: dangerous commands are blocked, everything else runs',
-  full: 'Full access on for this chat: Hermux runs commands without asking'
-}
+const doneToast = (got: Exclude<Access, 'off'>): string =>
+  tr(got === 'auto' ? 'approvals.doneAuto' : 'approvals.doneFull')
 
 /** Calm note inside the Auto picker when Hermes's own `approvals.mode` is `smart` or `off`, with a direct link to the setting. */
 function ApprovalsModePickerNote({ hermesMode, onOpen }: { hermesMode: ApprovalsMode | null; onOpen: () => void }) {
@@ -77,6 +75,7 @@ export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; com
   // On the empty screen no chat exists yet: it shows the mode the chat will start in (Settings → Auto for all chats).
   // While a chat opens, `active` is not the chat on screen (chatview.ts): show Off and take no change, or it would
   // land on the chat being left, or start a new chat on top of the one opening.
+  const { locale, t } = useLang()
   const settled = useStore(viewSettled)
   const mode = useStore(s => (!viewSettled(s) ? 'off' : s.active ? accessOf(s.active) : defaultAccess()))
   const offline = useStore(s => s.conn !== 'open')
@@ -84,7 +83,7 @@ export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; com
   const hermesMode = useApprovalsMode()
   const shownHermesMode = locked ? null : hermesMode
   const [open, setOpen] = useState(false)
-  const options = useMemo(() => autoOptions(shownHermesMode), [shownHermesMode])
+  const options = useMemo(() => autoOptions(shownHermesMode), [shownHermesMode, locale, t])
 
   useEffect(() => {
     if (locked && open) setOpen(false)
@@ -95,7 +94,7 @@ export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; com
     if (want === mode) return
     if (!(await confirmChatAccess(mode, want))) return // Full access warns; Auto or Full access asks for the fingerprint
     if (want !== 'off' && lockView()) {
-      askUnlock('Unlock the phone to change Auto')
+      askUnlock(t('approvals.unlockToChange'))
       return
     }
     try {
@@ -106,7 +105,7 @@ export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; com
       }
       if (!a) throw new Error('No chat to change')
       const got = await setAccess(a, want)
-      toast(got === 'off' ? doneOffToast(lockView() ? null : currentApprovalsMode(a.profile)) : DONE[got])
+      toast(got === 'off' ? doneOffToast(lockView() ? null : currentApprovalsMode(a.profile)) : doneToast(got))
     } catch (e) {
       toast(errText(e), 'error')
     }
@@ -122,13 +121,13 @@ export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; com
       <button
         key={`${mode}:${mode === 'off' ? (shownHermesMode ?? '') : ''}`}
         className={`auto-btn ${mode}${looseClass}`}
-        aria-label={`${label}. Change how much Hermux may do without asking`}
+        aria-label={t('composer.autoAria', { status: label })}
         title={label}
         data-access-icon={icon}
         disabled={offline || !settled}
         onClick={() => {
           if (lockView()) {
-            askUnlock('Unlock the phone to change Auto')
+            askUnlock(t('approvals.unlockToChange'))
             return
           }
           recheckApprovalsMode()
@@ -139,7 +138,7 @@ export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; com
       </button>
       {open && !locked && (
         <PickerSheet
-          title="Auto: run without asking"
+          title={t('approvals.pickerTitle')}
           options={options}
           value={mode}
           onPick={v => void pick(v)}
@@ -165,7 +164,7 @@ export function AutoButton({ hideWhenOff = false }: { hideWhenOff?: boolean; com
 export function DefaultAccessRow({ hermesMode = null, openApprovalsMode }: { hermesMode?: ApprovalsMode | null; openApprovalsMode?: () => void } = {}) {
   const { locale, t } = useLang()
   const [mode, setMode] = useState<Access>(defaultAccess())
-  const options = useMemo(() => autoOptions(hermesMode), [hermesMode, locale])
+  const options = useMemo(() => autoOptions(hermesMode), [hermesMode, locale, t])
   const pick = async (v: string) => {
     const want = v as Access
     if (want === mode) return

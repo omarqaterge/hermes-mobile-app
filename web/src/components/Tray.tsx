@@ -14,6 +14,7 @@ import { ctxLevel } from '../ctxring'
 import { motionLevel } from '../motion'
 import { refreshBarInsets } from '../barinsets'
 import { dismissTrayHint, setTrayOpen, takeTrayJump, trayState, useTray } from '../tray'
+import { useLang } from '../i18n'
 import { useStreamTps } from '../stream-tail'
 import { Spinner } from './Spinner'
 
@@ -401,6 +402,7 @@ export function TrayBody({ open, tucked, children }: { open: boolean; tucked: bo
  *  or a screen reader, or by a drag up or down. Dim at rest, gold and still while a reply runs (the text box's light
  *  carries the movement), amber and still while Hermux waits for you; the context ring's colour when the context is nearly full. */
 export function TrayHandle() {
+  const { t } = useLang()
   const { mode, open, hint } = useTray()
   const live = useVoice(v => v.live)
   const running = useStore(s => s.active?.running ?? false)
@@ -521,7 +523,7 @@ export function TrayHandle() {
         type="button"
         className={cls}
         aria-expanded={open}
-        aria-label={open ? 'Model and status, open. Close' : 'Model and status, closed. Open'}
+        aria-label={open ? t('tray.handleOpenAria') : t('tray.handleClosedAria')}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -538,7 +540,7 @@ export function TrayHandle() {
       </button>
       {hint && (
         <div className="tray-hint" role="status">
-          Model and context are here
+          {t('tray.hint')}
         </div>
       )}
     </>
@@ -588,6 +590,7 @@ function useElapsed(start: number | null, running: boolean): number {
 
 /** The live status while a turn runs: spinner, what Hermux does, the elapsed time, tokens per second. */
 export function StatusLine() {
+  const { t } = useLang()
   const running = useStore(s => s.active?.running ?? false)
   const status = useStore(s => s.active?.status ?? '')
   const liveTps = useStreamTps()
@@ -598,7 +601,7 @@ export function StatusLine() {
   if (!running) return null
   return (
     <div className="status-line tray-status">
-      <Spinner small /> <span className="status-text">{status || 'Working…'}</span>
+      <Spinner small /> <span className="status-text">{status || t('header.working')}</span>
       {elapsed >= 3000 ? <span className="dim small status-elapsed">{fmtClock(elapsed / 1000)}</span> : null}
       {tps ? <span className="dim small status-tps">~{tps} tok/s</span> : null}
     </div>
